@@ -125,13 +125,19 @@ void CAIAction::LateSetup() {
     // CAIActor::FinishLateKillActions (slot 15, 0x28f738). A preserved
     // point order keeps running until its replacement actually starts.
     auto& actions = actor.soldier ? actor.soldier->actions : actor.team->actions;
-    const auto deferred = [](const CAIAction* action) {
-        return (action->flags & (kPreserveOnCancel | kPreserveOnLateSetup | kFinished)) == kPreserveOnCancel;
-    };
-    // Finish can detach children from this same list.
-    for (auto it = std::find_if(actions.begin(), actions.end(), deferred); it != actions.end();
-         it = std::find_if(actions.begin(), actions.end(), deferred))
-        (*it)->Finish(false);
+    FinishEach(actions, [](const CAIAction& action, const void*) {
+        return (action.flags & (kPreserveOnCancel | kPreserveOnLateSetup | kFinished)) == kPreserveOnCancel;
+    }, nullptr);
+}
+
+void CAIAction::FinishEach(std::vector<CAIAction*>& actions, bool (*eligible)(const CAIAction&, const void*),
+                           const void* context) {
+    // (the original walks its linked list once; the port walks a copy and skips what a Finish took off the list)
+    const std::vector<CAIAction*> walk = actions;
+    for (CAIAction* action : walk) {
+        if (std::find(actions.begin(), actions.end(), action) == actions.end()) continue;
+        if (eligible(*action, context)) action->Finish(false);
+    }
 }
 
 void CAIAction::Finish(bool) {
@@ -2392,6 +2398,9 @@ bool CAITeamPickupAction::Update(float dt) {
         carrier->flags98 |= 0x80000000u;
         carrier->SetStopPosture(IDLE_KNL_CARRY, false, true);
         CAIVOManager::Get()->Send({0x13aa77b9u, actor.team, carrier, casualty, {}});
+        // Update 0x277ba0: with the lift (state 4, after MPickedUpMessage) the carrier's +0x98 bit 35 goes off:
+        // no carrying micro event in CAISoldier::Idle until this action's Finish sets it again
+        carrier->flags98 &= ~(1ull << 35);
         phase = Lift;
         break;
     }
@@ -2427,6 +2436,10 @@ void CAITeamPickupAction::Finish(bool completed) {
     carrier->flags98 &= ~uint64_t(0x8002c000u);
     actor.team->DeltaMoveActionDepth(-1);
     if (cinematic) CCinematicManager::Get()->Continue();
+    // Finish 0x276a00, its last store: every finish that is not refused (completed or cancelled, lifted or not)
+    // sets the carrier's +0x98 bit 35 (CAISoldier::Setup's initial value): CAISoldier::Idle plays micro event
+    // 0xb3108d2e while he carries
+    carrier->flags98 |= 1ull << 35;
 }
 
 // Setup 0x26efa8 and Setup_MoveToStairs 0x26e8f8. A normal order

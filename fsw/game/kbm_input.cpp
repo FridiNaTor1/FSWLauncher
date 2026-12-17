@@ -58,6 +58,7 @@ void MapToPad(PlayerInput& p, const Bindings& b, const input::KbmState& now, int
         p.prev = now;
         p.have = true;
         p.pointerMoved = false;
+        p.escapeFromMenu = now.key(41);
     }
     const KbmState& prev = p.prev;
     p.lookMode = KeyboardPointer() && !PointerState();
@@ -83,7 +84,8 @@ void MapToPad(PlayerInput& p, const Bindings& b, const input::KbmState& now, int
     const bool zoomHeld = down(kZoom);
     if (!zoomHeld && CommandDown(b, kZoom, prev, prev)) p.zoomLatch = false;
     if (zoomHeld || p.zoomLatch) bits |= kL1;
-    if (now.key(41)) bits |= kStart;  // Escape: the PC's HUD command 5 (Start), not rebindable
+    if (!now.key(41)) p.escapeFromMenu = false;
+    if (now.key(41) && !p.escapeFromMenu) bits |= kStart;  // Escape: the PC's HUD command 5 (Start), not rebindable
     // the held MOVE_* keys (BaseHandleButton 24..27 count presses minus releases)
     p.moveH = (down(kMoveRight) ? 1 : 0) - (down(kMoveLeft) ? 1 : 0);
     p.moveV = (down(kMoveDown) ? 1 : 0) - (down(kMoveUp) ? 1 : 0);

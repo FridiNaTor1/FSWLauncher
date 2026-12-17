@@ -10,7 +10,7 @@ using scene::ImmediateVertex;
 using scene::Mat4;
 using scene::Vec3;
 
-void ParticleRenderer::Setup(scene::Scene* scene, const ParticleLibrary& lib) {
+void ParticleRenderer::Setup(scene::Scene* scene, const ParticleLibrary& lib, bool pcLevel) {
     m_renderers.clear();
     m_scene = scene;
     if (!scene) return;
@@ -24,6 +24,15 @@ void ParticleRenderer::Setup(scene::Scene* scene, const ParticleLibrary& lib) {
         e.key = k;
         // the standard renderer's constructor: UseSurface(CRC) and, for blend 0 / 1, XBVideo::CreateMaterial with
         // {CalcStrID("ParticleNormal" / "ParticleAdditive"), 0x534 / 0xf34, 0, 1 surface}
+        // STAND-IN: FSW.dll's CParticleHeatTextureRenderer (the PC's heat haze over fires, particle_render.h) is not
+        // ported yet: its particles draw nothing here, which is also how they look on the PS2 (transparent texture).
+        // The real thing needs a copy of the scene picture as a texture (Vulkan and GXM) and Render 0x101eec20's
+        // five-vertex fans with the back-buffer UVs and the DAT_1073f080 jitter table.
+        constexpr uint32_t kHeatTexture = 0xf123331c;  // CalcStrCRC("heat")
+        if (pcLevel && k.geometry == kHeatTexture) {
+            m_renderers.push_back(e);
+            continue;
+        }
         if (k.blend == 0 || k.blend == 1) {
             scene::SceneMaterial sm;
             scene::MaterialDesc md;

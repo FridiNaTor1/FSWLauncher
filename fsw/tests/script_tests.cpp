@@ -591,6 +591,8 @@ void testLessonCheckpoint() {
     CHECK(guest.idleReq == game::CCivilian::Stand);
     objectives->Initialise();
     pad->teamThreeCount = count;
+    // the restored recon contact points at a soldier of this test's roster, which ai->Reset frees
+    game::CHUDDesignatorManager::Get()->RestoreRecon({});
     sm.Reset();
     ai->Reset();
 }
@@ -2664,7 +2666,8 @@ void testHud() {
     UpdateHUDFlash(0.5f);
     CHECK(g_HUDFlash[4] == 0.0f);
 
-    const Font font = TestFont();
+    // static: the HUD widgets below keep pointing at it after this test (testCompass draws the objective box)
+    static const Font font = TestFont();
     // HUDCalcTextArea: "Alpha team" (10 x 8) centred on (320, 430)
     const HUDArea a = HUDCalcTextArea(u"Alpha team", &font, 320, 430);
     CHECK(a.x0 == 280 && a.x1 == 360 && a.y0 == 422 && a.y1 == 438);
@@ -2894,7 +2897,7 @@ void testCinemaCast() {
 void testSubtitles() {
     using namespace game;
     HUDConfigSetupUsingDefaults();
-    const Font font = TestFont();
+    static const Font font = TestFont();  // (the info text keeps pointing at it after this test)
     HUDInfoText().font.font = &font;
     std::vector<uint8_t> lip(16);
     Put32(lip, 0, 1);

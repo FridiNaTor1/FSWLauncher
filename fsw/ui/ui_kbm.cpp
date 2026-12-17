@@ -260,7 +260,11 @@ void TouchMenu(CUIMenu* m, const fsw::input::KbmState& k, const fsw::input::KbmS
 
 void Keyboard(CUIMenu* m, const fsw::input::KbmState& k, const fsw::input::KbmState& was, bool sameMenu) {
     auto pressed = [&](int s) { return k.key(s) && !was.key(s); };
-    if (pressed(kScanEscape)) Send(kMsgBack), Send(kMsgBackUp);
+    // One press, one action: in the mission Escape is Start (game/kbm_input.cpp MapToPad), and the pause menu that
+    // Start opens in this update (CUIInputManager::SendMessage -> SetupPauseMenu) must not take the same press as
+    // its Back (EXIT_PAUSEMENU), which closed it again before it was drawn. A menu that came up this update sees
+    // Escape from its next press on, as Return already does.
+    if (pressed(kScanEscape) && sameMenu) Send(kMsgBack), Send(kMsgBackUp);
     const bool movie = dynamic_cast<CUIVideoControl*>(m->Focus()) != nullptr;
     // Return is Start already (pad 0): it selects only where Start does nothing
     if (pressed(kScanReturn) && sameMenu && !m->startFunction && !movie && !gEnterA) Send(kMsgA), gEnterA = true;

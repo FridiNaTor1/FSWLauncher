@@ -19,9 +19,12 @@ using scene::Vec3;
 
 static constexpr float gravity = 9.f;
 
+// Never destroyed: solvers that outlive main (CPropManager::Get's static keeps the last mission's weapons, each with
+// its dropped body) unregister in their destructors at exit, possibly after a function-local static vector would
+// already be gone (it is created by the first solver, which can come after the owner of a later one).
 static std::vector<SolverRegistry*>& registry() {
-    static std::vector<SolverRegistry*> all;
-    return all;
+    static auto* all = new std::vector<SolverRegistry*>;
+    return *all;
 }
 SolverRegistry::SolverRegistry() { registry().push_back(this); activeStale = true; }
 SolverRegistry::SolverRegistry(const SolverRegistry&) { registry().push_back(this); activeStale = true; }
@@ -61,8 +64,8 @@ struct TrackedBody {
     const CHuman* owner;
 };
 static std::vector<TrackedBody>& tracked() {
-    static std::vector<TrackedBody> list;
-    return list;
+    static auto* list = new std::vector<TrackedBody>;  // never destroyed, like registry()
+    return *list;
 }
 static bool g_bodyLimit = false;
 

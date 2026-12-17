@@ -20,6 +20,11 @@
 //                                            that have particles: ZeroVideo::SubmitCallback(bucket 6, depth key)
 //   CParticleEffect::RenderSetup 0x2a5a78    ZeroVideo +0x124 = 0xffffffff, SetMatrices(identity); per render group
 //                                            BeginRender(the group's particle count), Render per emitter, EndRender
+// On a PC level the texture renderers are FSW.dll's: CParticleTextureRenderer::Get 0x101f0220 makes the texture "heat"
+// (CRC 0xf123331c) a CParticleHeatTextureRenderer (0x101effa0: a screen-space distortion that samples the back buffer
+// at the quads' screen positions plus a random offset; it never draws the texture itself), every other texture the
+// standard renderer as on the PS2. The PS2's "heat" texture is fully transparent, the PC's an opaque 4x4: drawn with the
+// standard renderer it is a hard grey square over every fire (Chapter 1's burning truck).
 // The mesh renderer (CParticleStandardMeshRenderer, render type 1) draws only through RenderSolid, which nothing calls
 // on the PS2: mesh particles (the CSG_* chunks) are simulated but not drawn, as in the original.
 #include <map>
@@ -33,8 +38,9 @@ namespace fsw::effects {
 
 class ParticleRenderer {
 public:
-    // CParticleManager::Setup's SetTexture for every texture desc of the library: the renderers' materials in `scene`
-    void Setup(scene::Scene* scene, const ParticleLibrary& lib);
+    // CParticleManager::Setup's SetTexture for every texture desc of the library: the renderers' materials in `scene`.
+    // `pcLevel`: the level is the PC release's (its own CParticleTextureRenderer::Get, below)
+    void Setup(scene::Scene* scene, const ParticleLibrary& lib, bool pcLevel = false);
     void Clear();
     // CParticleManager::Render 0x2a96e8: CParticleEffect::Render of every effect (the normal list, then the physical)
     void Submit(scene::Scene& scene, const ParticleManager& pm);

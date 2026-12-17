@@ -250,6 +250,23 @@ static void Bones() {
         CHECK(out[0].m[3][0] == 1 && out[0].m[3][2] == 5);                    // bind0 x world(1)
         CHECK(out[1].m[0][0] == 2 && out[1].m[3][0] == 1 && out[1].m[3][1] == 2);  // bind1 x world(2)
     }
+    // a ZeroPaletteMesh: identity binds (the bones' world matrices as they are), a hidden bone (flag 2 on it or on a
+    // node above it) the null matrix
+    sc.meshes[0].palette = true;
+    sc.meshes[0].bind = {Mat4{}, Mat4{}};
+    sc.SkinMatrices(3, &out);
+    CHECK(out.size() == 2 && out[0].m[3][0] == 1 && out[0].m[3][2] == 0 && out[0].m[0][0] == 1 &&
+          out[1].m[3][1] == 2 && out[1].m[0][0] == 1);
+    sc.nodes[1].flags = 2;
+    sc.SkinMatrices(3, &out);
+    CHECK(out.size() == 2 && out[0].m[0][0] == 0 && out[0].m[3][0] == 0 && out[0].m[3][3] == 0 &&
+          out[1].m[1][1] == 0 && out[1].m[3][1] == 0);
+    sc.nodes[1].flags = 0x10;  // the port's clone flag (ZeroWorld::Clone): drawn
+    sc.SkinMatrices(3, &out);
+    CHECK(out.size() == 2 && out[0].m[0][0] == 1 && out[1].m[3][1] == 2);
+    sc.nodes[1].flags = 0;
+    sc.meshes[0].palette = false;
+    sc.meshes[0].bind = {bind0, bind1};
     Mat4 parent, child;
     parent.m[3][0] = 12;
     child.m[3][1] = 7;

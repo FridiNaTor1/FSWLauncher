@@ -583,7 +583,6 @@ void CAISoldier::UpdateCaches() {
 void CAIManager::HandleCommandOrder(const MCommandOrder& m) {
     CAITeam* t = GetTeamFromUI(m.team);
     if (!t || !t->leader || t->leader->IsDeadOrKnockedOut()) return;
-    if (auto* carrier = t->ChooseCarrier(true); carrier && carrier->human->IsPlayingTrigger()) return;
     ActionData d;
     d.special = m.special ? 1 : 0;
     d.one = 1;

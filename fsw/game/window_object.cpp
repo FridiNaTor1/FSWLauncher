@@ -35,9 +35,11 @@ Vec3 Centroid(const Vec3& a, const Vec3& b, const Vec3& c) {
 }
 
 // CPhysicalWorld's particle group list (AddParticleGroup / RemoveParticleGroup)
+// Never destroyed: a window that outlives main removes its group in its destructor at exit (see registry() in
+// ragdoll.cpp).
 std::vector<CWindowParticleGroup*>& Groups() {
-    static std::vector<CWindowParticleGroup*> groups;
-    return groups;
+    static auto* groups = new std::vector<CWindowParticleGroup*>;
+    return *groups;
 }
 
 // DAT_004fe9e0: Tesselate's eight texture triangles over the four quarters of the shatter texture (u0 v0 u1 v1 u2 v2)

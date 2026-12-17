@@ -121,14 +121,14 @@ bool CAISoldier::IsBusy() const {
 // CAIActor::KillActions 0x28f7c0. Only requests with the third argument
 // set leave bit-8 actions for FinishLateKillActions.
 void CAIAction::CancelActions(std::vector<CAIAction*>& actions, const CAIAction* except, bool preserve) {
-    const auto canCancel = [except, preserve](const CAIAction* action) {
-        return action != except && !action->Finished() && !(preserve && (action->flags & kPreserveOnCancel));
-    };
-    for (auto it = std::find_if(actions.begin(), actions.end(), canCancel); it != actions.end();
-         it = std::find_if(actions.begin(), actions.end(), canCancel)) {
-        // A compound action can destroy children and remove them from the actor's list.
-        (*it)->Finish(false);
-    }
+    struct Request {
+        const CAIAction* except;
+        bool preserve;
+    } request{except, preserve};
+    FinishEach(actions, [](const CAIAction& action, const void* context) {
+        const auto& r = *static_cast<const Request*>(context);
+        return &action != r.except && !action.Finished() && !(r.preserve && (action.flags & kPreserveOnCancel));
+    }, &request);
 }
 
 bool CAISoldier::KillActions(bool respectAtomic, const CAIAction* except, bool preserve) {
@@ -598,8 +598,9 @@ void CAISoldier::Idle(float dt) {
     // TacticalReload 0x249510 only calls IsBusy (vtable 0xec) and drops the result. A US soldier's SetHidden(false)
     // (vtable 0x84) clears the human's hidden bit unless +0x60 bit 35: nothing in this build hides a soldier.)
     SelfPreservation();
-    // 0x249240: carrying a casualty with +0x98 bit 35 (Setup sets it; a cineractive clears it for its actors): the
-    // micro event 0xb3108d2e
+    // 0x249240: carrying a casualty with +0x98 bit 35 the micro event 0xb3108d2e, on every Idle (the VO bucket
+    // paces it). Setup 0x245b28 sets the bit; CAITeamPickupAction clears it at the lift (Update 0x277ba0) and sets it
+    // again in Finish 0x276a00, so a carrier is quiet from the lift until his pickup action ends
     if (IsCarrying() && (flags98 & 0x800000000ull))
         CAIVOManager::Get()->MicroEvent(0xb3108d2eu, nullptr, this);
 }

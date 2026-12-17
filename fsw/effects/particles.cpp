@@ -18,9 +18,11 @@ using scene::Vec3;
 // ---------------------------------------------------------------------------------------------------------------
 // The pool
 
+// Never destroyed: ParticleManager's static (made before the pool's first use) frees its emitters' particle lists
+// into the pool when it is destroyed at exit, after a function-local static pool would already be gone.
 ParticlePool& ParticlePool::Get() {
-    static ParticlePool pool;
-    return pool;
+    static auto* pool = new ParticlePool;
+    return *pool;
 }
 
 // CParticleEmitter::AllocateParticle 0x2a60a0: the limit (0xa00, or 0xc00 for a physical effect) on the particles in

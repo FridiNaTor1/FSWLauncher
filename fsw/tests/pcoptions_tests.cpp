@@ -257,6 +257,24 @@ static void testPad() {
     pad = PadState{};
     kbm::MapToPad(p, b, k, 640, 480, pad);
     CHECK(pad.buttons == kStart && !p.zoomLatch);
+    {
+        // Escape still held from the pause menu's Back when the HUD takes the input again: no Start (the menu would
+        // open again) until it is let go; the next press is Start
+        kbm::PlayerInput fresh;
+        KbmState esc;
+        esc.setKey(41, true);
+        for (int i = 0; i < 2; ++i) {
+            pad = PadState{};
+            kbm::MapToPad(fresh, b, esc, 640, 480, pad);
+            CHECK(!(pad.buttons & kStart));
+        }
+        pad = PadState{};
+        kbm::MapToPad(fresh, b, KbmState{}, 640, 480, pad);
+        CHECK(!(pad.buttons & kStart));
+        pad = PadState{};
+        kbm::MapToPad(fresh, b, esc, 640, 480, pad);
+        CHECK(pad.buttons & kStart);
+    }
     // the arrows: the held MOVE_* directions
     k = KbmState{};
     k.setKey(80, true);  // left

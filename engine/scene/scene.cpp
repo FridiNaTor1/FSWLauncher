@@ -1355,6 +1355,7 @@ struct Scene::Snapshot {
                 seenMeshes[index] = 1;
                 auto& mesh = meshes[index];
                 mesh.bind = src.meshes[index].bind;
+                mesh.palette = src.meshes[index].palette;
                 for (auto& p : mesh.prims)
                     if (p.geometry && p.geometry->dynamic && p.geometry->gpu && p.geometry.use_count() == 1)
                         retired.push_back(std::exchange(p.geometry->gpu, 0));
@@ -1750,6 +1751,21 @@ void Scene::SkinMatrices(int node, std::vector<Mat4>* out) {
     const Mesh& m = meshes[size_t(n.mesh)];
     for (size_t i = 0; i < n.bones.size() && i < m.bind.size(); ++i) {
         const int b = n.bones[i];
+        if (m.palette && b >= 0 && size_t(b) < nodes.size()) {
+            // ZeroPaletteMesh::RenderSetup 0x104023c0: an object that ZeroObject::Render would skip (FSW.dll _Flags
+            // 0x9b: hidden 2 and the hidden-parent bit 0x80 SetupHiddenParentFlags 0x103e99a0 sets below it; the
+            // port's flags keep the PS2's meaning, where VisitSubmitted skips flag 2 and the subtree under it) gets
+            // GetNullMatrix: every vertex of its part on one point
+            bool hidden = false;
+            for (int a = b; a >= 0 && size_t(a) < nodes.size() && !hidden; a = nodes[size_t(a)].parent)
+                hidden = (nodes[size_t(a)].flags & 2) != 0;
+            if (hidden) {
+                Mat4 null;
+                for (auto& row : null.m) std::fill(std::begin(row), std::end(row), 0.0f);
+                out->push_back(null);
+                continue;
+            }
+        }
         out->push_back(b >= 0 && size_t(b) < nodes.size() ? Mul(m.bind[i], World(b)) : m.bind[i]);
     }
 }

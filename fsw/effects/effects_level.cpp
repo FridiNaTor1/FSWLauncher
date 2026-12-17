@@ -104,7 +104,7 @@ bool SetupLevel(const PakView& pak, scene::Scene* scene, bool withTextures, std:
     // library's muzzle emitters before any effect is made
     fx->Setup(lib.get());
     pm->Setup(lib);
-    sRenderer.Setup(scene, *lib);
+    sRenderer.Setup(scene, *lib, pak.Pc() != nullptr);
     if (scene) {
         fx->visible = [scene](const scene::Vec3& c, float r) { return scene->SphereVisible(c, r); };
         scene->drawEffects = [scene](render::DisplayList& l, scene::RenderStats* st) {

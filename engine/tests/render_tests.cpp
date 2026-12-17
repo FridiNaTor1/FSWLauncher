@@ -1724,6 +1724,14 @@ static void HighRefresh() {
         CHECK(std::fabs(verts[0].x / verts[0].w - x) < 1e-2f && std::fabs(verts[0].y / verts[0].w - y) < 1e-2f);
         CHECK(std::fabs(verts[0].w - clip[3]) < 1e-3f && std::fabs(verts[0].z - clip[2] / 16777216.0f) < 1e-5f);
     }
+    // the re-projected positions come from the list, never from `vertices` (mapped device memory: write only)
+    {
+        std::vector<Vertex> poisoned = now.vertices();
+        for (Vertex& v : poisoned) v.x = v.y = v.z = v.w = 1e30f;
+        MeshUniforms other[3]{};
+        now.writePose(other, bones, &old, t, poisoned.data());
+        CHECK(!std::memcmp(poisoned.data(), verts.data(), verts.size() * sizeof(Vertex)));
+    }
     // fraction 1: the newest tick's bytes, vertices untouched
     verts = now.vertices();
     now.writePose(out, bones, &old, 1, verts.data());

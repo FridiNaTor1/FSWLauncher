@@ -1112,8 +1112,11 @@ void CUIMenuManager::ShellProcess() {
     ui::live::RenderIndicator();
     // (CUIErrorHandler::Poll: online only)
     ui::live::Update();
-    CollectGarbage();
+    if (m_nestedFrames == 0) CollectGarbage();
 }
+
+CUIMenuManager::NestedFrames::NestedFrames() { ++MenuManager()->m_nestedFrames; }
+CUIMenuManager::NestedFrames::~NestedFrames() { --MenuManager()->m_nestedFrames; }
 
 // ---- CUIInputManagerImp ----
 

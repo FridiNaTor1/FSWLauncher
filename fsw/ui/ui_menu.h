@@ -515,8 +515,19 @@ private:
     int m_count = 0, m_index = -1;               // +0xb0 / +0xb4
     bool m_savedInputEnable = true;              // +0x1c
     std::vector<std::shared_ptr<CUIMenu>> m_dead;  // menus released while their code still runs (freed per frame)
+    int m_nestedFrames = 0;
 public:
     void CollectGarbage() { m_dead.clear(); }
+    // Frames run from inside menu code (MMI_ProcessMenu / ProcessMenuAndWait: a control's or a box's callback that
+    // waits, e.g. ReadProfileInfo's "Loading" boxes): the code that started them is still on the stack, so the menus
+    // released meanwhile stay until a frame that is not nested (ShellProcess).
+    class NestedFrames {
+    public:
+        NestedFrames();
+        ~NestedFrames();
+        NestedFrames(const NestedFrames&) = delete;
+        NestedFrames& operator=(const NestedFrames&) = delete;
+    };
 };
 CUIMenuManager* MenuManager();
 

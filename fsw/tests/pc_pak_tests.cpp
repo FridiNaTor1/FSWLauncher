@@ -545,6 +545,33 @@ void synthetic() {
     CHECK(xbox.load(file) && decodeDraw(xbox, 0, draw));
     CHECK(draw.geometry.vertices.size() == 1 && draw.geometry.vertices[0].pos[0] == -2 &&
           draw.geometry.vertices[0].pos[1] == 2 && draw.colours.rgba[0] == 0x8000000c);
+    // ZeroPaletteMesh (SkinMeshPC) draws: packed vertices have no alpha byte for the palette index
+    CHECK(!decodeDraw(xbox, 0, draw, false, true));
+    {
+        // float position, diffuse 10 20 30 with the palette index 3 in its alpha byte (16-byte vertex)
+        file.resize(0x910);
+        put(0x174, 16);
+        put(0x828 + 28, 16);
+        put(0x828 + 48, 0x100010);
+        put(0x870 + 20, 16);
+        put(0x900, 0x3f800000);
+        put(0x904, 0x40000000);
+        put(0x908, 0x40400000);
+        file[0x90c] = 10, file[0x90d] = 20, file[0x90e] = 30, file[0x90f] = 3;
+        CHECK(xbox.load(file) && decodeDraw(xbox, 0, draw, false, true));
+        const auto& v = draw.geometry.vertices[0];
+        CHECK(draw.geometry.skinned && v.pos[0] == 1 && v.pos[2] == 3 && v.flags == 1u << 8 && v.bones[0] == 3 &&
+              v.weights[0] == 1 && draw.colours.rgba[0] == 0x800f0a05);
+        CHECK(decodeDraw(xbox, 0, draw) && !draw.geometry.skinned && draw.colours.rgba[0] == 0x020f0a05);
+        file.resize(0x909);
+        std::fill(file.begin() + 0x900, file.end(), 0);
+        put(0x174, 9);
+        put(0x828 + 28, 9);
+        put(0x828 + 48, 0x140010);
+        put(0x870 + 20, 9);
+        put(0x900, 0x7fff8000);
+        file[0x906] = 23;
+    }
     // Two inline UV sets. The second is lightmap space only for a
     // lightmapped draw. With paired colours white has unit gain.
     file.resize(0x914);

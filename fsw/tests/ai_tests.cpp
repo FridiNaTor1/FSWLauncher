@@ -37,9 +37,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <atomic>
+#include <chrono>
 #include <map>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "interface/crc.h"
@@ -3988,6 +3991,33 @@ static void testSandbagOrder() {
         CHECK(!CAIManager::Get()->KillTeamActions(&team));
         CHECK(block.Finished() && !pending.Finished());
     }
+    // One walk per kill (KillActions 0x28f7c0, FinishLateKillActions 0x28f738): an action whose Finish refuses
+    // (stays unfinished) is offered Finish once, the actions after it are still finished
+    {
+        struct Refuses : CAIAction {
+            int calls = 0;
+            void Finish(bool completed) override {
+                CAIAction::Finish(completed);
+                if (++calls == 1) flags &= ~uint32_t(kFinished);  // (a second call gives in: the test fails, no hang)
+            }
+        };
+        CAITeam team;
+        Refuses refuses;
+        CAIAction after;
+        CHECK(after.Setup({nullptr, &team}, 0, 0));
+        CHECK(refuses.Setup({nullptr, &team}, 0, 0));
+        CHECK(team.actions == std::vector<CAIAction*>({&refuses, &after}));
+        CHECK(CAIManager::Get()->KillTeamActions(&team));
+        CHECK(refuses.calls == 1 && !refuses.Finished() && after.Finished());
+        Refuses deferred;
+        CAIAction replacement;
+        CHECK(deferred.Setup({nullptr, &team}, 0, 0));
+        deferred.flags |= CAIAction::kPreserveOnCancel;
+        CHECK(replacement.Setup({nullptr, &team}, 0, 0));
+        replacement.LateSetup();
+        CHECK(deferred.calls == 1 && !deferred.Finished());
+        refuses.flags = deferred.flags = CAIAction::kFinished;
+    }
     {
         CSoldier body;
         CAISoldier actor;
@@ -5741,6 +5771,26 @@ static void testBoundGroups() {
     CHECK(!team.BoundsWithLeader(leader));
 }
 
+// A call that must return: the test fails (instead of hanging ctest) when it does not within 10 s
+class Watchdog {
+public:
+    explicit Watchdog(const char* what)
+        : thread([this, what] {
+              for (int i = 0; i < 200 && !done; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+              if (done) return;
+              std::fprintf(stderr, "FAIL: %s did not return\n", what);
+              std::_Exit(1);
+          }) {}
+    ~Watchdog() {
+        done = true;
+        thread.join();
+    }
+
+private:
+    std::atomic<bool> done{false};
+    std::thread thread;
+};
+
 static void testPickup() {
     CAITeam team;
     CAISoldier leader, rifleman, wounded;
@@ -5844,6 +5894,77 @@ static void testPickup() {
     stage();
     CHECK(Near(dest.x, 1.5f) && Near(dest.z, 4));
     CHECK(Near(pickup.facings[3].x, 0) && Near(pickup.facings[3].z, 0));
+    // CAISoldierSelfPreservationAction's KillTeamActions (contact during a firefight) while the carrier holds the
+    // casualty: Finish 0x276a00 refuses and the pickup stays; KillActions 0x28f7c0 walks its list once and goes on
+    // (the port's kill looped on the refused action: Chapter1_1, the driver's pickup under fire froze the game)
+    {
+        CAITeamPickupAction action;
+        CHECK(action.Setup(team, wounded));
+        CHECK(action.Update(0.02f));
+        for (auto* s : team.soldiers) s->flags98 |= 0x80000000u;  // the lift has started (+0x98 bit 31)
+        {
+            const Watchdog watchdog("KillTeamActions with a refused pickup cancel");
+            CAIManager::Get()->KillTeamActions(&team);
+        }
+        CHECK(!action.Finished());
+        CHECK(std::find(team.actions.begin(), team.actions.end(), &action) != team.actions.end());
+        for (auto* s : team.soldiers) s->flags98 &= ~uint64_t(0x80000000u);
+        action.Finish(false);
+        CHECK(action.Finished() && team.moveActionDepth == 0);
+    }
+    // The carrier's +0x98 bit 35 and CAISoldier::Idle 0x249240's micro event 0xb3108d2e ("Carrying"): the lift
+    // (Update 0x277ba0, state 4) clears the bit, Finish 0x276a00 sets it on every finish it does not refuse, and Idle
+    // raises the event only while the soldier carries with the bit set
+    {
+        constexpr uint64_t kBit35 = 1ull << 35;
+        CHECK(CalcLowerCRC("Carrying") == 0xb3108d2eu);
+        auto* voice = CAIVOManager::Get();
+        CHECK(voice->Load("MACROEVENT,SIZE,DECAY,DELAY,PRIORITY,PROB,FLAGS,MICROEVENTS\n"
+                          "CarryTest,1,0,0,5,100,0,Carrying:1\n"
+                          "SUBSCRIBER,MACROEVENT,ANIMATION,CUE,PRI MOD,PROB MOD,FLAGS,CINEMATIC,MAXDIST,PREDELAY,CHAIN\n"
+                          "*Soldier,CarryTest,none,Carry,0,0,0,none,0,0,\n"));
+        const uint32_t carryTest = CalcLowerCRC("CarryTest");
+        const auto carryEvents = [&] {
+            return std::count_if(voice->PendingMessages().begin(), voice->PendingMessages().end(),
+                                 [&](const MVOMacroEvent& e) { return e.type == carryTest && e.soldier == &leader; });
+        };
+        // a cancel before the lift: the bit is set (it was clear, as after an earlier lift)
+        leader.flags98 &= ~kBit35;
+        {
+            CAITeamPickupAction action;
+            CHECK(action.Setup(team, wounded));
+            CHECK(action.Update(0.02f));
+            action.Finish(false);
+            CHECK(action.Finished() && (leader.flags98 & kBit35));
+        }
+        // the lift cleared it: a refused cancel keeps it clear, the finish after the lift sets it
+        {
+            CAITeamPickupAction action;
+            CHECK(action.Setup(team, wounded));
+            CHECK(action.Update(0.02f));
+            leader.flags98 = (leader.flags98 & ~kBit35) | 0x80000000u;
+            action.Finish(false);
+            CHECK(!action.Finished() && !(leader.flags98 & kBit35));
+            leader.flags98 &= ~uint64_t(0x80000000u);
+            action.Finish(true);
+            CHECK(action.Finished() && (leader.flags98 & kBit35) && !(leader.flags98 & 0x80000000u));
+        }
+        // Idle: carrying with the bit raises the micro event (the bucket's threshold 1 activates at once); carrying
+        // without it, or the bit without a body, does not
+        CSoldier* const wasCarried = first.carried;
+        first.carried = &driver;
+        leader.flags98 &= ~kBit35;
+        leader.Idle(0.02f);
+        CHECK(carryEvents() == 0);
+        leader.flags98 |= kBit35;
+        leader.Idle(0.02f);
+        CHECK(carryEvents() == 1);
+        first.carried = nullptr;
+        leader.Idle(0.02f);
+        CHECK(carryEvents() == 1);
+        first.carried = wasCarried;
+        voice->Reset();
+    }
     driver.carrier = &second;
     CAITeamPickupAction invalid;
     CHECK(!invalid.Setup(team, wounded));

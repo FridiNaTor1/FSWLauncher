@@ -391,8 +391,11 @@ void DisplayList::writePose(MeshUniforms* uniforms, float* bones, const DisplayL
         for (size_t i = d.first; i < end; ++i) {
             if (done[i]) continue;
             done[i] = 1;
+            // Read the list's own vertex, write only to `vertices`: it is usually the mapped device buffer
+            // (write-combined, uncached), where every read stalls on the bus.
             Vertex& v = vertices[i];
-            const double x = v.x, y = v.y, z = v.z, w = v.w;
+            const Vertex& source = m_vertices[i];
+            const double x = source.x, y = source.y, z = source.z, w = source.w;
             v.x = float(x * k[0][0] + y * k[1][0] + z * k[2][0] + w * k[3][0]);
             v.y = float(x * k[0][1] + y * k[1][1] + z * k[2][1] + w * k[3][1]);
             v.z = float(x * k[0][2] + y * k[1][2] + z * k[2][2] + w * k[3][2]);

@@ -186,7 +186,8 @@ public:
                          bool modelClip = false) const;
     // Copy the current shader data. Below `fraction` 1 (a frame between two ticks, render/pose_blend.h): matching
     // poses blend from `previous`, the other 3D draws of a known camera are seen through the blended camera, and
-    // `vertices` (when given: a copy of vertices()) gets the camera-projected vertex draws re-projected.
+    // `vertices` (when given: a copy of vertices()) gets the camera-projected vertex draws re-projected. The three
+    // outputs are only written, never read (they are usually mapped device memory, uncached for the CPU).
     void writePose(MeshUniforms* uniforms, float* bones, const DisplayList* previous, float fraction,
                    Vertex* vertices = nullptr) const;
     // The camera of the 3D draws that follow (1-based index for PoseId::camera / setVertexCamera; the same camera

@@ -94,6 +94,9 @@ struct Mesh {
     bool skin = false;
     std::vector<int> boneIndex;
     std::vector<Mat4> bind;
+    // a ZeroPaletteMesh (the PC importer's SkinMeshPC; bind = identity): RenderSetup 0x104023c0 gives a hidden palette
+    // object (SkinMatrices: flag 2 on it or above it) the null matrix, so its part of the mesh is not drawn
+    bool palette = false;
 };
 
 struct Node {

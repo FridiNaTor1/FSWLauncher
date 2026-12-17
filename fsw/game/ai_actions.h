@@ -76,6 +76,12 @@ public:
     virtual ~CAIAction();  // 0x28eed8 (the actor's NotifyActionRemoved, slot 39)
     bool Setup(AIActorRef actor, uint16_t start, uint16_t end);  // 0x28ef58
     static void CancelActions(std::vector<CAIAction*>& actions, const CAIAction* except, bool preserve);
+    // One walk of the actor's list in order (KillActions 0x28f7c0, FinishLateKillActions 0x28f738): every action
+    // listed when the walk starts and still listed when it is reached gets Finish(false) once if `eligible`. A
+    // Finish can remove others from the list (a compound's children) or refuse (CAITeamPickupAction 0x276a00 keeps
+    // a lift alive), so the walk never comes back to an action it has passed.
+    static void FinishEach(std::vector<CAIAction*>& actions, bool (*eligible)(const CAIAction&, const void*),
+                           const void* context);
     void Queue();                                                 // 0x28f028
     virtual void LateSetup();                                     // slot 21 (0x28f148)
     virtual bool Update(float dt);                                // slot 15 (0x28f1b8): false when finished

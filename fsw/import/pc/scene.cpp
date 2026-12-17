@@ -200,6 +200,10 @@ ScenePakResult buildScene(const Pak& pak, scene::Scene& sc, bool withTextures, b
             bones.emplace_back();
             mesh.flags = word(rec, 32);
             mesh.skin = type != Pak::Mesh;
+            // ZeroPaletteMesh (FSW.dll; the PC's own exporter merges a model's rigid parts into one): +0x24 the
+            // palette's objects, +0x28 their count. RenderSetup 0x104023c0 sets matrix i to object i's world matrix
+            // (+0x80) as it is, so a vertex is in its object's space: no bind matrix (identity here)
+            mesh.palette = type == Pak::SkinMeshPC;
             if (mesh.skin) {
                 const auto n = word(rec, 40) & 65535;
                 auto list = pak.resolve(word(rec, 36), 4 * n);
@@ -208,6 +212,7 @@ ScenePakResult buildScene(const Pak& pak, scene::Scene& sc, bool withTextures, b
                 for (unsigned b = 0; b < n; ++b) {
                     bones.back().push_back(index(objects, word(list, b * 4)));
                     if (!bindPose.empty()) mesh.bind.push_back(matrix(bindPose, b * 64));
+                    else if (mesh.palette) mesh.bind.emplace_back();
                 }
             }
             const auto count = word(rec, 20) & 65535;
@@ -224,7 +229,10 @@ ScenePakResult buildScene(const Pak& pak, scene::Scene& sc, bool withTextures, b
                 auto draw = std::make_shared<Draw>();
                 const bool lightmapped = prim.material >= 0 &&
                     sc.materials[prim.material].combine == render::TextureCombine::Lightmap;
-                if (!decodeDraw(pak, di, *draw, lightmapped)) return fail("bad PC draw data");
+                if (!decodeDraw(pak, di, *draw, lightmapped, mesh.palette)) return fail("bad PC draw data");
+                if (mesh.palette)
+                    for (const auto& v : draw->geometry.vertices)
+                        if (v.bones[0] >= bones.back().size()) return fail("bad PC palette index");
 #ifdef __vita__
                 compactDraw(*draw);
                 auto& g = draw->geometry;

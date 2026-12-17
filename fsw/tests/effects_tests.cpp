@@ -633,6 +633,14 @@ static void RenderPath() {
     effect->local.m[1][1] = effect->local.m[2][2] = 0;
     effect->local.m[1][2] = 1, effect->local.m[2][1] = -1;
     CHECK(callbacks() == 1);
+    // FSW.dll's Get on a PC level: the texture "heat" is the heat renderer (not drawn by the standard one), a PS2
+    // level draws it with the standard renderer (its texture is transparent there)
+    lib.descs[0].geometry = 0xf123331c;
+    ParticleRenderer heatPs2, heatPc;
+    heatPs2.Setup(&sc, lib);
+    heatPc.Setup(&sc, lib, true);
+    CHECK(heatPs2.Material(ParticleManager::KeyOf(lib.descs[0])) >= 0);
+    CHECK(heatPc.Material(ParticleManager::KeyOf(lib.descs[0])) == -1);
     // blend modes other than 0 / 1: no material
     lib.descs[0].blendMode = 2;
     ParticleRenderer r2;

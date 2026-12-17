@@ -29,6 +29,7 @@
 #include <span>
 #include <thread>
 #include <string>
+#include <system_error>
 #include <unordered_map>
 #include <vector>
 
@@ -303,8 +304,11 @@ void ProcessMenuAndWait(bool zoom) {
     auto* reconnect = ControllerReconnectManager::Get();
     const bool suppressed = reconnect->IsSupressed();
     if (Waiting) reconnect->SetSupressed(false);  // 0x168180
-    while (Waiting != 0)
-        if (!ShellHandler::Process()) break;  // (the platform stopped: --frames / window closed)
+    {
+        CUIMenuManager::NestedFrames nested;
+        while (Waiting != 0)
+            if (!ShellHandler::Process()) break;  // (the platform stopped: --frames / window closed)
+    }
     reconnect->SetSupressed(suppressed);
     if (!wasBlocking) MenuManager()->ClearFlags(1);
     if (zoom) WaitForZoom();
@@ -316,8 +320,11 @@ void MMI_ProcessMenu(int frames) {
     auto* reconnect = ControllerReconnectManager::Get();
     const bool suppressed = reconnect->IsSupressed();
     if (frames > 1) reconnect->SetSupressed(true);  // 0x1682e0
-    for (; frames != 0; --frames)
-        if (!ShellHandler::Process()) break;
+    {
+        CUIMenuManager::NestedFrames nested;
+        for (; frames != 0; --frames)
+            if (!ShellHandler::Process()) break;
+    }
     reconnect->SetSupressed(suppressed);
     if (!wasBlocking) MenuManager()->ClearFlags(1);
 }
@@ -1474,6 +1481,7 @@ void DeleteProfile() {
                  Crc("menu.Shell.Profile.ConfirmDeleteProfileMenu.AllGamesLost"), 0x4c, DoDeleteProfile, DoReturn);
     Waiting = 1;
     if (fsw::cycle::shell) UIMB_Button1Pressed();
+    CUIMenuManager::NestedFrames nested;  // (the profile list's X: its menu's code is still running)
     while (Waiting != 0)
         if (!ShellHandler::Process()) break;  // MMI_ProcessMenu(1) with the card watch (the card stays)
 }
@@ -1601,22 +1609,35 @@ void Failed(const Result& r) {
     Notice(Text(key));
 }
 
-// A request on a worker thread behind a box without buttons; `then` runs on the menu thread with the result.
+// A request on a worker thread behind a box without buttons; `then` runs on the menu thread with the result. The
+// worker is detached and shares only this state with the box: whatever drops the box first (the box slot reused,
+// the menus cleared, the game quitting) never ends the process for a std::thread still joinable.
 struct Job {
-    std::thread worker;
     std::atomic<bool> done{false};
+    bool taken = false;
     Result result;
 };
 void Run(const std::u16string& text, std::function<Result()> work, std::function<void(Result)> then) {
     auto job = std::make_shared<Job>();
-    job->worker = std::thread([job, work = std::move(work)] {
-        job->result = work();
-        job->done = true;
-    });
+    try {
+        std::thread([job, work = std::move(work)] {
+            Result r;
+            try {
+                r = work();
+            } catch (...) {
+                r.error = "WarriorSpy request failed";
+            }
+            job->result = std::move(r);
+            job->done.store(true, std::memory_order_release);
+        }).detach();
+    } catch (const std::system_error& e) {
+        job->result.error = e.what();
+        job->done.store(true, std::memory_order_release);
+    }
     UIMessageBox(Crc("menu.port.cloud.Title"), Crc("menu.port.cloud.Title"), 0x100, {}, {},
                  [job, then = std::move(then)] {
-                     if (!job->done || !job->worker.joinable()) return;
-                     job->worker.join();
+                     if (job->taken || !job->done.load(std::memory_order_acquire)) return;
+                     job->taken = true;
                      UIMessageBoxClose();
                      then(std::move(job->result));
                  });

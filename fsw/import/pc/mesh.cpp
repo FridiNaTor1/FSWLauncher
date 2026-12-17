@@ -57,7 +57,7 @@ void skin(render::MeshVertex& v, const uint8_t* weights, const uint8_t* bones) {
 }
 
 // The two extra points in shadow faces have their own three-bone blends (0x104648f0).
-bool vertex(Bytes src, uint32_t format, unsigned selectors, Draw& draw, size_t index) {
+bool vertex(Bytes src, uint32_t format, unsigned selectors, Draw& draw, size_t index, bool palette) {
     auto& v = draw.geometry.vertices[index];
     const bool packed = format & 0x40000;
     const size_t point = packed ? 6 : 12;
@@ -88,7 +88,17 @@ bool vertex(Bytes src, uint32_t format, unsigned selectors, Draw& draw, size_t i
         if (!(format & bit)) continue;
         const size_t bytes = packed ? 3 : 4;
         if (src.size() < bytes) return false;
-        (bit == 16 ? draw.colours.rgba : draw.secondary)[index] = colour(src.first(bytes), bit == 16);
+        if (bit == 16 && palette) {
+            // ZeroPaletteMesh::SkinPrim: the alpha byte is the palette index, the colour's alpha is 0xff
+            if (bytes != 4) return false;
+            const uint8_t opaque[4] = {src[0], src[1], src[2], 255};
+            draw.colours.rgba[index] = colour(Bytes(opaque, 4), true);
+            v.flags = 1 << 8;
+            v.weights[0] = 1.f;
+            v.bones[0] = src[3];
+        } else {
+            (bit == 16 ? draw.colours.rgba : draw.secondary)[index] = colour(src.first(bytes), bit == 16);
+        }
         src = src.subspan(bytes);
     }
     const unsigned sets = (format >> 8) & 15;
@@ -117,7 +127,7 @@ Bytes stream(const Pak& pak, Bytes cookie, int slot, unsigned n) {
 
 // The render descriptor names a cookie with one packed stream, or a
 // per-instance colour/UV stream followed by shared vertices (0x104649d0).
-bool decodeDraw(const Pak& pak, uint32_t descriptor, Draw& draw, bool lightmapped) {
+bool decodeDraw(const Pak& pak, uint32_t descriptor, Draw& draw, bool lightmapped, bool palette) {
     auto desc = pak.record(Pak::Descriptor, descriptor);
     if (desc.size() != 40) return false;
     auto cookie = pak.resolve(word(desc, 36), 72);
@@ -133,8 +143,10 @@ bool decodeDraw(const Pak& pak, uint32_t descriptor, Draw& draw, bool lightmappe
     const size_t extraStride = extraFormat == 0x210020 && (format & 0x40000) ? 3 : 4;
     if (extraFormat != 0x10000 && (extra.size() != size_t(n) * extraStride ||
         (extraFormat != 0x210020 && extraFormat != 0x1010100))) return false;
+    // a palette draw needs its index byte (a full diffuse colour) and has no blend weights of its own
+    if (palette && (!(format & 16) || (format & 0x40000) || (format & 2) || (format & ~0x40000u) == 0x20080)) return false;
     auto& geom = draw.geometry;
-    geom.skinned = (format & 2) || (format & ~0x40000u) == 0x20080;
+    geom.skinned = palette || (format & 2) || (format & ~0x40000u) == 0x20080;
     geom.vertices.assign(n, {});
     geom.indices.clear();
     geom.runs.clear();
@@ -144,7 +156,7 @@ bool decodeDraw(const Pak& pak, uint32_t descriptor, Draw& draw, bool lightmappe
     draw.secondary.assign((format & 32) || extraFormat == 0x210020 ? n : 0, 0);
     const auto selectors = half(desc.data() + 32);
     for (size_t i = 0; i < n; ++i) {
-        if (!vertex(vertices.subspan(i * stride, stride), format, selectors, draw, i)) return false;
+        if (!vertex(vertices.subspan(i * stride, stride), format, selectors, draw, i, palette)) return false;
         if (extraFormat == 0x210020) draw.secondary[i] = colour(extra.subspan(i * extraStride, extraStride));
         if (!draw.secondary.empty()) {
             auto& diffuse = draw.colours.rgba[i];

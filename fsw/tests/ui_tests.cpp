@@ -29,6 +29,16 @@
 #include "main/location.h"
 #include "platform/vita_controls.h"
 #include "ui/vita_touch.h"
+#include "ui/online_menu.h"
+#include "main/settings.h"
+#include "ui/shell.h"
+#include "mmi/system.h"
+
+#include <chrono>
+#include <cstring>
+#include <filesystem>
+#include <memory>
+#include <string>
 
 static int u_failures = 0;
 static int u_checks = 0;
@@ -1173,9 +1183,125 @@ static void testKbmLegendButtons() {
     UCHECK(!ButtonLegend());
 }
 
+// Escape in the mission is Start (game/kbm_input.cpp MapToPad): the pause menu that press opens within
+// CUIInputManager::Update must not take the same press as its Back; the next press is Back.
+static void testKbmEscapeOpensPause() {
+    using namespace ui::kbm;
+    struct Probe : CUIButton {
+        using CUIButton::CUIButton;
+        std::vector<int> got;
+        std::unique_ptr<CUIControl> Clone() const override { return std::make_unique<Probe>(*this); }
+        bool ProcessMessage(const CUIMessage& m) override {
+            if (m.cls == 1) got.push_back(m.msg);
+            return CUIButton::ProcessMessage(m);
+        }
+    };
+    auto* mm = MenuManager();
+    auto game = std::make_shared<CUIMenu>(CalcStrCRC("KbmEscGame"));
+    mm->LaunchMenu(game->Crc(), 0, 0, 1, game);
+    auto pause = std::make_shared<CUIMenu>(CalcStrCRC("KbmEscPause"));
+    pause->backMenu = game->Crc();
+    auto probe = std::make_unique<Probe>(CalcStrCRC("ResumeProbe"));
+    Probe* focus = probe.get();
+    pause->controls.emplace_back(focus->crc, std::move(probe));
+    fsw::input::InputFrame f;
+    auto frame = [&](bool esc, const CUIMenu* before) {
+        f.kbm.setKey(41, esc);
+        SetFrame(f, 640, 480, 640, 480, Family::Keyboard);
+        Update(before, true);
+    };
+    frame(false, game.get());
+    // the press: Start opened the pause menu earlier in this update (before = the menu under it)
+    const CUIMenu* before = mm->GetCurrMenu();
+    mm->LaunchMenu(pause->Crc(), 0, 0, 1, pause);
+    pause->SetFocusControl(focus);
+    frame(true, before);
+    UCHECK(mm->GetCurrMenu() == pause.get() && focus->got.empty());
+    frame(true, pause.get());  // held: no new press
+    UCHECK(mm->GetCurrMenu() == pause.get() && focus->got.empty());
+    frame(false, pause.get());
+    // the next press: Back
+    frame(true, pause.get());
+    UCHECK(mm->GetCurrMenu() == game.get());
+    frame(false, game.get());
+    mm->ClearMenuStack();
+    // leave the pad as the device used last (as testKbmLegendButtons)
+    fsw::input::InputFrame pad;
+    SetFrame({}, 640, 480, 640, 480);
+    pad.pad[0].buttons = fsw::input::kCross;
+    SetFrame(pad, 640, 480, 640, 480);
+    SetFrame({}, 640, 480, 640, 480);
+    UCHECK(!ButtonLegend());
+}
+
+// The cross-save account prompt (the profile menu's L1 / R1, ui::PromptAccount): the shell's callback re-reads the
+// profile list (LoadProfiles -> ReadProfileInfo), whose "Loading" boxes run menu frames (MMI_ProcessMenu) while the
+// password editor's OK is still running, after Back() released that editor's menu. Those frames must keep the menu:
+// the callback's captures (the cross-save request it starts next) are used afterwards. Release 0.1.0 closed here.
+// Globals, not captures: a freed callback must not be read to find out that it was freed.
+static std::weak_ptr<int> gPromptToken;
+static int gPromptCalls = 0;
+static bool gPromptAlive = false;
+
+static void testPromptAccountNestedFrames() {
+    namespace fs = std::filesystem;
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path root = fs::temp_directory_path() / ("fsw-ui-prompt-" + std::to_string(stamp));
+    std::error_code ec;
+    fs::create_directories(root, ec);
+    UCHECK(!ec);
+    const fs::path previous = CProfileManager::SaveRoot();
+    CProfileManager::SetSaveRoot(root);
+    {
+        CProfileManager writer;  // one profile: ReadProfileInfo shows its "Loading" / "Loaded" boxes
+        UCHECK(writer.AddProfile("ALPHA", 0, 0) && writer.WriteProfileInfo(false));
+    }
+    ShellHandler::Init(true, false);  // (an earlier test may have stopped the platform)
+    const bool wasShell = CSettings::Get()->inShell;
+    CSettings::Get()->inShell = true;  // the profile menu is the shell's
+    MMI::SetVSyncHook([] { return true; });
+    auto* menus = MenuManager();
+    auto base = std::make_shared<CUIMenu>(CalcStrCRC("PromptAccountBase"));
+    menus->LaunchMenu(base->Crc(), 0, 0, 1, base);
+    auto token = std::make_shared<int>(1);
+    gPromptToken = token;
+    gPromptCalls = 0;
+    gPromptAlive = false;
+    ui::PromptAccount([token](std::string nick, std::string password) {
+        ++gPromptCalls;
+            CProfileManager::Get()->ReadProfileInfo(false);
+        gPromptAlive = !gPromptToken.expired();
+        if (gPromptAlive && (nick != "TESTER" || password != "TESTPASS" || *token != 1)) gPromptAlive = false;
+    });
+    token.reset();
+    auto enter = [&](const char* text) {
+        CUIMenu* m = menus->GetCurrMenu();
+        auto* grid = m ? dynamic_cast<CUITextEditControl*>(m->Focus()) : nullptr;
+        UCHECK(grid && grid->text && grid->capacity > int(std::strlen(text)));
+        if (!grid || !grid->text) return;
+        std::strncpy(grid->text, text, size_t(grid->capacity - 1));
+        grid->col = 2, grid->row = 6;  // the grid's OK
+        m->ProcessMessage({1, kMsgA});
+    };
+    enter("TESTER");
+    enter("TESTPASS");
+    UCHECK(gPromptCalls == 1);
+    UCHECK(gPromptAlive);
+    UCHECK(menus->GetCurrentMenuCRC() == base->Crc());  // back on the menu that asked
+    menus->ClearMenuStack();
+    menus->CollectGarbage();
+    UCHECK(gPromptToken.expired());
+    MMI::SetVSyncHook(nullptr);
+    CSettings::Get()->inShell = wasShell;
+    CProfileManager::SetSaveRoot(previous);
+    fs::remove_all(root, ec);
+}
+
 int UiTests(int* checks) {
+    testPromptAccountNestedFrames();
     testTouchControls();
     testKbmLegendButtons();
+    testKbmEscapeOpensPause();
     testNewsTicker();
     testAudioOptions();
     testVideoOptions();

@@ -61,6 +61,9 @@ struct PlayerInput {
     int lookX = 0, lookY = 0;
     bool lookMode = false;           // the mouse is captured for the camera (relative motion), not a pointer
     int lastMouseX = 0, lastMouseY = 0;
+    // Escape already down when the HUD took the input (the press that closed the pause menu as its Back): no Start
+    // until it is let go, so one press does not close the menu and open it again
+    bool escapeFromMenu = false;
 };
 
 // Is the key down in this frame's state (mouse buttons and the wheel included: a wheel notch is down for one tick).
