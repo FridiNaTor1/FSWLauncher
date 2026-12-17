@@ -10,7 +10,8 @@ name: Release
 #   FSWLauncher-update.json, SHA256SUMS, <file>.sha256    tools/release/release_manifest.py
 # The launcher's update check (launcher/core/update.h) reads FSWLauncher-update.json of the latest release; the
 # AppImage and the portable zip update themselves, the Vita and Android packages are plain downloads.
-# Run by hand (workflow_dispatch) it builds and checks everything and keeps the packages as workflow artifacts; it
+# A push to main publishes too when CMakeLists.txt's version has no tag yet (the release creates the tag on that
+# commit); a push whose version is already released only builds and checks. Run by hand (workflow_dispatch) it builds and checks everything and keeps the packages as workflow artifacts; it
 # publishes nothing.
 #
 # Repository secrets (RELEASING.md "Owner setup"):
@@ -23,6 +24,8 @@ name: Release
 "on":
   push:
     tags: ["v*"]
+    # every push to main whose CMake version has no release yet is published as v<version>
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -40,6 +43,8 @@ jobs:
       version: ${{ steps.v.outputs.version }}
       commit: ${{ steps.v.outputs.commit }}
       date: ${{ steps.v.outputs.date }}
+      publish: ${{ steps.v.outputs.publish }}
+      tag: ${{ steps.v.outputs.tag }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -49,9 +54,22 @@ jobs:
         run: |
           set -euo pipefail
           version=$(python3 tools/release/release_info.py version)
+          tag="v$version"
+          publish=false
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             python3 tools/release/release_info.py check-tag "$GITHUB_REF_NAME"
+            tag="$GITHUB_REF_NAME"
+            publish=true
+          elif [ "$GITHUB_EVENT_NAME" = push ]; then
+            if git ls-remote --exit-code --tags "https://github.com/$GITHUB_REPOSITORY.git" "refs/tags/$tag" > /dev/null; then
+              echo "$tag is already released: this push only builds and checks"
+            else
+              python3 tools/release/release_info.py check-tag "$tag"
+              publish=true
+            fi
           fi
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
           python3 tools/release/release_info.py notes --changes-only --version "$version" > /dev/null
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "commit=${GITHUB_SHA::8}" >> "$GITHUB_OUTPUT"
@@ -175,12 +193,13 @@ jobs:
       - name: Release key
         env:
           KEYSTORE_BASE64: ${{ secrets.FSW_ANDROID_KEYSTORE_BASE64 }}
+          PUBLISH: ${{ needs.version.outputs.publish }}
         run: |
           set -euo pipefail
           if [ -n "$KEYSTORE_BASE64" ]; then
             printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
             echo "FSW_ANDROID_KEYSTORE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
-          elif [ "$GITHUB_REF_TYPE" = tag ]; then
+          elif [ "$PUBLISH" = true ]; then
             echo "::error::No FSW_ANDROID_KEYSTORE_BASE64 secret: a release APK must be signed with the release key"
             exit 1
           else
@@ -247,10 +266,10 @@ jobs:
           path: release/
           if-no-files-found: error
       - name: Publish the GitHub release
-        if: github.ref_type == 'tag'
+        if: needs.version.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.version.outputs.tag }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
@@ -258,7 +277,8 @@ jobs:
             gh release upload "$TAG" release/* --clobber --repo "$GITHUB_REPOSITORY"
             gh release edit "$TAG" --notes-file NOTES.md --title "FSW Launcher $VERSION" --draft=false --latest --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$TAG" release/* --verify-tag --title "FSW Launcher $VERSION" --notes-file NOTES.md --latest \
+            if [ "$GITHUB_REF_TYPE" = tag ]; then where=--verify-tag; else where="--target=$GITHUB_SHA"; fi
+            gh release create "$TAG" release/* "$where" --title "FSW Launcher $VERSION" --notes-file NOTES.md --latest \
               --repo "$GITHUB_REPOSITORY"
           fi
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,assets \

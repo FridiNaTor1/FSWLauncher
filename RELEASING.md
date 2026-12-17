@@ -27,16 +27,14 @@ look for updates by themselves.
      GitHub release text and the launcher's "what's new";
    - `python3 tools/release/release_info.py check-tag v0.2.0` must print `ok`;
    - `python3 tools/release/release_info.py notes --version 0.2.0` shows the release text as it will appear.
-2. Commit (`Release 0.2.0`), then tag and push both:
-
-   ```sh
-   git tag -a v0.2.0 -m "FSW Launcher 0.2.0"
-   git push origin main v0.2.0
-   ```
+2. Commit (`Release 0.2.0`) and push `main`. Every push to `main` runs the "Release" workflow; when the version in
+   `CMakeLists.txt` has no `v<version>` tag yet, the workflow builds everything and publishes the release, creating
+   the tag on that commit. A push that keeps an already released version only builds and checks. (Pushing a tag
+   `v0.2.0` by hand still works too.)
 
 3. Watch the "Release" workflow in the Actions tab. When it is green, the release is published and marked latest;
-   launchers find it at their next start. A failed run publishes nothing: fix on `main`, delete the tag
-   (`git push origin :refs/tags/v0.2.0`, `git tag -d v0.2.0`), tag again.
+   launchers find it at their next start. A failed run publishes nothing: fix on `main` and push again
+   (the tag only exists once a release was published).
 4. Before tagging, a dry run builds everything without publishing: Actions > Release > Run workflow (on `main`). Its
    packages are the run's artifacts (`release` has the files exactly as they would be published).
 
