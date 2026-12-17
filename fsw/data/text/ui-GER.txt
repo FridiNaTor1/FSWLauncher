@@ -1,0 +1,148 @@
+# German: the port's native English captions ("Video", "Quit"...) translated, by English text
+# (main/menu_text.h). The controls draw a caption's translation when there is one.
+Video	Video
+Vita settings	Vita-Einstellungen
+VITA SETTINGS	VITA-EINSTELLUNGEN
+Touch controls	Touch-Steuerung
+TOUCH CONTROLS	TOUCH-STEUERUNG
+Rear left	Hinten links
+Rear right	Hinten rechts
+Front left	Vorne links
+Front right	Vorne rechts
+VIDEO OPTIONS	VIDEO-OPTIONEN
+ADVANCED VIDEO	ERWEITERTES VIDEO
+RENDERING	RENDERING
+DISPLAY	ANZEIGE
+Display	Anzeige
+Advanced	Erweitert
+Rendering	Rendering
+Brightness	Helligkeit
+Quality	Qualität
+Texture detail	Texturdetails
+Environment detail	Umgebungsdetails
+Character detail	Figurendetails
+Shadows	Schatten
+Bloom	Bloom
+Dynamic lights	Dynamisches Licht
+Dynamic resolution	Dynamische Auflösung
+Target FPS	Ziel-FPS
+Minimum scale	Minimale Skalierung
+Anisotropy	Anisotropie
+Texture filter	Texturfilter
+Anti-aliasing	Kantenglättung
+Window mode	Fenstermodus
+Windowed	Fenster
+Borderless	Randlos
+Fullscreen	Vollbild
+Window size	Fenstergröße
+Aspect ratio	Seitenverhältnis
+Resolution	Auflösung
+HUD aspect	HUD-Format
+Screen	Bildschirm
+V-sync	V-Sync
+Frame cap	Bildratenlimit
+Frame rate	Bildrate
+30 (locked)	30 (fest)
+25 (locked)	25 (fest)
+Unlocked	Unbegrenzt
+PS2 colours	PS2-Farben
+Colours	Farben
+Port	Port
+Sharp fonts	Scharfe Schrift
+Original menu textures	Originale Menütexturen
+Lowest	Niedrigste
+Lower	Niedriger
+Normal	Normal
+Low	Niedrig
+Medium	Mittel
+High	Hoch
+Highest	Höchste
+Custom	Benutzerdefiniert
+Original	Original
+Nearest	Nächster Nachbar
+Linear	Linear
+Default	Standard
+Dynamic	Dynamisch
+Native	Nativ
+On	An
+Off	Aus
+AUDIO	AUDIO
+Disable sound	Ton aus
+Quality level	Qualitätsstufe
+Sound effects	Soundeffekte
+Music	Musik
+Speech	Sprache
+Sound type	Tonart
+Mono	Mono
+Stereo 3D	Stereo 3D
+Subtitles	Untertitel
+Language	Sprache
+Co-op voice: N/A	Koop-Sprache: n. v.
+Defaults	Standard
+Apply	Übernehmen
+Back	Zurück
+Quit	Beenden
+Multiplayer	Mehrspieler
+Port Credits	Port-Credits
+PORT CREDITS	PORT-CREDITS
+Native port   FridiNaTor1	Nativer Port   FridiNaTor1
+WarriorSpy protocol reference   OpenSpy	WarriorSpy-Protokollreferenz   OpenSpy
+Split Screen	Geteilter Bildschirm
+Online	Online
+ONLINE	ONLINE
+Deploy	Einsatz
+No missions installed	Keine Missionen installiert
+Mission unavailable	Mission nicht verfügbar
+Host has an older game version	Host hat eine ältere Spielversion
+Host has a newer game version	Host hat eine neuere Spielversion
+P1 Pad 1   /   P2 Pad 2	S1 Pad 1   /   S2 Pad 2
+P1 Keyboard + Mouse   /   P2 Pad 1	S1 Tastatur + Maus   /   S2 Pad 1
+P1 Pad 2   /   P2 Pad 1	S1 Pad 2   /   S2 Pad 1
+Layout   /   Auto	Anordnung   /   Auto
+Layout   /   Side by side	Anordnung   /   Nebeneinander
+Layout   /   Top and bottom	Anordnung   /   Übereinander
+Create Game	Spiel erstellen
+Join Game	Spiel beitreten
+Logout	Abmelden
+WarriorSpy ACCOUNT	WARRIORSPY-KONTO
+WarriorSpy LIVE LOBBY	WARRIORSPY-LOBBY
+Create WarriorSpy Account	WarriorSpy-Konto erstellen
+Login To WarriorSpy Account	Beim WarriorSpy-Konto anmelden
+Disconnect From Network	Vom Netzwerk trennen
+ENTER USERNAME	BENUTZERNAMEN EINGEBEN
+ENTER PASSWORD	PASSWORT EINGEBEN
+ENTER GAME SEARCH FILTER	SPIELSUCHFILTER EINGEBEN
+Space	Leer
+Del	Entf
+Unknown	Unbekannt
+Chat	Chat
+Create Replay	Wiederholung erstellen
+Continue solo	Allein weiter
+Mission complete. The session has ended.	Mission abgeschlossen. Die Sitzung ist beendet.
+Your teammate left. You can continue offline without saving.	Ihr Teamkamerad ist gegangen. Sie können offline ohne Speichern weiterspielen.
+Your teammate left. This chapter is locked at this difficulty. You can continue without saving.	Ihr Teamkamerad ist gegangen. Dieses Kapitel ist auf diesem Schwierigkeitsgrad gesperrt. Sie können ohne Speichern weiterspielen.
+# controller / keyboard page: player selector and status lines
+Player 1	Spieler 1
+Player 2	Spieler 2
+Player 1 controller defaults restored	Controller Spieler 1: Standard wiederhergestellt
+Player 2 controller defaults restored	Controller Spieler 2: Standard wiederhergestellt
+Keyboard and mouse defaults restored	Tastatur und Maus: Standard wiederhergestellt
+Ad Hoc	Ad hoc
+Disconnect	Trennen
+# LAN co-op (network/lan.h)
+LAN	LAN
+Host Game	Spiel erstellen
+PC EXTRAS	PC-EXTRAS
+PC extras	PC-Extras
+Stressed voices	Stimmen unter Stress
+Lasting bullet holes	Bleibende Einschusslöcher
+Visible flies	Sichtbare Fliegen
+Burning buildings	Brennende Gebäude
+Faster AI awareness	Schnellere KI-Wahrnehmung
+Body limit	Körperlimit
+Field of view	Sichtfeld
+PC art	PC-Grafik
+Auto	Auto
+# the Online menu's Discord screen (ui/discord_menu.h)
+Join our Discord!	Tritt unserem Discord bei!
+Open Link	Link öffnen

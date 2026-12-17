@@ -1,0 +1,26 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.fswlauncher.android" android:versionCode="1" android:versionName="0.1.0">
+    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="36" />
+    <uses-feature android:name="android.hardware.vulkan.version" android:version="0x00401000" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- LAN co-op: the Wi-Fi MulticastLock while the LAN search or a LAN host is open (broadcast discovery) -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- co-op voice chat; asked only when the player turns voice on (Audio options) -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- appCategory game: Android 16 keeps the landscape lock on tablets / large screens only for games -->
+    <application android:label="FSW Launcher" android:appCategory="game" android:icon="@mipmap/ic_launcher" android:allowBackup="false" android:debuggable="true"
+        android:enableOnBackInvokedCallback="false" android:extractNativeLibs="true" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
+        <activity android:name=".LauncherActivity" android:exported="true"
+            android:screenOrientation="sensorLandscape" android:launchMode="singleTask"
+            android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".GameActivity" android:exported="false" android:process=":game"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation" />
+    </application>
+</manifest>

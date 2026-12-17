@@ -1,0 +1,521 @@
+# Japanese menu text from the PC, PS2 PAL and Xbox Europe releases (tools/text/menu_text.py).
+code.info.button_locked	ボタン使用不可
+code.info.movement_locked	その場所は指定できません
+code.info.pressAndHoldA	マウス 左ボタンを押したままにします
+code.info.pressAndHoldB	b ボタンを押したままにします
+code.info.pressAndHoldX	x ボタンを押したままにします
+code.info.pressAndHoldY	マウスの中央ボタンを押したままにします
+code.misc.fast_forward	早送り
+code.misc.play_pause	再生/ポーズ
+menu.CDKEY.EnterCDKey	ゲームのＣＤキーを入力してください
+menu.CDKey.InvalidCDKey	ＣＤキーが違います! 入力した文字に間違いがないか、ご確認下さい
+menu.Chapter.Any	指定なし
+menu.Chapter.Chapter1	チャプター 1
+menu.Chapter.Chapter10	チャプター 10
+menu.Chapter.Chapter11	チャプター 11
+menu.Chapter.Chapter2	チャプター 2
+menu.Chapter.Chapter3	チャプター 3
+menu.Chapter.Chapter4	チャプター 4
+menu.Chapter.Chapter5	チャプター 5
+menu.Chapter.Chapter6	チャプター 6
+menu.Chapter.Chapter7	チャプター 7
+menu.Chapter.Chapter8	チャプター 8
+menu.Chapter.Chapter9	チャプター 9
+menu.chapter.DL1	エピローグ 1
+menu.chapter.DL2	エピローグ 2
+menu.Difficulty.Easy	軍曹
+menu.Difficulty.EasyDesc	すべてのプレイヤー向けのモードです
+menu.Difficulty.Hard	上級曹長
+menu.Difficulty.HardDesc	上級者向けのモードです
+menu.Difficulty.Iron	実戦
+menu.Difficulty.IronDesc	実戦さながらのゲームモードです
+Menu.Error.AddedFriendSuccessfully	フレンドが追加されました
+Menu.Error.DashboardLaunchFailed	ダッシュボードを起動できません
+Menu.Error.Disconnected	接続できません。A ボタンを押して問題解決を試みるか、B ボタンを押してキャンセルしてください
+Menu.Error.DuplicateUserName	その名前はすでに使用されています
+Menu.Error.FailedAcceptFriendRequest	フレンドリクエストを受けることができません
+Menu.Error.FailedAddasFriend	フレンドを追加できません
+Menu.Error.FailedBeginMatch	ゲームセッションを開始できません
+Menu.Error.FailedBlockFriend	フレンドを登録拒否できません
+Menu.Error.FailedCreateGame	ゲームを作成できません
+Menu.Error.FailedEndMatch	ゲーム終了時にエラーが発生しました
+Menu.Error.FailedFeedbackMenu	フィードバックメニューを読み込めません
+Menu.Error.FailedFeedbackSelectionList	フィードバックメニューを参照できません
+Menu.Error.FailedFindMatch	ゲームが見つかりません
+Menu.Error.FailedJoinFriendsGame	フレンドのゲームに参加できません
+Menu.Error.FailedJoinGame	ゲームに参加できません
+Menu.Error.FailedKickPlayer	プレイヤーをキックできません
+Menu.Error.FailedLaunchDashboard	ID を作成するためのダッシュボードに移動できません
+Menu.Error.FailedListFriends	フレンドリストを作成できません
+Menu.Error.FailedListGame	ゲームの一覧を表示できません
+Menu.Error.FailedListRecentPlayers	最近プレイしたプレイヤーのリストを表示できません
+Menu.Error.FailedLoadingWLd	必要なファイルが見つかりません
+Menu.Error.FailedRecentPlayerOperation	選択したプレイヤーでは作戦に参加できません
+Menu.Error.FailedRejectFriendRequest	フレンドリクエストを辞退できません
+Menu.Error.FailedRemoveFriend	フレンドを削除できません
+Menu.Error.FailedSendingFeedback	評価を送信できません
+Menu.Error.FailedUpdateFriends	フレンドリストを更新できません
+Menu.Error.FailedUpdateRecentPlayers	最近プレイしたプレイヤーのリストを更新できません
+Menu.Error.FailedValidatePassword	パスコードが間違っています。もう一度入力してください
+Menu.Error.FailedWithdrawFriendRequest	フレンドリクエストをキャンセルできません
+Menu.Error.FeedbackSentSuccessfully	評価を送信しました
+Menu.Error.GuestNoFriends	ゲストはフレンドリストを利用できません
+Menu.Error.GuestNoRecentPlayers	ゲストは最近プレイしたプレイヤーのリストを利用できません
+Menu.Error.IncorrectPassword	パスコードが間違っています
+Menu.Error.InvalidFeedback	選択された評価が正しくありません
+Menu.Error.Live.AccessDenied	アクセスできませんでした
+Menu.Error.Live.Accountold	この ID は使用することができません。A ボタンを押して「ID の修復」から ID を修復するか、B ボタンを押してキャンセルしてください
+Menu.Error.Live.AcctHasMessage	WarriorSpy サービスから新しいメッセージが届きました。A ボタンを押して今すぐメッセージを読むか、B ボタンを押して後で読んでください
+Menu.Error.Live.BadAddress	ネットワークエラー
+Menu.Error.Live.BadFeedbackType	WarriorSpy に問題があります
+Menu.Error.Live.BadTarget	WarriorSpy に問題があります
+Menu.Error.Live.BlobTooLong	WarriorSpy に問題があります
+Menu.Error.Live.Busy	WarriorSpy サービスは、現在非常に込み合っています。A ボタンを押して再度ログインを試みるか、B ボタンを押してキャンセルしてください
+menu.error.live.disconnected	WarriorSpy から切断されました
+Menu.Error.Live.FailedAccessService	WarriorSpy に接続することができません。A ボタンを押して問題解決を試みるか、B ボタンを押してキャンセルしてください
+Menu.Error.Live.FailedLoggingFeedback	評価を送信できません
+menu.error.live.failedrestorenetsession	チームメイトがセッションを抜けました
+Menu.Error.Live.FriendInvitePending	WarriorSpy に問題があります
+Menu.Error.Live.ImpMsgWaiting	WarriorSpy サービスから重要なメッセージが届きました。A ボタンを押してメッセージをお読みください
+Menu.Error.Live.InvalidAttr	WarriorSpy に問題があります
+Menu.Error.Live.InvalidOffset	WarriorSpy に問題があります
+Menu.Error.Live.InvalidParam	WarriorSpy に問題があります
+Menu.Error.Live.InvalidSearchRequest	WarriorSpy に問題があります
+Menu.Error.Live.InvalidSessionID	WarriorSpy に問題があります
+Menu.Error.Live.InvalidTitleID	WarriorSpy に問題があります
+menu.error.live.invitedsessionfull	このゲームセッションには空いているプレイヤー枠がありません
+menu.Error.Live.invitedsessioninvalid	このゲームセッションはなくなりました
+Menu.Error.Live.ListFull	これ以上フレンドリストに登録できません
+Menu.Error.Live.NoAccount	ゲーマータグが見つかりません
+menu.Error.Live.NoLiveIngame	WarriorSpy に接続することができません。A ボタンを押して問題解決を試みるか、B ボタンを押してキャンセルしてください。問題解決を選択すると、プレイ中の保存していないゲームは全て失われます
+Menu.Error.Live.NoNetworkConnection	WarriorSpy に接続することができません。A ボタンを押して問題解決を試みるか、B ボタンを押してキャンセルしてください
+Menu.Error.Live.NoNetworkContinueSolo	ネットワークエラー。ソロでゲームを続けます
+Menu.Error.Live.NoTask	WarriorSpy に問題があります
+menu.error.live.partnerleftatend	ミッションを完了しました。セッションを終了します
+Menu.Error.Live.Self	WarriorSpy に問題があります
+Menu.Error.Live.ServiceBusy	WarriorSpy サービスは、現在非常に込み合っています。A ボタンを押して再度ログインを試みるか、B ボタンを押してキャンセルしてください
+Menu.Error.Live.ServiceUnavailable	WarriorSpy に接続することができません。A ボタンを押して問題解決を試みるか、B ボタンを押してキャンセルしてください
+Menu.Error.Live.SignedOff	他のユーザーが、あなたの ID を使用してログインしたため、WarriorSpy からログアウトされました。
+Menu.Error.Live.SilentLogonDisabled	この Xbox 本体ではサイレントログオンを利用できません
+Menu.Error.Live.TooLongMatchString	WarriorSpy に問題があります
+Menu.Error.Live.TooManyRequests	WarriorSpy に問題があります
+Menu.Error.Live.UpdateRequired	WarriorSpy サービスへの接続に必要な更新があります。A ボタンを押して更新するか、B ボタンを押してキャンセルしてください
+Menu.Error.Live.UserAlreadyExists	WarriorSpy に問題があります
+Menu.Error.Live.UserNotFound	WarriorSpy に問題があります
+Menu.Error.LogOffFailed	ログアウトできません
+Menu.Error.NoAccountsFound	ID が見つかりません
+Menu.Error.NoError	原因不明のエラーが発生しました
+menu.error.noreplayname	リプレイの名前を入力してください
+Menu.Error.NoReplays	リプレイが見つかりません
+Menu.Error.ObtainingUserAccounts	接続できません。A ボタンを押して問題解決を試みるか、B ボタンを押してキャンセルしてください
+Menu.Error.PartnerLeftLobby	チームメイトがセッションを抜けました
+Menu.Error.StackOverflow	問題が発生しました
+Menu.Error.StartOnlineServiceFailed	接続できません。A ボタンを押して問題解決を試みるか、B ボタンを押してキャンセルしてください
+menu.Error.UnableToLoadProfile	プレイヤーを読み込めません
+menu.General.ErrorMenu.Back	戻る
+menu.General.ErrorMenu.Error	エラー
+menu.General.ErrorMenu.ErrorAgain	エラー
+menu.Globals.Accept	決定
+menu.Globals.Back	戻る
+menu.globals.Blank	 
+menu.Globals.BootPlayer	プレイヤーをキック
+menu.Globals.Cancel	キャンセル
+menu.globals.Change	変更
+menu.Globals.Clear	クリア
+menu.globals.confirmation	確認
+menu.Globals.Continue	コンティニュー
+menu.Globals.Delete	削除
+menu.Globals.DontTurnOffConsole	コンピュータ本体の電源を切らないでください
+menu.globals.Friends	フレンド
+menu.Globals.Join	参加
+menu.Globals.Load	読み込み
+menu.Globals.No	いいえ
+menu.Globals.None	なし
+menu.Globals.Off	オフ
+menu.Globals.OK	OK
+menu.Globals.On	オン
+menu.globals.refresh	更新
+menu.Globals.RestoreDefaults	初期設定
+menu.Globals.Save	保存
+menu.Globals.Saving	保存中...
+menu.globals.Select	選択
+menu.Globals.UnsavedLost	保存していないゲームは消去されます
+menu.Globals.Yes	はい
+menu.InGame.ConfirmQuit.SureQuit	終了しますか?
+menu.InGame.ControllerHelp.Camera	視点
+menu.InGame.ControllerHelp.CancelCover	キャンセル/警戒
+menu.InGame.ControllerHelp.Cursor	カーソル
+menu.InGame.ControllerHelp.Execute	実行
+menu.InGame.ControllerHelp.FireSectorGrenade	攻撃方向
+menu.InGame.ControllerHelp.GameControls	基本ゲームコントロール
+menu.InGame.ControllerHelp.GPS	サテライトナビ
+menu.InGame.ControllerHelp.Pause	ポーズ
+menu.InGame.ControllerHelp.ReportIn	無線\r\n
+menu.InGame.ControllerHelp.SoldierSelect	兵士選択
+menu.InGame.ControllerHelp.SoldierView	兵士確認
+menu.InGame.ControllerHelp.SwitchTeams	チーム切替え
+menu.InGame.ControllerHelp.Zoom	ズーム
+menu.InGame.DispatchReplayMenu.ReplaySaved	リプレイ %1 を保存しました
+menu.InGame.DispatchReplayMenu.TradeReplay	リプレイの送信
+menu.ingame.loseoption	作戦失敗!
+menu.InGame.PauseMenu.CreateReplay	リプレイ作成
+menu.InGame.PauseMenu.Deploy	作戦開始
+menu.InGame.PauseMenu.JumpIntoReplay	現地点からゲーム再開
+menu.InGame.PauseMenu.Level	レベル:
+menu.InGame.PauseMenu.LiveLobby	WarriorSpy ロビー
+menu.InGame.PauseMenu.MyLive	WarriorSpy オプション
+menu.InGame.PauseMenu.Name	名前:
+menu.InGame.PauseMenu.NameAgain	名前
+menu.InGame.PauseMenu.Options	オプション
+menu.InGame.PauseMenu.PauseMenu	ポーズメニュー
+menu.InGame.PauseMenu.Redeploy	作戦のやり直し
+menu.InGame.PauseMenu.Replay	リプレイ
+menu.InGame.PauseMenu.ResumeGame	ゲームに戻る
+menu.InGame.PauseMenu.Retreat	退却
+menu.InGame.PauseMenu.SaveReplay	リプレイの保存
+menu.InGame.PauseMenu.Teammate	チームメイト:
+menu.InGame.PauseMenu.Waiting	待機中...
+menu.InGame.RedeployMenu.Chapter	チャプター
+menu.InGame.RedeployMenu.Redeploy	作戦のやり直し
+menu.InGame.RedeployMenu.RedeployMenu	作戦選択メニュー
+menu.InGame.SaveReplayMenu.EnterNameForReplay	リプレイの名前を入力してください
+menu.InGame.saving.HostRedeploying	ホストが新しいミッションを選択しました。しばらくお待ちください
+menu.InGame.saving.HostSavingGameAndReplay	ホストがゲームとリプレイを保存中です。しばらくお待ちください
+menu.InGame.saving.SavingGameAndReplay	ゲームとリプレイを保存中です
+menu.InGame.saving.SavingOnly	ゲームを保存中です
+menu.InGame.saving.SavingReplay	リプレイを保存中です
+menu.InGame.saving.TrainingSaveWarning	ゲームの保存中です。コンピュータ本体の電源を切らないでください。トレーニングのセーブデータはトレーニング終了時に消去されます
+menu.Intro.LoadingMenu.Loading	読み込み中
+menu.Intro.StartMenu.PressStartBegin	スタートボタンを押すと開始します
+menu.Profile.Add	プロファイルの作成
+menu.profile.AlreadyExists	同じ名前のプレイヤーが既に存在します。別の名前をつけてください
+menu.Profile.Corrupt	プロファイル設定に問題があるため使用できません。ゲームを続ける前に削除してください。プロファイルを削除すると、そのセーブデータもすべて削除されます
+menu.Profile.CreateProfile	プロファイルが見つかりません。ゲームを開始する前に、プロファイルを作成してください
+menu.profile.maxprofilereached	これ以上プロファイルを作成することができません。 プロファイルを新規作成するには、既存のプロファイルを消去してください
+menu.profile.OutofHardDiskSpace	ゲームの保存に必要な空き容量が足りません。%1 の空き容量が必要です
+menu.profile.OutofHardDiskSpace2	ゲームの保存に必要な空き容量が足りません。%1 の空き容量が必要です
+menu.Profile.saving	プロファイルを保存中です
+menu.Shell.Extras.Bonus.NoBonus.SorryNoBonuses	選択可能なボーナスムービーはありません
+menu.Shell.Extras.Bonus.ShowBonuses.Bonuses	ボーナスムービー
+menu.Shell.Extras.Bonus.ShowBonuses.ChooseBonus	ムービーの選択
+menu.Shell.Extras.Cheats.CheatFailed.InvalidCheat	チートコマンドが違います
+menu.Shell.Extras.Cheats.CheatFailed.TryAgain	もう一度入力してください
+menu.Shell.Extras.Cheats.CheatMenu.ApplyCheat	決定
+menu.Shell.Extras.Cheats.CheatMenu.InputCheatConfirm	コマンドを入力してください
+menu.Shell.Extras.Cheats.CheatSuccessful	チートコマンドを確認しました
+menu.Shell.Extras.General.ExtrasMenu.BonusMaterial	ボーナスムービー
+menu.Shell.Extras.General.ExtrasMenu.CheatCodes	チートコマンド
+menu.Shell.Extras.General.ExtrasMenu.Credits	クレジット
+menu.Shell.Extras.General.ExtrasMenu.DownloadedContent	コンテンツダウンロード
+menu.Shell.Extras.General.ExtrasMenu.Extras	ボーナス
+menu.Shell.Extras.General.ExtrasMenu.SavedReplays	保存済みリプレイ
+menu.Shell.Extras.General.SelectReplayMenu.ChooseReplay	リプレイの選択
+menu.Shell.Extras.General.SelectReplayMenu.Replays	リプレイ
+menu.shell.general.confirmexit	ＦＳＷのプレイを中断しますか?
+menu.Shell.General.DeployMenu.Beginning	開始
+menu.Shell.General.DeployMenu.Chapter	チャプター
+menu.Shell.General.DeployMenu.Deploy	作戦開始
+menu.Shell.General.DeployMenu.LoadLastSave	最後に保存したデータの読み込み
+menu.Shell.General.DeployMenu.LoadReplay	リプレイの読み込み
+menu.shell.general.deploymenu.private	プライベートゲーム
+menu.shell.general.deploymenu.public	公開ゲーム
+menu.shell.general.deploymenu.ServerName	サーバー名
+menu.Shell.General.Exit	デモの終了
+menu.Shell.General.LinkMenu.Header	チームプレイに接続
+menu.Shell.General.LinkMenu.Host	ホストゲームの作成
+menu.Shell.General.LinkMenu.Join	ゲームに参加
+menu.Shell.General.MainMenu.Exit	終了
+menu.Shell.General.MainMenu.ExtraContent	コンテンツ
+menu.Shell.General.MainMenu.Options	オプション
+menu.Shell.General.MainMenu.Play	プレイ
+menu.Shell.General.MainMenu.Profile	プロファイル
+menu.Shell.General.MainMenu.XBoxLive	WarriorSpy
+menu.Shell.General.PLayMenu.COOP	チームキャンペーン
+menu.Shell.General.PLayMenu.COOPHost	チーム ホスト
+menu.Shell.General.PLayMenu.COOPJoin	チーム 参加
+menu.Shell.General.PLayMenu.COOPSpecificJoin	ＩＰ 参加
+menu.Shell.General.PLayMenu.Header	GO, GO, GO!
+menu.Shell.General.PLayMenu.MOUTCourse	MOUT トレーニング
+menu.Shell.General.PLayMenu.Solo	ソロキャンペーン
+menu.shell.Keyboard.Action	決定/射撃指示モード
+menu.shell.Keyboard.ActionControl	マウス 左ボタン, 右Ctrlキー
+menu.shell.Keyboard.AR	マシンガン兵
+menu.shell.Keyboard.ARControl	a
+menu.Shell.Keyboard.Camera	視点
+menu.shell.Keyboard.Cancel	命令取り消し
+menu.shell.Keyboard.CancelControl	x
+menu.shell.Keyboard.Chat	チャット
+menu.shell.Keyboard.ChatControl	t, /
+menu.shell.Keyboard.Facing	兵士の向き
+menu.shell.Keyboard.FacingControl	f
+menu.shell.Keyboard.Frag	フラググレネード
+menu.shell.Keyboard.FragControl	l
+menu.shell.Keyboard.GPS	サテライトナビ
+menu.shell.Keyboard.GPSControl	e
+menu.shell.Keyboard.Grenadier	グレネード兵
+menu.shell.Keyboard.GrenadierControl	s
+menu.shell.Keyboard.Indirect	支援砲火要請
+menu.shell.Keyboard.IndirectControl	4
+menu.shell.Keyboard.M4203	M203
+menu.shell.Keyboard.M4203Control	2
+menu.shell.Keyboard.MovementCursor	視点/移動モード
+menu.shell.Keyboard.MovementCursorControl	マウス 右ボタン, 0(テンキー)
+menu.Shell.Keyboard.Orders	命令
+menu.shell.Keyboard.Reporting	無線使用
+menu.shell.Keyboard.ReportingControl	F1, q
+menu.shell.Keyboard.RifleMan	ライフル兵
+menu.shell.Keyboard.RifleManControl	d
+menu.Shell.Keyboard.RolesAndG	任務/グレネード
+menu.Shell.Keyboard.Settings	入力設定
+menu.shell.Keyboard.Smoke	発煙手榴弾
+menu.shell.Keyboard.SmokeControl	3
+menu.shell.Keyboard.SwitchTeam	チーム切替え
+menu.shell.Keyboard.SwitchTeamControl	マウスの中央ボタン, TABキー
+menu.shell.Keyboard.TakeCover	伏せ
+menu.shell.Keyboard.TakeCoverControl	スペースバー
+menu.shell.Keyboard.TeamLeader	チームリーダー
+menu.shell.Keyboard.TeamLeaderControl	w
+menu.shell.Keyboard.Zoom	ズーム
+menu.shell.Keyboard.ZoomControl	左Shiftキー
+menu.shell.Multiplayer.Begin	開始
+menu.Shell.Multiplayer.Boot	プレイヤー排除
+menu.Shell.Multiplayer.Chapter	チャプター
+menu.shell.Multiplayer.Connection.Connection	接続
+menu.Shell.Multiplayer.Connection.Excellent	最高
+menu.Shell.Multiplayer.Connection.Good	良い
+menu.Shell.Multiplayer.Connection.Medium	普通
+menu.Shell.Multiplayer.Connection.OK	決定
+menu.Shell.Multiplayer.Connection.Poor	最低
+menu.Shell.Multiplayer.EnterIP	サーバーのＩＰアドレスを入力してください
+menu.Shell.Multiplayer.Enterthepassword	選択したゲームのパスワードを入力してください
+menu.Shell.Multiplayer.EnterValidIP	有効な IP ではありません。もう一度確認して入力してください
+menu.shell.multiplayer.InvalidGameToJoin	選択したセッションは、既に無くなっています
+menu.shell.multiplayer.InvalidPassword	パスワードが無効です、再度入力してください
+Menu.Shell.Multiplayer.Join	参加
+menu.shell.multiplayer.JoinError	セッションに参加できませんでした
+menu.shell.multiplayer.losthost	ホストとの接続が失われました
+menu.shell.multiplayer.onlypublic	公開ゲーム専用
+menu.shell.multiplayer.onlyvoiceenabled	音声有効ゲーム専用
+menu.shell.multiplayer.password	パスワード
+Menu.Shell.Multiplayer.Refresh	更新
+menu.shell.multiplayer.search	検索
+menu.shell.multiplayer.SearchOptions	検索オプション
+menu.Shell.Multiplayer.ServerName	名前
+menu.Shell.multiplayer.stagingroom	待機室
+menu.Shell.Multiplayer.StagingRoomStatus.OtherIsSlow	チームメートのPC速度がかなり遅いです。ゲーム中に問題が発生する恐れがあります
+menu.Shell.Multiplayer.StagingRoomStatus.playerjoined	プレーヤー (%1) が参加しました
+menu.Shell.Multiplayer.StagingRoomStatus.TeammateHasSlowSound	注意: チームメートのチャットによりゲームに影響が出ることがあります
+menu.Shell.Multiplayer.StagingRoomStatus.WaitingforPlayer	他のプレーヤーが参加するのを待っています
+menu.Shell.Multiplayer.StagingRoomStatus.Waitingtostart	ホスト (%1) が始めるのを待っています
+menu.Shell.Multiplayer.StagingRoomStatus.YouHaveSlowSound	注意: チャットをするとゲームに影響が出ることがあります
+menu.Shell.Multiplayer.State	状況
+menu.shell.Multiplayer.WaitingToJoin	接続中... お待ち下さい...
+menu.Shell.Options.AudioMenu.AudioOptions	オーディオ オプション
+menu.Shell.Options.AudioMenu.DisableSoundOptions	消音
+menu.Shell.Options.AudioMenu.EnableEAX	ＥＡＸ有効化
+menu.Shell.Options.AudioMenu.MultiplayerSound	消音 すべてのプレイヤー
+menu.Shell.Options.AudioMenu.Music	BGM
+menu.Shell.Options.AudioMenu.QualityLevel	品質レベル
+menu.Shell.Options.AudioMenu.SoundEffects	効果音
+menu.Shell.Options.AudioMenu.Speech	ボイス
+menu.Shell.Options.AudioMenu.Subtitles	字幕
+menu.Shell.Options.ControlsMenu.CameraSensitivity	視点操作 感度
+menu.Shell.Options.ControlsMenu.CameraXAxis	視点 X 軸
+menu.Shell.Options.ControlsMenu.CameraYAxis	視点 Y 軸
+menu.Shell.Options.ControlsMenu.ControlOptions	コントロールオプション
+menu.Shell.Options.ControlsMenu.CursorSensitivity	カーソル 感度
+menu.Shell.Options.ControlsMenu.Inverted	リバース
+menu.Shell.Options.ControlsMenu.Normal	通常
+menu.Shell.Options.ControlsMenu.Vibration	バイブレーション
+menu.Shell.Options.ControlsMenu.ViewController	視点操作の説明
+menu.Shell.Options.DetailSettings.Custom	カスタム
+menu.Shell.Options.DetailSettings.High	高
+menu.Shell.Options.DetailSettings.HighQuality	高画質
+menu.Shell.Options.DetailSettings.Low	低
+menu.Shell.Options.DetailSettings.Lower	低
+menu.Shell.Options.DetailSettings.Lowest	最低
+menu.Shell.Options.DetailSettings.LowQuality	低画質
+menu.Shell.Options.DetailSettings.MediumQuality	普通
+menu.Shell.Options.DetailSettings.Normal	通常
+menu.Shell.Options.DetailSettings.Off	オフ
+menu.Shell.Options.OptionsMenu.Audio	オーディオ
+menu.Shell.Options.OptionsMenu.Controls	コントロール　
+menu.Shell.Options.OptionsMenu.Options	オプション
+menu.Shell.Options.OptionsMenu.Video	ビデオ
+menu.Shell.Options.OptionsMenu.XboxLive	WarriorSpy
+menu.Shell.Options.VideoMenu.Advanced	詳細設定
+menu.Shell.Options.VideoMenu.AntiAliasing	アンチエイリアシング
+menu.Shell.Options.VideoMenu.Back	戻る
+menu.Shell.Options.VideoMenu.Blooming	ブルーミング
+menu.Shell.Options.VideoMenu.CharacterDetail	キャラクター描画
+menu.Shell.Options.VideoMenu.DynamicLights	動的な光処理
+menu.Shell.Options.VideoMenu.EnvironmentDetail	背景描画
+menu.Shell.Options.VideoMenu.Gamma	明るさ
+menu.Shell.Options.VideoMenu.Quality	画面品質
+menu.Shell.Options.VideoMenu.Resolution	解像度
+menu.Shell.Options.VideoMenu.Resolutions.1024	1024 x 768
+menu.Shell.Options.VideoMenu.Resolutions.1280	1280 x 1024
+menu.Shell.Options.VideoMenu.Resolutions.640	640 x 480
+menu.Shell.Options.VideoMenu.Resolutions.800	800 x 600
+menu.Shell.Options.VideoMenu.Shadows	影
+menu.Shell.Options.VideoMenu.TextureDetail	テクスチャ描画
+menu.Shell.Options.VideoMenu.VideoOptions	ビデオオプション
+menu.Shell.Profile.ConfirmDeleteProfileMenu.AllGamesLost	このプレイヤーのセーブデータ、リプレイは全て消去されます。このプロファイルを削除しますか?
+menu.Shell.Profile.ConfirmDeleteProfileMenu.ConfirmingProfileDeletion	プロファイルの削除確認
+menu.Shell.Profile.Difficulty	難易度
+menu.Shell.Profile.LoadProfileMenu.ChooseProfile	プロファイル
+menu.Shell.Profile.LoadProfileMenu.Profiles	プロファイル
+menu.Shell.Profile.NewProfileDifficultyMenu.SelectDifficultyLevel	難易度選択
+menu.Shell.Profile.NewProfileMenu.InputProfileName	プロファイル作成
+menu.Shell.Profile.PlayerProfileInfoMenu.Difficulty	難易度:
+menu.Shell.Profile.ProfileName	プロファイル名
+menu.shell.training.basictrainingmenu.deploy	作戦開始
+menu.Shell.Training.BasicTrainingMenu.SelectTrainingLesson	MOUT トレーニング
+menu.shell.training.names.training	MOUT トレーニング
+menu.shell.training.names.training1	MOUT 1
+menu.shell.training.names.training2	MOUT 2
+menu.shell.training.names.training3	MOUT 3
+menu.shell.training.names.training4	MOUT 4
+menu.shell.training.names.training5	MOUT 5
+menu.warnings.Controller.out0	コントローラ端子 1 にコントローラを接続し直してください
+menu.warnings.Controller.out1	コントローラ端子 2 にコントローラを接続し直してください
+menu.warnings.Controller.out2	コントローラ端子 3 にコントローラを接続し直してください
+menu.warnings.Controller.out3	コントローラ端子 4 にコントローラを接続し直してください
+menu.warnings.coopreplay	チームキャンペーンのリプレイをチームメイトなしでソロキャンペーンのリプレイとして読み込みます。\r\nこのリプレイを使ってゲームを開始した場合、このチャプターのこれ以降のソロキャンペーンのセーブデータとリプレイは上書きされます
+menu.warnings.general.DiskSpace	ゲームの保存に必要な空き容量がありません。あと %1 の空き容量を確保してください。
+menu.warnings.general.SavesDisabled	チームメイトがセッションを抜けました。現在のプレイヤーはこのチャプターをまだアンロックしていません。このままゲームを続けることはできますが、セーブポイントは利用できません
+menu.Warnings.InternetQueryFailed	サーバーに接続できません
+menu.Warnings.InvalidServerName	サーバー名が無効です
+menu.warnings.kick	現在プレイ中のゲームセッションから %1 をキックしますか?
+menu.warnings.networkerror	ネットワークエラー
+menu.warnings.oldProfileNotFound	前回使用したプロファイルが見つかりません。他のプロファイルを選択してください
+menu.warnings.ProfileChange	プロファイルを変更しますか? 現在の設定は新しいプロファイルの設定に変更されます
+menu.warnings.ProfileLost	前回使用したプロファイルが見つかりません。ハードディスクに使用できないセーブデータとリプレイがあります。これらのデータは消去されます
+menu.warnings.replay.confirmDelete	このリプレイを削除しますか?
+menu.warnings.replay.corrupted	リプレイを読み込めません
+menu.warnings.replay.failedtosave	リプレイを保存できませんでした
+menu.warnings.replay.ingameoutofspace	コンピュータ本体にリプレイを保存するための容量がありません
+menu.warnings.replay.invalidname	この名前は使用できません。他の名前を入力してください
+menu.warnings.replay.missingPAK	リプレイを読み込めません。このリプレイを作成したチャプター %１ をダウンロードできません
+menu.warnings.replay.noreplay	このセーブデータにはリプレイがありません
+menu.warnings.replay.noreplays	保存されているリプレイはありません
+menu.warnings.replay.outofspace	コンピュータ本体にリプレイを保存するための容量がありません
+menu.warnings.replay.overwriteWarning	すでにリプレイが存在します。上書きしますか?
+menu.warnings.replay.tooManyReplays	リプレイは 64 個までしか保存できません。新しいリプレイを作成するには、既存のリプレイを削除してください
+menu.warnings.save.corrupted	セーブデータを読み込めません
+menu.warnings.save.InGameOutofspace	ゲームの保存に必要な空き容量がありません
+menu.warnings.save.overwriteWarning	以前のセーブデータとリプレイを上書きしますか? このチャプターで作成した、これ以降のデータとリプレイはすべて削除されます
+menu.warnings.savesOutofSequence	このチャプターには使用できないセーブデータがあります。これらのデータは消去されます
+menu.warnings.xlive.CrossGameInvite	%1 のゲームディスクをセットしてください
+menu.warnings.xlive.friendsGameNotFound	このゲームセッションはなくなりました
+menu.warnings.xlive.incorrectpassword2	パスコードが間違っています
+menu.warnings.xlive.ingameAcceptCrossInviteConfirmation	このゲームセッションを終了して、%1 (%2 プレイ中) に参加しますか? 現在保存していないデータはすべて削除されます
+menu.warnings.xlive.ingameAcceptInviteConfirmation	このゲームセッションを終了して、 %1 に参加しますか? 現在保存していないデータはすべて削除されます
+menu.warnings.xlive.inshellAcceptCrossInviteConfirmation	%1 (%2 プレイ中) に参加しますか?
+menu.warnings.xlive.inshellAcceptInviteConfirmation	%1 に参加しますか?
+menu.XBoxLive.CreateMatch.CreateGameInstead.FailedFindMatch	ゲームが見つかりません。ゲームセッションを新規作成しますか?
+menu.XBoxLive.CreateMatch.GameCreationProgress.GameCreation	ゲームを作成中です。しばらくお待ちください
+menu.xboxlive.CreateMatch.OptiMatchResultMenu.Chapter	チャプター
+menu.xboxlive.CreateMatch.OptiMatchResultMenu.Connection	接続
+menu.XBoxLive.CreateMatch.OptiMatchResultMenu.GamesFound	検索結果
+menu.xboxlive.CreateMatch.OptiMatchResultMenu.Host	ホスト
+menu.XBoxLive.DropPlayer.DropButton	ソロで続ける
+menu.XBoxLive.DropPlayer.NewWaitingText	チームメイトを待っています
+menu.XBoxLive.DropPlayer.WaitingHeader	チームメイトがセッションを抜けました
+menu.XBoxLive.DropPlayer.WaitingHeader2	チームメイトがセッションを抜けました。現在のプレイヤーはこのチャプターをまだアンロックしていません。このままゲームを続けることはできますが、セーブポイントは利用できません
+menu.XBoxLive.ESRB.FullMessage	ESRB 注意: オンラインゲーム中は状況が変化することがあります
+menu.xboxlive.feedback.cancel_loading	Esc キーを押すと、キャンセルしてメインメニューに戻ります
+menu.xboxlive.feedback.waiting_for_peer	チームメイトを待っています
+menu.XBoxLive.Friends.FriendsListMenu.FriendsList	フレンドリスト
+menu.XBoxLive.Friends.General.NoFriends	フレンドリストにプレイヤーが登録されていません
+menu.xboxlive.friends.in	イン
+menu.xboxlive.friends.joinable	オンライン: 参加可能
+menu.xboxlive.friends.offline	オフライン
+menu.xboxlive.friends.online	オンライン
+menu.xboxlive.friends.playing	オンライン: プレイ中
+menu.xboxlive.friends.receivedrequest	フレンド登録希望を受け取りました
+menu.xboxlive.friends.sentrequest	フレンドへの登録希望中
+menu.XBoxLive.General.LiveMainMenu.CreateGame	ゲームの作成
+menu.XBoxLive.General.LiveMainMenu.MyLive	WarriorSpy オプション
+menu.XBoxLive.General.LiveMainMenu.OptiMatch	オプショナルサーチ
+menu.XBoxLive.General.LiveMainMenu.QuickMatch	クイックサーチ
+menu.XBoxLive.General.LiveMainMenu.SignOut	ログアウト　
+menu.XBoxLive.General.MyLiveMenu.AcceptTrade	トレードを受ける
+menu.XBoxLive.General.MyLiveMenu.FriendsList	フレンドリスト
+menu.XBoxLive.General.MyLiveMenu.Header	WarriorSpy オプション
+menu.XBoxLive.General.MyLiveMenu.RecentPlayers	最近プレイしたプレイヤー
+menu.XBoxLive.General.MyLiveMenu.Trade	トレード
+menu.xboxLive.General.XboxLive	WarriorSpy
+menu.xBoxLive.playerLeftGame.ClientKicked	ホストによってキックされました
+menu.XBoxLive.PlayerLeftGame.Continue	ソロで続ける
+menu.XBoxLive.PlayerLeftGame.PlayerLeft	チームメイトがセッションを抜けました。ソロでゲームを続けられますが、セーブポイントは利用できません
+menu.XBoxLive.PlayerLeftGame.PlayerLeft2	チームメイトがセッションを抜けました。現在のプレイヤーはこのチャプターをまだアンロックしていません。このままゲームを続けることはできますが、セーブポイントは利用できません
+menu.XBoxLive.PlayerLeftLobby	チームメイトがセッションを抜けました
+menu.XboxLive.RecentPlayers.General.NoRecent	最近プレイしたプレイヤーリストにプレイヤーが登録されていません
+menu.XBoxLive.RecentPlayers.RecentPlayersActionMenu.AddAsFriend	フレンドリストに追加
+menu.XBoxLive.RecentPlayers.RecentPlayersActionMenu.Feedback	評価
+menu.XBoxLive.RecentPlayers.RecentPlayersActionMenu.RecentPlayersActions	最近プレイしたプレイヤーのアクション
+menu.XBoxLive.RecentPlayers.RecentPlayersListMenu.RecentPlayersList	最近プレイしたプレイヤーのリスト
+menu.XBoxLive.Trade.AlreadyExistsHeader	%1 と同じ名前がすでに存在します
+menu.XBoxLive.Trade.AlreadyExistsText	上書きしますか?
+menu.XBoxLive.Trade.Cancel	トレードはキャンセルされました
+menu.XBoxLive.Trade.Fail	トレードできませんでした
+menu.xboxlive.Trade.footnote	ログイン中に作成したリプレイしかトレードできません
+menu.XBoxLive.Trade.InProgress	トレード中です
+menu.XBoxLive.Trade.MaxReached	リプレイを受信できません。リプレイは 64 個までしか保存できません
+menu.XBoxLive.Trade.MustConnect	トレードするには、他のプレイヤーに接続する必要があります
+menu.XBoxLive.Trade.NoSpace	ハードディスクにリプレイを受信するための空き容量が不足しています
+menu.xboxlive.Trade.NotLiveSigned	このリプレイはトレードできません。 ログイン中に作成したリプレイではありません
+menu.XBoxLive.Trade.Success	トレード完了
+menu.XBoxLive.Trade.Unable	リプレイをトレードできません
+menu.XBoxLive.Trade.WaintingAccept	相手の承諾を待っています
+menu.XBoxLive.XBoxLiveLogin.AuthenticatingProcess.ConnectingXboxLive	接続しています... しばらくお待ちください
+menu.XBoxLive.XBoxLiveLogin.ChooseAccounts.NoAccounts	ID がありません
+menu.XBoxLive.XBoxLiveLogin.ChooseAccounts.SelectLiveAccount	ID の選択
+menu.XBoxLive.XBoxLiveLogin.ConfirmAcctCreationMenu.AreYouSure	続けますか?
+menu.XBoxLive.XBoxLiveLogin.ConfirmAcctCreationMenu.AreYouSureInGame	続けますか? 保存していないゲームデータは削除されます
+menu.XBoxLive.XBoxLiveLogin.ConfirmAcctCreationMenu.CreateNewAccount	新規 ID の作成
+menu.XBoxLive.XBoxLiveLogin.ConfirmSignOutMenu.ConfirmSignOut	ログアウトの確認
+menu.XBoxLive.XBoxLiveLogin.LogonLiveMenu.NewAccount	新規 ID
+menu.XBoxLive.XBoxLiveLogin.LogonLiveMenu.SelectAccount	ID の選択
+menu.XBoxLive.XBoxLiveLogin.LogonLiveMenu.XBoxLive	WarriorSpy
+menu.XBoxLive.XBoxLiveLogin.ObtainPasswordMenu.EnterPassCode	パスコードを入力し A ボタンを押します
+menu.XBoxLive.XBoxLiveLogin.ObtainPasswordMenu.Yes	はい
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.Anonymous	あり
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.AppearOnline	オンラインで表示
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.Audible	音声あり
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.Headset	無効
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.HearVoiceOver	TV からの音声
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.Muted	消音
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.RestoreDefaults	初期設定
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.Speakers	有効
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.VoiceMask	ボイスエフェクト
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.XBoxLiveOptions	WarriorSpy オプション
+menu.xlive.friends.AcceptFriendRequest	登録する
+menu.xlive.friends.blockconfirm	%1 からのフレンドリクエストを今後も登録するのをやめますか?
+menu.xlive.friends.BlockFriendRequest	今後も登録しない
+menu.xlive.friends.friendDeleteConfirm	%1 をフレンドリストから削除しますか?
+menu.xlive.friends.gameRejectConfirm	ゲームの招待を辞退しますか?
+menu.xlive.friends.invite	招待
+menu.xlive.friends.JoinGame	ゲームに参加
+menu.xlive.friends.NoToInvite	受けない
+menu.xlive.friends.rejectconfirm	%1 からのフレンドリクエストを辞退しますか?
+menu.xlive.friends.RejectFriendRequest	登録しない
+menu.xlive.friends.RemoveFriend	フレンドを削除
+menu.xlive.friends.unInvite	招待しない
+menu.xlive.friends.WithDrawFriendRequest	リクエストのキャンセル
+menu.xlive.friends.YesToInvite	受ける
+menu.xlive.game.gamelobbyquitconfirmation	このゲームセッションを終了しますか?
+menu.xlive.Game.JoiningGame	参加しています...
+menu.xlive.game.probinggames	しばらくお待ちください...
+menu.xlive.game.searchinggames	検索しています...
+menu.xlive.game.warningbadconnection	ネットワークの状態により、ゲームに影響が出る場合があります。A ボタンを押してゲームを続けるか、B ボタンを押して終了してください
+menu.xlive.recentplayers.feedback.cheating	不正をしていた
+menu.xlive.recentplayers.feedback.complaints	悪い評価
+menu.xlive.recentplayers.feedback.feedback	良い評価
+menu.xlive.recentplayers.feedback.goodattitude	マナーが良かった
+menu.xlive.recentplayers.feedback.greatsession	とても楽しかった
+menu.xlive.recentplayers.feedback.Lewdness	下品、わいせつな言葉使いだった
+menu.xlive.recentplayers.feedback.offensivename	不快な名前だった
+menu.xlive.recentplayers.feedback.screaming	うるさかった
+menu.xlive.recentplayers.feedback.threat	おどし、嫌がらせを受けた

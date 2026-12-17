@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<polygon points="512.00,89.75 639.08,384.84 959.00,414.51 717.62,626.56 788.26,939.98 512.00,775.95 235.74,939.98 306.38,626.56 65.00,414.51 384.92,384.84" fill="#3a2606" stroke="#3a2606" stroke-width="60" stroke-linejoin="miter" stroke-miterlimit="10"/>
+<polygon points="512.00,89.75 639.08,384.84 593.11,448.10 512.00,259.75" fill="#e39910" stroke="#e39910" stroke-width="1.5" stroke-linejoin="round"/>
+<polygon points="639.08,384.84 959.00,414.51 797.32,467.04 593.11,448.10" fill="#fcd463" stroke="#fcd463" stroke-width="1.5" stroke-linejoin="round"/>
+<polygon points="959.00,414.51 717.62,626.56 643.25,602.39 797.32,467.04" fill="#a76000" stroke="#a76000" stroke-width="1.5" stroke-linejoin="round"/>
+<polygon points="717.62,626.56 788.26,939.98 688.34,802.45 643.25,602.39" fill="#d68c0d" stroke="#d68c0d" stroke-width="1.5" stroke-linejoin="round"/>
+<polygon points="788.26,939.98 512.00,775.95 512.00,697.75 688.34,802.45" fill="#d0870b" stroke="#d0870b" stroke-width="1.5" stroke-linejoin="round"/>
+<polygon points="512.00,775.95 235.74,939.98 335.66,802.45 512.00,697.75" fill="#a65f00" stroke="#a65f00" stroke-width="1.5" stroke-linejoin="round"/>
+<polygon points="235.74,939.98 306.38,626.56 380.75,602.39 335.66,802.45" fill="#fbd15d" stroke="#fbd15d" stroke-width="1.5" stroke-linejoin="round"/>
+<polygon points="306.38,626.56 65.00,414.51 226.68,467.04 380.75,602.39" fill="#dd930f" stroke="#dd930f" stroke-width="1.5" stroke-linejoin="round"/>
+<polygon points="65.00,414.51 384.92,384.84 430.89,448.10 226.68,467.04" fill="#fddb6d" stroke="#fddb6d" stroke-width="1.5" stroke-linejoin="round"/>
+<polygon points="384.92,384.84 512.00,89.75 512.00,259.75 430.89,448.10" fill="#fdd869" stroke="#fdd869" stroke-width="1.5" stroke-linejoin="round"/>
+<polygon points="512.00,259.75 593.11,448.10 797.32,467.04 643.25,602.39 688.34,802.45 512.00,697.75 335.66,802.45 380.75,602.39 226.68,467.04 430.89,448.10" fill="#3a2606"/>
+<polygon points="512.00,316.95 577.65,469.39 512.00,559.75" fill="#ffffff" stroke="#ffffff" stroke-width="1.5" stroke-linejoin="round"/>
+<polygon points="577.65,469.39 742.92,484.72 512.00,559.75" fill="#ffffff" stroke="#ffffff" stroke-width="1.5" stroke-linejoin="round"/>
+<polygon points="742.92,484.72 618.22,594.26 512.00,559.75" fill="#ffffff" stroke="#ffffff" stroke-width="1.5" stroke-linejoin="round"/>
+<polygon points="618.22,594.26 654.71,756.18 512.00,559.75" fill="#ffffff" stroke="#ffffff" stroke-width="1.5" stroke-linejoin="round"/>
+<polygon points="654.71,756.18 512.00,671.43 512.00,559.75" fill="#ffffff" stroke="#ffffff" stroke-width="1.5" stroke-linejoin="round"/>
+<polygon points="512.00,671.43 369.29,756.18 512.00,559.75" fill="#ffffff" stroke="#ffffff" stroke-width="1.5" stroke-linejoin="round"/>
+<polygon points="369.29,756.18 405.78,594.26 512.00,559.75" fill="#ffffff" stroke="#ffffff" stroke-width="1.5" stroke-linejoin="round"/>
+<polygon points="405.78,594.26 281.08,484.72 512.00,559.75" fill="#ffffff" stroke="#ffffff" stroke-width="1.5" stroke-linejoin="round"/>
+<polygon points="281.08,484.72 446.35,469.39 512.00,559.75" fill="#ffffff" stroke="#ffffff" stroke-width="1.5" stroke-linejoin="round"/>
+<polygon points="446.35,469.39 512.00,316.95 512.00,559.75" fill="#ffffff" stroke="#ffffff" stroke-width="1.5" stroke-linejoin="round"/>
+</svg>

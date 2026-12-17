@@ -1,0 +1,148 @@
+# Spanish: the port's native English captions ("Video", "Quit"...) translated, by English text
+# (main/menu_text.h). The controls draw a caption's translation when there is one.
+Video	Vídeo
+Vita settings	Ajustes de Vita
+VITA SETTINGS	AJUSTES DE VITA
+Touch controls	Controles táctiles
+TOUCH CONTROLS	CONTROLES TÁCTILES
+Rear left	Trasera izquierda
+Rear right	Trasera derecha
+Front left	Frontal izquierda
+Front right	Frontal derecha
+VIDEO OPTIONS	OPCIONES DE VÍDEO
+ADVANCED VIDEO	VÍDEO AVANZADO
+RENDERING	RENDERIZADO
+DISPLAY	PANTALLA
+Display	Pantalla
+Advanced	Avanzado
+Rendering	Renderizado
+Brightness	Brillo
+Quality	Calidad
+Texture detail	Detalle de texturas
+Environment detail	Detalle del entorno
+Character detail	Detalle de personajes
+Shadows	Sombras
+Bloom	Resplandor
+Dynamic lights	Luces dinámicas
+Dynamic resolution	Resolución dinámica
+Target FPS	FPS objetivo
+Minimum scale	Escala mínima
+Anisotropy	Anisotropía
+Texture filter	Filtro de texturas
+Anti-aliasing	Antialiasing
+Window mode	Modo de ventana
+Windowed	Ventana
+Borderless	Sin bordes
+Fullscreen	Pantalla completa
+Window size	Tamaño de ventana
+Aspect ratio	Relación de aspecto
+Resolution	Resolución
+HUD aspect	Aspecto del HUD
+Screen	Pantalla
+V-sync	Sincronización vertical
+Frame cap	Límite de fotogramas
+Frame rate	Fotogramas/s
+30 (locked)	30 (fijos)
+25 (locked)	25 (fijos)
+Unlocked	Sin límite
+PS2 colours	Colores de PS2
+Colours	Colores
+Port	Port
+Sharp fonts	Fuentes nítidas
+Original menu textures	Texturas de menú originales
+Lowest	Mínimo
+Lower	Más bajo
+Normal	Normal
+Low	Bajo
+Medium	Medio
+High	Alto
+Highest	Máximo
+Custom	Personalizado
+Original	Original
+Nearest	Más cercano
+Linear	Lineal
+Default	Predeterminado
+Dynamic	Dinámica
+Native	Nativa
+On	Sí
+Off	No
+AUDIO	SONIDO
+Disable sound	Desactivar sonido
+Quality level	Nivel de calidad
+Sound effects	Efectos de sonido
+Music	Música
+Speech	Voces
+Sound type	Tipo de sonido
+Mono	Mono
+Stereo 3D	Estéreo 3D
+Subtitles	Subtítulos
+Language	Idioma
+Co-op voice: N/A	Voz cooperativa: N/D
+Defaults	Predeterminado
+Apply	Aplicar
+Back	Volver
+Quit	Salir
+Multiplayer	Multijugador
+Port Credits	Créditos del port
+PORT CREDITS	CRÉDITOS DEL PORT
+Native port   FridiNaTor1	Port nativo   FridiNaTor1
+WarriorSpy protocol reference   OpenSpy	Referencia del protocolo WarriorSpy   OpenSpy
+Split Screen	Pantalla dividida
+Online	En línea
+ONLINE	EN LÍNEA
+Deploy	Desplegar
+No missions installed	No hay misiones instaladas
+Mission unavailable	Misión no disponible
+Host has an older game version	El anfitrión tiene una versión anterior
+Host has a newer game version	El anfitrión tiene una versión más nueva
+P1 Pad 1   /   P2 Pad 2	J1 Mando 1   /   J2 Mando 2
+P1 Keyboard + Mouse   /   P2 Pad 1	J1 Teclado + Ratón   /   J2 Mando 1
+P1 Pad 2   /   P2 Pad 1	J1 Mando 2   /   J2 Mando 1
+Layout   /   Auto	Disposición   /   Auto
+Layout   /   Side by side	Disposición   /   Lado a lado
+Layout   /   Top and bottom	Disposición   /   Arriba y abajo
+Create Game	Crear partida
+Join Game	Unirse a partida
+Logout	Cerrar sesión
+WarriorSpy ACCOUNT	CUENTA DE WARRIORSPY
+WarriorSpy LIVE LOBBY	SALA DE WARRIORSPY
+Create WarriorSpy Account	Crear cuenta de WarriorSpy
+Login To WarriorSpy Account	Iniciar sesión en WarriorSpy
+Disconnect From Network	Desconectar de la red
+ENTER USERNAME	INTRODUCE EL NOMBRE DE USUARIO
+ENTER PASSWORD	INTRODUCE LA CONTRASEÑA
+ENTER GAME SEARCH FILTER	INTRODUCE EL FILTRO DE BÚSQUEDA
+Space	Espacio
+Del	Supr
+Unknown	Desconocido
+Chat	Chat
+Create Replay	Crear repetición
+Continue solo	Continuar solo
+Mission complete. The session has ended.	Misión completada. La sesión ha terminado.
+Your teammate left. You can continue offline without saving.	Tu compañero se ha ido. Puedes continuar sin conexión y sin guardar.
+Your teammate left. This chapter is locked at this difficulty. You can continue without saving.	Tu compañero se ha ido. Este capítulo está bloqueado en esta dificultad. Puedes continuar sin guardar.
+# controller / keyboard page: player selector and status lines
+Player 1	Jugador 1
+Player 2	Jugador 2
+Player 1 controller defaults restored	Mando del jugador 1: valores predeterminados
+Player 2 controller defaults restored	Mando del jugador 2: valores predeterminados
+Keyboard and mouse defaults restored	Teclado y ratón: valores predeterminados
+Ad Hoc	Ad hoc
+Disconnect	Desconectar
+# LAN co-op (network/lan.h)
+LAN	LAN
+Host Game	Crear partida
+PC EXTRAS	EXTRAS DE PC
+PC extras	Extras de PC
+Stressed voices	Voces bajo estrés
+Lasting bullet holes	Impactos de bala duraderos
+Visible flies	Moscas visibles
+Burning buildings	Edificios en llamas
+Faster AI awareness	IA más atenta
+Body limit	Límite de cuerpos
+Field of view	Campo de visión
+PC art	Gráficos de PC
+Auto	Auto
+# the Online menu's Discord screen (ui/discord_menu.h)
+Join our Discord!	¡Únete a nuestro Discord!
+Open Link	Abrir enlace

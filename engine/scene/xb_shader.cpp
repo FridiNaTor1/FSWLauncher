@@ -1,0 +1,185 @@
+#include "scene/xb_shader.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace fsw::scene {
+namespace {
+
+struct Def {
+    uint8_t vs, ps;
+    uint32_t flags;
+};
+// XBShaderFactory::InitShaders 0x400c58: CreateShader(vertex shader, pixel shader, flags), in its order
+const Def kShaders[] = {
+    {0x00, 0x00, 0x4000000}, {0x01, 0x00, 0x4000004}, {0x02, 0x06, 0x4000003}, {0x03, 0x06, 0x4000007},
+    {0x0c, 0x06, 0x5000000}, {0x0d, 0x07, 0x5000100}, {0x0e, 0x08, 0x5000200}, {0x06, 0x06, 0x0000003},
+    {0x07, 0x07, 0x0000103}, {0x08, 0x08, 0x0000203}, {0x09, 0x03, 0x0004200}, {0x0a, 0x04, 0x0004202},
+    {0x0b, 0x05, 0x0004201}, {0x11, 0x0a, 0x1000102}, {0x12, 0x0a, 0x1000202}, {0x12, 0x0a, 0x1002102},
+    {0x12, 0x0a, 0x1001102}, {0x13, 0x0a, 0x1001202}, {0x14, 0x09, 0x1000001}, {0x15, 0x0b, 0x1000000},
+    {0x16, 0x0b, 0x1000004}, {0x1c, 0x10, 0x1000122}, {0x1d, 0x10, 0x1000222}, {0x1f, 0x0f, 0x1000021},
+    {0x1d, 0x10, 0x1001122}, {0x1e, 0x10, 0x1001222}, {0x1c, 0x10, 0x1000162}, {0x1d, 0x10, 0x1000262},
+    {0x1f, 0x0f, 0x1000061}, {0x1d, 0x10, 0x1001162}, {0x1e, 0x10, 0x1001262}, {0x18, 0x0c, 0x1000180},
+    {0x17, 0x0c, 0x1000184}, {0x1b, 0x0d, 0x1000181}, {0x19, 0x0e, 0x1000182}, {0x1a, 0x0e, 0x1000282},
+    {0x07, 0x11, 0x3000100}, {0x08, 0x12, 0x3000200}, {0x08, 0x13, 0x3002100}, {0x21, 0x16, 0x300010c},
+    {0x22, 0x16, 0x301010c}, {0x23, 0x16, 0x302010c}, {0x24, 0x16, 0x303010c}, {0x25, 0x16, 0x304010c},
+    {0x26, 0x16, 0x3000108}, {0x27, 0x16, 0x3010108}, {0x28, 0x16, 0x3020108}, {0x29, 0x16, 0x3030108},
+    {0x2a, 0x16, 0x3040108}, {0x2b, 0x19, 0x3000208}, {0x2c, 0x19, 0x3010208}, {0x2d, 0x19, 0x3020208},
+    {0x2e, 0x19, 0x3030208}, {0x2f, 0x19, 0x3040208}, {0x30, 0x17, 0x3000128}, {0x31, 0x17, 0x3010128},
+    {0x32, 0x17, 0x3020128}, {0x33, 0x17, 0x3030128}, {0x34, 0x17, 0x3040128}, {0x35, 0x1a, 0x3000228},
+    {0x36, 0x1a, 0x3010228}, {0x37, 0x1a, 0x3020228}, {0x38, 0x1a, 0x3030228}, {0x39, 0x1a, 0x3040228},
+    {0x30, 0x18, 0x3000168}, {0x31, 0x18, 0x3010168}, {0x32, 0x18, 0x3020168}, {0x33, 0x18, 0x3030168},
+    {0x34, 0x18, 0x3040168}, {0x35, 0x1b, 0x3000268}, {0x36, 0x1b, 0x3010268}, {0x37, 0x1b, 0x3020268},
+    {0x38, 0x1b, 0x3030268}, {0x39, 0x1b, 0x3040268}, {0x35, 0x15, 0x3002168}, {0x36, 0x15, 0x3012168},
+    {0x37, 0x15, 0x3022168}, {0x38, 0x15, 0x3032168}, {0x39, 0x15, 0x3042168}, {0x3f, 0x1c, 0x0000100},
+    {0x40, 0x1e, 0x0010100}, {0x41, 0x1e, 0x0020100}, {0x42, 0x1e, 0x0030100}, {0x43, 0x1e, 0x0040100},
+    {0x44, 0x1d, 0x0000200}, {0x45, 0x1f, 0x0010200}, {0x46, 0x1f, 0x0020200}, {0x47, 0x1f, 0x0030200},
+    {0x48, 0x1f, 0x0040200}, {0x49, 0x20, 0x0000120}, {0x4a, 0x20, 0x0010120}, {0x4b, 0x20, 0x0020120},
+    {0x4c, 0x20, 0x0030120}, {0x4d, 0x20, 0x0040120}, {0x4e, 0x22, 0x0000220}, {0x4f, 0x22, 0x0010220},
+    {0x50, 0x22, 0x0020220}, {0x51, 0x22, 0x0030220}, {0x52, 0x22, 0x0040220}, {0x49, 0x21, 0x0000160},
+    {0x4a, 0x21, 0x0010160}, {0x4b, 0x21, 0x0020160}, {0x4c, 0x21, 0x0030160}, {0x4d, 0x21, 0x0040160},
+    {0x4e, 0x23, 0x0000260}, {0x4f, 0x23, 0x0010260}, {0x50, 0x23, 0x0020260}, {0x51, 0x23, 0x0030260},
+    {0x52, 0x23, 0x0040260}, {0x3a, 0x1c, 0x0000104}, {0x3b, 0x1e, 0x0010104}, {0x3c, 0x1e, 0x0020104},
+    {0x3d, 0x1e, 0x0030104}, {0x3e, 0x1e, 0x0040104}, {0x44, 0x24, 0x0002100}, {0x4e, 0x25, 0x0002160},
+    {0x4f, 0x25, 0x0012160}, {0x50, 0x25, 0x0022160}, {0x51, 0x25, 0x0032160}, {0x52, 0x25, 0x0042160},
+    {0x53, 0x26, 0x0000101}, {0x58, 0x28, 0x0000102}, {0x58, 0x27, 0x0000201}, {0x5d, 0x29, 0x0000202},
+    {0x54, 0x26, 0x0010101}, {0x59, 0x28, 0x0010102}, {0x59, 0x27, 0x0010201}, {0x5e, 0x29, 0x0010202},
+    {0x55, 0x26, 0x0020101}, {0x5a, 0x28, 0x0020102}, {0x5a, 0x27, 0x0020201}, {0x5f, 0x29, 0x0020202},
+    {0x56, 0x26, 0x0030101}, {0x5b, 0x28, 0x0030102}, {0x5b, 0x27, 0x0030201}, {0x60, 0x29, 0x0030202},
+    {0x57, 0x26, 0x0040101}, {0x5c, 0x28, 0x0040102}, {0x5c, 0x27, 0x0040201}, {0x61, 0x29, 0x0040202},
+    {0x62, 0x2a, 0x2011000}, {0x62, 0x2b, 0x2021000}, {0x62, 0x2c, 0x2031000}, {0x62, 0x2c, 0x2041000},
+    {0x63, 0x2e, 0x2011020}, {0x64, 0x2f, 0x2011060}, {0x67, 0x2a, 0x2010000}, {0x68, 0x2b, 0x2020000},
+    {0x69, 0x2c, 0x2030000}, {0x6a, 0x2d, 0x2040000}, {0x6b, 0x30, 0x600029a}, {0x6c, 0x31, 0x600029b},
+};
+
+// the factory: one list per flags >> 24; group 0 kept sorted by (pixel, vertex) shader as CreateShader inserts,
+// the others in creation order; +0x10 = the position in the list
+struct Factory {
+    std::array<std::vector<XbShader>, 8> groups;
+    Factory() {
+        for (const Def& d : kShaders) {
+            std::vector<XbShader>& g = groups[d.flags >> 24];
+            XbShader s;
+            s.vs = d.vs, s.ps = d.ps, s.flags = d.flags;
+            size_t at = g.size();
+            if ((d.flags >> 24) == 0)
+                // CreateShader walks down from the end while the entry's pixel shader is greater, or equal with a
+                // vertex shader not less than the new one's
+                while (at > 0 && (g[at - 1].ps > d.ps || (g[at - 1].ps == d.ps && g[at - 1].vs >= d.vs))) --at;
+            g.insert(g.begin() + std::ptrdiff_t(at), s);
+        }
+        for (auto& g : groups)
+            for (size_t i = 0; i < g.size(); ++i) g[i].index = int(i);
+    }
+};
+const Factory& TheFactory() {
+    static const Factory f;
+    return f;
+}
+
+// DAT_00501f20: the XBShaderGroup slot of (gfx mode, point lights)
+const uint8_t kSlot[6][5] = {{0, 6, 7, 8, 9}, {1, 1, 1, 1, 1}, {2, 10, 11, 12, 13},
+                             {3, 3, 3, 3, 3}, {4, 14, 15, 16, 17}, {5, 5, 5, 5, 5}};
+
+void Set(XbShaderGroup& g, int gfx, int lights, const XbShader* s) { g.slot[kSlot[gfx][lights]] = s; }
+
+// XBMaterial::SetLightShaders 0x40cdb0: the base shader for no point light, flags | n << 16 for n lights (each
+// missing one: the previous)
+void SetLightShaders(XbShaderGroup& g, int gfx, const XbShader* base, uint32_t flags) {
+    const XbShader* l1 = FindXbShader(flags | 0x10000);
+    const XbShader* l2 = FindXbShader(flags | 0x20000);
+    if (!l1) l1 = base;
+    const XbShader* l3 = FindXbShader(flags | 0x30000);
+    if (!l2) l2 = l1;
+    if (!l3) l3 = l2;
+    const XbShader* l4 = FindXbShader(flags | 0x40000);
+    if (!l4) l4 = l3;
+    Set(g, gfx, 0, base), Set(g, gfx, 1, l1), Set(g, gfx, 2, l2), Set(g, gfx, 3, l3), Set(g, gfx, 4, l4);
+}
+
+}  // namespace
+
+const XbShader* FindXbShader(uint32_t flags) {
+    const auto& g = TheFactory().groups[(flags >> 24) & 7];
+    if ((flags >> 24) > 7) return nullptr;
+    for (const XbShader& s : g)
+        if (s.flags == flags) return &s;
+    return nullptr;
+}
+
+const XbShader* XbShaderGroup::Get(int gfxMode, int lights) const {
+    if (gfxMode < 0 || gfxMode > 5 || lights < 0 || lights > 4) return nullptr;
+    return slot[kSlot[gfxMode][lights]];
+}
+
+XbShaderGroup SetupXbShaders(const XbSetupDesc& d) {
+    const uint32_t cls = d.cls, mode = d.b5c & 3u;
+    const uint32_t env = cls == 0x11 ? 0x4000u : 0u;     // uVar14
+    const uint32_t damage = cls == 0x1a ? 0x2000u : 0u;  // pXVar4
+    uint32_t tex = d.textured ? 0x100u : 0u;             // uVar17
+    const uint32_t w8 = d.w60 & 8u;
+    uint32_t w40 = w8 << 3;                              // uVar20
+    const uint32_t w20 = (w8 == 0 && d.b5f == 0) ? 0u : 0x20u;  // uStack_70
+    if (d.w60 & 0x20) tex = 0x200;
+    if (cls == 0x1a && w20 && mode == 1) w40 = 0x40;
+    uint32_t kind;  // pXStack_68: lighting mode 2 -> 1, 1 -> 0, 3 -> 2, 0 -> 3
+    switch (mode) {
+    case 2: kind = 1; break;
+    case 1: kind = 0; break;
+    case 3: kind = 2; break;
+    default: kind = 3; break;
+    }
+    uint32_t skin = 0;  // uVar26 (reused): the skinned classes
+    switch (cls) {
+    case 8: case 0x13: case 0x15: case 0x17: case 0x19: case 0x1e: skin = 4; break;
+    default: break;
+    }
+    uint32_t spec = 0;  // uVar21
+    if (cls > 0x13) spec = cls > 0x17 ? (cls == 0x1c ? 0x1000u : 0u) : 0x1000u;
+    const int bucket = d.bucket;  // uStack_64: Setup's bucket (Material::bucket)
+    uint32_t b8 = 0;              // uStack_6c
+    if (bucket == 1 || (bucket > 3 && bucket < 6)) b8 = kind == 3 ? 0u : 8u;
+    const uint32_t base = skin | tex | damage;
+    uint32_t f1 = base | w20 | w40 | kind | spec | 0x1000000;  // uVar22
+    uint32_t f3 = base | b8 | 0x3000000;                       // uVar15
+    uint32_t f0 = base | env | w20 | w40 | kind;               // uVar25
+    if (b8 == 0) {
+        if (kind == 3) f3 = f0;
+    } else {
+        f3 |= w20 | w40;
+    }
+    if (kind != 2) f1 &= ~(tex | spec | damage);
+    if ((bucket != 0 && bucket != 9) || damage) f1 &= ~(w20 | w40);
+    if (d.p3) f1 = kind == 2 ? (skin | tex | 0x1000082) : (skin | kind | 0x100 | 0x1000080);
+    const XbShader* s0 = FindXbShader(f0);
+    const XbShader* s1 = FindXbShader(f1);
+    const XbShader* s3 = FindXbShader(f3);
+    const XbShader* s5 = FindXbShader(skin | 0x4000000);
+    if (!s0) {
+        f0 = skin | tex | damage | env | kind;
+        s0 = FindXbShader(f0);
+        if (!s0) {
+            f0 = skin | tex | 3;
+            s0 = FindXbShader(f0);
+            if (!s0) {
+                f0 = skin | 3;
+                s0 = FindXbShader(f0);
+            }
+        }
+    }
+    XbShaderGroup g;
+    for (int l = 0; l < 5; ++l) Set(g, 1, l, s1), Set(g, 5, l, s5);
+    SetLightShaders(g, 0, s0, f0);
+    if (bucket == 0 || bucket == 9) {
+        for (int l = 0; l < 5; ++l) Set(g, 3, l, s3);
+        SetLightShaders(g, 2, s0, skin | spec | 0x2000000);
+    } else {
+        for (int l = 0; l < 5; ++l) Set(g, 2, l, nullptr), Set(g, 3, l, nullptr);
+        SetLightShaders(g, 4, s3, f3);
+    }
+    return g;
+}
+
+}  // namespace fsw::scene

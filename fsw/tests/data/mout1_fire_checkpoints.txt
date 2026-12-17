@@ -1,0 +1,37 @@
+# tools/pcsx2/combatcap.py build/cc_fire.txt 2400 --unlock --abs --keys '1790 down square; 1794 up square;
+# 1815 down lright; 1835 up lright; 1880 down cross; 1884 up cross' from mout1_start: the checkpoints of
+# tools/routes/mout1_fire.route. Ticks are MissionHandler::_nFrames (the port's VBlank - 3354: the trace's t). Lines:
+#   hud <tick> <state> <viewed> <selected>         the HUD's state changes (CHUDCmd +0x128)
+#   tcursor <tick> <yaw> <pitch>                   CTargetCursor +0x50 / +0x54 (20 steps of the stick here)
+#   fire <tick> <target xyz> <box pos xyz> <box dir xyz> <cosine> <bits>   the CAITeamFireAction when it shows up:
+#                                                  +0x3c (the target point), +0xac / +0xb8 (the box), +0x1c0, +0x328
+#   cone <tick> <human> <cosine> <dir xyz>         CAISoldier +0x138 / +0x12c (SetFireSectorCone)
+#   firefacing <tick> <human> <facing>             CHuman +0xb0 once the soldiers turned to the target point
+#   pos <tick> <human> <x y z>                     CHuman +0x43c (nobody moves)
+#   posture <tick> <human> <idle>                  CHuman +0x1b8 changes to <idle> at this tick: each soldier's
+#                                                  CAISoldierGetLOSAction kneels him after his desync wait (the
+#                                                  H lines' last field; human 2 knelt already, from his idle)
+hud 1796 CHUDTeamTargetingState 0 0
+hud 1887 CHUDInactiveState 0 0
+tcursor 1797 2.17627 -0.00020
+tcursor 1850 2.43252 -0.00020
+fire 1887 -91.1296 2.0104 93.3488 -83.5399 1.7500 86.8375 -0.75896 -0.00020 0.65113 0.9438583 00010610
+cone 2100 0 0.9438583 -0.74616 0.15401 0.64771
+cone 2100 2 0.9438583 -0.79531 0.16482 0.58336
+cone 2100 3 0.9438583 -0.91972 0.18946 0.34382
+cone 2100 7 0.9438583 -0.86022 0.17712 0.47818
+firefacing 2100 0 -0.85430
+firefacing 2100 2 -0.93363
+firefacing 2100 3 -1.21236
+firefacing 2100 7 -1.05953
+pos 2100 0 -83.63467 0.46344 86.84236
+pos 2100 2 -83.66527 0.46344 87.87330
+pos 2100 3 -83.62019 0.46344 90.54118
+pos 2100 7 -83.61639 0.46344 89.17191
+posture 1927 3 3
+posture 1940 7 3
+posture 1966 0 3
+# the AI / camera seeds of mout1_fire_steps.txt (combatcap.py's polled R lines) are compared up to tick 1886: on 1887
+# the original's VO picks a speaker (CAITeam::RandomMember) and CAISoldierPointFireAction::Setup draws per soldier
+# (neither ported yet); later a few polled camera seeds are torn (2136: randhook.py's exact record agrees with the port)
+seedsto 1886

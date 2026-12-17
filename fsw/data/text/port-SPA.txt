@@ -1,0 +1,199 @@
+# Spanish: the port's menu text over game-SPA.txt (main/menu_text.h): console wording made neutral
+# (memory cards, controller ports, console button names, network configuration files, Xbox Live) and the
+# port's own keys. Tokens: {OK} / {BACK} the menus' accept / back, {A} {B} {X} {Y} the pad's face buttons
+# (South, East, West, North; the keyboard's Action / Cancel / Take cover / Switch teams keys), {START}.
+code.info.pressAndHoldA	Recuerda mantener pulsado {A}.
+code.info.pressAndHoldB	Recuerda mantener pulsado {B}.
+code.info.pressAndHoldX	Recuerda mantener pulsado {X}.
+code.info.pressAndHoldY	Recuerda mantener pulsado {Y}.
+menu.Error.Adapter	No se ha encontrado ninguna conexión de red. Comprueba la conexión de red y vuelve a intentarlo, o vuelve al menú principal para jugar sin conexión.
+menu.Error.DeleteFailB	No se han podido borrar los datos guardados. Comprueba que se puede escribir en la carpeta de partidas guardadas. Selecciona Sí para reintentar o No para continuar sin guardar.
+menu.Error.SaveFailB	No se ha podido guardar. Comprueba que se puede escribir en la carpeta de partidas guardadas. Selecciona Sí para reintentar o No para continuar sin guardar.
+menu.Error.LoadFailB	Es posible que los datos estén dañados. Comprueba que se puede leer la carpeta de partidas guardadas. Selecciona Sí para reintentar o No para continuar sin guardar.
+Menu.Error.Disconnected	No se puede conectar. Comprueba la conexión de red y vuelve a intentarlo.
+Menu.Error.ObtainingUserAccounts	No se puede conectar. Comprueba la conexión de red y vuelve a intentarlo.
+Menu.Error.StartOnlineServiceFailed	No se puede conectar. Comprueba la conexión de red y vuelve a intentarlo.
+Menu.Error.Live.Accountold	Esta cuenta no está actualizada. Pulsa {OK} para actualizar la cuenta o {BACK} para cancelar.
+Menu.Error.Live.AcctHasMessage	Tienes un nuevo mensaje en línea. Pulsa {OK} para leerlo ahora o {BACK} para leerlo más tarde.
+Menu.Error.Live.Busy	El servicio en línea está muy ocupado. Pulsa {OK} para reintentar o {BACK} para cancelar.
+Menu.Error.Live.ServiceBusy	El servicio WarriorSpy está muy ocupado. Pulsa {OK} para reintentar o {BACK} para cancelar.
+Menu.Error.Live.FailedAccessService	Se ha producido un error de red. Pulsa {OK} para continuar.
+Menu.Error.Live.ServiceUnavailable	Se ha producido un error de red. Pulsa {OK} para continuar.
+menu.Error.Live.NoLiveIngame	Se ha producido un error de red. Pulsa {OK} para continuar.
+Menu.Error.Live.ImpMsgWaiting	Tienes un mensaje importante de WarriorSpy. Pulsa {OK} para leerlo.
+Menu.Error.Live.NoNetworkConnection	Se ha perdido la conexión de red. Se te desconectará de la red. Pulsa {OK} para ir al menú principal.
+Menu.Error.Live.UpdateRequired	Hay una actualización obligatoria del servicio WarriorSpy. Pulsa {OK} para actualizar o {BACK} para cancelar. No podrás conectarte a WarriorSpy hasta que se instale la actualización.
+Menu.Error.Live.SilentLogonDisabled	El inicio de sesión automático no está activado.
+Menu.Error.Live.NoAccount	No se han encontrado cuentas de usuario.
+menu.Error.OutOfSpace	No hay espacio libre suficiente para guardar tus datos. Debes liberar otros %1KB. Elige Sí para reintentar o No para continuar sin guardar.
+menu.error.UnformattedCard	No se han podido leer los datos guardados. ¿Quieres restablecerlos? Elige Sí para restablecer o No para continuar sin guardar.
+menu.warnings.FormatConfirm	¿Seguro que quieres restablecer los datos guardados? Elige Sí para restablecer o No para continuar sin guardar.
+menu.warnings.Formatting	Restableciendo los datos guardados. No salgas del juego ni apagues el equipo.
+menu.warnings.FormatFailed	Error al restablecer.
+menu.warnings.FormatFailedB	¿Quieres volver a intentar restablecer los datos guardados? Elige Sí para reintentar o No para continuar sin guardar.
+menu.Globals.DontTurnOffConsole	No salgas del juego ni apagues el equipo.
+menu.ingame.loseoption2	¡Misión fallida! Pulsa {OK} para reiniciar la misión.
+menu.ingame.loseoption3	¡Misión fallida! Pulsa {OK} para cargar el último punto de guardado.
+menu.Intro.StartMenu.PressStartBegin	Pulsa {START} para empezar
+menu.Intro.StartMenu.PressStartBegin@touch	Toca la pantalla para empezar
+menu.Profile.NoMore	Sin espacio libre suficiente para datos guardados (%1KB) solo se puede conservar un perfil. Si creas un perfil nuevo ahora, perderás tu perfil actual.
+menu.Shell.Memcard.Checking	Comprobando los datos guardados.
+menu.warnings.Autosave	Full Spectrum Warrior guarda automáticamente. Mientras se muestre el icono de guardado, no salgas del juego ni apagues el equipo.
+menu.warnings.LoseProfile	¿Quieres guardar el perfil y los ajustes actuales? Si eliges No, perderás el perfil no guardado.
+menu.warnings.MissingCard	No se han podido escribir los datos guardados. Se necesitan %1KB de espacio libre para guardar estos datos. Elige Sí para reintentar o No para continuar sin guardar.
+menu.warnings.NoMemcard	No se han podido escribir los datos guardados. Elige Sí para reintentar o No para continuar sin guardar.
+menu.Shell.Online.DNASAuth	Conectando a la red...
+menu.Shell.Online.DNASLogo	 
+menu.warnings.DNASUserCancel	Se ha cancelado la conexión a la red.
+menu.Shell.Online.GetCFG	Cargando tus ajustes de red
+menu.Shell.Online.NetCFGError	Tus ajustes de red están dañados y no se pueden usar.
+menu.Shell.Online.NetCFGMagic	Tus ajustes de red están dañados y no se pueden usar.
+menu.Shell.Online.NetworkCFG	ELIGE TUS AJUSTES DE RED
+menu.Shell.Online.NoNetCFG	No se han encontrado ajustes de red válidos.
+menu.warnings.NoYNCF	No se han encontrado ajustes de red válidos.
+menu.warnings.controller.OutBoot	No se ha detectado ningún mando.\r\nConecta un mando.
+menu.warnings.controller.EFIGSOutBoot	No se ha detectado ningún mando.\r\nConecta un mando.
+menu.warnings.Controller.out0	Vuelve a conectar el mando 1.
+menu.warnings.Controller.out1	Vuelve a conectar el mando 2.
+menu.warnings.Controller.out2	Vuelve a conectar el mando 3.
+menu.warnings.Controller.out3	Vuelve a conectar el mando 4.
+menu.warnings.xlive.CrossGameInvite	Se necesita %1 para unirse a esta partida.
+menu.xboxlive.feedback.cancel_loading	Pulsa {BACK} para cancelar y volver al menú principal.
+menu.XBoxLive.XBoxLiveLogin.ObtainPasswordMenu.EnterPassCode	Introduce el código de acceso y pulsa {OK} para confirmar
+menu.xlive.game.warningbadconnection	Las condiciones de la red pueden afectar a esta partida. Pulsa {OK} para jugar de todos modos o {BACK} para salir.
+menu.XBoxLive.Trade.NoSpace	No hay espacio libre suficiente para recibir una repetición.
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.HearVoiceOver	Voz por altavoces
+menu.InGame.PauseMenu.LiveLobby	SALA DE WARRIORSPY
+menu.InGame.PauseMenu.MyLive	Opciones en línea
+menu.XBoxLive.General.LiveMainMenu.MyLive	Opciones en línea
+menu.XBoxLive.General.MyLiveMenu.Header	OPCIONES EN LÍNEA
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.XBoxLiveOptions	OPCIONES EN LÍNEA
+menu.Shell.General.MainMenu.XBoxLive	En línea\r\n
+menu.Shell.Options.OptionsMenu.XboxLive	En línea
+menu.xboxLive.General.XboxLive	EN LÍNEA
+menu.XBoxLive.XBoxLiveLogin.LogonLiveMenu.XBoxLive	CUENTA DE WARRIORSPY
+menu.XBoxLive.XBoxLiveLogin.ConfirmAcctCreationMenu.CreateNewAccount	CREAR NUEVA CUENTA
+menu.XBoxLive.XBoxLiveLogin.AuthenticatingProcess.ConnectingXboxLive	Conectando... Espere.
+menu.Shell.Options.ControlsMenu.ViewController	Ver controles
+port.button.cross	Equis
+port.button.circle	Círculo
+port.button.square	Cuadrado
+port.button.triangle	Triángulo
+port.key.enter	Intro
+port.key.escape	Esc
+menu.port.adhoc.Unavailable	No se pudo iniciar el modo ad hoc. Comprueba que la conexión Wi-Fi está activada y el modo avión desactivado, e inténtalo de nuevo.
+menu.port.friends.SignIn	Inicia sesión en WarriorSpy con una cuenta para usar la lista de amigos.
+menu.port.adhoc.Lost	Se ha perdido la conexión ad hoc.
+menu.port.adhoc.NoAnswer	El anfitrión no ha respondido. Mantén los dos sistemas cerca e inténtalo de nuevo.
+menu.port.adhoc.Full	Esta partida está completa.
+menu.port.adhoc.Declined	El anfitrión no ha podido aceptarte. Inténtalo de nuevo.
+menu.port.adhoc.NoResponse	El otro jugador no ha respondido.
+menu.port.adhoc.Title	AD HOC
+menu.port.adhoc.Lobby	SALA AD HOC
+# LAN co-op errors (network/lan.cpp), in the network error message box
+menu.port.lan.Title	LAN
+menu.port.lan.Lobby	SALA LAN
+menu.port.lan.Unavailable	No se pudo iniciar el juego en LAN. Comprueba la conexión de red e inténtalo de nuevo.
+menu.port.lan.PortBusy	Otro programa está usando el puerto LAN. Ciérralo e inténtalo de nuevo.
+menu.port.lan.Lost	Se ha perdido la conexión LAN.
+menu.port.lan.NoAnswer	El anfitrión no ha respondido. Comprueba que ambos jugadores estén en la misma red e inténtalo de nuevo.
+menu.port.lan.Full	Esta partida está completa.
+menu.port.lan.Version	El anfitrión usa otra versión del juego.
+menu.port.lan.NoResponse	El otro jugador no ha respondido.
+menu.port.online.Version	El otro jugador usa otra versión del juego. Ambos jugadores necesitan la misma versión para jugar juntos.
+menu.port.online.Content	Los datos de la misión o las opciones de juego del otro jugador son distintos de los tuyos. Ambos jugadores necesitan la misma edición y versión del juego.
+menu.port.online.UpdateRequired	Esta versión del juego es demasiado antigua para WarriorSpy. Actualiza el juego a la versión más reciente para jugar en línea.
+menu.port.online.NewerVersion	Hay una versión más reciente del juego (%1). Puedes seguir jugando en línea; actualiza cuando puedas.
+menu.port.online.Restart	El servidor se reiniciará en %1 minutos
+menu.port.online.RestartOne	El servidor se reiniciará en 1 minuto
+menu.port.online.RestartNow	El servidor se está reiniciando
+menu.port.online.Restarting	El servidor WarriorSpy se está reiniciando para una actualización. Vuelve a iniciar sesión en un minuto.
+# Button names for the tokens
+port.pad.lstick	el joystick izquierdo
+port.pad.rstick	el joystick derecho
+port.pad.lsbutton	Botón del joystick izquierdo
+port.pad.rsbutton	Botón del joystick derecho
+port.pad.dpad	la cruceta
+port.pad.dpad.ps	los botones de dirección
+port.pad.dup	arriba en la cruceta
+port.pad.ddown	abajo en la cruceta
+port.pad.dleft	izquierda en la cruceta
+port.pad.dright	derecha en la cruceta
+port.pad.dup.ps	el botón de dirección arriba
+port.pad.ddown.ps	el botón de dirección abajo
+port.pad.dleft.ps	el botón de dirección izquierda
+port.pad.dright.ps	el botón de dirección derecha
+port.vita.rear	el panel táctil trasero
+port.vita.gps	el icono GPS
+port.vita.report	el icono Informe
+port.key.mouse	el ratón
+port.key.lmouse	el botón izquierdo del ratón
+port.key.mmouse	el botón central del ratón
+port.key.rmouse	el botón derecho del ratón
+port.key.wheelup	la rueda del ratón (arriba)
+port.key.wheeldown	la rueda del ratón (abajo)
+port.key.space	Espacio
+# Lesson objectives and hints that name buttons
+script.training1_0.L1_OBJ_FaceEast	Utiliza {RS} para girar la cámara hacia el este y pulsa {A} para cambiar la orientación del equipo Alfa.
+script.training1_0.L1_OBJ_Short_FaceEast	Oriéntate hacia el este y pulsa {A}.
+script.training1_0.L1_OBJ_FaceNorth	Utiliza {RS} para girar la cámara hacia el norte y pulsa {A} para cambiar la orientación del equipo Alfa.
+script.training1_0.L1_OBJ_Short_FaceNorth	Oriéntate hacia el norte y pulsa {A}.
+script.training1_0.L1_OBJ_FaceWest	Utiliza {RS} para girar la cámara hacia el oeste y pulsa {A} para cambiar la orientación del equipo Alfa.
+script.training1_0.L1_OBJ_Short_FaceWest	Oriéntate hacia el oeste y pulsa {A}.
+script.training1_0.L1_OBJ_FaceSouth	Utiliza {RS} para girar la cámara hacia el sur y pulsa {A} para cambiar la orientación del equipo Alfa.
+script.training1_0.L1_OBJ_Short_FaceSouth	Oriéntate hacia el sur y pulsa {A}.
+script.training1_0.L1_OBJ_MoveCancel	Conduce al equipo Alfa al objetivo. Pulsa {B} para cancelar el movimiento antes de que lleguen.
+script.training1_0.L1_OBJ_Short_MoveCancel	Conduce al equipo Alfa pero pulsa {B} para cancelar.
+script.training1_1.L2_OBJ_FireSector	Pulsa {X}, mueve {LS} para colocar el cursor sobre las OPFOR y pulsa {A} para confirmar la orden.
+script.training1_1.L2_OBJ_FireSector@kbm	Pulsa {ACTION_BUTTON}, mueve el ratón para colocar el cursor sobre las OPFOR y vuelve a pulsar {ACTION_BUTTON} para confirmar la orden.
+script.training1_3.L4_OBJ_BoundWall	Conduce al equipo Bravo al objetivo. Coloca el cursor de movimiento en la ubicación y mantén pulsado {A}. Establece el sector de fuego sur y pulsa {A}.
+script.training1_3.L4_OBJ_BoundCorner	Conduce al equipo Alfa al objetivo. Coloca el cursor de movimiento en la ubicación y mantén pulsado {A}. Establece el sector de fuego oeste y pulsa {A}.
+script.training1_3.L4_OBJ_FireSectorEast	Coloca un sector de fuego para cubrir el este pulsando {X}, mueve el sector y pulsa {A} para confirmar la ubicación.
+script.training1_3.L4_OBJ_FireSectorEast@kbm	Coloca un sector de fuego para cubrir el este pulsando {ACTION_BUTTON}, mueve el sector y vuelve a pulsar {ACTION_BUTTON} para confirmar la ubicación.
+script.training1_3.L4_OBJ_FireSector	Coloca un sector de fuego para cubrir el norte pulsando {X}, mueve el sector y pulsa {A} para confirmar la ubicación.
+script.training1_3.L4_OBJ_FireSector@kbm	Coloca un sector de fuego para cubrir el norte pulsando {ACTION_BUTTON}, mueve el sector y vuelve a pulsar {ACTION_BUTTON} para confirmar la ubicación.
+script.training1_3.L4_OBJ_Suppress	Elimina las OPFOR colocando un sector de fuego sobre ellas y manteniendo pulsado {A}.
+script.training1_4.L5_OBJ_Mortar	Solicita un ataque de morteros para ese blindado. Mantén pulsado {X}, pulsa {DUP} y, a continuación, mueve el cursor sobre el blindado y pulsa {A}.
+script.training1_4.L5_OBJ_Mortar@kbm	Solicita un ataque de morteros para ese blindado. Pulsa {INDIRECT_FIRE} para mostrar el cursor de ataque y, a continuación, mueve el cursor sobre el blindado y pulsa {ACTION_BUTTON} para confirmar.
+script.trainingAll.OBJ_ZoomHere	Aumenta el zoom en la ubicación del marcador del objetivo manteniendo pulsado {LB}.
+0x75f92a91	Coloca el cursor de movimiento para el equipo Bravo en el objetivo, mantén pulsado {A}, mueve el sector de fuego sobre el objetivo y, a continuación, vuelve a mantener pulsado {A}.
+0x80b1b352	Pulsa {X} para mostrar el cursor de sector de fuego.
+0x80b1b352@kbm	Pulsa {ACTION_BUTTON} para mostrar el cursor de sector de fuego.
+0xb2a18a2f	Conduce al equipo que lleva al soldado herido al centro de evacuación. Comprueba que aparece el icono de la cruz en la parte inferior derecha de la pantalla y pulsa {A}.
+0xfafee1cc	Apunta a la zona borrosa con {LS} y \npulsa {A}.
+0xbb26e6b2	En primer lugar, mantén pulsado {RB}.
+0x1e65f063	Usa {RS} para mirar al otro lado\nde la esquina en busca de enemigos.
+0xafebfa3e	Usa {RS} para\nmirar al otro lado de la esquina.
+0x204e90c4	Al pulsar {RT} se abre el minimapa GPS.\n{A} cambia entre los modos de mapa y de objetivos de la misión.
+0xfd2ec9bc	Cuando veas una luz roja parpadeante en el receptor, pulsa\n{LT} para informar y recibir órdenes nuevas.
+0x77345530	A continuación, selecciona una posición del equipo con {DPAD}.
+# WarriorSpy cross-save (ui/shell.cpp, the profile menu's L1 / R1) and the replay limit
+menu.port.cloud.Title	WARRIORSPY
+menu.port.cloud.LegendUpload	Subir
+menu.port.cloud.LegendDownload	Descargar
+menu.port.cloud.Connecting	Conectando con WarriorSpy...
+menu.port.cloud.Uploading	Subiendo el perfil %1 a WarriorSpy...
+menu.port.cloud.Downloading	Descargando el perfil %1 de WarriorSpy...
+menu.port.cloud.ConfirmUpload	¿Subir el perfil %1 a WarriorSpy?\r\nEste sistema: %2\r\nWarriorSpy: %3\r\nEl perfil de WarriorSpy se sustituirá.
+menu.port.cloud.ConfirmDownload	¿Descargar el perfil %1 de WarriorSpy?\r\nWarriorSpy: %2\r\nEste sistema: %3\r\nSe conservará una copia de seguridad del perfil de este sistema.
+menu.port.cloud.Slot	%1, guardado el %2 en %3
+menu.port.cloud.SlotNone	ningún perfil guardado
+menu.port.cloud.Local	%1, guardado el %2
+menu.port.cloud.LocalNone	ningún perfil con este nombre
+menu.port.cloud.Uploaded	El perfil %1 se ha subido a WarriorSpy.
+menu.port.cloud.Downloaded	El perfil %1 se ha descargado de WarriorSpy.
+menu.port.cloud.Empty	No hay ningún perfil guardado en WarriorSpy para esta cuenta.
+menu.port.cloud.Denied	Nombre de usuario o contraseña incorrectos.
+menu.port.online.PasswordLength	La contraseña es demasiado corta. Debe tener entre 8 y 16 caracteres.
+menu.port.online.ShowPassword	Mostrar contraseña
+menu.port.online.HidePassword	Ocultar contraseña
+menu.port.cloud.Limited	Demasiadas solicitudes. Espera un rato y vuelve a intentarlo.
+menu.port.cloud.Full	WarriorSpy no tiene espacio para más partidas guardadas ahora mismo. Inténtalo más tarde.
+menu.port.cloud.TooLarge	Este perfil es demasiado grande para WarriorSpy. Borra algunas repeticiones y vuelve a intentarlo.
+menu.port.cloud.Disabled	El juego en línea está desactivado.
+menu.port.cloud.Failed	No se ha podido transferir el perfil. Comprueba la conexión de red y vuelve a intentarlo.
+menu.port.cloud.Damaged	El perfil de WarriorSpy está dañado y no se ha instalado.
+menu.port.cloud.NoRoom	No hay espacio para otro perfil. Borra un perfil y vuelve a intentarlo.
+menu.port.replay.Full	No hay espacio para otra repetición en este perfil. Borra una repetición o sobrescribe una con el mismo nombre.
+# the Online menu's Discord screen (ui/discord_menu.h): Open Link failed
+port.discord.openFailed	No se pudo abrir el enlace.

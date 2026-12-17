@@ -1,0 +1,57 @@
+name: Vita package
+
+# Every push and pull request; the release workflow (release.yml) calls it too, with release: true, for the release's
+# FSWPORT01.vpk (version, commit and date compiled in, as the other packages).
+"on":
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  vita:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned VitaSDK
+        env:
+          SDK_URL: https://github.com/vitasdk/autobuilds/releases/download/sdk-snapshot-20260825.611.1/vitasdk-x86_64-linux-gnu-2026-08-25_12-51-16.tar.bz2
+          SDK_SHA256: ff0e1aa1d968222a98836fcb90ed2cd3e6f5b53074e94d69f8057c718b607a06
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fLsS --retry 3 "$SDK_URL" -o sdk.tar.bz2
+          echo "$SDK_SHA256  sdk.tar.bz2" | sha256sum -c -
+          tar -xjf sdk.tar.bz2
+          echo "VITASDK=$RUNNER_TEMP/vitasdk" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/vitasdk/bin" >> "$GITHUB_PATH"
+      - name: Build using checked-in shader programs
+        env:
+          RELEASE: ${{ inputs.release && '1' || '' }}
+        run: |
+          release=()
+          if [ -n "$RELEASE" ]; then
+            release=(-DFSW_RELEASE_BUILD=ON "-DFSW_BUILD_COMMIT=${GITHUB_SHA::8}" "-DFSW_BUILD_DATE=$(date -u +%Y-%m-%d)")
+          fi
+          cmake --preset vita -DCMAKE_COMPILE_WARNING_AS_ERROR=ON "${release[@]}"
+          cmake --build --preset vita
+          cd build/vita/fsw
+          unzip -t FSWPORT01.vpk
+          sha256sum FSWPORT01.vpk > FSWPORT01.vpk.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FSWPORT01
+          path: |
+            build/vita/fsw/FSWPORT01.vpk
+            build/vita/fsw/FSWPORT01.vpk.sha256
+          if-no-files-found: error

@@ -1,0 +1,29 @@
+# tools/pcsx2/ordercap.py from mout1_start (lesson locks off): Alpha's move order to the wall at the course's
+# first low wall. Lines: order <tick> <the cursor's position the tick before Cross>; action <tick> <the
+# CAITeamMoveFormationAction's position +0x30>; facing <tick> <its facing +0x54>; start <human> <x y z> (CHuman +0x43c at the order);
+# path <human> <tick> <n> <waypoints x y z> (the tick CSoldier::SetPath's list shows up); end <human> <x y z> (the
+# last tick's +0x43c); last <tick>
+order 1877 -87.302612 0.000000 99.009117
+action 1877 -87.302605 0.300000 99.349998
+facing 1877 -0 0 -0.99999994
+start 0 -83.63496 0.91043 86.84248
+start 1 -87.21665 0.91043 88.03882
+start 2 -83.66557 0.46345 87.87340
+start 3 -83.62051 0.91043 90.54124
+start 4 -87.17414 0.46345 86.89975
+start 5 -87.23430 0.91043 89.47807
+start 6 -87.29777 0.91043 90.65881
+start 7 -83.61669 0.91043 89.17199
+path 3 1985 2 -83.62035 -0.15000 90.54124 -89.00259 0.30000 99.35000
+path 7 2011 2 -83.61653 -0.15000 89.17199 -88.20259 0.30000 99.35000
+path 2 2036 2 -83.66541 -0.15000 87.87340 -86.40260 0.30000 99.35000
+path 0 2061 2 -83.63480 -0.15000 86.84248 -87.30260 0.30000 99.35000
+end 0 -87.08578 0.94607 98.60267
+end 1 -87.21665 0.91043 88.03882
+end 2 -86.40270 0.61344 99.35012
+end 3 -89.00291 0.60921 99.34968
+end 4 -87.17414 0.46345 86.89975
+end 5 -87.23430 0.91043 89.47807
+end 6 -87.29777 0.91043 90.65881
+end 7 -88.20271 1.05336 99.35001
+last 2207

@@ -1,0 +1,148 @@
+# Italian: the port's native English captions ("Video", "Quit"...) translated, by English text
+# (main/menu_text.h). The controls draw a caption's translation when there is one.
+Video	Video
+Vita settings	Impostazioni Vita
+VITA SETTINGS	IMPOSTAZIONI VITA
+Touch controls	Comandi touch
+TOUCH CONTROLS	COMANDI TOUCH
+Rear left	Posteriore sinistro
+Rear right	Posteriore destro
+Front left	Anteriore sinistro
+Front right	Anteriore destro
+VIDEO OPTIONS	OPZIONI VIDEO
+ADVANCED VIDEO	VIDEO AVANZATO
+RENDERING	RENDERING
+DISPLAY	SCHERMO
+Display	Schermo
+Advanced	Avanzate
+Rendering	Rendering
+Brightness	Luminosità
+Quality	Qualità
+Texture detail	Dettaglio texture
+Environment detail	Dettaglio ambiente
+Character detail	Dettaglio personaggi
+Shadows	Ombre
+Bloom	Bloom
+Dynamic lights	Luci dinamiche
+Dynamic resolution	Risoluzione dinamica
+Target FPS	FPS obiettivo
+Minimum scale	Scala minima
+Anisotropy	Anisotropia
+Texture filter	Filtro texture
+Anti-aliasing	Antialiasing
+Window mode	Modalità finestra
+Windowed	Finestra
+Borderless	Senza bordi
+Fullscreen	Schermo intero
+Window size	Dimensioni finestra
+Aspect ratio	Proporzioni
+Resolution	Risoluzione
+HUD aspect	Proporzioni HUD
+Screen	Schermo
+V-sync	V-Sync
+Frame cap	Limite fotogrammi
+Frame rate	Fotogrammi/s
+30 (locked)	30 (fissi)
+25 (locked)	25 (fissi)
+Unlocked	Senza limite
+PS2 colours	Colori PS2
+Colours	Colori
+Port	Port
+Sharp fonts	Caratteri nitidi
+Original menu textures	Texture originali dei menu
+Lowest	Minimo
+Lower	Più basso
+Normal	Normale
+Low	Basso
+Medium	Medio
+High	Alto
+Highest	Massimo
+Custom	Personalizzato
+Original	Originale
+Nearest	Più vicino
+Linear	Lineare
+Default	Predefinito
+Dynamic	Dinamica
+Native	Nativa
+On	Sì
+Off	No
+AUDIO	AUDIO
+Disable sound	Disattiva audio
+Quality level	Livello qualità
+Sound effects	Effetti sonori
+Music	Musica
+Speech	Dialoghi
+Sound type	Tipo di audio
+Mono	Mono
+Stereo 3D	Stereo 3D
+Subtitles	Sottotitoli
+Language	Lingua
+Co-op voice: N/A	Voce co-op: N/D
+Defaults	Predefiniti
+Apply	Applica
+Back	Indietro
+Quit	Esci
+Multiplayer	Multigiocatore
+Port Credits	Riconoscimenti del port
+PORT CREDITS	RICONOSCIMENTI DEL PORT
+Native port   FridiNaTor1	Port nativo   FridiNaTor1
+WarriorSpy protocol reference   OpenSpy	Riferimento protocollo WarriorSpy   OpenSpy
+Split Screen	Schermo diviso
+Online	Online
+ONLINE	ONLINE
+Deploy	Schieramento
+No missions installed	Nessuna missione installata
+Mission unavailable	Missione non disponibile
+Host has an older game version	L'host ha una versione più vecchia
+Host has a newer game version	L'host ha una versione più recente
+P1 Pad 1   /   P2 Pad 2	G1 Pad 1   /   G2 Pad 2
+P1 Keyboard + Mouse   /   P2 Pad 1	G1 Tastiera + Mouse   /   G2 Pad 1
+P1 Pad 2   /   P2 Pad 1	G1 Pad 2   /   G2 Pad 1
+Layout   /   Auto	Disposizione   /   Auto
+Layout   /   Side by side	Disposizione   /   Affiancata
+Layout   /   Top and bottom	Disposizione   /   Sopra e sotto
+Create Game	Crea partita
+Join Game	Partecipa a partita
+Logout	Esci dall'account
+WarriorSpy ACCOUNT	ACCOUNT WARRIORSPY
+WarriorSpy LIVE LOBBY	SALA D'ATTESA WARRIORSPY
+Create WarriorSpy Account	Crea account WarriorSpy
+Login To WarriorSpy Account	Accedi all'account WarriorSpy
+Disconnect From Network	Disconnetti dalla rete
+ENTER USERNAME	INSERISCI NOME UTENTE
+ENTER PASSWORD	INSERISCI PASSWORD
+ENTER GAME SEARCH FILTER	INSERISCI FILTRO DI RICERCA
+Space	Spazio
+Del	Canc
+Unknown	Sconosciuto
+Chat	Chat
+Create Replay	Crea replay
+Continue solo	Continua da solo
+Mission complete. The session has ended.	Missione completata. La sessione è terminata.
+Your teammate left. You can continue offline without saving.	Il tuo compagno se n'è andato. Puoi continuare offline senza salvare.
+Your teammate left. This chapter is locked at this difficulty. You can continue without saving.	Il tuo compagno se n'è andato. Questo capitolo è bloccato a questa difficoltà. Puoi continuare senza salvare.
+# controller / keyboard page: player selector and status lines
+Player 1	Giocatore 1
+Player 2	Giocatore 2
+Player 1 controller defaults restored	Controller giocatore 1: impostazioni predefinite
+Player 2 controller defaults restored	Controller giocatore 2: impostazioni predefinite
+Keyboard and mouse defaults restored	Tastiera e mouse: impostazioni predefinite
+Ad Hoc	Ad hoc
+Disconnect	Disconnetti
+# LAN co-op (network/lan.h)
+LAN	LAN
+Host Game	Ospita partita
+PC EXTRAS	EXTRA PC
+PC extras	Extra PC
+Stressed voices	Voci sotto stress
+Lasting bullet holes	Fori di proiettile persistenti
+Visible flies	Mosche visibili
+Burning buildings	Edifici in fiamme
+Faster AI awareness	IA più reattiva
+Body limit	Limite di corpi
+Field of view	Campo visivo
+PC art	Grafica PC
+Auto	Auto
+# the Online menu's Discord screen (ui/discord_menu.h)
+Join our Discord!	Unisciti al nostro Discord!
+Open Link	Apri link

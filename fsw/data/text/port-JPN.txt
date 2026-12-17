@@ -1,0 +1,199 @@
+# Japanese: the port's menu text over game-JPN.txt (main/menu_text.h): console wording made neutral
+# (memory cards, controller ports, console button names, network configuration files, Xbox Live) and the
+# port's own keys. Tokens: {OK} / {BACK} the menus' accept / back, {A} {B} {X} {Y} the pad's face buttons
+# (South, East, West, North; the keyboard's Action / Cancel / Take cover / Switch teams keys), {START}.
+code.info.pressAndHoldA	{A} を長押ししてください
+code.info.pressAndHoldB	{B} を長押ししてください
+code.info.pressAndHoldX	{X} を長押ししてください
+code.info.pressAndHoldY	{Y} を長押ししてください
+menu.Error.Adapter	ネットワーク接続が見つかりません。ネットワーク接続を確認してもう一度お試しください。オフラインでプレイする場合はメインメニューに戻ってください
+menu.Error.DeleteFailB	セーブデータを削除できませんでした。セーブフォルダに書き込みできるか確認してください。再試行する場合は「はい」、セーブせずに続ける場合は「いいえ」を選択してください
+menu.Error.SaveFailB	セーブできませんでした。セーブフォルダに書き込みできるか確認してください。再試行する場合は「はい」、セーブせずに続ける場合は「いいえ」を選択してください
+menu.Error.LoadFailB	データが壊れている可能性があります。セーブフォルダを読み込めるか確認してください。再試行する場合は「はい」、セーブせずに続ける場合は「いいえ」を選択してください
+Menu.Error.Disconnected	接続できません。ネットワーク接続を確認してもう一度お試しください
+Menu.Error.ObtainingUserAccounts	接続できません。ネットワーク接続を確認してもう一度お試しください
+Menu.Error.StartOnlineServiceFailed	接続できません。ネットワーク接続を確認してもう一度お試しください
+Menu.Error.Live.Accountold	このアカウントは最新ではありません。{OK} でアカウントを更新するか、{BACK} でキャンセルしてください
+Menu.Error.Live.AcctHasMessage	新しいオンラインメッセージがあります。{OK} で今すぐ読むか、{BACK} で後で読んでください
+Menu.Error.Live.Busy	オンラインサービスは現在非常に込み合っています。{OK} で再試行するか、{BACK} でキャンセルしてください
+Menu.Error.Live.ServiceBusy	WarriorSpy サービスは現在非常に込み合っています。{OK} で再試行するか、{BACK} でキャンセルしてください
+Menu.Error.Live.FailedAccessService	ネットワークエラーが発生しました。{OK} で続けてください
+Menu.Error.Live.ServiceUnavailable	ネットワークエラーが発生しました。{OK} で続けてください
+menu.Error.Live.NoLiveIngame	ネットワークエラーが発生しました。{OK} で続けてください
+Menu.Error.Live.ImpMsgWaiting	WarriorSpy から重要なメッセージが届きました。{OK} でメッセージを読んでください
+Menu.Error.Live.NoNetworkConnection	ネットワーク接続が切断されました。ネットワークから切断されます。{OK} でメインメニューに戻ってください
+Menu.Error.Live.UpdateRequired	WarriorSpy サービスへの接続に必要な更新があります。{OK} で更新するか、{BACK} でキャンセルしてください。更新をインストールするまで WarriorSpy に接続できません
+Menu.Error.Live.SilentLogonDisabled	自動サインインが有効になっていません
+Menu.Error.Live.NoAccount	ユーザーアカウントが見つかりません
+menu.Error.OutOfSpace	データをセーブするための空き容量が足りません。あと %1KB の空き容量が必要です。再試行する場合は「はい」、セーブせずに続ける場合は「いいえ」を選択してください
+menu.error.UnformattedCard	セーブデータを読み込めませんでした。リセットしますか？ リセットする場合は「はい」、セーブせずに続ける場合は「いいえ」を選択してください
+menu.warnings.FormatConfirm	セーブデータをリセットしますか？ リセットする場合は「はい」、セーブせずに続ける場合は「いいえ」を選択してください
+menu.warnings.Formatting	セーブデータをリセットしています。ゲームを終了したり電源を切ったりしないでください
+menu.warnings.FormatFailed	リセットできませんでした
+menu.warnings.FormatFailedB	セーブデータのリセットを再試行しますか？ 再試行する場合は「はい」、セーブせずに続ける場合は「いいえ」を選択してください
+menu.Globals.DontTurnOffConsole	ゲームを終了したり電源を切ったりしないでください
+menu.ingame.loseoption2	ミッション失敗！ {OK} でミッションをやり直してください
+menu.ingame.loseoption3	ミッション失敗！ {OK} で最後のセーブポイントからロードしてください
+menu.Intro.StartMenu.PressStartBegin	{START} を押してください
+menu.Intro.StartMenu.PressStartBegin@touch	画面をタッチしてください
+menu.Profile.NoMore	セーブデータ用の空き容量 (%1KB) が足りないため、プロフィールは 1 つしか保存できません。今新しいプロフィールを作成すると、現在のプロフィールは失われます
+menu.Shell.Memcard.Checking	セーブデータを確認しています
+menu.warnings.Autosave	Full Spectrum Warrior はオートセーブ機能を使用しています。セーブアイコンの表示中はゲームを終了したり電源を切ったりしないでください
+menu.warnings.LoseProfile	現在のプロフィールと設定をセーブしますか？ 「いいえ」を選択すると、セーブしていないプロフィールは失われます
+menu.warnings.MissingCard	セーブデータを書き込めませんでした。このゲームデータのセーブには %1KB の空き容量が必要です。再試行する場合は「はい」、セーブせずに続ける場合は「いいえ」を選択してください
+menu.warnings.NoMemcard	セーブデータを書き込めませんでした。再試行する場合は「はい」、セーブせずに続ける場合は「いいえ」を選択してください
+menu.Shell.Online.DNASAuth	ネットワークに接続しています...
+menu.Shell.Online.DNASLogo	 
+menu.warnings.DNASUserCancel	ネットワークへの接続がキャンセルされました
+menu.Shell.Online.GetCFG	ネットワーク設定を読み込んでいます
+menu.Shell.Online.NetCFGError	ネットワーク設定が壊れているため使用できません
+menu.Shell.Online.NetCFGMagic	ネットワーク設定が壊れているため使用できません
+menu.Shell.Online.NetworkCFG	ネットワーク設定の選択
+menu.Shell.Online.NoNetCFG	有効なネットワーク設定が見つかりません
+menu.warnings.NoYNCF	有効なネットワーク設定が見つかりません
+menu.warnings.controller.OutBoot	コントローラーが検出されません\r\nコントローラーを接続してください
+menu.warnings.controller.EFIGSOutBoot	コントローラーが検出されません\r\nコントローラーを接続してください
+menu.warnings.Controller.out0	コントローラー 1 を再接続してください
+menu.warnings.Controller.out1	コントローラー 2 を再接続してください
+menu.warnings.Controller.out2	コントローラー 3 を再接続してください
+menu.warnings.Controller.out3	コントローラー 4 を再接続してください
+menu.warnings.xlive.CrossGameInvite	このゲームに参加するには %1 が必要です
+menu.xboxlive.feedback.cancel_loading	{BACK} でキャンセルしてメインメニューに戻ります
+menu.XBoxLive.XBoxLiveLogin.ObtainPasswordMenu.EnterPassCode	パスコードを入力し、{OK} で決定してください
+menu.xlive.game.warningbadconnection	ネットワークの状態がゲームに影響する可能性があります。{OK} でそのままプレイ、{BACK} で終了します
+menu.XBoxLive.Trade.NoSpace	リプレイを受け取るための空き容量が足りません
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.HearVoiceOver	スピーカーからの音声
+menu.InGame.PauseMenu.LiveLobby	WarriorSpy ロビー
+menu.InGame.PauseMenu.MyLive	オンラインオプション
+menu.XBoxLive.General.LiveMainMenu.MyLive	オンラインオプション
+menu.XBoxLive.General.MyLiveMenu.Header	オンラインオプション
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.XBoxLiveOptions	オンラインオプション
+menu.Shell.General.MainMenu.XBoxLive	オンライン
+menu.Shell.Options.OptionsMenu.XboxLive	オンライン
+menu.xboxLive.General.XboxLive	オンライン
+menu.XBoxLive.XBoxLiveLogin.LogonLiveMenu.XBoxLive	WarriorSpy アカウント
+menu.XBoxLive.XBoxLiveLogin.ConfirmAcctCreationMenu.CreateNewAccount	新規アカウントの作成
+menu.XBoxLive.XBoxLiveLogin.AuthenticatingProcess.ConnectingXboxLive	接続しています... しばらくお待ちください
+menu.Shell.Options.ControlsMenu.ViewController	操作方法を見る
+port.button.cross	×ボタン
+port.button.circle	○ボタン
+port.button.square	□ボタン
+port.button.triangle	△ボタン
+port.key.enter	Enter キー
+port.key.escape	Esc キー
+menu.port.adhoc.Unavailable	アドホックモードを開始できませんでした。Wi-Fiがオンで機内モードがオフになっていることを確認して、もう一度お試しください。
+menu.port.friends.SignIn	フレンドリストを使うには、アカウントでWarriorSpyにサインインしてください。
+menu.port.adhoc.Lost	アドホック接続が切断されました。
+menu.port.adhoc.NoAnswer	ホストから応答がありません。両方の本体を近づけて、もう一度お試しください。
+menu.port.adhoc.Full	このゲームにはもう参加できません。
+menu.port.adhoc.Declined	ホストに参加を受け付けてもらえませんでした。もう一度お試しください。
+menu.port.adhoc.NoResponse	相手のプレイヤーから応答がありません。
+menu.port.adhoc.Title	アドホック
+menu.port.adhoc.Lobby	アドホックロビー
+# LAN co-op errors (network/lan.cpp), in the network error message box
+menu.port.lan.Title	LAN
+menu.port.lan.Lobby	LANロビー
+menu.port.lan.Unavailable	LANプレイを開始できませんでした。ネットワーク接続を確認して、もう一度お試しください。
+menu.port.lan.PortBusy	LANポートは別のプログラムが使用しています。そのプログラムを終了して、もう一度お試しください。
+menu.port.lan.Lost	LAN接続が切断されました。
+menu.port.lan.NoAnswer	ホストが応答しませんでした。両方のプレイヤーが同じネットワークにいることを確認して、もう一度お試しください。
+menu.port.lan.Full	このゲームには空きがありません。
+menu.port.lan.Version	ホストは異なるバージョンのゲームを使用しています。
+menu.port.lan.NoResponse	相手のプレイヤーが応答しませんでした。
+menu.port.online.Version	相手のプレイヤーは異なるバージョンのゲームを使用しています。協力プレイには同じバージョンが必要です。
+menu.port.online.Content	相手のプレイヤーのミッションデータまたはゲームプレイ設定があなたのものと異なります。同じ版とバージョンのゲームが必要です。
+menu.port.online.UpdateRequired	このバージョンのゲームではWarriorSpyに接続できません。オンラインでプレイするには、ゲームを最新バージョンに更新してください。
+menu.port.online.NewerVersion	新しいバージョンのゲーム(%1)があります。このままオンラインでプレイできます。都合のよいときに更新してください。
+menu.port.online.Restart	サーバーはあと%1分で再起動します
+menu.port.online.RestartOne	サーバーはあと1分で再起動します
+menu.port.online.RestartNow	サーバーを再起動しています
+menu.port.online.Restarting	WarriorSpyサーバーは更新のため再起動しています。1分後にもう一度サインインしてください。
+# Button names for the tokens
+port.pad.lstick	左スティック
+port.pad.rstick	右スティック
+port.pad.lsbutton	左スティックボタン
+port.pad.rsbutton	右スティックボタン
+port.pad.dpad	十字ボタン
+port.pad.dpad.ps	方向キー
+port.pad.dup	十字ボタンの上
+port.pad.ddown	十字ボタンの下
+port.pad.dleft	十字ボタンの左
+port.pad.dright	十字ボタンの右
+port.pad.dup.ps	方向キーの上
+port.pad.ddown.ps	方向キーの下
+port.pad.dleft.ps	方向キーの左
+port.pad.dright.ps	方向キーの右
+port.vita.rear	背面タッチパッド
+port.vita.gps	GPSアイコン
+port.vita.report	報告アイコン
+port.key.mouse	マウス
+port.key.lmouse	マウスの左ボタン
+port.key.mmouse	マウスの中ボタン
+port.key.rmouse	マウスの右ボタン
+port.key.wheelup	マウスホイール（上）
+port.key.wheeldown	マウスホイール（下）
+port.key.space	スペース
+# Lesson objectives and hints that name buttons
+script.training1_0.L1_OBJ_FaceEast	{RS} で視点を東に向けます。{A} を押すとアルファの向きが変わります
+script.training1_0.L1_OBJ_Short_FaceEast	東を向いて {A} を押します
+script.training1_0.L1_OBJ_FaceNorth	{RS} で視点を北に向けます。{A} を押すとアルファの向きが変わります
+script.training1_0.L1_OBJ_Short_FaceNorth	北を向いて {A} を押します
+script.training1_0.L1_OBJ_FaceWest	{RS} で視点を西に向けます。{A} を押すとアルファの向きが変わります
+script.training1_0.L1_OBJ_Short_FaceWest	西を向いて {A} を押します
+script.training1_0.L1_OBJ_FaceSouth	{RS} で視点を南に向けます。{A} を押すとアルファの向きが変わります
+script.training1_0.L1_OBJ_Short_FaceSouth	南を向いて {A} を押します
+script.training1_0.L1_OBJ_MoveCancel	アルファを目標地点に移動させますが、到着する前に {B} で移動をキャンセルします
+script.training1_0.L1_OBJ_Short_MoveCancel	アルファを移動させますが、途中 {B} で移動をキャンセルします
+script.training1_1.L2_OBJ_FireSector	{X} を押してから、{LS} でターゲットサークルを敵に合わせます。{A} を押して命令を確定します
+script.training1_1.L2_OBJ_FireSector@kbm	{ACTION_BUTTON} を押してから、マウスを動かしてターゲットサークルを敵に合わせます。再び {ACTION_BUTTON} を押して命令を確定します
+script.training1_3.L4_OBJ_BoundWall	ブラボーを目標地点に警戒移動させます。移動カーソルを目標地点に合わせ、{A} を押したままにします。攻撃範囲を南に設定し、{A} を押します
+script.training1_3.L4_OBJ_BoundCorner	アルファを目標地点に警戒移動させます。移動カーソルを目標地点に合わせ、{A} を押したままにします。攻撃範囲を西に設定し、{A} を押します
+script.training1_3.L4_OBJ_FireSectorEast	{X} を押して、攻撃範囲を東に指定します。ターゲットサークルを動かし、{A} を押して確定します
+script.training1_3.L4_OBJ_FireSectorEast@kbm	{ACTION_BUTTON} を押して、攻撃範囲を東に指定します。ターゲットサークルを動かし、再び {ACTION_BUTTON} を押して確定します
+script.training1_3.L4_OBJ_FireSector	{X} を押して、攻撃範囲を北に指定します。ターゲットサークルを動かし、{A} を押して確定します
+script.training1_3.L4_OBJ_FireSector@kbm	{ACTION_BUTTON} を押して、攻撃範囲を北に指定します。ターゲットサークルを動かし、再び {ACTION_BUTTON} を押して確定します
+script.training1_3.L4_OBJ_Suppress	ターゲットサークルを敵に合わせ、{A} を押したままにすると、激しい射撃を浴びせて敵を一時的に押さえ込みます
+script.training1_4.L5_OBJ_Mortar	装甲車に対する迫撃砲の攻撃を要請します。{X} を押したまま {DUP} を押し、カーソルを装甲車にあわせ、{A} を押します
+script.training1_4.L5_OBJ_Mortar@kbm	装甲車に対する迫撃砲の攻撃を要請します。{INDIRECT_FIRE} を押し、カーソルを装甲車にあわせ、{ACTION_BUTTON} を押します
+script.trainingAll.OBJ_ZoomHere	{LB} を押したままにして、目標マーカーの地点をズームインします
+0x75f92a91	ブラボーの移動カーソルを目標地点にあわせ、{A} を押したままにします。目標地点に攻撃範囲をあわせ、{A} を押したままにします
+0x80b1b352	{X} を押してターゲットサークルを表示する
+0x80b1b352@kbm	{ACTION_BUTTON} を押してターゲットサークルを表示する
+0xb2a18a2f	負傷した兵士を CASEVAC まで運びます。画面右下に十字のアイコンが表示されているのを確認し、{A} を押します
+0xfafee1cc	{LS} でサークルをぼやけたエリアに合わせ、{A} を押す
+0xbb26e6b2	まず、{RB} を押したままにする
+0x1e65f063	{RS} を使って周囲を見回して、\n敵を探せ
+0xafebfa3e	{RS} で曲がり角周辺を\n見渡すことができる
+0x204e90c4	{RT} を押すと、GPS のミニマップが表示される。\n{A} で、ミニマップとミッション情報画面とを切り替えることができる
+0xfd2ec9bc	無線の赤いランプが点滅したら、{LT} を押し、\nレポートを聞いて新しい任務を確認しよう
+0x77345530	次に {DPAD} で兵士を選択する
+# WarriorSpy cross-save (ui/shell.cpp, the profile menu's L1 / R1) and the replay limit
+menu.port.cloud.Title	WARRIORSPY
+menu.port.cloud.LegendUpload	アップロード
+menu.port.cloud.LegendDownload	ダウンロード
+menu.port.cloud.Connecting	WarriorSpyに接続しています...
+menu.port.cloud.Uploading	プロフィール %1 をWarriorSpyにアップロードしています...
+menu.port.cloud.Downloading	プロフィール %1 をWarriorSpyからダウンロードしています...
+menu.port.cloud.ConfirmUpload	プロフィール %1 をWarriorSpyにアップロードしますか？\r\nこのシステム: %2\r\nWarriorSpy: %3\r\nWarriorSpyのプロフィールは上書きされます。
+menu.port.cloud.ConfirmDownload	プロフィール %1 をWarriorSpyからダウンロードしますか？\r\nWarriorSpy: %2\r\nこのシステム: %3\r\nこのシステムのプロフィールはバックアップとして保存されます。
+menu.port.cloud.Slot	%1、%2 に %3 でセーブ
+menu.port.cloud.SlotNone	セーブされたプロフィールなし
+menu.port.cloud.Local	%1、%2 にセーブ
+menu.port.cloud.LocalNone	この名前のプロフィールなし
+menu.port.cloud.Uploaded	プロフィール %1 をWarriorSpyにアップロードしました。
+menu.port.cloud.Downloaded	プロフィール %1 をWarriorSpyからダウンロードしました。
+menu.port.cloud.Empty	このアカウントのプロフィールはWarriorSpyにセーブされていません。
+menu.port.cloud.Denied	ユーザー名またはパスワードが違います。
+menu.port.online.PasswordLength	パスワードの文字数が足りません。パスワードは8から16文字で入力してください。
+menu.port.online.ShowPassword	パスワードを表示
+menu.port.online.HidePassword	パスワードを隠す
+menu.port.cloud.Limited	リクエストが多すぎます。しばらく待ってからもう一度お試しください。
+menu.port.cloud.Full	現在WarriorSpyにはこれ以上セーブできません。後でもう一度お試しください。
+menu.port.cloud.TooLarge	このプロフィールはWarriorSpyには大きすぎます。リプレイを削除してもう一度お試しください。
+menu.port.cloud.Disabled	オンラインプレイは無効になっています。
+menu.port.cloud.Failed	プロフィールを転送できませんでした。ネットワーク接続を確認してもう一度お試しください。
+menu.port.cloud.Damaged	WarriorSpyのプロフィールが壊れているため、インストールされませんでした。
+menu.port.cloud.NoRoom	これ以上プロフィールを作成できません。プロフィールを削除してもう一度お試しください。
+menu.port.replay.Full	このプロフィールにはこれ以上リプレイをセーブできません。リプレイを削除するか、同じ名前のリプレイに上書きしてください。
+# the Online menu's Discord screen (ui/discord_menu.h): Open Link failed
+port.discord.openFailed	リンクを開けませんでした。

@@ -1,0 +1,42 @@
+# WarriorSpy directory, NAT negotiation and relay for FSW online co-op.
+# Installed by install.sh: code in /opt/warriorspy/current (a release folder),
+# config /etc/warriorspy/server.ini (root only, passed as a credential),
+# accounts in /var/lib/warriorspy, rotated log in /var/log/warriorspy.
+[Unit]
+Description=WarriorSpy multiplayer directory and relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=warriorspy
+LogsDirectory=warriorspy
+WorkingDirectory=/var/lib/warriorspy
+LoadCredential=server.ini:/etc/warriorspy/server.ini
+ExecStart=/usr/bin/python3 -B /opt/warriorspy/current/server.py ${CREDENTIALS_DIRECTORY}/server.ini
+Restart=always
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_UNIX
+LimitNOFILE=8192
+MemoryMax=1G
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,309 @@
+#include "game/kbm_input.h"
+#include "game/players.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include "game/camera.h"
+#include "game/hud_cmd.h"
+#include "game/kbm_bindings.h"
+#include "main/settings.h"
+#include "render/frame_layout.h"
+#include "scene/viewport.h"
+#include "ui/ui_kbm.h"
+
+namespace fsw::game::kbm {
+namespace {
+
+bool gMissionHud = false;
+bool gTouch = false;
+
+bool RawDown(const input::KbmState& s, int key) {
+    if (key < 0) return false;
+    if (key < 512) return s.key(key);
+    if (key >= kMouseBase + 1 && key < kMouseBase + 32 && key < kWheelUp) return (s.mouseButtons >> (key - kMouseBase)) & 1;
+    return false;
+}
+
+int Clamp16384(int v) { return std::clamp(v, 0, 16383); }
+
+int NormalizePointer(int32_t pixel, int extent) {
+    return Clamp16384(int(int64_t(std::clamp(pixel, 0, extent)) * 16384 / extent));
+}
+
+}  // namespace
+
+const EdgeConfig& Edge() {
+    static const EdgeConfig c;
+    return c;
+}
+
+bool KeyDown(const input::KbmState& now, const input::KbmState& prev, int key) {
+    if (key == kWheelUp) return now.wheel > prev.wheel;
+    if (key == kWheelDown) return now.wheel < prev.wheel;
+    return RawDown(now, key);
+}
+
+bool CommandDown(const Bindings& b, int command, const input::KbmState& now, const input::KbmState& prev) {
+    for (int k : b.keys[size_t(command)])
+        if (KeyDown(now, prev, k)) return true;
+    return false;
+}
+
+void MapToPad(PlayerInput& p, const Bindings& b, const input::KbmState& now, int viewW, int viewH,
+              input::PadState& pad) {
+    using namespace input;
+    const bool clicked = (now.mouseButtons & ~p.prev.mouseButtons) != 0;
+    if (!p.have) {
+        p.prev = now;
+        p.have = true;
+        p.pointerMoved = false;
+    }
+    const KbmState& prev = p.prev;
+    p.lookMode = KeyboardPointer() && !PointerState();
+    auto down = [&](int c) { return CommandDown(b, c, now, prev); };
+    uint16_t bits = 0;
+    // ACTION is the PS2's Cross in every HUD state; the team state's own PC meaning (the target cursor) is
+    // CHUDInactiveState's. FACING is the PC's HUD command 8, the PS2's R3 (CHUDTeamState::DefaultHandleButton: the
+    // reorient).
+    if (down(kActionButton)) bits |= kCross;
+    if (down(kFacing)) bits |= kR3;
+    if (down(kSoldierView)) bits |= kR1; // CHUDTeamState 0x1f9ce8, release returns to team view
+    if (down(kCancel)) bits |= kCircle;
+    if (down(kSwitchTeams)) bits |= kTriangle;
+    if (down(kSelectTL)) bits |= kUp;
+    if (down(kSelectG)) bits |= kDown;
+    if (down(kSelectAR)) bits |= kLeft;
+    if (down(kSelectR)) bits |= kRight;
+    if (down(kGps)) bits |= kR2;
+    if (down(kReporting)) bits |= kL2;
+    // BaseHandleButton 16 / 17: zoom on / off; 15 held: the zoom while held (and its release ends the latch too)
+    if (down(kZoomIn)) p.zoomLatch = true;
+    if (down(kZoomOut)) p.zoomLatch = false;
+    const bool zoomHeld = down(kZoom);
+    if (!zoomHeld && CommandDown(b, kZoom, prev, prev)) p.zoomLatch = false;
+    if (zoomHeld || p.zoomLatch) bits |= kL1;
+    if (now.key(41)) bits |= kStart;  // Escape: the PC's HUD command 5 (Start), not rebindable
+    // the held MOVE_* keys (BaseHandleButton 24..27 count presses minus releases)
+    p.moveH = (down(kMoveRight) ? 1 : 0) - (down(kMoveLeft) ? 1 : 0);
+    p.moveV = (down(kMoveDown) ? 1 : 0) - (down(kMoveUp) ? 1 : 0);
+    // the held SELECT_* keys as CHUDGPSState::HandleButton 0x10305460 counts them (1 TL y + 1, 2 G y - 1, 3 AR x - 1,
+    // 4 R x + 1)
+    p.gpsX = (down(kSelectR) ? 1 : 0) - (down(kSelectAR) ? 1 : 0);
+    p.gpsY = (down(kSelectTL) ? 1 : 0) - (down(kSelectG) ? 1 : 0);
+    // TAKE_COVER and the grenade / indirect commands: the PC's own HUD ids 18..22, edges for CHUDCmd::Update
+    p.pcDown = p.pcUp = 0;
+    for (int c = kTakeCover, id = 18; id <= 22; c = c == kTakeCover ? kFragGrenade : c + 1, ++id) {
+        const bool was = CommandDown(b, c, prev, prev), is = down(c);
+        if (is && !was) p.pcDown |= 1u << (id - 18);
+        if (was && !is) p.pcUp |= 1u << (id - 18);
+    }
+    // Captured mouse: the motion is the camera's (the window layer reports relative motion as a running position).
+    p.lookX = p.lookY = 0;
+    if (p.lookMode) {
+        if (now.hasMousePosition && prev.hasMousePosition) {
+            p.lookX = now.mouseX - prev.mouseX;
+            p.lookY = now.mouseY - prev.mouseY;
+        }
+        const bool cursorHeld = down(kMovementCursor);
+        p.movementCursorReleased = p.movementCursorHeld && !cursorHeld;
+        p.movementCursorHeld = cursorHeld;
+        pad.buttons |= bits;
+        pad.connected = true;
+        SetPressuresFromButtons(pad);
+        p.prev = now;
+        return;
+    }
+    // The touch controls own the pointer (TouchPointer) and the MOVEMENT_CURSOR command while touch is in use.
+    if (gTouch) {
+        pad.buttons |= bits;
+        pad.connected = true;
+        SetPressuresFromButtons(pad);
+        p.prev = now;
+        return;
+    }
+    // The first absolute position can also arrive with a stationary click.
+    const bool resized = viewW != p.pointerViewWidth || viewH != p.pointerViewHeight;
+    if (viewW > 0 && viewH > 0 &&
+        ((now.hasMousePosition && (clicked || !prev.hasMousePosition || resized)) ||
+         now.mouseX != prev.mouseX || now.mouseY != prev.mouseY)) {
+        p.pointerX = NormalizePointer(now.mouseX, viewW);
+        p.pointerY = NormalizePointer(now.mouseY, viewH);
+        p.pointerMoved = true;
+        p.pointerViewWidth = viewW;
+        p.pointerViewHeight = viewH;
+    }
+    const bool cursorHeld = down(kMovementCursor);
+    p.movementCursorReleased = p.movementCursorHeld && !cursorHeld;
+    p.movementCursorHeld = cursorHeld;
+    pad.buttons |= bits;
+    pad.connected = true;
+    SetPressuresFromButtons(pad);
+    p.prev = now;
+}
+
+std::optional<scene::Vec3> PointerDirection(const PlayerInput& p, const ZeroCamera& camera,
+                                            const render::FrameLayout& layout) {
+    if (!p.pointerMoved || layout.outW <= 0 || layout.outH <= 0) return std::nullopt;
+    const float x = float(p.pointerX) * float(layout.outW) / 16384.0f;
+    const float y = float(p.pointerY) * float(layout.outH) / 16384.0f;
+    if (y < layout.rectY || y >= layout.rectY + layout.rectH) return std::nullopt;
+
+    // Invert the scene projection in frame coordinates. Wide output exposes more of the same projection.
+    scene::ViewportState viewport;
+    scene::XbSetCamera(&viewport, camera.View(camera.farZ));
+    const scene::Mat4& proj = viewport.proj;
+    const float side = ((x - layout.centreX) / layout.scaleX + 2048.0f - proj.m[2][0]) / proj.m[0][0];
+    const float up = ((y - layout.centreY) / layout.scaleY + 2048.0f - proj.m[2][1]) / proj.m[1][1];
+    return scene::Normalize(scene::TransformVector({1.0f, up, side}, camera.local));
+}
+
+int EdgeScroll(PlayerInput& p, CMainCamera& cam, float dt, int cursorSensitivity) {
+    const EdgeConfig& e = Edge();
+    // the arrow keys move the pointer (DAT_106de12c = 64: the slowest step)
+    if (p.moveH != 0 || p.moveV != 0) {
+        constexpr int kMinStep = 64;
+        int step = (0x100 - kMinStep) * cursorSensitivity;
+        step = ((((step + ((step >> 31) & 0xff)) >> 8) + kMinStep) * 4) / 3;
+        int n = int(e.pointerSpeed * dt * 150.0f);
+        if (n < 1) n = 1;
+        const int dx = p.moveH * n * step * 0x10, dy = p.moveV * n * step * 0x15;
+        p.pointerX = Clamp16384(p.pointerX + ((dx + ((dx >> 31) & 0xff)) >> 8));
+        p.pointerY = Clamp16384(p.pointerY + ((dy + ((dy >> 31) & 0xff)) >> 8));
+        p.pointerMoved = true;
+    }
+    if (!p.pointerMoved) return 1;
+    const float x = float(p.pointerX) * 6.1035156e-05f, y = float(p.pointerY) * 6.1035156e-05f;
+    const float zoom = ((cam.flags >> 3) & 1) ? e.zoomFactor : 1.0f;
+    const float sa = e.speedAzimuth * zoom * 0.7f, si = e.speedIncl * zoom * 0.7f;
+    int shape = 1;
+    if (x < e.edgeX) {
+        cam.azimuth += ((x - e.edgeX) / e.edgeX) * sa * dt;
+        CFCamMisc::RenormAng(&cam.azimuth);
+        shape = 6;
+    } else if (1.0f - e.edgeX < x) {
+        cam.azimuth += ((x - (1.0f - e.edgeX)) / e.edgeX) * sa * dt;
+        CFCamMisc::RenormAng(&cam.azimuth);
+        shape = 4;
+    }
+    float incl = cam.inclination;
+    bool moved = false;
+    if (y < e.edgeY) {
+        incl -= ((y - e.edgeY) / e.edgeY) * si * dt;
+        moved = true;
+        if (shape == 1) shape = 3;
+    } else if (1.0f - e.edgeY < y) {
+        incl -= ((y - (1.0f - e.edgeY)) / e.edgeY) * si * dt;
+        moved = true;
+        if (shape == 1) shape = 5;
+    }
+    if (moved) cam.inclination = std::clamp(incl, cam.minInclination, cam.maxInclination);
+    return shape;
+}
+
+PlayerInput& Player(int player) {
+    static PlayerInput p[2];
+    return p[player <= 0 ? 0 : 1];
+}
+
+void SetMissionHud(bool on) {
+    if (on && !gMissionHud) Player(0) = PlayerInput{};  // a new mission (or back from the pause menu): fresh state
+    gMissionHud = on;
+}
+bool MissionHud() { return gMissionHud; }
+bool KeyboardPointer() {
+    return (!coop::Split() || coop::Index() == 0) && gMissionHud && !gTouch &&
+           ui::kbm::LastDevice() == ui::kbm::Device::Keyboard;
+}
+bool UsingPointer() { return KeyboardPointer() || ((!coop::Split() || coop::Index() == 0) && gMissionHud && gTouch); }
+void SetTouch(bool on) { gTouch = on; }
+bool Touch() { return gTouch; }
+
+void TouchPointer(bool held, float x, float y, int viewW, int viewH, bool release) {
+    PlayerInput& p = Player(0);
+    p.movementCursorReleased = release;
+    p.movementCursorHeld = false;
+    if (!held || viewW <= 0 || viewH <= 0) {
+        p.pointerMoved = false;
+        return;
+    }
+    p.pointerX = NormalizePointer(int32_t(x), viewW);
+    p.pointerY = NormalizePointer(int32_t(y), viewH);
+    p.pointerViewWidth = viewW;
+    p.pointerViewHeight = viewH;
+    p.pointerMoved = true;
+}
+
+bool PointerState() {
+    const CHUDCmd* h = CHUDCmd::Get();
+    if (!h->State()) return false;
+    if (h->State() == &CHUDMoveCursorState::s_Instance) return true;
+    return h->State() == &CHUDGrenadeState::s_Instance && (h->flags & 0x2000);
+}
+
+void CentrePointer() {
+    PlayerInput& p = Player(0);
+    p.pointerX = p.pointerY = 8192;
+    p.pointerMoved = true;  // (DAT_106de168 = -1: the cursor picks under the pointer at once)
+}
+
+// The PC's camera axes from the mouse (CInputMapManager::Update 0x1032f1f0): the tick's mouse counts (the DirectInput
+// poll FUN_10454e00 sums lX / lY into DAT_10a23844 / 48, Input::Query hands them over and clears them), each
+// replaced by 450 (DAT_106df088) x dt, truncated, while its arrow keys are held (right / down add, left / up
+// subtract), kept as shorts; CameraHData / CameraVData negate them (FUN_1032de60), FUN_1032de80 scales them by the
+// camera sensitivity (CSettings +0x248, 0xc0 from DefaultControlsMenu 0x101a14f0; the port has no slider for it):
+// (((256 - 64) x s / 256 + 64) x v) / 256, both divisions truncating; FUN_1032ef20 sends each as v x 0.0091552455
+// (MAxisMove) to the camera: CMainCamera::HandleAxes 0x101ffe50 (HandlePcAxes).
+constexpr int kCameraSensitivity = 0xc0;
+int PcAxisScale(int v, int sensitivity) {
+    int s = (0x100 - 64) * sensitivity;
+    s = (s + ((s >> 31) & 0xff)) >> 8;
+    const int r = (s + 64) * v;
+    return (r + ((r >> 31) & 0xff)) >> 8;
+}
+int PcAxisInvert(int v) { return v == -0x8000 ? 0x7fff : -v; }
+
+void HudTick(float dt) {
+    if (!UsingPointer()) return;
+    CCameraManager* m = CCameraManager::Get();
+    if (!m) return;
+    PlayerInput& p = Player(0);
+    // CHUDGPSState::HandleAxes 0x10305360: the PC's GPS map scrolls by the held SELECT_* counts each tick, as the
+    // camera stick does on the PS2 (CHUDGPS::HandleAxes, axes 2); the mouse does not move it
+    CHUDCmd* gps = CHUDCmd::Get();
+    if (gps->State() == &CHUDGPSState::s_Instance) {
+        if (p.gpsX || p.gpsY) gps->State()->HandleAxes(*gps, 2, float(p.gpsX), float(p.gpsY), dt);
+        return;
+    }
+    // FUN_10304620 runs from CHUDMoveCursorState's Update (0x10306830) and the grenade state's: the edge scroll
+    if (PointerState()) {
+        EdgeScroll(p, *m->Main(), dt);
+        return;
+    }
+    // the grenade state (CHUDGrenadeState::Enter 0x103058a0 each tick): the held arrow keys (BaseHandleButton's
+    // MOVE_* counts) aim the grenade arc as the PS2's left stick
+    CHUDCmd* h = CHUDCmd::Get();
+    if (h->State() == &CHUDGrenadeState::s_Instance && (p.moveH || p.moveV))
+        h->State()->HandleAxes(*h, 1, float(p.moveH), float(p.moveV), dt);
+    if (!MouseLooks()) return;
+    // the camera axes every tick, as FUN_1032ef20 sends them (zero included)
+    int x = int(int16_t(std::clamp(p.lookX, -0x8000, 0x7fff))), y = int(int16_t(std::clamp(p.lookY, -0x8000, 0x7fff)));
+    const int step = int(450.0f * dt);
+    if (p.moveH) x = int16_t(p.moveH * step);
+    if (p.moveV) y = int16_t(p.moveV * step);
+    if (const CSettings* st = CSettings::Get()) {
+        if (st->cameraH) x = int16_t(PcAxisInvert(x));
+        if (st->cameraV) y = int16_t(PcAxisInvert(y));
+    }
+    x = int16_t(PcAxisScale(x, kCameraSensitivity));
+    y = int16_t(PcAxisScale(y, kCameraSensitivity));
+    m->Main()->HandlePcAxes(float(x) * 0.0091552455f, float(y) * 0.0091552455f);
+}
+
+bool MouseLooks() {
+    if (!UsingPointer() || PointerState() || !Player(0).lookMode) return false;
+    const CHUDCmd* h = CHUDCmd::Get();
+    return h->State() != &CHUDGPSState::s_Instance && h->State() != &CHUDGrenadeState::s_Instance;
+}
+
+}  // namespace fsw::game::kbm

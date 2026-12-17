@@ -1,0 +1,265 @@
+name: Release
+
+# The release (RELEASING.md): on a version tag v<CMake project version> it builds every package, checks them and
+# publishes them as that tag's GitHub release, with CHANGELOG.md's section for the version as the text:
+#   FSWLauncher-Linux-x86_64.AppImage      Ubuntu 22.04 (glibc baseline), tools/release/build_linux.sh
+#   FSWLauncher-Windows-x64-Portable.zip   cross-built with LLVM/MinGW, tools/windows/package.py --release
+#   FSWPORT01.vpk                          the Vita package (vita.yml)
+#   FSWLauncher-Android.apk                android/build.py, signed with the release key (repository secrets)
+#   warriorspy-server-<version>.tar.gz (+ .sha256, .sig)  the signed WarriorSpy server (server-release.yml)
+#   FSWLauncher-update.json, SHA256SUMS, <file>.sha256    tools/release/release_manifest.py
+# The launcher's update check (launcher/core/update.h) reads FSWLauncher-update.json of the latest release; the
+# AppImage and the portable zip update themselves, the Vita and Android packages are plain downloads.
+# Run by hand (workflow_dispatch) it builds and checks everything and keeps the packages as workflow artifacts; it
+# publishes nothing.
+#
+# Repository secrets (RELEASING.md "Owner setup"):
+#   WARRIORSPY_SIGNING_KEY        the server archive's Ed25519 key; without it the server job fails
+#   FSW_ANDROID_KEYSTORE_BASE64, FSW_ANDROID_KEYSTORE_PASSWORD, FSW_ANDROID_KEY_ALIAS, FSW_ANDROID_KEY_PASSWORD
+#                                 the APK's release key; without them a tag release stops at the Android job (an APK
+#                                 signed with a throwaway key could never be updated by the next one), a manual run
+#                                 builds a debug-signed APK
+
+"on":
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      commit: ${{ steps.v.outputs.commit }}
+      date: ${{ steps.v.outputs.date }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Version (CMakeLists.txt), tag and CHANGELOG.md
+        id: v
+        run: |
+          set -euo pipefail
+          version=$(python3 tools/release/release_info.py version)
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            python3 tools/release/release_info.py check-tag "$GITHUB_REF_NAME"
+          fi
+          python3 tools/release/release_info.py notes --changes-only --version "$version" > /dev/null
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "commit=${GITHUB_SHA::8}" >> "$GITHUB_OUTPUT"
+          echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
+  linux:
+    needs: version
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Libraries cache (tools/release/linux_deps.sh)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: build/linux-deps
+          key: linux-deps-ubuntu-22.04-${{ hashFiles('tools/release/linux_deps.sh') }}
+      - name: Build, test and package
+        env:
+          JOBS: 4
+        run: >-
+          tools/release/build_linux.sh --apt --deps build/linux-deps --build build/linux-release --output dist
+          --commit "${{ needs.version.outputs.commit }}" --date "${{ needs.version.outputs.date }}"
+      - name: The package's version
+        run: |
+          set -euo pipefail
+          out=$(APPIMAGE_EXTRACT_AND_RUN=1 dist/FSWLauncher-Linux-x86_64.AppImage --version)
+          echo "$out"
+          case "$out" in "fsw-launcher ${{ needs.version.outputs.version }} (${{ needs.version.outputs.commit }})") ;; *) exit 1 ;; esac
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux
+          path: dist/FSWLauncher-Linux-x86_64.AppImage
+          if-no-files-found: error
+
+  windows:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build nasm python3
+      - name: LLVM/MinGW cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/llvm-mingw.tar.xz
+          key: llvm-mingw-20260616-ucrt-ubuntu-22.04-x86_64
+      - name: LLVM/MinGW 20260616 (UCRT) and the Vulkan SDK (headers, glslc)
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/llvm-mingw.tar.xz"
+          [ -f "$archive" ] || curl -fsSL --retry 3 https://github.com/mstorsjo/llvm-mingw/releases/download/20260616/llvm-mingw-20260616-ucrt-ubuntu-22.04-x86_64.tar.xz -o "$archive"
+          echo "534b92e067b22a6b4441f48ae9240a3341b17825d04d577eab0cf85c44b4deda  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/llvm-mingw"
+          tar -xf "$archive" -C "$RUNNER_TEMP/llvm-mingw" --strip-components=1
+          echo "FSW_MINGW_ROOT=$RUNNER_TEMP/llvm-mingw" >> "$GITHUB_ENV"
+          tools/release/linux_deps.sh "$RUNNER_TEMP/vk" vulkan
+          echo "VULKAN_SDK=$RUNNER_TEMP/vk/vulkan" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/vk/vulkan/bin" >> "$GITHUB_PATH"
+      - name: Libraries cache (tools/windows/deps.sh)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            build/windows-deps
+            build/src
+          key: windows-deps-llvm-mingw-20260616-${{ hashFiles('tools/windows/deps.sh') }}
+      - name: Libraries (tools/windows/deps.sh)
+        run: |
+          set -euo pipefail
+          [ -f build/windows-deps/lib/libSDL2.dll.a ] || tools/windows/deps.sh
+      - name: Build
+        run: |
+          set -euo pipefail
+          cmake --preset windows-cross -DFSW_RELEASE_BUILD=ON -DFSW_BUILD_COMMIT="${{ needs.version.outputs.commit }}" \
+            -DFSW_BUILD_DATE="${{ needs.version.outputs.date }}"
+          cmake --build --preset windows-cross
+      - name: Package
+        run: python3 tools/windows/package.py --release --output dist --version "${{ needs.version.outputs.version }}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows
+          path: dist/FSWLauncher-Windows-x64-Portable.zip
+          if-no-files-found: error
+
+  vita:
+    needs: version
+    uses: ./.github/workflows/vita.yml
+    with:
+      release: true
+
+  server:
+    needs: version
+    permissions:
+      contents: read
+    uses: ./.github/workflows/server-release.yml
+    with:
+      upload: false
+    secrets:
+      WARRIORSPY_SIGNING_KEY: ${{ secrets.WARRIORSPY_SIGNING_KEY }}
+
+  android:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Tools and the Android SDK parts (NDK 29, build-tools 36, platform 36)
+        run: |
+          set -euo pipefail
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build glslc openjdk-17-jdk-headless
+          echo "JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64" >> "$GITHUB_ENV"
+          echo "/usr/lib/jvm/java-17-openjdk-amd64/bin" >> "$GITHUB_PATH"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865" "build-tools;36.0.0" "platforms;android-36" > /dev/null
+      - name: Release key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.FSW_ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            echo "FSW_ANDROID_KEYSTORE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+          elif [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo "::error::No FSW_ANDROID_KEYSTORE_BASE64 secret: a release APK must be signed with the release key"
+            exit 1
+          else
+            echo "No release key: the APK is signed with a throwaway debug key (a test build)"
+          fi
+      - name: Build
+        env:
+          FSW_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.FSW_ANDROID_KEYSTORE_PASSWORD }}
+          FSW_ANDROID_KEY_ALIAS: ${{ secrets.FSW_ANDROID_KEY_ALIAS }}
+          FSW_ANDROID_KEY_PASSWORD: ${{ secrets.FSW_ANDROID_KEY_PASSWORD }}
+          FSW_BUILD_COMMIT: ${{ needs.version.outputs.commit }}
+          FSW_BUILD_DATE: ${{ needs.version.outputs.date }}
+          FSW_RELEASE_BUILD: "ON"
+        run: |
+          set -euo pipefail
+          python3 android/build.py
+          mkdir -p dist
+          apk=$(ls dist/android/FSWLauncher-*.apk | head -n 1)
+          cp "$apk" dist/FSWLauncher-Android.apk
+          rm -f "$RUNNER_TEMP/release.keystore"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: android
+          path: dist/FSWLauncher-Android.apk
+          if-no-files-found: error
+
+  release:
+    needs: [version, linux, windows, vita, android, server]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: work
+      - name: Assets, manifest and checksums
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          COMMIT: ${{ needs.version.outputs.commit }}
+          DATE: ${{ needs.version.outputs.date }}
+        run: |
+          set -euo pipefail
+          mkdir release
+          cp work/linux/FSWLauncher-Linux-x86_64.AppImage work/windows/FSWLauncher-Windows-x64-Portable.zip \
+             work/FSWPORT01/FSWPORT01.vpk work/android/FSWLauncher-Android.apk release/
+          # the server archive with its own .sha256 and Ed25519 .sig (tools/warriorspy/release.py)
+          cp work/warriorspy-server/warriorspy-server-"$VERSION".tar.gz* release/
+          test -f release/warriorspy-server-"$VERSION".tar.gz.sig
+          # (the Vita build's own .sha256 must agree with the file that is published)
+          (cd work/FSWPORT01 && sha256sum -c FSWPORT01.vpk.sha256)
+          python3 tools/release/release_info.py notes --changes-only --version "$VERSION" > CHANGES.md
+          python3 tools/release/release_info.py notes --version "$VERSION" --commit "$COMMIT" --date "$DATE" > NOTES.md
+          python3 tools/release/release_manifest.py release --version "$VERSION" --commit "$COMMIT" --notes-file CHANGES.md \
+            --require linux-appimage --require windows-portable --require vita-vpk --require android-apk
+          ls -l release
+          cat release/SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release
+          path: release/
+          if-no-files-found: error
+      - name: Publish the GitHub release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" release/* --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit "$TAG" --notes-file NOTES.md --title "FSW Launcher $VERSION" --draft=false --latest --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" release/* --verify-tag --title "FSW Launcher $VERSION" --notes-file NOTES.md --latest \
+              --repo "$GITHUB_REPOSITORY"
+          fi
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,assets \
+            --jq '"\(.tagName): draft \(.isDraft), assets: \([.assets[].name] | join(", "))"'

@@ -1,0 +1,520 @@
+# Korean menu text from the PC, PS2 PAL and Xbox Europe releases (tools/text/menu_text.py).
+code.info.button_locked	사용할 수 없는 단추입니다.
+code.info.movement_locked	이동 불가
+code.info.pressAndHoldA	반드시 왼쪽 마우스 버튼을 누르고 있어야 합니다!
+code.info.pressAndHoldB	반드시 X키를 누르고 있어야 합니다!
+code.info.pressAndHoldX	반드시 X 키를 누르고 있어야 합니다!
+code.info.pressAndHoldY	반드시 마우스의 가운데 버튼을 누르고 있어야 합니다!
+code.misc.fast_forward	빠른 재생
+code.misc.play_pause	재생/일시 중지
+menu.CDKEY.EnterCDKey	게임의 CD 키를 입력해 주십시오.
+menu.CDKey.InvalidCDKey	CD 키가 틀립니다! 입력하신 문자에 문제가 없는 지 확인하여 주십시오.
+menu.Chapter.Any	랜덤 선택
+menu.Chapter.Chapter1	1장
+menu.Chapter.Chapter10	10장
+menu.Chapter.Chapter11	11장
+menu.Chapter.Chapter2	2장
+menu.Chapter.Chapter3	3장
+menu.Chapter.Chapter4	4장
+menu.Chapter.Chapter5	5장
+menu.Chapter.Chapter6	6장
+menu.Chapter.Chapter7	7장
+menu.Chapter.Chapter8	8장
+menu.Chapter.Chapter9	9장
+menu.chapter.DL1	Epilogue Chapter 1
+menu.chapter.DL2	Epilogue Chapter 2
+menu.Difficulty.Easy	신병
+menu.Difficulty.EasyDesc	초보자에게 알맞는 난이도입니다.
+menu.Difficulty.Hard	베테랑
+menu.Difficulty.HardDesc	상급자에게 알맞는 난이도입니다.
+menu.Difficulty.Iron	실전
+menu.Difficulty.IronDesc	실전을 방불케하는 최고의 난이도입니다!
+Menu.Error.AddedFriendSuccessfully	친구 목록에 친구로 등록했습니다.
+Menu.Error.DashboardLaunchFailed	대시보드를 실행하지 못했습니다.
+Menu.Error.Disconnected	컴퓨터를 연결할 수 없습니다. A 단추를 눌러 문제 해결사를 시작하거나 B 단추를 눌러 취소하십시오.
+Menu.Error.DuplicateUserName	같은 이름이 이미 있습니다.
+Menu.Error.FailedAcceptFriendRequest	친구 요청을 수락할 수 없습니다.
+Menu.Error.FailedAddasFriend	친구 목록에 추가할 수 없습니다.
+Menu.Error.FailedBeginMatch	게임 세션을 시작할 수 없습니다.
+Menu.Error.FailedBlockFriend	친구를 차단할 수 없습니다.
+Menu.Error.FailedCreateGame	게임을 만들 수 없습니다.
+Menu.Error.FailedEndMatch	게임을 종료하는 중에 오류가 발생했습니다.
+Menu.Error.FailedFeedbackMenu	사용자 의견 메뉴를 불러올 수 없습니다.
+Menu.Error.FailedFeedbackSelectionList	사용자 의견 메뉴를 볼 수 없습니다.
+Menu.Error.FailedFindMatch	게임을 찾을 수 없습니다.
+Menu.Error.FailedJoinFriendsGame	친구의 게임에 참가할 수 없습니다.
+Menu.Error.FailedJoinGame	게임에 참가할 수 없습니다.
+Menu.Error.FailedKickPlayer	플레이어를 추방할 수 없습니다.
+Menu.Error.FailedLaunchDashboard	대시보드를 실행하지 못하여 계정을 만들 수 없습니다.
+Menu.Error.FailedListFriends	친구 목록을 만들 수 없습니다.
+Menu.Error.FailedListGame	게임 목록을 표시할 수 없습니다.
+Menu.Error.FailedListRecentPlayers	최근 플레이어 목록을 만들 수 없습니다.
+Menu.Error.FailedLoadingWLd	해당하는 파일을 찾을 수 없습니다.
+Menu.Error.FailedRecentPlayerOperation	선택한 플레이어에 대해 명령을 실행할 수 없습니다.
+Menu.Error.FailedRejectFriendRequest	친구 요청을 거절할 수 없습니다.
+Menu.Error.FailedRemoveFriend	친구를 삭제할 수 없습니다.
+Menu.Error.FailedSendingFeedback	사용자 의견을 보낼 수 없습니다.
+Menu.Error.FailedUpdateFriends	친구 목록을 업데이트할 수 없습니다.
+Menu.Error.FailedUpdateRecentPlayers	최근 플레이어 목록을 업데이트 할 수 없습니다
+Menu.Error.FailedValidatePassword	암호가 정확하지 않습니다. 다시 입력하십시오.
+Menu.Error.FailedWithdrawFriendRequest	친구 요청을 취소할 수 없습니다.
+Menu.Error.FeedbackSentSuccessfully	사용자 의견을 보냈습니다.
+Menu.Error.GuestNoFriends	게스트는 친구 목록을 만들 수 없습니다.
+Menu.Error.GuestNoRecentPlayers	게스트는 최근 플레이어 목록을 만들 수 없습니다.
+Menu.Error.IncorrectPassword	암호가 정확하지 않습니다.
+Menu.Error.InvalidFeedback	사용할 수 없는 사용자 의견입니다.
+Menu.Error.Live.AccessDenied	서비스 연결이 거부되었습니다.
+Menu.Error.Live.Accountold	이 계정은 현재 사용할 수 없습니다. A 단추를 눌러 계정 복구에서 계정을 업데이트하거나 B 단추를 눌러 취소하십시오.
+Menu.Error.Live.AcctHasMessage	새로운 WarriorSpy 메시지가 도착했습니다. 지금 메시지를 보려면 A 단추를 누르고 나중에 보려면 B 단추를 누르십시오.
+Menu.Error.Live.BadAddress	서버 네드워크에 오류가 발생했습니다.
+Menu.Error.Live.BadFeedbackType	WarriorSpy에 심각한 오류가 발생했습니다.
+Menu.Error.Live.BadTarget	WarriorSpy에 심각한 오류가 발생했습니다.
+Menu.Error.Live.BlobTooLong	WarriorSpy에 심각한 오류가 발생했습니다.
+Menu.Error.Live.Busy	WarriorSpy 서비스의 사용자가 많습니다. A 단추를 눌러 다시 시도하거나 B 단추를 눌러 취소하십시오.
+menu.error.live.disconnected	WarriorSpy와 연결이 끊어졌습니다.
+Menu.Error.Live.FailedAccessService	WarriorSpy에 연결할 수 없습니다. A 단추를 눌러 문제 해결사를 시작하거나 B 단추를 눌러 취소하십시오.
+Menu.Error.Live.FailedLoggingFeedback	사용자 의견을 보낼 수 없습니다.
+menu.error.live.failedrestorenetsession	팀 구성원이 게임에서 나갔습니다.
+Menu.Error.Live.FriendInvitePending	WarriorSpy에 심각한 오류가 발생했습니다.
+Menu.Error.Live.ImpMsgWaiting	WarriorSpy로부터 중요한 메시지가 도착했습니다. 메시지를 보려면 A 단추를 누르십시오.
+Menu.Error.Live.InvalidAttr	WarriorSpy에 심각한 오류가 발생했습니다.
+Menu.Error.Live.InvalidOffset	WarriorSpy에 심각한 오류가 발생했습니다.
+Menu.Error.Live.InvalidParam	WarriorSpy에 심각한 오류가 발생했습니다.
+Menu.Error.Live.InvalidSearchRequest	WarriorSpy에 심각한 오류가 발생했습니다.
+Menu.Error.Live.InvalidSessionID	WarriorSpy에 심각한 오류가 발생했습니다.
+Menu.Error.Live.InvalidTitleID	WarriorSpy에 심각한 오류가 발생했습니다.
+menu.error.live.invitedsessionfull	게임 세션의 정원이 초과되었습니다.
+menu.Error.Live.invitedsessioninvalid	게임 세션을 더 이상 사용할 수 없습니다. 
+Menu.Error.Live.ListFull	친구 목록이 꽉 차서 친구를 추가할 수 없습니다.
+Menu.Error.Live.NoAccount	사용자 계정을 찾을 수 없습니다.
+menu.Error.Live.NoLiveIngame	WarriorSpy에 연결할 수 없습니다. A 단추를 눌러 문제 해결사를 시작하거나 B 단추를 눌러 취소하십시오. 문제 해결사를 실행하면 현재 게임에 대한 정보는 사라집니다.
+Menu.Error.Live.NoNetworkConnection	WarriorSpy에 연결할 수 없습니다. A 단추를 눌러 문제 해결사를 시작하거나 B 단추를 눌러 취소하십시오.
+Menu.Error.Live.NoNetworkContinueSolo	네드워크 서버가 잘못 되었습니다. 싱글 캠페인을 계속 합니다.
+Menu.Error.Live.NoTask	WarriorSpy에 심각한 오류가 발생했습니다.
+menu.error.live.partnerleftatend	미션을 완료하여 이 세션이 종료됩니다.
+Menu.Error.Live.Self	WarriorSpy에 심각한 오류가 발생했습니다.
+Menu.Error.Live.ServiceBusy	WarriorSpy 서비스의 사용자가 많습니다. A 단추를 눌러 다시 시도하거나 B 단추를 눌러 취소하십시오.
+Menu.Error.Live.ServiceUnavailable	WarriorSpy에 연결할 수 없습니다. A 단추를 눌러 문제 해결사를 시작하거나 B 단추를 눌러 취소하십시오.
+Menu.Error.Live.SignedOff	다른 사람이 같은 계정으로 접속하여 WarriorSpy 접속이 해제되었습니다.
+Menu.Error.Live.SilentLogonDisabled	이 Xbox에서는 자동 로그온이 지원되지 않습니다.
+Menu.Error.Live.TooLongMatchString	WarriorSpy에 심각한 오류가 발생했습니다.
+Menu.Error.Live.TooManyRequests	WarriorSpy에 심각한 오류가 발생했습니다.
+Menu.Error.Live.UpdateRequired	WarriorSpy 서비스를 사용하기 위해 Xbox를 업데이트할 수 있습니다. A 단추를 눌러 업데이트하거나 B 단추를 눌러 취소하십시오. 업데이트를 설치하지 않으면 WarriorSpy에 연결할 수 없습니다.
+Menu.Error.Live.UserAlreadyExists	WarriorSpy에 심각한 오류가 발생했습니다.
+Menu.Error.Live.UserNotFound	WarriorSpy에 심각한 오류가 발생했습니다.
+Menu.Error.LogOffFailed	로그오프할 수 없습니다.
+Menu.Error.NoAccountsFound	계정을 찾을 수 없습니다.
+Menu.Error.NoError	예상치 못한 오류가 발생했습니다.
+menu.error.noreplayname	리플레이 파일의 이름을 입력하십시오.
+Menu.Error.NoReplays	리플레이 파일을 찾을 수 없습니다.
+Menu.Error.ObtainingUserAccounts	컴퓨터를 연결할 수 없습니다. A 단추를 눌러 문제 해결사를 시작하거나 B 단추를 눌러 취소하십시오.
+Menu.Error.PartnerLeftLobby	팀 구성원이 세션에서 나갔습니다.
+Menu.Error.StackOverflow	심각한 오류 발생
+Menu.Error.StartOnlineServiceFailed	컴퓨터를 연결할 수 없습니다. A 단추를 눌러 문제 해결사를 시작하거나 B 단추를 눌러 취소하십시오.
+menu.Error.UnableToLoadProfile	프로필을 불러올 수 없습니다.
+menu.General.ErrorMenu.Back	뒤로
+menu.General.ErrorMenu.Error	오류
+menu.General.ErrorMenu.ErrorAgain	오류
+menu.Globals.Accept	입력
+menu.Globals.Back	뒤로
+menu.Globals.BootPlayer	플레이어 추방
+menu.Globals.Cancel	취소
+menu.globals.Change	변경
+menu.Globals.Clear	지우기
+menu.globals.confirmation	확인
+menu.Globals.Continue	계속
+menu.Globals.Delete	삭제
+menu.Globals.DontTurnOffConsole	컴퓨터 본체를 끄지 마십시오.
+menu.globals.Friends	친구 목록
+menu.Globals.Join	참가
+menu.Globals.Load	불러오기
+menu.Globals.No	아니오
+menu.Globals.None	없음
+menu.Globals.Off	끄기
+menu.Globals.OK	확인
+menu.Globals.On	켜기
+menu.globals.refresh	새로 고침
+menu.Globals.RestoreDefaults	기본 설정
+menu.Globals.Save	저장
+menu.Globals.Saving	저장중...
+menu.globals.Select	선택
+menu.Globals.UnsavedLost	저장하지 않은 진행 정보는 모두 잃게 됩니다.
+menu.Globals.Yes	예
+menu.InGame.ConfirmQuit.SureQuit	종료하시겠습니까?
+menu.InGame.ControllerHelp.Camera	카메라
+menu.InGame.ControllerHelp.CancelCover	취소/엄폐
+menu.InGame.ControllerHelp.Cursor	커서
+menu.InGame.ControllerHelp.Execute	실행
+menu.InGame.ControllerHelp.FireSectorGrenade	사격 범위
+menu.InGame.ControllerHelp.GameControls	기본 조작
+menu.InGame.ControllerHelp.GPS	위치 추적 장치
+menu.InGame.ControllerHelp.Pause	일시 정지
+menu.InGame.ControllerHelp.ReportIn	보고
+menu.InGame.ControllerHelp.SoldierSelect	대원 선택
+menu.InGame.ControllerHelp.SoldierView	팀별 시야 확인
+menu.InGame.ControllerHelp.SwitchTeams	팀 전환
+menu.InGame.ControllerHelp.Zoom	확대/축소
+menu.InGame.DispatchReplayMenu.ReplaySaved	리플레이 %1 파일을 저장했습니다.
+menu.InGame.DispatchReplayMenu.TradeReplay	리플레이 파일 보내기
+menu.ingame.loseoption	미션 실패!
+menu.InGame.PauseMenu.CreateReplay	리플레이 파일 만들기
+menu.InGame.PauseMenu.Deploy	시작
+menu.InGame.PauseMenu.JumpIntoReplay	리플레이 이어서 하기
+menu.InGame.PauseMenu.Level	레벨:
+menu.InGame.PauseMenu.LiveLobby	WarriorSpy 대기실
+menu.InGame.PauseMenu.MyLive	WarriorSpy
+menu.InGame.PauseMenu.Name	이름:
+menu.InGame.PauseMenu.NameAgain	이름
+menu.InGame.PauseMenu.Options	옵션
+menu.InGame.PauseMenu.PauseMenu	일시 중지 메뉴
+menu.InGame.PauseMenu.Redeploy	재시작
+menu.InGame.PauseMenu.Replay	리플레이
+menu.InGame.PauseMenu.ResumeGame	게임으로 돌아가기
+menu.InGame.PauseMenu.Retreat	종료
+menu.InGame.PauseMenu.SaveReplay	리플레이 저장
+menu.InGame.PauseMenu.Teammate	팀 구성원:
+menu.InGame.PauseMenu.Waiting	대기 중...
+menu.InGame.RedeployMenu.Chapter	장
+menu.InGame.RedeployMenu.Redeploy	재시작
+menu.InGame.RedeployMenu.RedeployMenu	재시작 메뉴
+menu.InGame.SaveReplayMenu.EnterNameForReplay	리플레이 파일의 이름을 입력하십시오.
+menu.InGame.saving.HostRedeploying	호스트가 새로운 미션을 선택했습니다. 잠시만 기다려 주십시오.
+menu.InGame.saving.HostSavingGameAndReplay	호스트가 게임과 리플레이 파일을 저장하고 있습니다. 잠시만 기다려 주십시오.
+menu.InGame.saving.SavingGameAndReplay	게임과 리플레이 파일을 저장하는 중입니다.
+menu.InGame.saving.SavingOnly	게임 저장
+menu.InGame.saving.SavingReplay	리플레이 파일을 저장하는 중입니다.
+menu.InGame.saving.TrainingSaveWarning	게임을 저장하는 중입니다. 컴퓨터 본체를 끄지 마십시오. 훈련 단계에서 저장된 정보는 훈련을 마치고 나면 자동으로 삭제됩니다.
+menu.Intro.LoadingMenu.Loading	불러오는 중
+menu.Intro.StartMenu.PressStartBegin	START 단추를 누르십시오.
+menu.Profile.Add	프로필 만들기
+menu.profile.AlreadyExists	같은 이름의 프로필이 존재합니다. 다른 이름을 선택하십시오.
+menu.Profile.Corrupt	프로필 설정이 손상되었습니다. 계속하기 전에 프로필을 삭제해야 합니다. 손상된 프로필을 삭제하면 저장된 정보도 삭제됩니다.
+menu.Profile.CreateProfile	프로필을 찾지 못했습니다. 게임 세션을 시작하기 전에 프로필을 만들어야 합니다.
+menu.profile.maxprofilereached	프로필을 더 이상 만들 수 없습니다. 새로운 프로필을 만들려면 다른 프로필을 삭제해야 합니다.
+menu.profile.OutofHardDiskSpace	컴퓨터의 디스크 공간이 부족하여 새로운 프로필을 만들 수 없습니다. %1의 여유 공간이 필요합니다.
+menu.profile.OutofHardDiskSpace2	게임을 저장할 여유 공간이 부족합니다.  %1의 여유 공간이 필요합니다.
+menu.Profile.saving	프로필을 저장합니다.
+menu.Shell.Extras.Bonus.NoBonus.SorryNoBonuses	사용할 수 있는 보너스가 없습니다.
+menu.Shell.Extras.Bonus.ShowBonuses.Bonuses	보너스
+menu.Shell.Extras.Bonus.ShowBonuses.ChooseBonus	보너스를 선택하십시오.
+menu.Shell.Extras.Cheats.CheatFailed.InvalidCheat	치트 키를 잘못 입력했습니다.
+menu.Shell.Extras.Cheats.CheatFailed.TryAgain	다시 입력하십시오.
+menu.Shell.Extras.Cheats.CheatMenu.ApplyCheat	적용
+menu.Shell.Extras.Cheats.CheatMenu.InputCheatConfirm	치트 키를 입력하고 적용을 선택하십시오.
+menu.Shell.Extras.Cheats.CheatSuccessful	치트키가 성공적으로 적용 되었습니다.
+menu.Shell.Extras.General.ExtrasMenu.BonusMaterial	보너스
+menu.Shell.Extras.General.ExtrasMenu.CheatCodes	치트 키
+menu.Shell.Extras.General.ExtrasMenu.Credits	제작진
+menu.Shell.Extras.General.ExtrasMenu.DownloadedContent	콘텐트 다운로드
+menu.Shell.Extras.General.ExtrasMenu.Extras	기타
+menu.Shell.Extras.General.ExtrasMenu.SavedReplays	리플레이 파일 목록
+menu.Shell.Extras.General.SelectReplayMenu.ChooseReplay	리플레이 파일을 선택하십시오.
+menu.Shell.Extras.General.SelectReplayMenu.Replays	리플레이
+menu.shell.general.confirmexit	FSW게임을 중지하기 원하십니까?
+menu.Shell.General.DeployMenu.Beginning	시작
+menu.Shell.General.DeployMenu.Chapter	장
+menu.Shell.General.DeployMenu.Deploy	시작
+menu.Shell.General.DeployMenu.LoadLastSave	이전 저장게임 열기
+menu.Shell.General.DeployMenu.LoadReplay	리플레이 파일 불러오기
+menu.shell.general.deploymenu.private	비공개 게임
+menu.shell.general.deploymenu.public	공개 게임
+menu.shell.general.deploymenu.ServerName	서버 이름
+menu.Shell.General.Exit	데모 끝내기
+menu.Shell.General.LinkMenu.Header	온라인 협력 게임
+menu.Shell.General.LinkMenu.Host	게임 호스트
+menu.Shell.General.LinkMenu.Join	게임 참가
+menu.Shell.General.MainMenu.Exit	끝내기
+menu.Shell.General.MainMenu.ExtraContent	기타
+menu.Shell.General.MainMenu.Options	옵션
+menu.Shell.General.MainMenu.Play	게임하기
+menu.Shell.General.MainMenu.Profile	프로필
+menu.Shell.General.MainMenu.XBoxLive	WarriorSpy
+menu.Shell.General.PLayMenu.COOP	2인 협력 캠페인
+menu.Shell.General.PLayMenu.COOPHost	협력팀 호스트
+menu.Shell.General.PLayMenu.COOPJoin	협력팀 에 참가
+menu.Shell.General.PLayMenu.COOPSpecificJoin	IP번호로 참가
+menu.Shell.General.PLayMenu.Header	모드 선택
+menu.Shell.General.PLayMenu.MOUTCourse	MOUT 기초 훈련
+menu.Shell.General.PLayMenu.Solo	싱글 캠페인
+menu.shell.Keyboard.Action	실행
+menu.shell.Keyboard.ActionControl	왼쪽 마우스, 오른쪽 CTRL
+menu.shell.Keyboard.AR	자동 소총수
+menu.shell.Keyboard.ARControl	A
+menu.Shell.Keyboard.Camera	카메라
+menu.shell.Keyboard.Cancel	취소
+menu.shell.Keyboard.CancelControl	`, X
+menu.shell.Keyboard.Chat	채팅
+menu.shell.Keyboard.ChatControl	T, /, \\
+menu.shell.Keyboard.Facing	방향 전환
+menu.shell.Keyboard.FacingControl	F
+menu.shell.Keyboard.Frag	파편
+menu.shell.Keyboard.FragControl	1
+menu.shell.Keyboard.GPS	위치 추적 장치
+menu.shell.Keyboard.GPSControl	E
+menu.shell.Keyboard.Grenadier	유탄 사수
+menu.shell.Keyboard.GrenadierControl	S
+menu.shell.Keyboard.Indirect	화력 지원
+menu.shell.Keyboard.IndirectControl	4
+menu.shell.Keyboard.M4203	M203
+menu.shell.Keyboard.M4203Control	2
+menu.shell.Keyboard.MovementCursor	이동 커서
+menu.shell.Keyboard.MovementCursorControl	오른쪽 마우스, NUMPAD-0
+menu.Shell.Keyboard.Orders	명령
+menu.shell.Keyboard.Reporting	보고
+menu.shell.Keyboard.ReportingControl	F1, Q
+menu.shell.Keyboard.RifleMan	소총수
+menu.shell.Keyboard.RifleManControl	D
+menu.Shell.Keyboard.RolesAndG	탄창/수류탄
+menu.Shell.Keyboard.Settings	환경 설정
+menu.shell.Keyboard.Smoke	연막탄
+menu.shell.Keyboard.SmokeControl	3
+menu.shell.Keyboard.SwitchTeam	팀 전환
+menu.shell.Keyboard.SwitchTeamControl	마우스의 가운데, 텝
+menu.shell.Keyboard.TakeCover	엄호
+menu.shell.Keyboard.TakeCoverControl	스페이스 키
+menu.shell.Keyboard.TeamLeader	팀 리더
+menu.shell.Keyboard.TeamLeaderControl	W
+menu.shell.Keyboard.Zoom	줌
+menu.shell.Keyboard.ZoomControl	왼쪽 시프트 키
+menu.shell.Multiplayer.Begin	시작
+menu.Shell.Multiplayer.Boot	플레이어 삭제
+menu.Shell.Multiplayer.Chapter	장
+menu.shell.Multiplayer.Connection.Connection	연결
+menu.Shell.Multiplayer.Connection.Excellent	좋음
+menu.Shell.Multiplayer.Connection.Good	양호
+menu.Shell.Multiplayer.Connection.Medium	보통
+menu.Shell.Multiplayer.Connection.OK	OK
+menu.Shell.Multiplayer.Connection.Poor	나쁨
+menu.Shell.Multiplayer.EnterIP	서버의 IP주소를 입력해 주십시오.
+menu.Shell.Multiplayer.Enterthepassword	선택하신 게임의 암호를 입력하여 주십시오.
+menu.Shell.Multiplayer.EnterValidIP	존재하지 않는 IP 입니다. IP 번호를 확인 하시고 다시 시도해 주십시오.
+menu.shell.multiplayer.InvalidGameToJoin	선택하신 게임은 더이상 존재하지 않습니다.
+menu.shell.multiplayer.InvalidPassword	암호가 잘못 되었습니다. 다시 입력 하십시오.
+Menu.Shell.Multiplayer.Join	참가
+menu.shell.multiplayer.JoinError	선택하신 게임에 참가할 수 없습니다.
+menu.shell.multiplayer.losthost	호스트와의 연결이 끊어졌습니다.
+menu.shell.multiplayer.onlypublic	공개게임만 보여주기
+menu.shell.multiplayer.onlyvoiceenabled	음성만 사용
+menu.shell.multiplayer.password	암호
+Menu.Shell.Multiplayer.Refresh	새로 시작
+menu.shell.multiplayer.search	검색
+menu.shell.multiplayer.SearchOptions	검색 옵션
+menu.Shell.Multiplayer.ServerName	이름
+menu.Shell.multiplayer.stagingroom	방 마련하기
+menu.Shell.Multiplayer.StagingRoomStatus.OtherIsSlow	경고: 팀메이트의 PC 상태가 양호 하지 않아 게임에 영향을 줄 수 있습니다. 
+menu.Shell.Multiplayer.StagingRoomStatus.playerjoined	플레이어 (%1)님이 게임에 참가 하셨습니다.
+menu.Shell.Multiplayer.StagingRoomStatus.TeammateHasSlowSound	주의: 게임 상대방의 음성 채팅이 게임에 영향을 줄 수 있읍니다.
+menu.Shell.Multiplayer.StagingRoomStatus.WaitingforPlayer	다른 플레이어가 게임에 참가 하기를 기다리고 있습니다.
+menu.Shell.Multiplayer.StagingRoomStatus.Waitingtostart	호스트 (%1)님이 게임을 시작하기를 기다리고 있습니다.
+menu.Shell.Multiplayer.StagingRoomStatus.YouHaveSlowSound	주의: 음성 채팅이 게임에 영향을 줄 수 있읍니다.
+menu.Shell.Multiplayer.State	상태
+menu.shell.Multiplayer.WaitingToJoin	참가중... 잠시만 기다리십시오...
+menu.Shell.Options.AudioMenu.AudioOptions	오디오 옵션
+menu.Shell.Options.AudioMenu.DisableSoundOptions	소리 끄기
+menu.Shell.Options.AudioMenu.EnableEAX	EAX 사용하기
+menu.Shell.Options.AudioMenu.MultiplayerSound	동료 음성 끄기
+menu.Shell.Options.AudioMenu.Music	배경 음악
+menu.Shell.Options.AudioMenu.QualityLevel	음질 레벨
+menu.Shell.Options.AudioMenu.SoundEffects	효과음
+menu.Shell.Options.AudioMenu.Speech	대화
+menu.Shell.Options.AudioMenu.Subtitles	자막
+menu.Shell.Options.ControlsMenu.CameraSensitivity	카메라 민감도
+menu.Shell.Options.ControlsMenu.CameraXAxis	카메라 X축
+menu.Shell.Options.ControlsMenu.CameraYAxis	카메라 Y축
+menu.Shell.Options.ControlsMenu.ControlOptions	컨트롤 옵션
+menu.Shell.Options.ControlsMenu.CursorSensitivity	마우스 커서 민감도
+menu.Shell.Options.ControlsMenu.Inverted	반전
+menu.Shell.Options.ControlsMenu.Normal	일반
+menu.Shell.Options.ControlsMenu.Vibration	진동
+menu.Shell.Options.ControlsMenu.ViewController	컨트롤러 보기
+menu.Shell.Options.DetailSettings.Custom	사용자 정의
+menu.Shell.Options.DetailSettings.High	자세히
+menu.Shell.Options.DetailSettings.HighQuality	고화질
+menu.Shell.Options.DetailSettings.Low	낮은 수준으로
+menu.Shell.Options.DetailSettings.Lower	단순하게
+menu.Shell.Options.DetailSettings.Lowest	아주 단순하게
+menu.Shell.Options.DetailSettings.LowQuality	저화질
+menu.Shell.Options.DetailSettings.MediumQuality	중화질
+menu.Shell.Options.DetailSettings.Normal	일반
+menu.Shell.Options.DetailSettings.Off	끄기
+menu.Shell.Options.OptionsMenu.Audio	오디오
+menu.Shell.Options.OptionsMenu.Controls	컨트롤
+menu.Shell.Options.OptionsMenu.Options	옵션
+menu.Shell.Options.OptionsMenu.Video	비디오
+menu.Shell.Options.OptionsMenu.XboxLive	WarriorSpy
+menu.Shell.Options.VideoMenu.Advanced	고급
+menu.Shell.Options.VideoMenu.AntiAliasing	안티-얼라이싱
+menu.Shell.Options.VideoMenu.Back	돌아감
+menu.Shell.Options.VideoMenu.Blooming	블루밍
+menu.Shell.Options.VideoMenu.CharacterDetail	인물 정밀도
+menu.Shell.Options.VideoMenu.DynamicLights	다이나믹 라이트
+menu.Shell.Options.VideoMenu.EnvironmentDetail	환경 정밀도
+menu.Shell.Options.VideoMenu.Gamma	감마
+menu.Shell.Options.VideoMenu.Quality	화질
+menu.Shell.Options.VideoMenu.Resolution	해상도
+menu.Shell.Options.VideoMenu.Resolutions.1024	1024 x 768
+menu.Shell.Options.VideoMenu.Resolutions.1280	1280 x 1024
+menu.Shell.Options.VideoMenu.Resolutions.640	640 x 480
+menu.Shell.Options.VideoMenu.Resolutions.800	800 x 600
+menu.Shell.Options.VideoMenu.Shadows	그림자
+menu.Shell.Options.VideoMenu.TextureDetail	텍스쳐 정밀도
+menu.Shell.Options.VideoMenu.VideoOptions	비디오 옵션
+menu.Shell.Profile.ConfirmDeleteProfileMenu.AllGamesLost	해당 프로필로 진행하여 저장한 모든 게임과 리플레이 파일이 삭제됩니다. 이 프로필을 삭제하시겠습니까?
+menu.Shell.Profile.ConfirmDeleteProfileMenu.ConfirmingProfileDeletion	프로필 삭제 확인
+menu.Shell.Profile.Difficulty	난이도
+menu.Shell.Profile.LoadProfileMenu.ChooseProfile	프로필
+menu.Shell.Profile.LoadProfileMenu.Profiles	프로필
+menu.Shell.Profile.NewProfileDifficultyMenu.SelectDifficultyLevel	난이도를 선택하십시오.
+menu.Shell.Profile.NewProfileMenu.InputProfileName	프로필을 만드십시오.
+menu.Shell.Profile.PlayerProfileInfoMenu.Difficulty	난이도:
+menu.Shell.Profile.ProfileName	프로필 이름
+menu.shell.training.basictrainingmenu.deploy	시작
+menu.Shell.Training.BasicTrainingMenu.SelectTrainingLesson	훈련 모드
+menu.shell.training.names.training	훈련 모드
+menu.shell.training.names.training1	1단계 훈련
+menu.shell.training.names.training2	2단계 훈련
+menu.shell.training.names.training3	3단계 훈련
+menu.shell.training.names.training4	4단계 훈련
+menu.shell.training.names.training5	5단계 훈련
+menu.warnings.Controller.out0	컨트롤러를 포트 1에 다시 연결하십시오.
+menu.warnings.Controller.out1	컨트롤러를 포트 2에 다시 연결하십시오.
+menu.warnings.Controller.out2	컨트롤러를 포트 3에 다시 연결하십시오.
+menu.warnings.Controller.out3	컨트롤러를 포트 4에 다시 연결하십시오.
+menu.warnings.coopreplay	이 리플레이 파일은 팀 구성원이 없어도 재생이 가능합니다. 리플레이 이어서 하기를 선택하거나 이 리플레이 파일에서 시작하기를 선택하면 이번 장에서 현재 지점 이후의 모든 저장과 리플레이 파일은 덮어 씌여집니다.
+menu.warnings.general.DiskSpace	컴퓨터의 여유 공간이 부족해 게임을 저장할 수 없습니다. %1의 여유 공간이 필요합니다.
+menu.warnings.general.SavesDisabled	싱글 캠페인에서 현재 난이도로 이 장을 완수하지 않았으므로, 게임을 계속 할 수는 있지만, 모든 세이브 포인트는 사용할 수 없습니다.
+menu.Warnings.InternetQueryFailed	서버와의 연결에 실패했습니다.
+menu.Warnings.InvalidServerName	존재하지 않는 서버 이름
+menu.warnings.kick	현재 게임 세션에서 %1님을 추방하시겠습니까?
+menu.warnings.networkerror	네트워크 에러
+menu.warnings.oldProfileNotFound	이전 프로필을 찾지 못했습니다. 다른 프로필을 선택하십시오.
+menu.warnings.ProfileChange	프로필을 변경하시겠습니까? 현재 설정이 새로 만들어지는 프로필의 설정으로 변경됩니다.
+menu.warnings.ProfileLost	이전 프로필이 존재하지 않습니다. 하드 디스크에 사용할 수 없는 저장된 게임과 리플레이 파일이 있습니다. 이 파일이 모두 삭제됩니다.
+menu.warnings.replay.confirmDelete	이 리플레이 파일을 삭제하시겠습니까?
+menu.warnings.replay.corrupted	리플레이 파일을 불러올 수 없습니다.
+menu.warnings.replay.failedtosave	리플레이 파일을 저장하지 못했습니다.
+menu.warnings.replay.ingameoutofspace	여유 블록이 부족해 리플레이 파일을 저장할 수 없습니다.
+menu.warnings.replay.invalidname	입력한 이름을 사용할 수 없습니다. 다른 리플레이 파일 이름을 입력하십시오.
+menu.warnings.replay.missingPAK	해당 리플레이 파일이 진행 중인 %1장이 다운로드되어 있지 않으므로 리플레이 파일을 불러올 수 없습니다.
+menu.warnings.replay.noreplay	이 게임의 리플레이 파일이 없습니다.
+menu.warnings.replay.noreplays	리플레이 파일을 찾을 수 없습니다.
+menu.warnings.replay.outofspace	여유 공간이 부족하여 리플레이 파일을 저장할 수 없습니다.
+menu.warnings.replay.overwriteWarning	리플레이 파일이 이미 있습니다. 이전 파일을 덮어쓸까요?
+menu.warnings.replay.tooManyReplays	이미 64개의 리플레이 파일이 있으므로 더 이상 저장할 수 없습니다. 새 리플레이 파일을 저장하려면 다른 리플레이 파일을 삭제하십시오.
+menu.warnings.save.corrupted	저장된 게임을 불러올 수 없습니다.
+menu.warnings.save.InGameOutofspace	게임을 저장할 여유 블록이 부족합니다.
+menu.warnings.save.overwriteWarning	이전에 저장된 게임과 리플레이 파일을 덮어쓸까요? 이전에 저장된 게임과 리플레이 파일은 삭제됩니다.
+menu.warnings.savesOutofSequence	이 장에 사용할 수 없는 저장된 게임이 있어 삭제합니다. 
+menu.warnings.xlive.CrossGameInvite	%1 Xbox 게임 디스크를 삽입하십시오.
+menu.warnings.xlive.friendsGameNotFound	해당 게임 세션은 더 이상 사용할 수 없습니다.
+menu.warnings.xlive.incorrectpassword2	암호가 정확하지 않습니다.
+menu.warnings.xlive.ingameAcceptCrossInviteConfirmation	이 게임 세션을 나간 다음 %1에 참가해서 %2을(를) 플레이하시겠습니까? 저장되지 않은 진행 정보는 모두 잃게 됩니다.
+menu.warnings.xlive.ingameAcceptInviteConfirmation	이 게임을 나간 다음 %1에 참가하시겠습니까? 저장되지 않은 진행 정보는 모두 잃게 됩니다.
+menu.warnings.xlive.inshellAcceptCrossInviteConfirmation	%1에 참가해서 %2을(를) 플레이하시겠습니까?
+menu.warnings.xlive.inshellAcceptInviteConfirmation	%1에 참가하시겠습니까?
+menu.XBoxLive.CreateMatch.CreateGameInstead.FailedFindMatch	일치하는 파일이 없습니다. 세션을 만들겠습니까?
+menu.XBoxLive.CreateMatch.GameCreationProgress.GameCreation	게임을 만들고 있습니다. 잠시만 기다려 주십시오.
+menu.xboxlive.CreateMatch.OptiMatchResultMenu.Chapter	장
+menu.xboxlive.CreateMatch.OptiMatchResultMenu.Connection	연결
+menu.XBoxLive.CreateMatch.OptiMatchResultMenu.GamesFound	게임 발견
+menu.xboxlive.CreateMatch.OptiMatchResultMenu.Host	호스트
+menu.XBoxLive.DropPlayer.DropButton	혼자 진행하기
+menu.XBoxLive.DropPlayer.NewWaitingText	팀 구성원을 기다리고 있습니다.
+menu.XBoxLive.DropPlayer.WaitingHeader	팀 구성원이 세션에서 나갔습니다.
+menu.XBoxLive.DropPlayer.WaitingHeader2	팀 구성원이 세션에서 나갔습니다. 싱글 캠페인에서 현재 난이도로 이 장을 완수하지 않았으므로 게임을 계속 할 수는 있지만 모든 세이브 포인트는 사용할 수 없습니다.
+menu.XBoxLive.ESRB.FullMessage	ESRB 공지: 게임 내용은 온라인 게임 중 달라질 수 있습니다.
+menu.xboxlive.feedback.cancel_loading	Esc 키를 눌러 취소한 다음, 주 메뉴로 돌아가십시오.
+menu.xboxlive.feedback.waiting_for_peer	팀 구성원을 기다리는 중...
+menu.XBoxLive.Friends.FriendsListMenu.FriendsList	친구 목록
+menu.XBoxLive.Friends.General.NoFriends	친구 목록이 비어 있습니다.
+menu.xboxlive.friends.in	들어가기
+menu.xboxlive.friends.joinable	온라인, 참가 가능
+menu.xboxlive.friends.offline	오프라인
+menu.xboxlive.friends.online	온라인
+menu.xboxlive.friends.playing	온라인, 게임 중
+menu.xboxlive.friends.receivedrequest	친구 요청을 받았습니다.
+menu.xboxlive.friends.sentrequest	친구 요청을 보냈습니다.
+menu.XBoxLive.General.LiveMainMenu.CreateGame	게임 만들기
+menu.XBoxLive.General.LiveMainMenu.MyLive	WarriorSpy
+menu.XBoxLive.General.LiveMainMenu.OptiMatch	옵티 매치
+menu.XBoxLive.General.LiveMainMenu.QuickMatch	퀵 매치
+menu.XBoxLive.General.LiveMainMenu.SignOut	로그아웃
+menu.XBoxLive.General.MyLiveMenu.AcceptTrade	거래 수락
+menu.XBoxLive.General.MyLiveMenu.FriendsList	친구 목록
+menu.XBoxLive.General.MyLiveMenu.Header	WarriorSpy
+menu.XBoxLive.General.MyLiveMenu.RecentPlayers	최근 플레이어
+menu.XBoxLive.General.MyLiveMenu.Trade	거래
+menu.xboxLive.General.XboxLive	WarriorSpy
+menu.xBoxLive.playerLeftGame.ClientKicked	호스트에 의해서 추방되었습니다.
+menu.XBoxLive.PlayerLeftGame.Continue	혼자 진행하기
+menu.XBoxLive.PlayerLeftGame.PlayerLeft	팀 구성원이 세션에서 나갔습니다. 지금부터는 세이브 포인트 없이 싱글 캠페인을 시작합니다.
+menu.XBoxLive.PlayerLeftGame.PlayerLeft2	팀 구성원이 세션에서 나갔습니다. 싱글 캠페인에서 현재 난이도로 이 장을 완수하지 않았으므로 게임을 계속 할 수는 있지만 모든 세이브 포인트는 사용할 수 없습니다.
+menu.XBoxLive.PlayerLeftLobby	팀 구성원이 세션을 나갔습니다.
+menu.XboxLive.RecentPlayers.General.NoRecent	최근 플레이어 목록이 비어 있습니다.
+menu.XBoxLive.RecentPlayers.RecentPlayersActionMenu.AddAsFriend	친구로 추가
+menu.XBoxLive.RecentPlayers.RecentPlayersActionMenu.Feedback	사용자 의견
+menu.XBoxLive.RecentPlayers.RecentPlayersActionMenu.RecentPlayersActions	최근 플레이어 행동
+menu.XBoxLive.RecentPlayers.RecentPlayersListMenu.RecentPlayersList	최근 플레이어 목록
+menu.XBoxLive.Trade.AlreadyExistsHeader	%1 파일이 이미 존재합니다.
+menu.XBoxLive.Trade.AlreadyExistsText	파일을 덮어쓰시겠습니까?
+menu.XBoxLive.Trade.Cancel	거래가 취소됐습니다.
+menu.XBoxLive.Trade.Fail	거래를 완료하지 못했습니다.
+menu.xboxlive.Trade.footnote	WarriorSpy에서 저장된 리플레이 파일만 거래가 가능합니다.
+menu.XBoxLive.Trade.InProgress	거래가 진행 중입니다.
+menu.XBoxLive.Trade.MaxReached	더 이상 리플레이 파일을 받을 수 없습니다. 리플레이 파일은 최대 64개까지 저장할 수 있습니다.
+menu.XBoxLive.Trade.MustConnect	거래를 하려면 다른 플레이어와 연결해야 합니다.
+menu.XBoxLive.Trade.NoSpace	Xbox 하드 디스크에 여유 블록이 부족해서 리플레이 파일을 받을 수 없습니다.
+menu.xboxlive.Trade.NotLiveSigned	WarriorSpy에서 만든 리플레이 파일이 아니기 때문에 거래할 수 없습니다.
+menu.XBoxLive.Trade.Success	거래가 완료되었습니다.
+menu.XBoxLive.Trade.Unable	리플레이 파일을 거래할 수 없습니다.
+menu.XBoxLive.Trade.WaintingAccept	다른 플레이어가 수락하기를 기다리는 중입니다.
+menu.XBoxLive.XBoxLiveLogin.AuthenticatingProcess.ConnectingXboxLive	WarriorSpy에 연결 중입니다. 잠시만 기다리십시오.
+menu.XBoxLive.XBoxLiveLogin.ChooseAccounts.NoAccounts	계정이 없습니다.
+menu.XBoxLive.XBoxLiveLogin.ChooseAccounts.SelectLiveAccount	계정을 선택하십시오.
+menu.XBoxLive.XBoxLiveLogin.ConfirmAcctCreationMenu.AreYouSure	계속하시겠습니까?
+menu.XBoxLive.XBoxLiveLogin.ConfirmAcctCreationMenu.AreYouSureInGame	계속하시겠습니까? 저장되지 않은 정보를 모두 잃게 됩니다.
+menu.XBoxLive.XBoxLiveLogin.ConfirmAcctCreationMenu.CreateNewAccount	새 WarriorSpy 계정을 만드십시오.
+menu.XBoxLive.XBoxLiveLogin.ConfirmSignOutMenu.ConfirmSignOut	로그아웃합니다.
+menu.XBoxLive.XBoxLiveLogin.LogonLiveMenu.NewAccount	새 계정
+menu.XBoxLive.XBoxLiveLogin.LogonLiveMenu.SelectAccount	계정 선택
+menu.XBoxLive.XBoxLiveLogin.LogonLiveMenu.XBoxLive	WarriorSpy
+menu.XBoxLive.XBoxLiveLogin.ObtainPasswordMenu.EnterPassCode	암호를 입력한 다음 A 단추를 누르십시오.
+menu.XBoxLive.XBoxLiveLogin.ObtainPasswordMenu.Yes	예
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.Anonymous	익명
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.AppearOnline	온라인 표시
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.Audible	음악 켬
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.Headset	사용하지 않음
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.HearVoiceOver	TV 음성
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.Muted	음소거
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.RestoreDefaults	기본 설정
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.Speakers	사용함
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.VoiceMask	음성 변조
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.XBoxLiveOptions	WarriorSpy 옵션
+menu.xlive.friends.AcceptFriendRequest	친구 요청 수락
+menu.xlive.friends.blockconfirm	%1님의 친구 요청을 모두 거절하시겠습니까?
+menu.xlive.friends.BlockFriendRequest	친구 요청 차단
+menu.xlive.friends.friendDeleteConfirm	친구 목록에서 %1님을 삭제하시겠습니까?
+menu.xlive.friends.gameRejectConfirm	게임 초대를 거절하시겠습니까?
+menu.xlive.friends.invite	초대
+menu.xlive.friends.JoinGame	게임 참가
+menu.xlive.friends.NoToInvite	초대 거절
+menu.xlive.friends.rejectconfirm	%1님의 친구 요청을 거절하시겠습니까?
+menu.xlive.friends.RejectFriendRequest	친구 요청 거절
+menu.xlive.friends.RemoveFriend	친구 삭제
+menu.xlive.friends.unInvite	초대 취소
+menu.xlive.friends.WithDrawFriendRequest	요청 취소
+menu.xlive.friends.YesToInvite	초대 수락
+menu.xlive.game.gamelobbyquitconfirmation	이 세션을 종료하시겠습니까?
+menu.xlive.Game.JoiningGame	참가 중...
+menu.xlive.game.probinggames	잠시만 기다려 주십시오...
+menu.xlive.game.searchinggames	검색 중…
+menu.xlive.game.warningbadconnection	네트워크 상태가 게임에 영향을 미칠 수 있습니다. A 단추를 눌러 계속 하거나 B 단추를 눌러 종료하십시오.
+menu.xlive.recentplayers.feedback.cheating	부정 행위
+menu.xlive.recentplayers.feedback.complaints	불만
+menu.xlive.recentplayers.feedback.feedback	사용자 의견
+menu.xlive.recentplayers.feedback.goodattitude	좋은 게임 태도
+menu.xlive.recentplayers.feedback.greatsession	훌륭한 세션
+menu.xlive.recentplayers.feedback.Lewdness	욕설 또는 음란한 언행
+menu.xlive.recentplayers.feedback.offensivename	좋지 않은 사용자 이름
+menu.xlive.recentplayers.feedback.screaming	고성을 지르는 행위
+menu.xlive.recentplayers.feedback.threat	협박 또는 괴롭힘

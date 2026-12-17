@@ -1,0 +1,2 @@
+# English: the port's native English captions ("Video", "Quit"...) translated, by English text
+# (main/menu_text.h). The controls draw a caption's translation when there is one.

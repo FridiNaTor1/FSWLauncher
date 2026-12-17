@@ -1,0 +1,20 @@
+// Full-screen triangle with nine sample positions along one axis. The
+// fragment stage reads them unmodified, so each fetch can be scheduled
+// before the program runs.
+void main(float4 vertex : POSITION, uniform float4 offsets[9],
+          out float4 position : POSITION,
+          out float2 t0 : TEXCOORD0, out float2 t1 : TEXCOORD1, out float2 t2 : TEXCOORD2,
+          out float2 t3 : TEXCOORD3, out float2 t4 : TEXCOORD4, out float2 t5 : TEXCOORD5,
+          out float2 t6 : TEXCOORD6, out float2 t7 : TEXCOORD7, out float2 t8 : TEXCOORD8) {
+    position = float4(vertex.xy, 0, 1);
+    float2 uv = vertex.zw;
+    t0 = uv + offsets[0].xy;
+    t1 = uv + offsets[1].xy;
+    t2 = uv + offsets[2].xy;
+    t3 = uv + offsets[3].xy;
+    t4 = uv + offsets[4].xy;
+    t5 = uv + offsets[5].xy;
+    t6 = uv + offsets[6].xy;
+    t7 = uv + offsets[7].xy;
+    t8 = uv + offsets[8].xy;
+}

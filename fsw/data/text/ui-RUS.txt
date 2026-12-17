@@ -1,0 +1,212 @@
+# Русский перевод проекта. Исправления приветствуются.
+Video	Видео
+Vita settings	Настройки Vita
+VITA SETTINGS	НАСТРОЙКИ VITA
+Touch controls	Сенсорные зоны
+TOUCH CONTROLS	СЕНСОРНЫЕ ЗОНЫ
+Rear left	Сзади слева
+Rear right	Сзади справа
+Front left	Спереди слева
+Front right	Спереди справа
+VIDEO OPTIONS	НАСТРОЙКИ ВИДЕО
+ADVANCED VIDEO	ДОПОЛНИТЕЛЬНО
+RENDERING	ГРАФИКА
+DISPLAY	ЭКРАН
+Display	Экран
+Advanced	Дополнительно
+Rendering	Графика
+Brightness	Яркость
+Quality	Качество
+Texture detail	Текстуры
+Environment detail	Окружение
+Character detail	Персонажи
+Shadows	Тени
+Bloom	Свечение
+Dynamic lights	Динамический свет
+Dynamic resolution	Дин. разрешение
+Target FPS	Целевая частота
+Minimum scale	Мин. масштаб
+Anisotropy	Анизотропия
+Texture filter	Фильтр текстур
+Anti-aliasing	Сглаживание
+Window mode	Режим окна
+Windowed	В окне
+Borderless	Без рамки
+Fullscreen	Во весь экран
+Window size	Размер окна
+Aspect ratio	Формат экрана
+Resolution	Разрешение
+HUD aspect	Формат интерфейса
+Screen	Монитор
+V-sync	Верт. синхр.
+Frame cap	Предел кадров
+Frame rate	Частота кадров
+30 (locked)	30 (фикс.)
+25 (locked)	25 (фикс.)
+Unlocked	Без лимита
+PS2 colours	Исходные цвета
+Colours	Цвета
+Port	Порт
+Sharp fonts	Чёткие шрифты
+Original menu textures	Оригинальные текстуры меню
+Lowest	Минимум
+Lower	Ниже
+Normal	Обычное
+Low	Низкое
+Medium	Среднее
+High	Высокое
+Highest	Максимум
+Custom	Свои
+Original	Исходное
+Nearest	Ближайший
+Linear	Линейный
+Default	Стандарт
+Dynamic	Динамическое
+Native	Родное
+On	Вкл.
+Off	Выкл.
+AUDIO	ЗВУК
+Disable sound	Отключить звук
+Quality level	Качество
+Sound effects	Эффекты
+Music	Музыка
+Speech	Речь
+Sound type	Режим звука
+Mono	Моно
+Stereo 3D	Стерео 3D
+Subtitles	Субтитры
+Language	Язык
+Co-op voice: N/A	Голосовой чат недоступен
+Defaults	Сбросить
+Apply	Применить
+Back	Назад
+Quit	Выйти
+Multiplayer	Сетевая игра
+Port Credits	Авторы порта
+PORT CREDITS	АВТОРЫ ПОРТА
+Native port   FridiNaTor1	Порт   FridiNaTor1
+WarriorSpy protocol reference   OpenSpy	Протокол WarriorSpy   OpenSpy
+Split Screen	Разделить экран
+Online	По сети
+ONLINE	ПО СЕТИ
+Deploy	В бой
+No missions installed	Нет установленных миссий
+Mission unavailable	Миссия недоступна
+Host has an older game version	У ведущего старая версия игры
+Host has a newer game version	У ведущего новая версия игры
+P1 Pad 1   /   P2 Pad 2	И1 Геймпад 1   /   И2 Геймпад 2
+P1 Keyboard + Mouse   /   P2 Pad 1	И1 Клавиатура и мышь   /   И2 Геймпад 1
+P1 Pad 2   /   P2 Pad 1	И1 Геймпад 2   /   И2 Геймпад 1
+Layout   /   Auto	Экран   /   Авто
+Layout   /   Side by side	Экран   /   Слева и справа
+Layout   /   Top and bottom	Экран   /   Сверху и снизу
+Create Game	Создать игру
+Join Game	Войти в игру
+Logout	Выйти
+WarriorSpy ACCOUNT	АККАУНТ WarriorSpy
+WarriorSpy LIVE LOBBY	ЗАЛ WarriorSpy
+Create WarriorSpy Account	Регистрация в WarriorSpy
+Login To WarriorSpy Account	Войти в WarriorSpy
+Disconnect From Network	Отключиться от сети
+ENTER USERNAME	ВВЕДИТЕ ИМЯ
+ENTER PASSWORD	ВВЕДИТЕ ПАРОЛЬ
+ENTER GAME SEARCH FILTER	ВВЕДИТЕ ФИЛЬТР ПОИСКА
+Space	Пробел
+Del	Удалить
+Unknown	Неизвестно
+Chat	Чат
+Create Replay	Создать повтор
+Continue solo	Играть одному
+Mission complete. The session has ended.	Миссия выполнена. Сеанс завершён.
+Your teammate left. You can continue offline without saving.	Напарник вышел. Можно продолжить без сети и без сохранения.
+Your teammate left. This chapter is locked at this difficulty. You can continue without saving.	Напарник вышел. На этой сложности глава закрыта. Можно продолжить без сохранения.
+Player 1	Игрок 1
+Player 2	Игрок 2
+Player 1 controller defaults restored	Настройки геймпада игрока 1 сброшены
+Player 2 controller defaults restored	Настройки геймпада игрока 2 сброшены
+Keyboard and mouse defaults restored	Настройки клавиатуры и мыши сброшены
+Ad Hoc	Напрямую
+Disconnect	Отключиться
+LAN	Локальная сеть
+Host Game	Создать игру
+# Дополнительные подписи меню управления, голосовой связи и сетевой игры.
+Co-op voice: Off	Чат выкл.
+Co-op voice: Open mic	Микрофон вкл.
+Co-op voice: Push to talk	По кнопке
+L2  Report	L2  Доклад
+L3  Formation	L3  Строй
+Keyboard / mouse	Клавиатура и мышь
+Controller	Геймпад
+KEYBOARD AND MOUSE	КЛАВИАТУРА И МЫШЬ
+CONTROLLER	ГЕЙМПАД
+Action	Действие
+Cancel	Отмена
+Target cursor	Прицел
+Switch teams	Смена группы
+Zoom	Приближение
+R1 (unused)	R1 (свободно)
+Radio report	Доклад
+Formation turn	Поворот строя
+Face direction	Направление
+Pause	Пауза
+Select	Выбрать
+Movement cursor	Курсор движения
+Select team leader	Командир группы
+Select auto rifleman	Пулемётчик
+Select grenadier	Гранатомётчик
+Select rifleman	Стрелок
+Take cover	В укрытие
+Frag grenade	Осколочная
+M203 grenade	Граната M203
+Smoke grenade	Дымовая
+Indirect fire	Огневая поддержка
+Zoom (hold)	Зум (удерж.)
+Zoom in	Приблизить
+Zoom out	Отдалить
+Chat (online)	Сетевой чат
+View up	Взгляд вверх
+View down	Взгляд вниз
+View left	Взгляд влево
+View right	Взгляд вправо
+Wheel up	Колесо вверх
+Wheel down	Колесо вниз
+LMB	ЛКМ
+MMB	СКМ
+RMB	ПКМ
+Press a key	Нажмите клавишу
+Press a button	Нажмите кнопку
+Press a key or mouse button (Esc cancels, Delete clears)	Нажмите клавишу или кнопку мыши. Esc — отмена, Del — сброс.
+Press a controller button (Esc cancels)	Нажмите кнопку геймпада. Esc — отмена.
+Left / Right: key slot. Select: change.	Влево/вправо — выбор, подтверждение — замена.
+: cleared	 — сброшено
+ moved from	 вместо действия
+Browse games	Поиск игр
+Host game	Создать игру
+Sign out	Выйти
+Message	Сообщение
+Mission version mismatch	Версии миссии не совпадают
+Checkpoint unavailable	Точка сохранения недоступна
+Ready	Готов
+Unready	Не готов
+   Ready	   Готов
+Alpha	Альфа
+Bravo	Браво
+Connection: LAN	Связь по локальной сети
+The host left the game.	Ведущий покинул игру.
+The host removed you from the game.	Ведущий исключил вас из игры.
+Please wait...	Подождите...
+OK	ОК
+PC EXTRAS	ДОПОЛНЕНИЯ ПК
+PC extras	Дополнения ПК
+Stressed voices	Голоса под огнём
+Lasting bullet holes	Следы от пуль не исчезают
+Visible flies	Видимые мухи
+Burning buildings	Горящие здания
+Faster AI awareness	Быстрая реакция ИИ
+Body limit	Лимит тел
+Field of view	Поле зрения
+PC art	Графика ПК
+Auto	Авто
+# the Online menu's Discord screen (ui/discord_menu.h)
+Join our Discord!	Присоединяйтесь к нашему Discord!
+Open Link	Открыть ссылку

@@ -1,0 +1,8 @@
+addr	name
+0x01ddd7a8	Lesson1::Lesson1Event1
+0x01ddd8c8	Lesson1::Lesson1Event2
+0x01ddd9e8	Lesson1::Lesson1Event3
+0x01dddb08	Lesson1::Lesson1Event4
+0x01dddb60	Lesson1::Lesson1Event5
+0x01e1cf58	LessonBase::OnUnlockControls
+0x01e1fb80	LessonBase::OnCorrectTeam

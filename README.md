@@ -1,2 +1,122 @@
-# FSWLauncher
-A port and Launcher project for both Full Spectrum Warrior, and Full Spectrum Warrior: Ten Hammers.
+# FSW Launcher
+
+A native port of **Full Spectrum Warrior** for PC (Linux and Windows), Android and the PlayStation Vita, with a
+launcher that installs the game from your own copy.
+
+The game code is ported by hand to C++ and draws through its own Vulkan renderer (GXM on the Vita); it is not an
+emulator. The repository contains no game content: **you need your own copy of Full Spectrum Warrior**. The
+launcher reads it, checks every file against known checksums and installs the data into a private folder.
+
+## Supported game versions
+
+The launcher imports these retail releases:
+
+| Platform | Release |
+|---|---|
+| PlayStation 2 | PAL release (Europe) |
+| PlayStation 2 | NTSC-U release (USA, SLUS-21145) |
+| Xbox | Europe 1.0 and 1.1, USA (disc image, XISO) |
+| PC | Steam, GOG (the 2.1.0.7 offline installer or an installed folder), matching retail folders |
+
+One install folder holds the game. If you own more than one release, **UPGRADE WITH...** on the game page adds what
+the other release does better, and the levels the install lacks (for example the PS2 version's Epilogue 3 in a PC
+or Xbox install).
+
+## Improvements over the original
+
+- **High refresh rates without a faster game**: the simulation keeps its 60 Hz (or 50 Hz PAL) rate; smooth motion
+  draws the frames in between. V-Sync, a frame rate cap, internal resolution, dynamic resolution and optional
+  AMD FidelityFX Super Resolution 1.
+- **Widescreen**: any aspect ratio, a field of view setting, and the fixed HUD panels at 4:3, 16:9, 16:10 or the
+  screen's width.
+- **Colour tone**: the PC version's contrast and colours by default; the PS2 look and the port's neutral tone are
+  selectable.
+- **The PC version's options on every release**: draw distance, shadows, character detail, bloom, level fog, the PC
+  art, stressed voices, visible flies, plus extras such as lasting bullet holes, burning buildings, faster AI
+  awareness and a body limit for slow devices.
+- **Keyboard and mouse** in the menus and in play, with rebindable keys (F2 opens the in-game PC options), and
+  controller prompts for Xbox, PlayStation, Nintendo and Steam Deck layouts.
+- **Touch controls** on Android, and front / rear touch on the Vita.
+- **Crisp remade menu art** and outline fonts at any resolution (the original textures stay selectable).
+- **Languages**: English, French, German, Italian, Spanish and Russian in the game; the launcher also in Japanese and
+  Korean.
+- **Small things**: a "Show password" switch for the online account, controller reconnect handling, rumble.
+- **Mods**: the launcher extracts the game's assets into editable files and rebuilds the mods folder; mods load on
+  every platform, the Vita included.
+
+## PlayStation Vita
+
+The Vita port runs natively on the console (HENkaku / Enso). The launcher on PC prepares the game data for the Vita
+from your install and downloads the matching `FSWPORT01.vpk` from GitHub Releases; install the VPK with VitaShell.
+
+## Multiplayer
+
+- **Online co-op with full cross-play** between Linux, Windows, Android and the Vita through the WarriorSpy server:
+  accounts, friends, game browser, cross-save, and an encrypted relay for players behind strict NATs.
+- **LAN** co-op without a server.
+- **Ad hoc** co-op between two Vitas.
+- **Split screen** co-op on one screen (not on the Vita).
+
+<p align="center"><img src="tools/brand/png/warriorspy-poweredby.png" alt="Powered by WarriorSpy" width="560"></p>
+
+The WarriorSpy server is part of this repository (`tools/warriorspy`, Python 3, MIT licence). You can run your own,
+for example for a LAN party: see [tools/warriorspy/README.md](tools/warriorspy/README.md).
+
+## Discord
+
+<p align="center"><img src="tools/brand/png/discord-qr.png" alt="Discord QR code" width="280"></p>
+
+<p align="center"><a href="https://discord.gg/yAqEFXQV2f">https://discord.gg/yAqEFXQV2f</a></p>
+
+## Getting it
+
+Download the latest release from the [GitHub Releases](https://github.com/FridiNaTor1/FSWLauncher/releases) page:
+
+| File | For |
+|---|---|
+| `FSWLauncher-Linux-x86_64.AppImage` | Linux and Steam Deck (x86-64) |
+| `FSWLauncher-Windows-x64-Portable.zip` | Windows 10 / 11 x64 (extract the whole folder) |
+| `FSWLauncher-Android.apk` | Android 9+ with Vulkan 1.1 (arm64-v8a, x86_64) |
+| `FSWPORT01.vpk` | PlayStation Vita (VitaShell) |
+
+The AppImage and the Windows portable launcher check for a new release at start and update themselves after you
+confirm (Settings > Updates; the check can be turned off). The APK and the VPK are plain downloads.
+
+Start the launcher, choose your disc image, game folder or GOG installer on the Install page, then press **Play**.
+
+## Building from source
+
+Linux (x86-64), with CMake 3.22+, Ninja, a C++20 compiler, Python 3.10+, the Vulkan headers and `glslc`, SDL2,
+OpenSSL (libcrypto), zlib and liblzma; FFmpeg is optional (movies):
+
+```sh
+cmake -S . -B build/rel -G Ninja
+cmake --build build/rel
+ctest --test-dir build/rel
+build/rel/bin/fsw-launcher
+```
+
+Windows packages are cross-built from Linux with LLVM/MinGW (`tools/windows/deps.sh`, `cmake --preset
+windows-cross`), the Android APK with `python3 android/build.py`, the Vita VPK with the VitaSDK (`cmake --preset
+vita`). The release builds run in GitHub Actions (`.github/workflows/release.yml`, [RELEASING.md](RELEASING.md)).
+The launcher's command line, install layout and the runtime's options: [launcher/README.md](launcher/README.md).
+
+## Future goals
+
+- ARM builds for Windows, Linux and macOS
+- An immersive VR mode and a Meta Quest 3 port
+- **Full Spectrum Warrior: Ten Hammers** support
+
+## Licence
+
+FSW Launcher is released under the [MIT licence](LICENSE). Third-party code, fonts and art keep their own licences:
+see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the `licenses/` folder. Full Spectrum Warrior itself and the
+game-derived tables described in the notices are not covered by the MIT licence.
+
+## Legal
+
+This is an unofficial fan project. It is not affiliated with, endorsed or sponsored by Pandemic Studios, THQ, Sony
+Interactive Entertainment, Microsoft or any rights holder of Full Spectrum Warrior. All trademarks belong to their
+owners. The repository contains no game assets (models, textures, sounds, movies) and no original executables;
+the few tables the port embeds for every client (collision and motion reference data, menu text) are described in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Bring your own legally obtained copy of the game.

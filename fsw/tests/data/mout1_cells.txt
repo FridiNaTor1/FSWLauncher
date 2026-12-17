@@ -1,0 +1,2 @@
+# tools/pcsx2/cellcap.py build/mout1_start.ee (the mout1_start savestate): the digest ai_tests --cells prints for it
+digest extent:1:8237c307a3a6b05a cell:133:c0434e21971f68be edge:685:11903502f6c330c2 list:1:0c61ec385a9a8919 grid:242:5ef4b3bdfe5abb94 dyn:62:6733563d8ffc7765 dynedge:248:030e15e8d6e25f6e full:31:89fe58e6f5ad1fe0

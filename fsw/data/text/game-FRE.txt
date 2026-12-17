@@ -1,0 +1,608 @@
+# French menu text from the PC, PS2 PAL and Xbox Europe releases (tools/text/menu_text.py).
+code.info.button_locked	Touche désactivée
+code.info.movement_locked	Position incorrecte
+code.info.pressAndHoldA	N'oubliez pas de maintenir le bouton gauche de souris enfoncé.
+code.info.pressAndHoldB	N'oubliez pas d'appuyer longuement sur la touche X.
+code.info.pressAndHoldX	N'oubliez pas d'appuyer longuement sur la touche X.
+code.info.pressAndHoldY	N'oubliez pas d'appuyer longuement sur le bouton central de la souris.
+code.misc.fast_forward	Avance rapide
+code.misc.play_pause	Lecture/pause
+menu.CDKEY.EnterCDKey	Entrez le code du CD du jeu
+menu.CDKey.InvalidCDKey	Code CD non valide ! Vérifiez que vous l'avez correctement saisi.
+menu.Chapter.Any	Tous
+menu.Chapter.Chapter1	Chapitre 1
+menu.Chapter.Chapter10	Chapitre 10
+menu.Chapter.Chapter11	Chapitre 11
+menu.Chapter.Chapter2	Chapitre 2
+menu.Chapter.Chapter3	Chapitre 3
+menu.Chapter.Chapter4	Chapitre 4
+menu.Chapter.Chapter5	Chapitre 5
+menu.Chapter.Chapter6	Chapitre 6
+menu.Chapter.Chapter7	Chapitre 7
+menu.Chapter.Chapter8	Chapitre 8
+menu.Chapter.Chapter9	Chapitre 9
+menu.chapter.DL1	Epilogue Chapitre 1
+menu.chapter.DL2	Epilogue Chapitre 2
+menu.Difficulty.Easy	Sergent
+menu.Difficulty.EasyDesc	Défi pour tous les joueurs.
+menu.Difficulty.Hard	Sergent-Major
+menu.Difficulty.HardDesc	Défi supplémentaire pour les joueurs expérimentés.
+menu.Difficulty.Iron	Authentique
+menu.Difficulty.IronDesc	Aussi fidèle au combat réel que possible !
+menu.Error.Adapter	Pas d'adaptateur réseau (Ethernet) (pour PlayStation®2) détecté. Connectez correctement le matériel réseau compatible et réessayez ou revenez au menu principal pour jouer hors ligne. 
+Menu.Error.AddedFriendSuccessfully	Ajout d'amis réussi.
+menu.Error.Corrupt	Les données sont peut-être corrompues. Effacer les données corrompues ?
+Menu.Error.DashboardLaunchFailed	Echec de démarrage de l'interface.
+menu.Error.DeleteFail	Echec de l'effacement !
+menu.Error.DeleteFailB	Vérifiez qu'une memory card (PS2) est correctement insérée dans la fente pour MEMORY CARD N°1. Sélectionnez Oui pour réessayer ou Non pour continuer sans sauvegarder.
+menu.Error.DeleteSure	Voulez-vous vraiment effacer les données corrompues ?
+Menu.Error.Disconnected	Votre ordinateur ne peut pas se connecter. Appuyez sur A pour lancer l'outil de dépannage ou sur B pour annuler.
+Menu.Error.DuplicateUserName	Nom d'utilisateur en double
+Menu.Error.FailedAcceptFriendRequest	Impossible d'accepter la requête d'ami.
+Menu.Error.FailedAddasFriend	Impossible d'ajouter l'utilisateur en tant qu'ami.
+Menu.Error.FailedBeginMatch	Impossible de débuter une session de jeu.
+Menu.Error.FailedBlockFriend	Impossible de bloquer l'ami
+Menu.Error.FailedCreateGame	Impossible de créer une partie
+Menu.Error.FailedEndMatch	Erreur lors de la tentative d'arrêt d'une partie
+Menu.Error.FailedFeedbackMenu	Impossible de charger le menu de commentaire.
+Menu.Error.FailedFeedbackSelectionList	Impossible d'afficher le menu de commentaire.
+Menu.Error.FailedFindMatch	Echec de détection d'une partie
+Menu.Error.FailedJoinFriendsGame	Impossible de se joindre à une partie d'amis.
+Menu.Error.FailedJoinGame	Impossible de se joindre à une partie
+Menu.Error.FailedKickPlayer	Echec de l'exclusion d'un joueur
+Menu.Error.FailedLaunchDashboard	Impossible de démarrer l'interface pour la création d'un compte
+Menu.Error.FailedListFriends	Impossible de créer une liste d'amis.
+Menu.Error.FailedListGame	Impossible d'établir une liste de jeux
+Menu.Error.FailedListRecentPlayers	Impossible de créer une liste de joueurs récents
+Menu.Error.FailedLoadingWLd	Impossible de trouver le fichier world
+Menu.Error.FailedRecentPlayerOperation	Impossible d'effectuer l'opération sur le joueur sélectionné
+Menu.Error.FailedRejectFriendRequest	Impossible de rejeter la requête d'ami
+Menu.Error.FailedRemoveFriend	Impossible d'exclure l'ami
+Menu.Error.FailedSendingFeedback	Impossible d'envoyer un commentaire
+Menu.Error.FailedUpdateFriends	Impossible de mettre à jour la liste d'amis.
+Menu.Error.FailedUpdateRecentPlayers	Impossible de mettre à jour la liste de joueurs récents
+Menu.Error.FailedValidatePassword	Code d'accès incorrect, réessayez.
+Menu.Error.FailedWithdrawFriendRequest	Impossible d'annuler la requête d'ami.
+Menu.Error.FeedbackSentSuccessfully	Envoi du commentaire réussi
+Menu.Error.GuestNoFriends	L'invité ne peut pas avoir une liste d'amis
+Menu.Error.GuestNoRecentPlayers	L'invité ne peut pas avoir une liste de joueurs récents
+Menu.Error.IncorrectPassword	Code d'accès incorrect.
+Menu.Error.InvalidFeedback	Commentaire non valide sélectionné.
+Menu.Error.Live.AccessDenied	L'accès au service est refusé.
+Menu.Error.Live.Accountold	Ce compte n'est pas valide. Appuyez sur A pour mettre à jour le compte dans Récupération du compte ou sur B pour annuler.
+Menu.Error.Live.AcctHasMessage	Vous avez reçu un message de WarriorSpy.  Appuyez sur A pour lire le message maintenant ou sur B pour le lire plus tard.
+Menu.Error.Live.BadAddress	Erreur de réseau critique.
+Menu.Error.Live.BadFeedbackType	Erreur grave de WarriorSpy.
+Menu.Error.Live.BadTarget	Erreur grave de WarriorSpy.
+Menu.Error.Live.BlobTooLong	Erreur grave de WarriorSpy.
+Menu.Error.Live.Busy	Le service WarriorSpy est saturé. Appuyez sur A pour réessayer ou sur B pour annuler.
+menu.error.live.disconnected	Vous avez été déconnecté du WarriorSpy. 
+Menu.Error.Live.FailedAccessService	La console Xbox ne peut pas se connecter à WarriorSpy. Appuyez sur A pour lancer l'outil de dépannage ou sur B pour annuler.
+Menu.Error.Live.FailedLoggingFeedback	Impossible d'envoyer un commentaire.
+menu.error.live.failedrestorenetsession	Votre coéquipier a quitté la session. 
+Menu.Error.Live.FriendInvitePending	Erreur grave de WarriorSpy.
+Menu.Error.Live.ImpMsgWaiting	Vous avez reçu un message important de WarriorSpy. Appuyez sur A pour lire le message.
+Menu.Error.Live.InvalidAttr	Erreur grave de WarriorSpy.
+Menu.Error.Live.InvalidOffset	Erreur grave de WarriorSpy.
+Menu.Error.Live.InvalidParam	Erreur grave de WarriorSpy.
+Menu.Error.Live.InvalidSearchRequest	Erreur grave de WarriorSpy.
+Menu.Error.Live.InvalidSessionID	Erreur grave de WarriorSpy.
+Menu.Error.Live.InvalidTitleID	Erreur grave de WarriorSpy.
+menu.error.live.invitedsessionfull	Cette session de jeu est remplie.
+menu.Error.Live.invitedsessioninvalid	La session de jeu n'existe plus.
+Menu.Error.Live.ListFull	Ajout d'ami impossible. La liste d'amis de l'utilisateur est remplie.
+Menu.Error.Live.NoAccount	Aucun compte d'utilisateur trouvé.
+menu.Error.Live.NoLiveIngame	La console Xbox ne peut pas se connecter à WarriorSpy. Appuyez sur A pour lancer l'outil de dépannage ou sur B pour annuler. Si vous choisissez de lancer l'outil de dépannage, la progression de la partie en cours sera perdue.\r\n
+Menu.Error.Live.NoNetworkConnection	La console Xbox ne peut pas se connecter à WarriorSpy. Appuyez sur A pour lancer l'outil de dépannage ou sur B pour annuler.
+Menu.Error.Live.NoNetworkContinueSolo	Erreur de réseau critique. Continuer seul.
+Menu.Error.Live.NoTask	Erreur grave de WarriorSpy.
+menu.error.live.partnerleftatend	Mission accomplie. Cette session est terminée.
+Menu.Error.Live.Self	Erreur grave de WarriorSpy.
+Menu.Error.Live.ServiceBusy	Le service WarriorSpy est saturé. Appuyez sur A pour réessayer ou sur B pour annuler.
+Menu.Error.Live.ServiceUnavailable	La console Xbox ne peut pas se connecter à WarriorSpy. Appuyez sur A pour lancer l'outil de dépannage ou sur B pour annuler.
+Menu.Error.Live.SignedOff	Vous avez été déconnecté de WarriorSpy, car une autre personne s'est inscrite en utilisant votre compte.
+Menu.Error.Live.SilentLogonDisabled	L'ouverture de session silencieuse n'est pas activée sur cette console.
+Menu.Error.Live.TooLongMatchString	Erreur grave de WarriorSpy.
+Menu.Error.Live.TooManyRequests	Erreur grave de WarriorSpy.
+Menu.Error.Live.UpdateRequired	Une mise à jour requise est disponible pour le service WarriorSpy. Appuyez sur A pour mettre à jour ou sur B pour annuler. Vous ne pouvez pas vous connecter à WarriorSpy tant que la mise à jour n'est pas installée.
+Menu.Error.Live.UserAlreadyExists	Erreur grave de WarriorSpy.
+Menu.Error.Live.UserNotFound	Erreur grave de WarriorSpy.
+menu.Error.LoadFail	Echec du chargement !  
+menu.Error.LoadFailB	Les données sont peut-être corrompues. Vérifiez qu'une memory card (PS2) est correctement insérée dans la fente pour MEMORY CARD N°1. Sélectionnez Oui pour réessayer ou Non pour continuer sans sauvegarder.
+Menu.Error.LogOffFailed	Impossible de fermer la session
+Menu.Error.NoAccountsFound	Aucun compte trouvé.
+Menu.Error.NoError	Erreur inattendue
+menu.Error.NoExist	Les données n'existent pas. Sélectionnez Oui pour réessayer ou Non pour continuer sans sauvegarder.
+menu.error.noreplayname	Entrez un nom pour le ralenti.
+Menu.Error.NoReplays	Aucun ralenti trouvé
+Menu.Error.ObtainingUserAccounts	Votre ordinateur ne peut pas se connecter. Appuyez sur A pour lancer l'outil de dépannage ou sur B pour annuler.
+menu.Error.OutOfSpace	Espace insuffisant sur la memory card (PS2) dans la fente pour MEMORY CARD N°1.Libérez %1KB supplémentaires. Full Spectrum Warrior nécessite jusqu'à 3534KB d'espace libre pour sauvegarder les données. Sélectionnez Oui pour réessayer ou Non pour continuer sans sauvegarder.
+Menu.Error.PartnerLeftLobby	Votre coéquipier a quitté la session.
+menu.Error.Retry	Réessayer ?
+menu.Error.SaveFail	Echec de la sauvegarde ! 
+menu.Error.SaveFailB	Vérifiez qu'une memory card (PS2) est correctement insérée dans la fente pour MEMORY CARD N°1. Sélectionnez Oui pour réessayer ou Non pour continuer sans sauvegarder.
+Menu.Error.StackOverflow	Aucune erreur
+Menu.Error.StartOnlineServiceFailed	Votre ordinateur ne peut pas se connecter. Appuyez sur A pour lancer l'outil de dépannage ou sur B pour annuler.
+menu.Error.UnableToLoadProfile	Impossible de charger le profil.
+menu.error.UnformattedCard	La memory card (PS2) dans la fente pour MEMORY CARD N°1 n'est pas formatée. Formater la memory card (PS2) ? Choisissez Oui pour la formater ou Non pour continuer sans sauvegarder.
+menu.GameSpy.BadNick	Ce nom d'utilisateur WarriorSpy existe déjà. Choisissez un autre nom et réessayez.
+menu.GameSpy.Connecting	Connexion à WarriorSpy.
+menu.GameSpy.CreateAccountError	Impossible de créer le compte WarriorSpy.
+menu.GameSpy.CreateLogin	Création du compte WarriorSpy.
+menu.GameSpy.CreateOK	Création du compte WarriorSpy réussie. Connexion à WarriorSpy en cours.
+menu.GameSpy.Disconnect	Déconnexion du service WarriorSpy. Votre connexion au réseau est toujours active.
+menu.GameSpy.LoginError	La connexion à WarriorSpy a échoué. Vérifiez votre nom d'utilisateur et votre mot de passe puis réessayez.
+menu.GameSpy.LoginSuccess	Connexion à WarriorSpy réussie.
+menu.GameSpy.NoConnect	Echec de la connexion à WarriorSpy ! Vérifiez vos connexions réseau et réessayez. Choisissez Oui pour réessayer de vous connecter à WarriorSpy ou Non pour revenir au menu du compte WarriorSpy.
+menu.General.DeleteSuccess	Effacement réussi.
+menu.General.ErrorMenu.Back	Retour
+menu.General.ErrorMenu.Error	Erreur
+menu.General.ErrorMenu.ErrorAgain	Erreur
+menu.General.LoadSuccess	Chargement réussi.
+menu.General.SaveSuccess	Sauvegarde réussie.
+menu.Globals.Accept	Accepter
+menu.Globals.Agree	Accepter
+menu.Globals.Apply	Appliquer modifications et quitter
+menu.Globals.Back	Retour
+menu.globals.Blank	 
+menu.Globals.BootPlayer	Exclure le joueur
+menu.Globals.Cancel	Annuler
+menu.globals.Change	Modifier
+menu.Globals.Clear	Supprimer
+menu.globals.confirmation	Confirmation
+menu.Globals.Congrats	Félicitations !
+menu.Globals.Continue	Continuer
+menu.Globals.Delete	Effacer
+menu.Globals.Disagree	Annuler
+menu.Globals.Dolby	Dolby® Pro Logic® II
+menu.Globals.DontTurnOffConsole	Veuillez ne pas éteindre l'ordinateur.
+menu.globals.Friends	Amis
+menu.Globals.Join	Rejoindre
+menu.Globals.Load	Charger
+menu.Globals.MainMenu	Menu principal
+menu.Globals.Mono	Mono
+menu.Globals.No	Non
+menu.Globals.None	Aucun(e)
+menu.Globals.Off	Non
+menu.Globals.OK	OK
+menu.Globals.On	Oui
+menu.globals.refresh	Réactualiser
+menu.Globals.ReplaysOff	Ralentis de point de sauvegarde désactivés
+menu.Globals.ReplaysOn	Ralentis de point de sauvegarde activés
+menu.Globals.RestoreDefaults	PAR DEFAUT
+menu.globals.retry	Réessayer
+menu.Globals.Save	Sauvegarder
+menu.Globals.Saving	Sauvegarde...
+menu.globals.Select	Sélectionner
+menu.Globals.Stereo	Stéréo 3D
+menu.Globals.Unlock	Vous avez débloqué 3 chapitres supplémentaires et un nouveau niveau de difficulté. Celui-ci est disponible lorsque vous créez un nouveau profil.
+menu.Globals.UnsavedLost	Toutes les progressions non sauvegardées seront perdues.
+menu.Globals.Yes	Oui
+menu.InGame.ConfirmQuit.SureQuit	Etes-vous sûr de vouloir quitter ?
+menu.InGame.ControllerHelp.Camera	Caméra
+menu.InGame.ControllerHelp.CancelCover	Annuler/Couvrir
+menu.InGame.ControllerHelp.Cursor	Curseur
+menu.InGame.ControllerHelp.Execute	Exécuter
+menu.InGame.ControllerHelp.FireSectorGrenade	Secteurs de tir
+menu.InGame.ControllerHelp.GameControls	Commandes de jeu de base
+menu.InGame.ControllerHelp.GPS	GPS
+menu.InGame.ControllerHelp.Pause	Pause
+menu.InGame.ControllerHelp.ReportIn	Faire un rapport
+menu.InGame.ControllerHelp.SoldierSelect	Sélection du soldat
+menu.InGame.ControllerHelp.SoldierView	Vue subjective
+menu.InGame.ControllerHelp.SwitchTeams	Permuter équipes
+menu.InGame.ControllerHelp.Zoom	Zoom
+menu.InGame.DispatchReplayMenu.ReplaySaved	Votre ralenti %1 a été sauvegardé
+menu.InGame.DispatchReplayMenu.TradeReplay	Envoyer le ralenti
+menu.ingame.loseoption	Mission échouée !
+menu.ingame.loseoption2	Echec de la mission ! Appuyez sur la touche X pour recommencer la mission.
+menu.ingame.loseoption3	Echec de la mission ! Appuyez sur la touche X pour reprendre depuis le dernier point de sauvegarde.
+menu.InGame.PauseMenu.CreateReplay	Créer un ralenti
+menu.InGame.PauseMenu.Deploy	Démarrer
+menu.InGame.PauseMenu.JumpIntoReplay	Accéder au ralenti
+menu.InGame.PauseMenu.Level	Niveau :
+menu.InGame.PauseMenu.LiveLobby	ACCUEIL WarriorSpy
+menu.InGame.PauseMenu.MyLive	Mon WarriorSpy
+menu.InGame.PauseMenu.Name	Nom :
+menu.InGame.PauseMenu.NameAgain	Nom
+menu.InGame.PauseMenu.Options	Options
+menu.InGame.PauseMenu.PauseMenu	MENU PAUSE
+menu.InGame.PauseMenu.Redeploy	Redémarrer
+menu.InGame.PauseMenu.Replay	Ralenti
+menu.InGame.PauseMenu.ResumeGame	Reprendre la partie
+menu.InGame.PauseMenu.Retreat	Quitter la partie
+menu.InGame.PauseMenu.SaveReplay	Sauvegarder le ralenti
+menu.InGame.PauseMenu.Teammate	Coéquipier :
+menu.InGame.PauseMenu.Waiting	Un instant...
+menu.InGame.RedeployMenu.Chapter	Chapitre
+menu.InGame.RedeployMenu.Redeploy	Redémarrer
+menu.InGame.RedeployMenu.RedeployMenu	MENU REDEMARRER
+menu.InGame.SaveReplayMenu.EnterNameForReplay	ENTRER UN NOM POUR LE RALENTI
+menu.InGame.SaveSitrep	Sauvegarder le point de sauvegarde %s ?
+menu.InGame.saving.Accessing	Accès aux données en cours.
+menu.InGame.saving.ClientMissionFailed	Echec de la mission ! Veuillez patienter pendant que la mission se charge de nouveau.
+menu.InGame.saving.HostRedeploying	L'hôte a choisi de redémarrer une autre mission. Veuillez attendre.
+menu.InGame.saving.HostSavingGameAndReplay	Patientez pendant que l'hôte sauvegarde la partie et le ralenti.
+menu.InGame.saving.SavingGameAndReplay	Sauvegarde de la partie et du ralenti.
+menu.InGame.saving.SavingOnly	Sauvegarde de la partie.
+menu.InGame.saving.SavingReplay	Sauvegarde du ralenti.
+menu.InGame.saving.TrainingSaveWarning	Sauvegarde de la partie. Veuillez ne pas éteindre l'ordinateur. Les sauvegardes d'entraînement sont provisoires. Elles sont supprimées automatiquement en quittant l'entraînement.
+menu.InGame.UnlockBonus	Bonus débloqué !
+menu.Intro.LoadingMenu.Loading	Chargement
+menu.Intro.StartMenu.PressStartBegin	Appuyer sur START pour commencer
+menu.Profile.Add	Créer un profil
+menu.profile.AlreadyExists	Le profil existe déjà, essayer un nom de profil différent.
+menu.Profile.Corrupt	Les paramètres de votre profil semblent être endommagés. Vous allez devoir effacer les profils avant de continuer. La suppression des profils endommagés entraînera également la suppression de toutes les sauvegardes.
+menu.Profile.CreateProfile	Aucun profil trouvé. Créez un profil avant de démarrer une session de jeu.
+menu.Profile.DeleteProfile	Créer profil ?
+menu.profile.maxprofilereached	Le nombre maximum de profils a été atteint. Veuillez effacer un profil avant d'en créer un nouveau.
+menu.Profile.NoMore	Un seul profil est autorisé si vous n'avez pas inséré une memory card (PS2) formatée avec au moins %1KB d'espace libre dans la fente pour MEMORY CARD N°1. Full Spectrum Warrior nécessite jusqu'à 3534KB d'espace libre pour sauvegarder les données. Si vous créez un nouveau profil maintenant, vous perdrez votre progression actuelle.
+menu.profile.OutofHardDiskSpace	Espace libre insuffisant sur l'ordinateur pour créer un nouveau profil. Espace à libérer : %1.
+menu.profile.OutofHardDiskSpace2	Espace libre insuffisant pour sauvegarder des parties. Espace à libérer : %1.
+menu.Profile.SaveProfile	Sauvegarde du profil.
+menu.Profile.saving	Sauvegarde du profil.
+menu.Shell.Extras.Bonus.NoBonus.SorryNoBonuses	Désolé, aucun bonus n'a été débloqué.
+menu.Shell.Extras.Bonus.ShowBonuses.Bonuses	Bonus
+menu.Shell.Extras.Bonus.ShowBonuses.ChooseBonus	CHOISIR UN BONUS
+menu.Shell.Extras.Cheats.CheatFailed.InvalidCheat	CODE DE TRICHE INCORRECT
+menu.Shell.Extras.Cheats.CheatFailed.TryAgain	Réessayer
+menu.Shell.Extras.Cheats.CheatMenu.ApplyCheat	Appliquer
+menu.Shell.Extras.Cheats.CheatMenu.InputCheatConfirm	ENTRER CODE ET SELECTIONNER ACCEPTER
+menu.Shell.Extras.Cheats.CheatSuccessful	Triche en vigueur.
+menu.Shell.Extras.General.ExtrasMenu.BonusMaterial	Bonus
+menu.Shell.Extras.General.ExtrasMenu.CheatCodes	Codes de triche
+menu.Shell.Extras.General.ExtrasMenu.Credits	Générique
+menu.Shell.Extras.General.ExtrasMenu.DownloadedContent	Téléchargem. de contenu
+menu.Shell.Extras.General.ExtrasMenu.Extras	EXTRAS
+menu.Shell.Extras.General.ExtrasMenu.SavedReplays	Ralentis sauvegardés
+menu.Shell.Extras.General.SelectReplayMenu.ChooseReplay	CHOISIR UN RALENTI
+menu.Shell.Extras.General.SelectReplayMenu.Replays	Ralentis
+menu.shell.general.confirmexit	Vraiment quitter FSW ?
+menu.Shell.General.DeployMenu.Beginning	Début
+menu.Shell.General.DeployMenu.Chapter	Chapitre
+menu.Shell.General.DeployMenu.Deploy	Démarrer
+menu.Shell.General.DeployMenu.LoadLastSave	Charger dernière sauvegarde
+menu.Shell.General.DeployMenu.LoadReplay	Charger le ralenti
+menu.shell.general.deploymenu.private	Partie privée
+menu.shell.general.deploymenu.public	Partie publique
+menu.shell.general.deploymenu.ServerName	Nom de serveur
+menu.Shell.General.Exit	Quitter démo
+menu.Shell.General.LinkMenu.Header	Partie en mode coopératif
+menu.Shell.General.LinkMenu.Host	Animer une partie
+menu.Shell.General.LinkMenu.Join	Rejoindre une partie
+menu.Shell.General.MainMenu.Exit	Quitter
+menu.Shell.General.MainMenu.ExtraContent	Suppléments
+menu.Shell.General.MainMenu.Options	Options
+menu.Shell.General.MainMenu.Play	Jouer
+menu.Shell.General.MainMenu.Profile	Profil
+menu.Shell.General.MainMenu.XBoxLive	WarriorSpy\r\n
+menu.Shell.General.PLayMenu.COOP	Campagne de coopération
+menu.Shell.General.PLayMenu.COOPHost	Organiser Coop.
+menu.Shell.General.PLayMenu.COOPJoin	Rejoindre Coop.
+menu.Shell.General.PLayMenu.COOPSpecificJoin	Rejoindre IP
+menu.Shell.General.PLayMenu.Header	ALLEZ, ALLEZ, ALLEZ !
+menu.Shell.General.PLayMenu.MOUTCourse	Cours MOUT
+menu.Shell.General.PLayMenu.Solo	Campagne solo
+menu.shell.Keyboard.Action	Action
+menu.shell.Keyboard.ActionControl	Bouton gauche SOURIS, CTRL droit
+menu.shell.Keyboard.AR	Fusilier avec arme automatique
+menu.shell.Keyboard.ARControl	S
+menu.Shell.Keyboard.Camera	Caméra
+menu.shell.Keyboard.Cancel	Annuler
+menu.shell.Keyboard.CancelControl	², X
+menu.shell.Keyboard.Chat	Chat
+menu.shell.Keyboard.ChatControl	T, !, <
+menu.shell.Keyboard.Facing	Orientation
+menu.shell.Keyboard.FacingControl	F
+menu.shell.Keyboard.Frag	Frag
+menu.shell.Keyboard.FragControl	1
+menu.shell.Keyboard.GPS	GPS
+menu.shell.Keyboard.GPSControl	E
+menu.shell.Keyboard.Grenadier	Grenadier
+menu.shell.Keyboard.GrenadierControl	Q
+menu.shell.Keyboard.Indirect	Tir indirect
+menu.shell.Keyboard.IndirectControl	4
+menu.shell.Keyboard.M4203	M203
+menu.shell.Keyboard.M4203Control	2
+menu.shell.Keyboard.MovementCursor	Pointeur de mouvement
+menu.shell.Keyboard.MovementCursorControl	Bouton droit SOURIS, 0 PAV. NUM.
+menu.Shell.Keyboard.Orders	Ordres
+menu.shell.Keyboard.Reporting	Au rapport
+menu.shell.Keyboard.ReportingControl	F1, A
+menu.shell.Keyboard.RifleMan	Fusilier
+menu.shell.Keyboard.RifleManControl	D
+menu.Shell.Keyboard.RolesAndG	Rôles/Grenades
+menu.Shell.Keyboard.Settings	Paramètres
+menu.shell.Keyboard.Smoke	Fumée
+menu.shell.Keyboard.SmokeControl	3
+menu.shell.Keyboard.SwitchTeam	Changement d'équipe
+menu.shell.Keyboard.SwitchTeamControl	Bouton central SOURIS, TAB
+menu.shell.Keyboard.TakeCover	A couvert
+menu.shell.Keyboard.TakeCoverControl	ESPACE
+menu.shell.Keyboard.TeamLeader	Chef d'équipe
+menu.shell.Keyboard.TeamLeaderControl	Z
+menu.shell.Keyboard.Zoom	Zoom
+menu.shell.Keyboard.ZoomControl	Maj G
+menu.Shell.Memcard.Checking	Vérification de la memory card (PS2) dans la fente pour MEMORY CARD N°1.
+menu.shell.Multiplayer.Begin	Lancer
+menu.Shell.Multiplayer.Boot	Retirer joueur
+menu.Shell.Multiplayer.Chapter	Chapitre
+menu.shell.Multiplayer.Connection.Connection	Connexion
+menu.Shell.Multiplayer.Connection.Excellent	Excellente
+menu.Shell.Multiplayer.Connection.Good	Bonne
+menu.Shell.Multiplayer.Connection.Medium	Moyenne
+menu.Shell.Multiplayer.Connection.OK	OK
+menu.Shell.Multiplayer.Connection.Poor	Médiocre
+menu.Shell.Multiplayer.EnterIP	Saisir l'adresse IP du serveur.
+menu.Shell.Multiplayer.Enterthepassword	Saisissez le mot de passe de la partie sélectionnée.
+menu.Shell.Multiplayer.EnterValidIP	Adresse IP incorrecte, vérifiez-la puis réessayez.
+menu.shell.multiplayer.InvalidGameToJoin	La partie sélectionnée n'existe plus.
+menu.shell.multiplayer.InvalidPassword	Mot de passe incorrect. Réessayer ?
+Menu.Shell.Multiplayer.Join	Rejoindre
+menu.shell.multiplayer.JoinError	Impossible de rejoindre la partie sélectionnée.
+menu.shell.multiplayer.losthost	Connexion à l'hôte perdue.
+menu.shell.multiplayer.onlypublic	Parties publiques seulement
+menu.shell.multiplayer.onlyvoiceenabled	Voix activées seulement
+menu.shell.multiplayer.password	Mot de passe
+Menu.Shell.Multiplayer.Refresh	Actualiser
+menu.shell.multiplayer.search	Rechercher
+menu.shell.multiplayer.SearchOptions	Options de recherche
+menu.Shell.Multiplayer.ServerName	Nom
+menu.Shell.multiplayer.stagingroom	Salle de préparation
+menu.Shell.Multiplayer.StagingRoomStatus.OtherIsSlow	ATTENTION: La performance de l'ordinateur de votre équipier peut affecter la partie.
+menu.Shell.Multiplayer.StagingRoomStatus.playerjoined	Le joueur ( %1 ) a rejoint la partie.
+menu.Shell.Multiplayer.StagingRoomStatus.TeammateHasSlowSound	ATTENTION: La carte son de votre équipier est trop lente pour le chat vocal.
+menu.Shell.Multiplayer.StagingRoomStatus.WaitingforPlayer	Attente d'un autre joueur rejoignant la partie.
+menu.Shell.Multiplayer.StagingRoomStatus.Waitingtostart	Attendre que l'hôte ( %1 ) commence la partie.
+menu.Shell.Multiplayer.StagingRoomStatus.YouHaveSlowSound	ATTENTION: La carte son est trop lente pour le chat vocal.
+menu.Shell.Multiplayer.State	État
+menu.shell.Multiplayer.WaitingToJoin	Jonction... Un instant...
+menu.Shell.Online.Connected	Connecté
+menu.Shell.Online.Connecting	Connexion en cours...
+menu.Shell.Online.Create	Créer ou modifier
+menu.Shell.Online.DNASAuth	Authentification DNAS en cours...
+menu.Shell.Online.DNASLogo	Le logo DNAS est une marque de Sony Computer Entertainment Inc.
+menu.Shell.Online.EnterPWD	ENTRER MOT DE PASSE
+menu.Shell.Online.EnterUsername	ENTRER NOM D'UTILISATEUR
+menu.Shell.Online.GetCFG	Chargement de votre fichier de configuration réseau en cours
+menu.Shell.Online.NetCFGError	Votre fichier de configuration réseau est corrompu et inutilisable.
+menu.Shell.Online.NetCFGMagic	Votre fichier de configuration réseau a été créé sur une autre console et ne peut donc pas être utilisé.
+menu.Shell.Online.NetworkCFG	SELECTIONNER VOTRE FICHIER DE CONFIGURATION RESEAU
+menu.Shell.Online.NoMatch	Votre mot de passe ne correspond pas... Entrez-le à nouveau.
+menu.Shell.Online.NoNetCFG	Pas de votre fichier de configuration réseau pour cette console sur la memory card (PS2) dans la fente pour MEMORY CARD N°1.
+menu.Shell.Online.VerifyPWD	VERIFIER MOT DE PASSE
+menu.Shell.Options.AudioMenu.AudioOptions	OPTIONS AUDIO
+menu.Shell.Options.AudioMenu.DisableSoundOptions	Désactiver le son
+menu.Shell.Options.AudioMenu.EnableEAX	Employer EAX
+menu.Shell.Options.AudioMenu.MultiplayerSound	Désactiver\r\nla voix coop
+menu.Shell.Options.AudioMenu.Music	Musique
+menu.Shell.Options.AudioMenu.QualityLevel	Niveau de qualité
+menu.Shell.Options.AudioMenu.SoundEffects	Effets sonores
+menu.Shell.Options.AudioMenu.SoundType	Type son
+menu.Shell.Options.AudioMenu.Speech	Discours
+menu.Shell.Options.AudioMenu.Subtitles	Sous-titres
+menu.Shell.Options.ControlsMenu.CameraSensitivity	Réglage caméra
+menu.Shell.Options.ControlsMenu.CameraXAxis	Axe de caméra X
+menu.Shell.Options.ControlsMenu.CameraYAxis	Axe de Caméra Y
+menu.Shell.Options.ControlsMenu.ControlOptions	OPTIONS DE COMMANDE
+menu.Shell.Options.ControlsMenu.CursorSensitivity	Sensibilité du curseur
+menu.Shell.Options.ControlsMenu.Inverted	Inversé
+menu.Shell.Options.ControlsMenu.Normal	Normal
+menu.Shell.Options.ControlsMenu.Vibration	Vibration
+menu.Shell.Options.ControlsMenu.ViewController	Commande de vue
+menu.Shell.Options.DetailSettings.Custom	Personnalisé
+menu.Shell.Options.DetailSettings.High	Elevé
+menu.Shell.Options.DetailSettings.HighQuality	Qualité élevée
+menu.Shell.Options.DetailSettings.Low	Faible
+menu.Shell.Options.DetailSettings.Lower	Inférieur
+menu.Shell.Options.DetailSettings.Lowest	Le + faible
+menu.Shell.Options.DetailSettings.LowQuality	Qualité faible
+menu.Shell.Options.DetailSettings.MediumQuality	Qualité moyenne
+menu.Shell.Options.DetailSettings.Normal	Normal
+menu.Shell.Options.DetailSettings.Off	Non
+menu.Shell.Options.OptionsMenu.Audio	Son
+menu.Shell.Options.OptionsMenu.Controls	Commandes
+menu.Shell.Options.OptionsMenu.Options	OPTIONS
+menu.Shell.Options.OptionsMenu.Video	Vidéo
+menu.Shell.Options.OptionsMenu.XboxLive	WarriorSpy
+menu.Shell.Options.VideoMenu.Advanced	Avancé
+menu.Shell.Options.VideoMenu.AntiAliasing	Anticrênelage
+menu.Shell.Options.VideoMenu.Back	Retour
+menu.Shell.Options.VideoMenu.Blooming	Blooming
+menu.Shell.Options.VideoMenu.CharacterDetail	Détail personnages
+menu.Shell.Options.VideoMenu.DynamicLights	Eclairage dynamique
+menu.Shell.Options.VideoMenu.EnvironmentDetail	Détails environnement
+menu.Shell.Options.VideoMenu.Gamma	Gamma
+menu.Shell.Options.VideoMenu.Quality	Qualité
+menu.Shell.Options.VideoMenu.Resolution	Résolution
+menu.Shell.Options.VideoMenu.Resolutions.1024	1024 x 768
+menu.Shell.Options.VideoMenu.Resolutions.1280	1280 x 1024
+menu.Shell.Options.VideoMenu.Resolutions.640	640 x 480
+menu.Shell.Options.VideoMenu.Resolutions.800	800 x 600
+menu.Shell.Options.VideoMenu.Shadows	Ombres
+menu.Shell.Options.VideoMenu.TextureDetail	Détail textures
+menu.Shell.Options.VideoMenu.VideoOptions	OPTIONS VIDEO
+menu.Shell.Profile.ConfirmDeleteProfileMenu.AllGamesLost	Toutes les parties et les ralentis sauvegardés sous ce profil seront perdues : Etes-vous sûr de vouloir effacer ce profil ?
+menu.Shell.Profile.ConfirmDeleteProfileMenu.ConfirmingProfileDeletion	CONFIRMATION DE LA SUPPRESSION DU PROFIL
+menu.Shell.Profile.Difficulty	Difficulté
+menu.Shell.Profile.LoadProfileMenu.ChooseProfile	PROFILS
+menu.Shell.Profile.LoadProfileMenu.Profiles	Profils
+menu.Shell.Profile.NewProfileDifficultyMenu.SelectDifficultyLevel	SELECTIONNER UN NIVEAU DE DIFFICULTE
+menu.Shell.Profile.NewProfileMenu.InputProfileName	CREER UN PROFIL
+menu.Shell.Profile.NoDelete	Pas de profil à effacer.
+menu.Shell.Profile.PlayerProfileInfoMenu.Difficulty	Difficulté :
+menu.Shell.Profile.ProfileName	Nom de profil
+menu.Shell.Profile.SaveProfile	Sauvegarder profil ?
+menu.shell.training.basictrainingmenu.deploy	Démarrer
+menu.Shell.Training.BasicTrainingMenu.SelectTrainingLesson	ENTRAINEMENT MOUT
+menu.shell.training.names.training	Entraînement MOUT
+menu.shell.training.names.training1	MOUT 1
+menu.shell.training.names.training2	MOUT 2
+menu.shell.training.names.training3	MOUT 3
+menu.shell.training.names.training4	MOUT 4
+menu.shell.training.names.training5	MOUT 5
+menu.warnings.Autosave	Full Spectrum Warrior dispose d'un système d'Auto-sauvegarde. Ne pas retirer la memory card (PS2) de la fente pour MEMORY CARD N°1, ni redémarrer ou éteindre la console en cours de partie.
+menu.warnings.Controller.out0	Reconnectez la manette au port de manette 1.
+menu.warnings.Controller.out1	Reconnectez la manette au port de manette 2.
+menu.warnings.Controller.out2	Reconnectez la manette au port de manette 3.
+menu.warnings.Controller.out3	Reconnectez la manette au port de manette 4.
+menu.warnings.controller.OutBoot	Pas de manette analogique (DUALSHOCK®2) détectée. \r\nInsérez une manette analogique (DUALSHOCK®2) \r\ndans le port de manette N°1.
+menu.warnings.coopreplay	Vous chargez un ralenti de coopération sans coéquipier. Il sera chargé comme un ralenti en solo. Si vous décidez de jouer à partir de ce ralenti, tous les ralentis et sauvegardes solo au-delà de ce point dans le chapitre seront écrasés.
+menu.warnings.CWS	Réessayer ?
+menu.warnings.Deleting	Effacement des données.
+menu.warnings.disconnect	Voulez-vous vous déconnecter du réseau ?
+menu.warnings.DNASUserCancel	L'authentification DNAS a été interrompue.
+menu.warnings.FormatConfirm	Formater la memory card (PS2) dans la fente pour MEMORY CARD N°1 ? Choisissez Oui pour formater ou Non pour continuer sans sauvegarder.
+menu.warnings.FormatFailed	Echec du formatage !
+menu.warnings.FormatFailedB	Réessayer de formater la memory card (PS2) ? Sélectionnez Oui pour réessayer ou Non pour continuer sans sauvegarder.
+menu.warnings.FormatSuccess	Formatage réussi.
+menu.warnings.Formatting	Formatage de la memory card (PS2) dans la fente pour MEMORY CARD N°1. Ne pas retirer la memory card (PS2) ou la manette analogique (DUALSHOCK®2), ni redémarrer ou éteindre la console.
+menu.warnings.FormattingH	Formatage en cours.
+menu.warnings.general.DiskSpace	Espace insuffisant pour sauvegarder des parties. Espace à libérer : %1.
+menu.warnings.general.SavesDisabled	Ce chapitre avec ce niveau de difficulté n'est pas déverrouillé dans votre profil.  Vous pouvez continuer à jouer mais tous les points de sauvegarde sont désactivés.
+menu.Warnings.InternetQueryFailed	Echec de la connexion au serveur.
+menu.Warnings.InvalidServerName	Nom de serveur incorrect.
+menu.warnings.kick	Etes-vous sûr de vouloir exclure %1 de la session de jeu en cours ?
+menu.Warnings.Loading	Chargement en cours.
+menu.warnings.LoseProfile	Sauvegarder le profil et les paramètres actuels sur la memory card (PS2) dans la fente pour MEMORY CARD N°1 ? Si vous choisissez Non, votre profil non sauvegardé sera perdu.
+menu.warnings.LoseSITREP	Si vous choisissez Oui, vous perdrez votre position actuelle mais pas votre chapitre. Si vous choisissez Non, vous retournerez au menu principal.
+menu.warnings.MissingCard	Pas de memory card (PS2) insérée dans la fente pour MEMORY CARD N°1. Cette application nécessite %1KB d'espace pour sauvegarder les données. Full Spectrum Warrior nécessite jusqu'à 3534KB d'espace libre pour sauvegarder les données. Choisissez Oui pour réessayer ou Non pour continuer sans sauvegarder.
+menu.warnings.networkerror	Erreur réseau.
+menu.warnings.NoMemcard	Pas de memory card (PS2) insérée dans la fente pour MEMORY CARD N°1. Cette application nécessite 109KB d'espace pour sauvegarder les données et au moins 94KB pour sauvegarder votre fichier de configuration réseau. Full Spectrum Warrior nécessite jusqu'à 3534KB d'espace libre pour sauvegarder les données. Choisissez Oui pour réessayer ou Non pour continuer sans sauvegarder.
+menu.warnings.NoYNCF	Pas de votre fichier de configuration réseau.
+menu.warnings.oldProfileNotFound	Aucun profil précédent trouvé. Choisir un autre profil.
+menu.warnings.ProfileChange	Etes-vous sûr de vouloir modifier les profils ? Les paramètres actuels seront modifiés au profit des paramètres associés au nouveau profil.
+menu.warnings.ProfileLost	Vos profils précédents n'existent pas. Le disque dur comporte des sauvegardes et ralentis inutilisables qui vont être supprimés.
+menu.warnings.replay.confirmDelete	Etes-vous sûr de vouloir effacer ce ralenti ?
+menu.warnings.replay.corrupted	Impossible de charger le ralenti.
+menu.warnings.replay.failedtosave	Impossible de sauvegarder le ralenti.
+menu.warnings.replay.ingameoutofspace	Espace insuffisant pour sauvegarder un ralenti.
+menu.warnings.replay.invalidname	Le nom sélectionné n'est pas accepté, choisissez un nom différent pour le ralenti.
+menu.warnings.replay.missingPAK	Impossible de charger le ralenti. Vous n'avez pas le chapitre téléchargeable %1 depuis lequel ce ralenti a été créé. 
+menu.warnings.replay.noreplay	Aucun ralenti n'est associé à la partie sauvegardée.
+menu.warnings.replay.noreplays	Aucun ralenti sauvegardé.
+menu.warnings.replay.outofspace	Espace insuffisant pour sauvegarder des ralentis.
+menu.warnings.replay.overwriteWarning	Le ralenti existe déjà. Voulez-vous écraser le ralenti précédent ?
+menu.warnings.replay.tooManyReplays	Limite de 64 ralentis sauvegardés atteinte. Il faut supprimer un ralenti avant d'en créer un nouveau.
+menu.warnings.save.corrupted	Chargement de la partie sauvegardée impossible.
+menu.warnings.save.InGameOutofspace	Espace insuffisant pour effectuer une sauvegarde.
+menu.warnings.save.overwriteWarning	Voulez-vous écraser vos sauvegardes et ralentis précédents ? Toutes les sauvegardes et ralentis au-delà de ce point dans le chapitre seront supprimés. 
+menu.warnings.save.overwriteWarning2	Toutes les parties et tous les ralentis sauvegardés dans ce chapitre seront écrasés. Toutes les parties (y compris Cours Mout) et tous les ralentis sauvegardés dans les autres chapitres seront également écrasés pour ce profil.
+menu.warnings.savesOutofSequence	Des sauvegardes de ce chapitre sont inutilisables. Elles seront supprimées.
+menu.warnings.WantSave	Voulez-vous vraiment sauvegarder ? Sélectionnez Oui pour sauvegarder ou Non pour continuer sans sauvegarder.
+menu.warnings.xlive.CrossGameInvite	Insérez le disque de jeu Xbox %1.
+menu.warnings.xlive.friendsGameNotFound	Cette session de jeu n'existe plus.
+menu.warnings.xlive.incorrectpassword2	Code d'accès incorrect.
+menu.warnings.xlive.ingameAcceptCrossInviteConfirmation	Etes-vous sûr de vouloir quitter la session de jeu pour rejoindre %1 qui joue à %2 ? Toutes les progressions non sauvegardées seront perdues.
+menu.warnings.xlive.ingameAcceptInviteConfirmation	Etes-vous sûr de vouloir quitter cette partie pour rejoindre %1 ? Toutes les progressions non sauvegardées seront perdues.
+menu.warnings.xlive.inshellAcceptCrossInviteConfirmation	Etes-vous sûr de vouloir rejoindre %1 qui joue à %2 ? 
+menu.warnings.xlive.inshellAcceptInviteConfirmation	Etes-vous sûr de vouloir rejoindre %1 ?
+menu.XBoxLive.CreateMatch.CreateGameInstead.FailedFindMatch	Impossible de trouver une partie. Voulez-vous en créer une ?
+menu.XBoxLive.CreateMatch.GameCreationProgress.GameCreation	Création d'une partie... Un instant.
+menu.XBoxLive.CreateMatch.Join.Filter	ACCEDER AU FILTRE DE RECHERCHE DE PARTIE
+menu.xboxlive.CreateMatch.OptiMatchResultMenu.Chapter	Chapitre
+menu.xboxlive.CreateMatch.OptiMatchResultMenu.Connection	Connexion
+menu.XBoxLive.CreateMatch.OptiMatchResultMenu.FindHost	Trouver hôte
+menu.XBoxLive.CreateMatch.OptiMatchResultMenu.GamesFound	Parties trouvées
+menu.xboxlive.CreateMatch.OptiMatchResultMenu.Host	Hôte
+menu.XBoxLive.DropPlayer.DropButton	Cont. en solo
+menu.XBoxLive.DropPlayer.NewWaitingText	En attente de coéquipier.
+menu.XBoxLive.DropPlayer.WaitingHeader	Votre coéquipier a quitté la session. 
+menu.XBoxLive.DropPlayer.WaitingHeader2	Votre coéquipier a quitté la session.  Ce chapitre avec ce niveau de difficulté n'est pas déverrouillé dans votre profil.  Vous pouvez continuer à jouer mais tous les points de sauvegarde sont désactivés.
+menu.XBoxLive.ESRB.FullMessage	NOTICE ESRB : L'expérience du jeu peut changer au cours de la partie en ligne.
+menu.xboxlive.feedback.cancel_loading	Annulez et retournez au menu principal avec Echap.
+menu.xboxlive.feedback.waiting_for_peer	Attendre un coéquipier
+menu.XBoxLive.Friends.FriendsListMenu.FriendsList	LISTE D'AMIS
+menu.XBoxLive.Friends.General.NoFriends	Votre liste d'amis est vide.
+menu.xboxlive.friends.in	présent
+menu.xboxlive.friends.joinable	En ligne, peut être joint
+menu.xboxlive.friends.offline	Hors ligne
+menu.xboxlive.friends.online	En ligne
+menu.xboxlive.friends.playing	En ligne, en cours de jeu.
+menu.xboxlive.friends.receivedrequest	Requête d'ami reçue
+menu.xboxlive.friends.sentrequest	Requête d'ami envoyée
+menu.XBoxLive.General.LiveMainMenu.CreateGame	Créer une partie
+menu.XBoxLive.General.LiveMainMenu.MyLive	Mon WarriorSpy
+menu.XBoxLive.General.LiveMainMenu.OptiMatch	OptiMatch
+menu.XBoxLive.General.LiveMainMenu.QuickMatch	Match Rapide
+menu.XBoxLive.General.LiveMainMenu.SignOut	Déconnexion
+menu.XBoxLive.General.MyLiveMenu.AcceptTrade	Accepter l'échange
+menu.XBoxLive.General.MyLiveMenu.FriendsList	Liste d'amis
+menu.XBoxLive.General.MyLiveMenu.Header	MON WarriorSpy
+menu.XBoxLive.General.MyLiveMenu.RecentPlayers	Joueurs récents
+menu.XBoxLive.General.MyLiveMenu.Trade	Echange
+menu.xboxLive.General.XboxLive	WarriorSpy
+menu.xBoxLive.playerLeftGame.ClientKicked	Vous avez été exclu par l'hôte. 
+menu.XBoxLive.PlayerLeftGame.Continue	Cont. en solo
+menu.XBoxLive.PlayerLeftGame.PlayerLeft	Votre coéquipier a quitté la session. Vous allez continuer la campagne en solo sans aucun point de sauvegarde. 
+menu.XBoxLive.PlayerLeftGame.PlayerLeft2	Votre coéquipier a quitté la session. Ce chapitre avec ce niveau de difficulté n'est pas déverrouillé dans votre profil.  Vous pouvez continuer à jouer mais tous les points de sauvegarde sont désactivés.
+menu.XBoxLive.PlayerLeftLobby	Votre coéquipier a quitté la session.
+menu.XboxLive.RecentPlayers.General.NoRecent	Votre liste de joueurs récents est vide.
+menu.XBoxLive.RecentPlayers.RecentPlayersActionMenu.AddAsFriend	Ajouter en tant qu'Ami.
+menu.XBoxLive.RecentPlayers.RecentPlayersActionMenu.Feedback	Positifs
+menu.XBoxLive.RecentPlayers.RecentPlayersActionMenu.RecentPlayersActions	ACTIONS DE JOUEURS RECENTS
+menu.XBoxLive.RecentPlayers.RecentPlayersListMenu.RecentPlayersList	LISTE DE JOUEURS RECENTS
+menu.XBoxLive.Trade.AlreadyExistsHeader	Une sauvegarde nommée %1 existe déjà.
+menu.XBoxLive.Trade.AlreadyExistsText	Voulez-vous l'écraser ?
+menu.XBoxLive.Trade.Cancel	L'échange a été annulé.
+menu.XBoxLive.Trade.Fail	L'échange n'a pas pu être effectué.
+menu.xboxlive.Trade.footnote	Les ralentis ne peuvent être échangés que s'ils ont été créés pendant une connexion.
+menu.XBoxLive.Trade.InProgress	Echange en cours.
+menu.XBoxLive.Trade.MaxReached	Impossible d'accepter le ralenti. Limite de 64 ralentis sauvegardés atteinte.
+menu.XBoxLive.Trade.MustConnect	Vous devez être connecté à un autre joueur pour pouvoir effectuer un échange.
+menu.XBoxLive.Trade.NoSpace	Espace insuffisant sur le disque dur pour recevoir un ralenti.
+menu.xboxlive.Trade.NotLiveSigned	Ce ralenti ne peut être échangé car il n'a pas été créé pendant une connexion.
+menu.XBoxLive.Trade.Success	Echange réussi.
+menu.XBoxLive.Trade.Unable	Impossible d'échanger le ralenti.
+menu.XBoxLive.Trade.WaintingAccept	Attente de l'acceptation de l'autre joueur.
+menu.XBoxLive.XBoxLiveLogin.AuthenticatingProcess.ConnectingXboxLive	Connexion... Un instant.
+menu.XBoxLive.XBoxLiveLogin.ChooseAccounts.NoAccounts	Aucun compte
+menu.XBoxLive.XBoxLiveLogin.ChooseAccounts.SelectLiveAccount	SELECTIONNER UN COMPTE
+menu.XBoxLive.XBoxLiveLogin.ConfirmAcctCreationMenu.AreYouSure	Etes-vous sûr ?
+menu.XBoxLive.XBoxLiveLogin.ConfirmAcctCreationMenu.AreYouSureInGame	Etes-vous sûr ? Toutes les progressions non sauvegardées seront perdues.
+menu.XBoxLive.XBoxLiveLogin.ConfirmAcctCreationMenu.CreateNewAccount	CREER NOUVEAU COMPTE
+menu.XBoxLive.XBoxLiveLogin.ConfirmSignOutMenu.ConfirmSignOut	CONFIRMER LA DECONNEXION
+menu.XBoxLive.XBoxLiveLogin.LogonLiveMenu.Disconnect	Se déconnecter du réseau
+menu.XBoxLive.XBoxLiveLogin.LogonLiveMenu.NewAccount	Nouveau compte
+menu.XBoxLive.XBoxLiveLogin.LogonLiveMenu.SelectAccount	Sélectionner compte
+menu.XBoxLive.XBoxLiveLogin.LogonLiveMenu.XBoxLive	WarriorSpy
+menu.XBoxLive.XBoxLiveLogin.ObtainPasswordMenu.EnterPassCode	Saisir le code d'accès et appuyer sur A pour confirmer
+menu.XBoxLive.XBoxLiveLogin.ObtainPasswordMenu.Yes	Oui
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.Anonymous	Anonyme
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.AppearOnline	Apparaître en ligne
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.Audible	Audible
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.Headset	Désactivé
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.HearVoiceOver	Voix par haut-parl.
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.Muted	Muet
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.RestoreDefaults	PAR DEFAUT
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.Speakers	Activé
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.VoiceMask	Voix déformée
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.XBoxLiveOptions	OPTIONS WarriorSpy
+menu.xlive.friends.AcceptFriendRequest	Accep. la requête d'ami
+menu.xlive.friends.blockconfirm	Etes-vous sûr de vouloir bloquer toutes les requêtes d'amis de %1 ?
+menu.xlive.friends.BlockFriendRequest	Bloq. la requête d'ami
+menu.xlive.friends.friendDeleteConfirm	Etes-vous sûr de vouloir exclure %1 de votre liste d'amis ?
+menu.xlive.friends.gameRejectConfirm	Etes-vous sûr de vouloir décliner l'invitation à un jeu ?
+menu.xlive.friends.invite	Invitation
+menu.xlive.friends.JoinGame	Rejoindre une partie
+menu.xlive.friends.NoToInvite	Décliner l'invitation
+menu.xlive.friends.rejectconfirm	Etes-vous sûr de vouloir décliner la requête d'ami de %1 ?
+menu.xlive.friends.RejectFriendRequest	Décl. la requête d'ami
+menu.xlive.friends.RemoveFriend	Exclure un ami
+menu.xlive.friends.unInvite	Annuler l'invitation
+menu.xlive.friends.WithDrawFriendRequest	Annuler la requête
+menu.xlive.friends.YesToInvite	Accepter l'invitation
+menu.xlive.game.gamelobbyquitconfirmation	Etes-vous sûr de vouloir quitter la session ?
+menu.xlive.Game.JoiningGame	Rejoindre...
+menu.xlive.game.probinggames	Patientez...
+menu.xlive.game.searchinggames	Recherche...
+menu.xlive.game.warningbadconnection	Les conditions réseau peuvent affecter cette partie. Appuyez sur A pour continuer à jouer. Appuyez sur B pour quitter.
+menu.xlive.recentplayers.feedback.cheating	Triche
+menu.xlive.recentplayers.feedback.complaints	Négatifs
+menu.xlive.recentplayers.feedback.feedback	Positifs
+menu.xlive.recentplayers.feedback.goodattitude	Comportement agréable
+menu.xlive.recentplayers.feedback.greatsession	Super session
+menu.xlive.recentplayers.feedback.Lewdness	Jurons/obscénités
+menu.xlive.recentplayers.feedback.offensivename	Nom impropre
+menu.xlive.recentplayers.feedback.screaming	Hurlement
+menu.xlive.recentplayers.feedback.threat	Menaces/harcèlements
