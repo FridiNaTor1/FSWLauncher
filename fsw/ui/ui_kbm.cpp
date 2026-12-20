@@ -728,6 +728,8 @@ void DrawShoulderKey(bool right, Vec2 pos, float width, float height, uint32_t c
 
 bool ButtonLegend() { return gTouchMenus || PromptFamily() == Family::Keyboard; }
 
+// The menu bindings are fixed: left activates, right backs out.
+int LegendMouseKeycap(int i) { return i == 0 ? 5 : i == 1 ? 49 : -1; }
 int LegendKeycap(int i) { return i >= 0 && i < 6 ? kLegendKeys[i].cell : -1; }
 
 LegendLook LegendButtonLook(const CUIMenu* m, int i) {

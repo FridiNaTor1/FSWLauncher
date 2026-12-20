@@ -134,6 +134,23 @@ exact configure and build commands; to replace the FFmpeg libraries, rebuild the
 the extracted AppImage's `usr/lib` (`--appimage-extract`). The AppImage runtime (type2-runtime, MIT) is AppImage's
 own. The system provides glibc, libstdc++, Vulkan, OpenGL, X11 / Wayland, audio, zlib, liblzma and libcurl.
 
+## macOS arm64 package
+
+The app bundles SDL2 2.32.10 (zlib), the Khronos Vulkan loader and MoltenVK (Apache-2.0),
+the shared LGPL FFmpeg 7.1.1 decoders and liblzma (0BSD). It links GLFW, OpenSSL Crypto
+and Opus. See `Contents/Resources/licenses` for the licence texts including the Apache 2.0
+text in `Apache-2.0.txt`. The decoder source and build scripts are in `Contents/Resources/source`.
+To replace the libraries, rebuild with `macos_deps.sh` and run `package_macos.py` with that
+dependency prefix to update the library paths and sign the resulting app.
+
+## Desktop Vita movie encoder
+
+All desktop packages include a separate FFmpeg 7.1.1 program
+with x264 (GPL-2.0-or-later). The MIT launcher sends it raw video through a
+pipe. The decoder libraries above remain LGPL. See `licenses/ffmpeg-x264/`
+for the licence and source details. The packages include the complete
+sources and configure commands under `source/`.
+
 ## PS Vita package
 
 The VPK statically links OpenSSL 3.5.5 libcrypto (Apache-2.0; `licenses/OpenSSL.txt`, in the VPK) for the
@@ -152,6 +169,3 @@ Get the complete unmodified source at https://ffmpeg.org/releases/ffmpeg-8.1.3.t
 or from the package distributor. The movies function in android/build.py gives
 the configure flags and build commands. To replace the libraries, rebuild them in
 build/ffmpeg-8.1.3-ABI/install/lib and rerun the script to package and sign the APK.
-
-The desktop launcher optionally uses Cisco OpenH264 for Vita movie encoding
-(BSD 2-Clause, see licenses/OpenH264.txt). It is never linked into the VPK.

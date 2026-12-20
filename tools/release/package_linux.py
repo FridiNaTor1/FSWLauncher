@@ -2,12 +2,13 @@
 """The Linux release package: FSWLauncher-Linux-x86_64.AppImage (RELEASING.md).
 
   tools/release/package_linux.py --build build/linux --output dist --appimagetool <appimagetool> --runtime <runtime>
-                                 [--deps <prefix of tools/release/linux_deps.sh>] [--version 0.2.0]
+                                 --deps <prefix of tools/release/linux_deps.sh> [--version 0.2.0]
 
 The AppDir:
   AppRun                        starts usr/bin/fsw-launcher
   fsw-launcher.desktop, .png    the desktop entry and icon (dist/linux)
   usr/bin/fsw-launcher, fsw     the launcher and the game (the launcher starts the fsw beside it)
+  usr/bin/ffmpeg                separate GPL encoder for Vita preparation
   usr/bin/fsw-package.ini       kind = linux-appimage: this launcher updates itself (launcher/core/update.h)
   usr/lib/*.so*                 the libraries a distribution may lack (SDL2, FFmpeg's, ...), found through the
                                 programs' RPATH $ORIGIN/../lib (DT_RPATH, so it covers their own dependencies too)
@@ -71,7 +72,7 @@ def main():
     ap.add_argument('--output', default=pathlib.Path('dist'), type=pathlib.Path)
     ap.add_argument('--appimagetool', required=True, type=pathlib.Path)
     ap.add_argument('--runtime', required=True, type=pathlib.Path, help='the AppImage type2 runtime (pinned)')
-    ap.add_argument('--deps', type=pathlib.Path, help='tools/release/linux_deps.sh prefix (its lib/ is searched first)')
+    ap.add_argument('--deps', required=True, type=pathlib.Path, help='tools/release/linux_deps.sh prefix (its lib/ is searched first)')
     ap.add_argument('--version', default='')
     a = ap.parse_args()
     import hashlib
@@ -81,6 +82,9 @@ def main():
         if not shutil.which(tool):
             raise SystemExit(f'package_linux: {tool} is needed')
     bins = [a.build / 'bin' / 'fsw-launcher', a.build / 'bin' / 'fsw']
+    encoder = a.build / 'bin/ffmpeg'
+    if not encoder.is_file() or not encoder.stat().st_size or not os.access(encoder, os.X_OK):
+        raise SystemExit(f'package_linux: missing or unusable Vita encoder {encoder}')
     for b in bins:
         if not b.is_file():
             raise SystemExit(f'package_linux: {b} is missing')
@@ -90,7 +94,7 @@ def main():
     shutil.rmtree(appdir, ignore_errors=True)
     (appdir / 'usr/bin').mkdir(parents=True)
     (appdir / 'usr/lib').mkdir(parents=True)
-    search = [a.deps / 'lib'] if a.deps else []
+    search = [a.deps / 'lib']
     libs = {}
     for b in bins:
         target = appdir / 'usr/bin' / b.name
@@ -116,16 +120,17 @@ def main():
         shutil.copy2(ROOT / name, doc / name)
     shutil.copytree(ROOT / 'licenses', doc / 'licenses')
     shutil.copy2(a.build / '_deps/glfw-src/LICENSE.md', doc / 'licenses/GLFW.txt')  # (built in statically)
-    if a.deps:
-        for f in ('src/SDL-release-2.32.10/LICENSE.txt', 'src/ffmpeg-7.1.1/COPYING.LGPLv2.1'):
-            p = a.deps / f
-            if p.is_file():
-                shutil.copy2(p, doc / 'licenses' / ('SDL2.txt' if 'SDL' in f else 'FFmpeg-LGPL-2.1.txt'))
-        source = a.deps / 'dl/ffmpeg-7.1.1.tar.xz'
-        if source.is_file():
-            (doc / 'source').mkdir()
-            shutil.copy2(source, doc / 'source' / source.name)
-            shutil.copy2(ROOT / 'tools/release/linux_deps.sh', doc / 'source/linux_deps.sh')
+    for f in ('src/SDL-release-2.32.10/LICENSE.txt', 'src/ffmpeg-7.1.1/COPYING.LGPLv2.1'):
+        p = a.deps / f
+        if p.is_file():
+            shutil.copy2(p, doc / 'licenses' / ('SDL2.txt' if 'SDL' in f else 'FFmpeg-LGPL-2.1.txt'))
+    (doc / 'source').mkdir()
+    for name in ('ffmpeg-7.1.1.tar.xz', 'x264-31e19f92f00c7003fa115047ce50978bc98c3a0d.tar.gz'):
+        shutil.copy2(a.deps / 'dl' / name, doc / 'source' / name)
+    for name in ('linux_deps.sh', 'build_encoder.sh'):
+        shutil.copy2(ROOT / 'tools/release' / name, doc / 'source' / name)
+    shutil.copy2(a.deps / 'src/ffmpeg-7.1.1/COPYING.GPLv2', doc / 'licenses/ffmpeg-x264/GPL-2.0.txt')
+    shutil.copy2(encoder, appdir / 'usr/bin/ffmpeg')
     # icons, desktop entry, AppRun
     for size in (16, 24, 32, 48, 64, 128, 256, 512):
         icon = ROOT / f'dist/linux/icons/hicolor/{size}x{size}/apps/fsw-launcher.png'

@@ -112,6 +112,7 @@ const char* kApi = R"({"tag_name": "v0.3.0", "body": "## 0.3.0\n- Faster", "html
   {"name": "FSWLauncher-update.json", "browser_download_url": "https://example/m"},
   {"name": "FSWLauncher-Linux-x86_64.AppImage", "browser_download_url": "https://example/a"},
   {"name": "FSWLauncher-Windows-x64-Portable.zip", "browser_download_url": "https://example/w"},
+  {"name": "FSWLauncher-macOS-arm64.zip", "browser_download_url": "https://example/mac"},
   {"name": "FSWPORT01.vpk", "browser_download_url": "https://example/v"}]})";
 
 std::string manifest(const std::string& version, const std::string& sha) {
@@ -119,8 +120,9 @@ std::string manifest(const std::string& version, const std::string& sha) {
       "date": "2026-12-20T09:00:00Z", "packages": {
         "linux-appimage": {"file": "FSWLauncher-Linux-x86_64.AppImage", "size": 123, "sha256": ")" + sha + R"("},
         "windows-portable": {"file": "FSWLauncher-Windows-x64-Portable.zip", "size": 456, "sha256": ")" + sha + R"("},
+        "macos-arm64": {"file": "FSWLauncher-macOS-arm64.zip", "size": 321, "sha256": ")" + sha + R"("},
         "vita-vpk": {"file": "FSWPORT01.vpk", "size": 789, "sha256": ")" + sha + R"("}},
-      "updater": {"linux-appimage": "linux-appimage", "windows-portable": "windows-portable"}})";
+      "updater": {"macos-arm64": "macos-arm64", "linux-appimage": "linux-appimage", "windows-portable": "windows-portable"}})";
 }
 
 int releaseTests() {
@@ -129,13 +131,15 @@ int releaseTests() {
     const Release r = parseRelease(kApi, manifest("0.3.0", sha));
     CHECK(r.version == "0.3.0" && r.tag == "v0.3.0" && r.commit == "abcdef12" && r.date == "2026-12-20T09:00:00Z");
     CHECK(r.notes.find("Faster") != std::string::npos);
-    CHECK(r.packages.size() == 3 && r.packages.at("linux-appimage").url == "https://example/a");
+    CHECK(r.packages.size() == 4 && r.packages.at("linux-appimage").url == "https://example/a");
     CHECK(r.packages.at("linux-appimage").size == 123 && r.packages.at("linux-appimage").sha256 == std::string(64, 'a'));
     Install in;
     in.kind = Kind::AppImage;
     CHECK(packageFor(r, in) && packageFor(r, in)->file == "FSWLauncher-Linux-x86_64.AppImage");
     in.kind = Kind::WindowsPortable;
     CHECK(packageFor(r, in) && packageFor(r, in)->url == "https://example/w");
+    in.kind = kindFromKey("macos-arm64");
+    CHECK(in.kind == Kind::MacBundle && packageFor(r, in) && packageFor(r, in)->url == "https://example/mac");
     in.kind = Kind::Unsupported;
     CHECK(!packageFor(r, in));
     // a manifest whose version is not the tag's, a broken one, a short hash, a name with a path in it
@@ -245,6 +249,20 @@ int swapTests(const fs::path& work) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 3 && std::string(argv[1]) == "--stage-mac" && std::getenv(fsw::update::kApiUrlEnv)) {
+        using namespace fsw::update;
+        try {
+            Install in;
+            in.kind = Kind::MacBundle;
+            in.target = argv[2];
+            auto plan = stage(fetchLatest(), in, {}, nullptr, [](const std::string&) {});
+            std::puts(plan.source.string().c_str());
+            return 0;
+        } catch (const std::exception& e) {
+            std::puts(e.what());
+            return 1;
+        }
+    }
     if (argc == 4 && std::string(argv[1]) == "--unpack") {  // a real package (tools/windows/package.py --release)
         std::string error;
         if (fsw::zip::unpack(argv[2], argv[3], &error)) return std::puts("unpacked"), 0;
@@ -256,6 +274,7 @@ int main(int argc, char** argv) {
     fs::remove_all(work, ec);
     fs::create_directories(work);
 #ifndef _WIN32
+    setenv("HOME", work.c_str(), 1);  // macOS uses ~/Library/Application Support
     setenv("XDG_CONFIG_HOME", (work / "config").c_str(), 1);  // (update-result.ini)
     unsetenv("APPIMAGE");
 #endif

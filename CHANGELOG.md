@@ -4,6 +4,26 @@ One section per release, newest first. The release workflow publishes the sectio
 version (`## 0.1.0`, the CMake project version; text after the version on that line is ignored) as the GitHub
 release text and as the launcher's "what's new" (RELEASING.md). Write it for players: what is new, what was fixed.
 
+## 0.1.2
+
+### New
+
+- Mouse: separate sensitivity settings and invert Y (Controls). Grenades, smoke, the M203, indirect fire, point fire
+  and suppression fire can be aimed and confirmed with the mouse.
+- PC game data: the heat shimmer over fires (with the PC art option).
+- PlayStation Vita preparation works in the released Linux and Windows launchers: they now include their own movie
+  encoder (a separate FFmpeg program with x264, GPL; the launcher itself stays MIT).
+
+### Fixed
+
+- Loading a save made while a soldier carried a casualty: the casualty is no longer selectable and the team no longer
+  crashes the game when it moves.
+- Loading a save puts the camera back where you saved instead of at the start of the chapter.
+- Retry after a lost mission and Redeploy from the pause menu no longer hang or crash (worst in Chapter 2 and on the
+  PlayStation Vita).
+- Save points: no orders are taken while the radio reply after a save plays, as in the original.
+- Chapter 3 intro: the soldiers no longer fly into place and the platoon leader no longer reappears next to the Humvee.
+
 ## 0.1.1
 
 ### Fixed

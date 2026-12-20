@@ -215,20 +215,18 @@ void CSceneManager::UpdateDetail(ZeroWorld& w, const scene::Mat4& camera, float 
     }
 }
 
-void CSceneManager::SetInactive(int node) {
-    for (LitObject& o : m_list)
-        if (o.node == node) {
-            o.flags |= 1;
-            return;
-        }
-}
-
-void CSceneManager::SetActive(int node) {
-    for (LitObject& o : m_list)
-        if (o.node == node) {
-            o.flags &= ~1u;
-            return;
-        }
+void CSceneManager::SetActive(ZeroWorld& w, int node, bool active) {
+    for (size_t i = 0; i < m_list.size(); ++i) {
+        LitObject& o = m_list[i];
+        if (o.node != node) continue;
+        o.flags = active ? o.flags & ~1u : o.flags | 1u;
+        // UpdateObjects tests this bit before culling. Keep its render copy
+        // current between SyncScene calls, even when the cinematic forces
+        // full alpha after a seat event has deactivated the soldier.
+        auto& objects = w.Scene().objects;
+        if (i < objects.size() && objects[i].node == node) objects[i].active = active;
+        return;
+    }
 }
 
 void CSceneManager::SyncScene(ZeroWorld& w) {

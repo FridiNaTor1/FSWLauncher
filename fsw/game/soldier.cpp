@@ -1493,20 +1493,20 @@ void CSoldier::SetupWeapon(ZeroWorld& w, const char* name, int slot) {
 void CSoldier::Activate() {
     alpha = 0;  // CHuman::Activate 0x109010
     physicsActive = true;
-    CSceneManager::Get()->SetActive(node);
+    if (world) CSceneManager::Get()->SetActive(*world, node, true);
     if (aiSoldier) aiSoldier->actorFlags |= 2;  // (CAIActor +0x64 bit 1: CAISoldier::Idle runs)
 }
 
 void CCivilian::Activate() {
     alpha = 0;  // CHuman::Activate
     physicsActive = true;
-    CSceneManager::Get()->SetActive(node);
+    if (world) CSceneManager::Get()->SetActive(*world, node, true);
     if (aiSoldier) aiSoldier->actorFlags |= 2;
 }
 
 void CCivilian::DeActivate() {
     physicsActive = false;
-    CSceneManager::Get()->SetInactive(node);
+    if (world) CSceneManager::Get()->SetActive(*world, node, false);
     if (aiSoldier) aiSoldier->actorFlags &= ~2u;
     alpha = 0;  // CHuman::DeActivate
 }
@@ -1516,7 +1516,7 @@ void CSoldier::DeActivate() {
     ReleaseSoundSource();
     if (weapons[0]) weapons[0]->StopFireSound();
     worldBurst = {};
-    CSceneManager::Get()->SetInactive(node);
+    if (world) CSceneManager::Get()->SetActive(*world, node, false);
     if (aiSoldier) {
         aiSoldier->actorFlags &= ~2u;
         aiSoldier->threatTracker.Clear(aiSoldier->ActiveTeam() ? &aiSoldier->ActiveTeam()->threatPool : nullptr);

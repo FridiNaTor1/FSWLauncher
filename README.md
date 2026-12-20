@@ -101,6 +101,19 @@ windows-cross`), the Android APK with `python3 android/build.py`, the Vita VPK w
 vita`). The release builds run in GitHub Actions (`.github/workflows/release.yml`, [RELEASING.md](RELEASING.md)).
 The launcher's command line, install layout and the runtime's options: [launcher/README.md](launcher/README.md).
 
+### Apple Silicon test build
+
+Follow the [Mac build and testing instructions](RELEASING.md#macos-arm64) on macOS 15 or later.
+
+Extract the zip and move **FSWLauncher.app** into a writable folder such as `~/Applications`. The app includes
+MoltenVK and its own movie codecs. Installs, settings, logs and saves live in `~/Library/Application Support/FSWLauncher`.
+
+The app is ad-hoc signed and has no Apple notarization. If macOS blocks the first launch, check the download
+against the release checksum with `shasum -a 256 FSWLauncher-macOS-arm64.zip`. Only if you trust the release,
+try opening it again using **System Settings → Privacy & Security → Open Anyway**.
+See [Apple's instructions](https://support.apple.com/en-us/102445). If you use Terminal, you can instead remove
+quarantine from that one verified copy with `xattr -dr com.apple.quarantine "$HOME/Applications/FSWLauncher.app"`.
+
 ## Future goals
 
 - ARM builds for Windows, Linux and macOS
@@ -112,6 +125,11 @@ The launcher's command line, install layout and the runtime's options: [launcher
 FSW Launcher is released under the [MIT licence](LICENSE). Third-party code, fonts and art keep their own licences:
 see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the `licenses/` folder. Full Spectrum Warrior itself and the
 game-derived tables described in the notices are not covered by the MIT licence.
+
+The launcher stays MIT. The Linux and Windows packages bundle a separate GPLv2+
+FFmpeg program with x264 for offline Vita movie encoding. Both packages include
+its [licence and source information](licenses/ffmpeg-x264/README.md), source
+archives and build script.
 
 ## Legal
 

@@ -58,7 +58,7 @@ bool movie(const std::filesystem::path& path, bool pss, const std::function<bool
 // into `root`/vita/video (platform/vita_formats.h ipuMoviePath) from the archive `archive` (MMIVIDEF.BLT).
 std::vector<const VideoEntry*> ipuMovieEntries();
 // Fixed quantiser of the in-game movies' pictures (visually the same as the IPU frames at their 512 x 384 / 640 x 480).
-inline constexpr int kIpuMovieQp = 20;
+inline constexpr int kIpuMovieQp = 21;
 bool ipuMovies(const std::filesystem::path& root, const std::filesystem::path& archive,
                const std::function<bool(const std::string&)>& progress);
 }

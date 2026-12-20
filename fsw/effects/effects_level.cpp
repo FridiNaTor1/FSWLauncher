@@ -104,7 +104,10 @@ bool SetupLevel(const PakView& pak, scene::Scene* scene, bool withTextures, std:
     // library's muzzle emitters before any effect is made
     fx->Setup(lib.get());
     pm->Setup(lib);
-    sRenderer.Setup(scene, *lib, pak.Pc() != nullptr);
+    // Xbox also uses the PC pak reader. Keep its heat texture hidden, and the PS2's transparent one ordinary.
+    using Heat = ParticleRenderer::Heat;
+    const auto* pc = pak.Pc();
+    sRenderer.Setup(scene, *lib, !pc ? Heat::Texture : pc->xbox() ? Heat::Hidden : Heat::Refraction);
     if (scene) {
         fx->visible = [scene](const scene::Vec3& c, float r) { return scene->SphereVisible(c, r); };
         scene->drawEffects = [scene](render::DisplayList& l, scene::RenderStats* st) {

@@ -23,6 +23,12 @@
 #include <windows.h>
 #else
 #include <csignal>
+#ifdef __APPLE__
+#include <cerrno>
+#include <spawn.h>
+#include <stdio.h>
+extern char** environ;
+#endif
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -152,7 +158,23 @@ void swapAppImage(const Plan& plan, const Log& log) {
     log("Replaced " + pathToUtf8(plan.target));
 }
 
-// The one folder an archive unpacked into (FSWLauncher-Windows-x64/).
+#ifdef __APPLE__
+// The archive hash covers the whole download. Also check the extracted bundle
+// before the exchange, so a damaged executable or resource cannot strand the user.
+bool signedApp(const fs::path& app) {
+    std::string program = "/usr/bin/codesign", path = app.string();
+    char* args[] = {program.data(), const_cast<char*>("--verify"), const_cast<char*>("--deep"),
+                    const_cast<char*>("--strict"), path.data(), nullptr};
+    pid_t pid;
+    if (posix_spawn(&pid, program.c_str(), nullptr, nullptr, args, environ)) return false;
+    int status;
+    pid_t result;
+    do { result = waitpid(pid, &status, 0); } while (result < 0 && errno == EINTR);
+    return result == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+#endif
+
+// Each zip contains one package folder.
 fs::path onlyFolder(const fs::path& dir) {
     fs::path found;
     for (const auto& e : fs::directory_iterator(dir)) {
@@ -249,6 +271,7 @@ Release fetchLatest(const std::atomic<bool>* cancel) {
 // ------------------------------------------------------------ this installation
 const char* kindKey(Kind kind) {
     switch (kind) {
+    case Kind::MacBundle: return "macos-arm64";
     case Kind::AppImage: return "linux-appimage";
     case Kind::WindowsPortable: return "windows-portable";
     default: return "";
@@ -256,7 +279,7 @@ const char* kindKey(Kind kind) {
 }
 
 Kind kindFromKey(const std::string& key) {
-    for (Kind k : {Kind::AppImage, Kind::WindowsPortable})
+    for (Kind k : {Kind::AppImage, Kind::WindowsPortable, Kind::MacBundle})
         if (key == kindKey(k)) return k;
     return Kind::Unsupported;
 }
@@ -264,7 +287,9 @@ Kind kindFromKey(const std::string& key) {
 Install detectInstall() {
     Install in;
     const fs::path exe = executableDir();
+#ifndef __APPLE__
     std::error_code ec;
+#endif
     const char* notPackage = "This copy of the launcher was not installed from a release package (a build from source or another "
                              "package). Update it the way you installed it.";
 #ifdef _WIN32
@@ -275,6 +300,17 @@ Install detectInstall() {
     in.kind = Kind::WindowsPortable;
     in.target = exe;
     in.staging = exe / ".update";
+#elif defined(__APPLE__)
+    const auto contents = exe.parent_path();
+    const auto app = contents.parent_path();
+    if (exe.filename() != "MacOS" || contents.filename() != "Contents" || app.extension() != ".app" ||
+        packageKind(contents / "Resources") != kindKey(Kind::MacBundle)) {
+        in.reason = notPackage;
+        return in;
+    }
+    in.kind = Kind::MacBundle;
+    in.target = app;
+    // A unique private sibling is created only when Download is pressed.
 #else
     const std::string appimage = environment("APPIMAGE");
     if (appimage.empty() || !fs::is_regular_file(pathFromUtf8(appimage), ec) || packageKind(exe) != kindKey(Kind::AppImage)) {
@@ -331,28 +367,37 @@ Plan loadPlan(const fs::path& file) {
     return p;
 }
 
-Plan stage(const Release& r, const Install& in, const net::Progress& progress, const std::atomic<bool>* cancel, const Log& log) {
+Plan stage(const Release& r, Install in, const net::Progress& progress, const std::atomic<bool>* cancel, const Log& log) {
     const auto package = packageFor(r, in);
     if (!package) fail(in.kind == Kind::Unsupported ? in.reason : "The latest release has no package for this kind of installation.");
     std::error_code ec;
-    fs::remove_all(in.staging, ec);
-    fs::create_directories(in.staging, ec);
+#ifndef _WIN32
+    if (in.kind == Kind::MacBundle) {
+        std::string dir = (in.target.parent_path() / ".fsw-update.XXXXXX").string();
+        if (!mkdtemp(dir.data())) fail("Cannot stage the update beside the app. Move it to a writable folder first.");
+        in.staging = dir;
+    } else
+#endif
+    {
+        fs::remove_all(in.staging, ec);
+        fs::create_directories(in.staging, ec);
+    }
     if (ec) fail("The launcher cannot write to its folder, so it cannot update itself there [" + pathToUtf8(in.staging.parent_path()) + "]");
+    struct StagingCleanup {
+        fs::path dir;
+        ~StagingCleanup() {
+            std::error_code ignored;
+            if (!dir.empty()) fs::remove_all(dir, ignored);
+        }
+    } cleanup{in.staging};
     const fs::path download = in.staging / pathFromUtf8(package->file), part = in.staging / pathFromUtf8(package->file + ".part");
     log("Downloading " + package->file + " (" + r.version + ")");
-    try {
-        net::get({.url = package->url, .file = part, .progress = progress, .cancel = cancel});
-    } catch (...) {
-        fs::remove_all(in.staging, ec);
-        throw;
-    }
+    net::get({.url = package->url, .file = part, .progress = progress, .cancel = cancel});
     if (package->size && fs::file_size(part, ec) != package->size) {
-        fs::remove_all(in.staging, ec);
         fail("The download is incomplete. Nothing was changed; try again later.");
     }
     log("Checking SHA-256");
     if (lower(install::hashFile(part, [&](uint64_t) { return !(cancel && cancel->load()); })) != package->sha256) {
-        fs::remove_all(in.staging, ec);
         fail(cancel && cancel->load() ? "Cancelled" : "The download is damaged (its SHA-256 does not match the release). Nothing was changed.");
     }
     fs::rename(part, download, ec);
@@ -367,24 +412,47 @@ Plan stage(const Release& r, const Install& in, const net::Progress& progress, c
         std::string error;
         const fs::path unpacked = in.staging / "new";
         if (!zip::unpack(download, unpacked, &error, cancel)) {
-            fs::remove_all(in.staging, ec);
             fail("Cannot unpack the update package [" + error + "]");
         }
         fs::remove(download, ec);
         plan.source = onlyFolder(unpacked);
-        if (!fs::is_regular_file(plan.source / "fsw-launcher.exe", ec) || packageKind(plan.source) != kindKey(in.kind)) {
-            fs::remove_all(in.staging, ec);
+        if (in.kind == Kind::MacBundle) {
+            const auto contents = plan.source / "Contents";
+            bool ok = plan.source.filename() == "FSWLauncher.app" && packageKind(contents / "Resources") == kindKey(in.kind);
+            // zip::unpack writes ordinary files. Only the three known programs need execute permission.
+            for (const char* name : {"fsw-launcher", "fsw", "ffmpeg"}) {
+                const auto file = contents / "MacOS" / name;
+                if (!fs::is_regular_file(file, ec)) { ok = false; break; }
+                fs::permissions(file, fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec,
+                                fs::perm_options::add, ec);
+                if (ec) { ok = false; break; }
+            }
+            if (!ok) {
+                fail("The update package has an unexpected layout.");
+            }
+        } else if (!fs::is_regular_file(plan.source / "fsw-launcher.exe", ec) || packageKind(plan.source) != kindKey(in.kind)) {
             fail("The update package has an unexpected layout.");
         }
     }
     savePlan(plan, in.staging / "plan.ini");
     log("Ready: " + pathToUtf8(plan.source));
+    cleanup.dir.clear();
     return plan;
 }
 
 // ------------------------------------------------------------ the swap
 void apply(const Plan& plan, const Log& log, int attempts) {
     if (plan.kind == Kind::AppImage) return swapAppImage(plan, log);
+    if (plan.kind == Kind::MacBundle) {
+#ifdef __APPLE__
+        if (!signedApp(plan.source)) fail("The new app failed signature verification. The previous version was kept.");
+        if (renamex_np(plan.source.c_str(), plan.target.c_str(), RENAME_SWAP))
+            fail("Cannot replace the app. The previous version was kept.");
+        return;
+#else
+        fail("This package requires macOS.");
+#endif
+    }
     const fs::path backup = plan.staging / "previous";
     std::error_code ec;
     fs::remove_all(backup, ec);
@@ -403,6 +471,12 @@ void startLauncher(const Plan& plan) {
         CloseHandle(process.hThread);
         CloseHandle(process.hProcess);
     }
+#elif defined(__APPLE__)
+    auto program = (plan.target / "Contents/MacOS/fsw-launcher").string();
+    char* argv[] = {program.data(), nullptr};
+    pid_t pid;
+    if (posix_spawn(&pid, program.c_str(), nullptr, nullptr, argv, environ))
+        std::fprintf(stderr, "Cannot restart %s\n", program.c_str());
 #else
     std::string program = plan.target.string();
     const std::string dir = plan.target.parent_path().string();
@@ -524,6 +598,12 @@ void finish(const Plan& plan, bool restart) {
         log(message);
     }
     writeResult(plan, ok, message);
+#ifdef __APPLE__
+    // After a successful exchange this private directory contains the old bundle.
+    logFile.close();
+    std::error_code ec;
+    fs::remove_all(plan.staging, ec);
+#endif
     if (restart) startLauncher(plan);
 #endif
 }

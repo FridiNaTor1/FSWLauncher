@@ -121,12 +121,16 @@ void CHUDCmd::Update(float dt) {
     if (kbm::UsingPointer() && kbm::Player().movementCursorReleased)
         state->HandleButton(*this, 1, kMovementCursorCommand);
     // the PC's TAKE_COVER (down) and grenade / indirect commands (up), which have no PS2 button
-    if (kbm::UsingPointer())
+    if (kbm::UsingPointer()) {
         for (int id = 18; id <= 22; ++id) {
             if (!state) break;
             if (id == 18 && (kbm::Player().pcDown & 1u)) PcCommand(0, id);
             if (id != 18 && ((kbm::Player().pcUp >> (id - 18)) & 1u)) PcCommand(1, id);
         }
+        auto& p = kbm::Player();
+        p.pcUp = p.pcDown = 0;
+        p.movementCursorReleased = false;
+    }
     cancelTimer -= dt;
     if (cancelTimer < 0.0f) cancelTimer = 0.0f;
     time += dt;
@@ -164,6 +168,8 @@ void CHUDCmd::Update(float dt) {
 // item (19 frag, 20 M203, 21 smoke, 22 indirect: the PS2 grenade state's D-pad Left, Down, Right, Up);
 // CHUDGPSState::HandleButton 0x10305460: 19 the page like ACTION, 20 the recon request.
 void CHUDCmd::PcCommand(int event, int id) {
+    // These shortcuts bypass CHUDInactiveState::HandleButton (0x1f84f0).
+    if (flags & 0x1000) return;
     static constexpr int kItemButton[5] = {0, 3, 2, 4, 1};  // 19..22 -> the PS2 grenade state's D-pad
     const auto deny = [&] { PlayUIDenyVO(*this, 0x7903df66u); };
     if (state == &CHUDGPSState::s_Instance) {
@@ -1189,6 +1195,11 @@ void CHUDGrenadeState::Exit(CHUDCmd& h) {
 
 // 0x1f7a60
 void CHUDGrenadeState::HandleButton(CHUDCmd& h, int event, int button) {
+    if (button == kMovementCursorCommand && event == 1 && kbm::KeyboardPointer()) {
+        HUDInfoText().HideForeText();
+        h.ChangeState(&CHUDMoveCursorState::s_Instance);
+        return;
+    }
     if (event != 1 && event != 2) return;
     if (button >= 1 && button <= 4 && kbm::KeyboardPointer() && !g_pcItem) {
         // the PC (0x10305bd0): SELECT_TL / G / AR / R leave the grenade state for the team's and pick the soldier
@@ -1208,6 +1219,7 @@ void CHUDGrenadeState::HandleButton(CHUDCmd& h, int event, int button) {
         mc->SetActiveState(CMovementCursor::kStateActive, h.viewed->GetWorldPos());
         mc->SetMode(CMovementCursor::kModeTarget);
         h.flags |= 0x2000;
+        if (kbm::KeyboardPointer()) kbm::CentrePointer();
         HUDInfoText().SetForeText(LocationGetString(0xc4125734u), HUDConfig().Float(kHcfInfoForeTime));
         return;
     }
@@ -1215,9 +1227,12 @@ void CHUDGrenadeState::HandleButton(CHUDCmd& h, int event, int button) {
         if (mc->IsTargetPos() && mc->IsAtValidPos()) {
             const auto* team = CAIManager::Get()->GetTeamFromUI(h.GetCurrTeam());
             if (!team) return;
-            areas->supportCaller = team->crc;
-            areas->supportRequested = true;
-            areas->supportAvailable = false;
+            if (coop::QueuedOrders()) coop::Queue(coop::EncodeIndirect(h.GetCurrTeam(), mc->loc.pos));
+            else {
+                areas->supportCaller = team->crc;
+                areas->supportRequested = true;
+                areas->supportAvailable = false;
+            }
             h.ChangeToInitialState();
             HUDInfoText().HideForeText();
         } else {
@@ -1398,6 +1413,11 @@ void CHUDTeamTargetingState::HandleAxes(CHUDCmd& h, int axes, float x, float y, 
 
 // Cross up: the fire point, Cross repeat: suppress; Cross / Circle / Square up otherwise: cancel (UI sound gp-0x5304)
 void CHUDTeamTargetingState::HandleButton_Normal(CHUDCmd& h, int event, int button) {
+    if (button == kMovementCursorCommand && event == 1 && kbm::KeyboardPointer()) {
+        HUDInfoText().HideForeText();
+        h.ChangeState(&CHUDMoveCursorState::s_Instance);
+        return;
+    }
     if (unsigned(event - 1) < 2u) {
         if (button == 9) {
             HUDInfoText().HideForeText();

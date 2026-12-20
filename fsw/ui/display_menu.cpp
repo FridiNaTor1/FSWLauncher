@@ -500,7 +500,7 @@ struct Capture {
 int gKeySlot = 0, gFirstCommand = 0;
 int gPadPlayer = 0;  // the controller page's player (split screen: each has a map of their own)
 Family gPadFamily = Family::PlayStation;
-constexpr int kKeyRows = 8;
+constexpr int kKeyRows = 5;
 constexpr int kKeyListRows = kbmpage::kCommandCount;
 
 Family padFamily() {
@@ -604,8 +604,12 @@ void keyboardMenu() {
     gCapture = {};
     gFirstCommand = gKeySlot = 0;
     Page p("KeyboardMenu", u"KEYBOARD AND MOUSE", .15f, .7f);
+    for (int i = 0; i < int(std::size(kbmpage::kMouseOptions)); ++i)
+        p.choice(kbmpage::kMouseOptions[i], .155f + .065f * i, [i](int d) {
+            return kbmpage::AdjustMouse(kbmpage::PlayerBindings(), i, d);
+        });
     for (int i = 0; i < kKeyRows; ++i) {
-        const float y = .165f + i * .058f;
+        const float y = .355f + i * .055f;
         const std::string name = "KeyRow" + std::to_string(i);
         auto& l = p.put<CUIStaticControl>((name + "Static").c_str(), .17f, y + .006f, .32f, .058f,
                                           CalcStrCRC("CUIStaticControl"));

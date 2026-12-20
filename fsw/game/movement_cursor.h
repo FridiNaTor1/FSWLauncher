@@ -197,7 +197,8 @@ public:
     uint32_t supportArea = 0;
     std::vector<uint32_t> targetTriggers;  // CMovementCursor::AddTargetTrigger
     uint32_t supportCaller = 0;  // team CRC captured when the order is confirmed
-    bool IsTargetPos() const;
+    bool IsTargetPos() const { return IsTargetPos(loc.pos); }
+    static bool IsTargetPos(scene::Vec3 pos);
     void SetSavePoint(uint32_t box);
     uint32_t SavePointBox() const { return m_saveBox; }
     bool AtSavePoint(const scene::Vec3& pos) const;

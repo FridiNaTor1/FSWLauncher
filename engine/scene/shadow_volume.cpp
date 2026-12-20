@@ -1,7 +1,7 @@
 #include "scene/shadow_volume.h"
 
 #include <cmath>
-#if defined(__vita__) && defined(__ARM_NEON)
+#if defined(__ARM_NEON) && (defined(__vita__) || (defined(__APPLE__) && defined(__aarch64__)))
 #include <arm_neon.h>
 #endif
 #include "render/display_list.h"
@@ -89,7 +89,7 @@ bool BuildEndpoints(const ShadowVolumeGeometry& g, const Mat4* bones, size_t bon
 
 render::Vertex Project(const Vec3& p, const Mat4& view, const Mat4& projection) {
     float clip[4];
-#if defined(__vita__) && defined(__ARM_NEON)
+#if defined(__ARM_NEON) && (defined(__vita__) || (defined(__APPLE__) && defined(__aarch64__)))
     // Transform all columns together. Keep the two matrices separate and
     // accumulate translation, x, y, z in the same order as Apply.
     auto point = [](const Mat4& m, float32x2_t xy, float32x2_t zw) {

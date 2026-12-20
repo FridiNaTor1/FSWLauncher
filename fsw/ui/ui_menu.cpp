@@ -577,10 +577,11 @@ void CUIMenu::RenderButtonLegend() {
         float left = x, room = w;
         fsw::render::Material2D mat;
         float uv[4];
-        if (keyboard && ui::kbm::KeycapMaterial(ui::kbm::LegendKeycap(i), &mat, uv)) {
+        if (keyboard) for (int cell : {ui::kbm::LegendKeycap(i), ui::kbm::LegendMouseKeycap(i)}) {
+            if (cell < 0 || !ui::kbm::KeycapMaterial(cell, &mat, uv)) continue;
             // square on the screen, inside the button's rim, in the label's colour
             const float capH = h * 0.62f, capW = capH / py * px;
-            const float cx = x + h * 0.4f, cy = y + (h - capH) * 0.5f + (sunk ? py : 0.f);
+            const float cx = left + (left == x ? h * 0.4f : px), cy = y + (h - capH) * 0.5f + (sunk ? py : 0.f);
             const ui::QuadCorner q[4] = {{cx, cy, uv[0], uv[1]}, {cx, cy + capH, uv[0], uv[3]},
                                          {cx + capW, cy + capH, uv[2], uv[3]}, {cx + capW, cy, uv[2], uv[1]}};
             ui::DrawQuad(&mat, q, lit ? 0xffffffffu : 0xffe0e0c0u);

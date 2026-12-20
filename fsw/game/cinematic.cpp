@@ -87,7 +87,7 @@ constexpr Seat kSeats[] = {
 
 // OnEnterExitHumvee for a seat row once its trigger fires: the script on, an exit hidden (its clip's exit event
 // shows it and hides the dummy) and put at the seat locator, an enter shown where its path ended; then the clip.
-void OnEnterExitHumvee(uint32_t name, uint32_t vehicle, uint32_t seatCrc) {
+void OnEnterExitHumvee(const CinEntry* entry, uint32_t name, uint32_t vehicle, uint32_t seatCrc) {
     const Seat* seat = nullptr;
     for (const Seat& k : kSeats)
         if (k.crc == seatCrc) seat = &k;
@@ -115,23 +115,10 @@ void OnEnterExitHumvee(uint32_t name, uint32_t vehicle, uint32_t seatCrc) {
         human->SetInitialPosition(*prop->world, matrix.Translation());
         script::SetInitialOrientation(actor, dir);
     }
-    if (!human->set || !human->tables) return;
-    // CSoldier::QueueCinAnimation 0x119010 (vtable 0x184): the soldier's own set first, then s_CustomAnims (the
-    // playing cinematic's clips); no clip, nothing queued.
-    const auto clip = CalcStrCRC(seat->clip);
-    const scene::Animation* found = nullptr;
-    for (const auto& a : human->set->anims)
-        if (!found && a.nameCrc == clip) found = &a;
-    if (const auto* custom = CCinematicManager::Get()->CustomAnims())
-        for (const auto& a : *custom)
-            if (!found && a.nameCrc == clip) found = &a;
-    if (!found) {
-        MMI::BootLog("cinematic: %s has no clip %s (s_CustomAnims %s)", InvertCRC(name) ? InvertCRC(name) : "?",
-                     seat->clip, CCinematicManager::Get()->CustomAnims() ? "set" : "null");
-        return;
-    }
-    human->QueueAnim(HumanAnim::CUSTOM, IDLE_NONE, 1, 0, {found, 0}, {}, 0, 1, 1);
-    human->CreateTransition(IDLE_STD, IDLE_STD, 0, 0, 0, 0);
+    // QueueCinAnimation (0x119010) uses the current trigger rule. Exits start in
+    // the seat without blending from the standing pose at the locator. An enter
+    // uses its approach posture and the seated event resets the idle.
+    if (entry) entry->QueueAnimation(*human, seat->clip);
 }
 
 // CMissionScript::OnEnterExitHumvee 0x2e58f8, civilian M923 exit.
@@ -1172,8 +1159,8 @@ void CCinematicManager::UpdateCinematic(float dt) {
                     if (!s->human) continue;
                     s->human->vehicle = vehicle;
                     // (the mission script's action: it outlives the cinematic)
-                    const auto run = [name = s->name, vehicle, seat] {
-                        OnEnterExitHumvee(name, vehicle, seat);
+                    const auto run = [this, name = s->name, vehicle, seat] {
+                        OnEnterExitHumvee(done ? nullptr : m_entry, name, vehicle, seat);
                         return 0;
                     };
                     const auto action = script::ActionCRC("CMissionScript::OnEnterExitHumvee");

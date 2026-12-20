@@ -235,7 +235,7 @@ public:
     CMainCamera();
     void PreUpdate(float dt) override;   // 0x2379c8
     void Update(float dt) override;      // 0x237f68
-    void PostUpdate() override { stick = 0; }  // 0x2382f8
+    void PostUpdate() override { stick = 0; pcAxes = false; }  // 0x2382f8
     const scene::Mat4& GetWorldMatrix() const override { return physics.matrix; }
     void SetWorldMatrix(const scene::Mat4& m) override { physics.SetWorldMatrix(m); }
     void Read(ZeroFile& f) override;
@@ -310,6 +310,7 @@ public:
     scene::Vec3 viewPoint{}, viewPrev{}, viewVel{};   // +0x2d0, +0x2dc, +0x2e8 (the viewed object's)
     scene::Vec3 refFiltered{}, viewFiltered{};        // +0x2f4, +0x300
     CamInfo info;                        // +0x30c (PreUpdate's CalcTargetInfo)
+    bool pcAxes = false;                 // this update has relative mouse counts
     float stick = 0;                     // +0x330 HandleAxes' x, cleared by PostUpdate
     float zoom = 1, cineZoom = 0, cineZoomRate = 0;   // +0x33c, +0x340, +0x344
     float hudShake = 0, hudShakeTarget = 0, hudShakeRate = 0;  // +0x354 .. +0x35c (HUDLinearUpdate)

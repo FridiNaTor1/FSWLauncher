@@ -38,6 +38,8 @@ struct Vertex {
 enum class Topology : uint8_t { Triangles, Lines };
 
 using TextureId = uint32_t;  // 0 = none
+// A read-only snapshot of this view at its first refractive draw. ST holds a displacement in view units.
+inline constexpr TextureId kSceneColour = UINT32_MAX;
 using MeshBufferId = uint32_t;  // 0 = none (MeshStore)
 
 // The state of one draw (render/draw_state.h has the types and their meaning)
@@ -140,6 +142,13 @@ public:
     void finishWorld();
     // Resolve against the actual render target after dynamic resolution scaling.
     void beginSplit(SplitLayout layout) { split = true; splitLayout = layout; }
+    // First draw that needs this view's scene picture, or draws().size(). Share it across all emitters.
+    size_t sceneCopyAt(bool second = false) const {
+        if (second && !split) return m_draws.size();
+        for (size_t i = second ? secondStart : 0; i < m_draws.size() && i < (second ? overlayStart : secondStart); ++i)
+            if (m_draws[i].state.texture == kSceneColour) return i;
+        return m_draws.size();
+    }
     void secondView() { secondStart = m_draws.size(); }
     bool split = false;
     SplitLayout splitLayout = SplitLayout::Automatic;

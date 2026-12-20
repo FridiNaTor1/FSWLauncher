@@ -27,7 +27,10 @@
 #include "game/camera.h"
 #include "game/input_map.h"
 #include "game/players.h"
+#include "main/mission_handler.h"
 #include "main/settings.h"
+#include "script/script.h"
+#include "script/script_manager.h"
 #include "game/level_data.h"
 #include "utility/ptree.h"
 #include "game/objects.h"
@@ -370,6 +373,33 @@ static ParticleLibrary ManagerLib() {
     return lib;
 }
 
+// Chapter1_2 keeps its burning buildings alive through the script. Releasing
+// those handles after the pool restarts used to splice old particles into it.
+static void MissionReload() {
+    struct Fire : script::CScript {
+        const char* Name() const override { return "Fire"; }
+        std::shared_ptr<ParticleEffect> effect;
+    };
+    auto* pm = ParticleManager::Get();
+    auto* scripts = script::CScriptManager::Get();
+    auto& pool = ParticlePool::Get();
+    for (int pass = 0; pass < 3; ++pass) {
+        pm->Clear();
+        pm->Setup(std::make_shared<ParticleLibrary>(ManagerLib()));
+        scripts->Reset();
+        CHECK(pool.Used() == 0);
+        auto fire = std::make_unique<Fire>();
+        fire->effect = pm->CreateEffect(0xa, Vec3{});
+        std::weak_ptr<ParticleEffect> held = fire->effect;
+        scripts->AttachScript(std::move(fire));
+        pm->Update(.25f, Mat4{});
+        CHECK(pool.Used() > 0);
+        MissionHandler::Exit();
+        CHECK(held.expired());
+        CHECK(pool.Used() == 0);
+    }
+}
+
 static void Manager() {
     CRandomManager::Destroy();
     ParticleManager::Destroy();
@@ -638,9 +668,58 @@ static void RenderPath() {
     lib.descs[0].geometry = 0xf123331c;
     ParticleRenderer heatPs2, heatPc;
     heatPs2.Setup(&sc, lib);
-    heatPc.Setup(&sc, lib, true);
+    heatPc.Setup(&sc, lib, ParticleRenderer::Heat::Refraction);
     CHECK(heatPs2.Material(ParticleManager::KeyOf(lib.descs[0])) >= 0);
     CHECK(heatPc.Material(ParticleManager::KeyOf(lib.descs[0])) == -1);
+    ParticleManager fire;
+    fire.Setup(std::make_shared<ParticleLibrary>(lib));
+    auto heat = fire.CreateEffect(0xa, Vec3{6, 0, 0});
+    heat->Update(Mat4{}, 0.15f, false, false);
+    CHECK(!heat->RenderList().empty() && heat->RenderList()[0]->alive == 1);
+    if (heat->RenderList().empty() || !heat->RenderList()[0]->alive) return;
+    auto& particle = ParticlePool::Get()[heat->RenderList()[0]->first];
+    particle.pos = {6, 0, 0};
+    particle.rotation = 1.5f;
+    particle.index = 0;
+    particle.colour[3] = 255;
+    sc.ps2Picture = sc.bloomEnabled = sc.shadows = false;
+    auto renderHeat = [&](render::DisplayList& frame) {
+        sc.Render(frame, {}, nullptr);
+        frame.finishWorld();
+    };
+    render::DisplayList fans;
+    ParticleRenderer xbox;
+    xbox.Setup(&sc, lib, ParticleRenderer::Heat::Hidden);
+    sc.preSubmit = [&] { xbox.Submit(sc, fire); };
+    renderHeat(fans);
+    CHECK(fans.draws().empty());
+    sc.preSubmit = [&] { heatPc.Submit(sc, fire); };
+    sc.pcProps = false;
+    renderHeat(fans);
+    CHECK(fans.draws().empty());
+    sc.pcProps = true;
+    const auto seed = CRandomManager::Get()->GetEffectsRand()->Seed();
+    fans.beginSplit(render::SplitLayout::SideBySide);
+    renderHeat(fans);
+    CHECK(fans.vertices().size() == 5 && fans.indices().size() == 12 && fans.sceneCopyAt() == 0);
+    if (fans.vertices().size() != 5 || fans.indices().size() != 12) return;
+    CHECK(fans.draws()[0].state.texture == render::kSceneColour && !fans.draws()[0].state.depthWrite);
+    const uint16_t expected[] = {0,1,4, 1,2,4, 2,3,4, 3,0,4};
+    CHECK(std::equal(fans.indices().begin(), fans.indices().end(), expected));
+    for (unsigned i = 0; i < 4; ++i) CHECK(!fans.vertices()[i].s && !fans.vertices()[i].t);
+    ZeroRandom reference;
+    const float u = float(reference.GetRand()) * 0x1p-32f * .02f - .01f;
+    const float v = float(reference.GetRand()) * 0x1p-32f * .02f - .01f;
+    CHECK(Near(fans.vertices()[4].s, u) && Near(fans.vertices()[4].t, v));
+    particle.index = 128;
+    particle.colour[3] = 127.5f;
+    renderHeat(fans);
+    fans.secondView();
+    renderHeat(fans);
+    fans.endSplit();
+    CHECK(fans.sceneCopyAt() == 0 && fans.sceneCopyAt(true) == 2);
+    CHECK(fans.vertices().size() == 15 && Near(fans.vertices()[9].s, u * .5f) && Near(fans.vertices()[9].t, v * .5f));
+    CHECK(CRandomManager::Get()->GetEffectsRand()->Seed() == seed);
     // blend modes other than 0 / 1: no material
     lib.descs[0].blendMode = 2;
     ParticleRenderer r2;
@@ -1547,6 +1626,7 @@ int main(int argc, char** argv) {
     Winds();
     Pool();
     Manager();
+    MissionReload();
     Quads();
     RenderPath();
     DevSpec();

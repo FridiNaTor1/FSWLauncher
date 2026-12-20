@@ -38,13 +38,13 @@ namespace fsw::effects {
 
 class ParticleRenderer {
 public:
+    enum class Heat { Texture, Refraction, Hidden };
     // CParticleManager::Setup's SetTexture for every texture desc of the library: the renderers' materials in `scene`.
-    // `pcLevel`: the level is the PC release's (its own CParticleTextureRenderer::Get, below)
-    void Setup(scene::Scene* scene, const ParticleLibrary& lib, bool pcLevel = false);
+    void Setup(scene::Scene* scene, const ParticleLibrary& lib, Heat heat = Heat::Texture);
     void Clear();
     // CParticleManager::Render 0x2a96e8: CParticleEffect::Render of every effect (the normal list, then the physical)
     void Submit(scene::Scene& scene, const ParticleManager& pm);
-    // the material of a renderer key (-1: none, nothing drawn)
+    // the material of a renderer key (-1: no standard material, including refractive draws)
     int Material(const RendererKey& k) const;
 
     // Render of one emitter by the renderer `k` (standard or flat) into `out` (4 vertices per particle)
@@ -60,6 +60,7 @@ private:
         int material = -1;
     };
     std::vector<Entry> m_renderers;
+    Heat m_heat = Heat::Texture;
     scene::Scene* m_scene = nullptr;
 };
 

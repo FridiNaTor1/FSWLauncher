@@ -1,5 +1,6 @@
 #include "network/team_order.h"
 #include "game/players.h"
+#include "game/movement_cursor.h"
 #include "game/report.h"
 #include "game/ai_voice.h"
 #include "game/hud_cmd.h"
@@ -104,6 +105,13 @@ std::string Encode(int team, scene::Vec3 heading) {
     return s;
 }
 
+// SendIndirectFire 0x224f18, operator<< 0x493c98: team and confirmed target.
+std::string EncodeIndirect(int team, scene::Vec3 target) {
+    auto s = order(15,team,20);
+    put(s,8,target);
+    return s;
+}
+
 // CNetCommandFallBack (14): the team and the direction (CNetCommands::ProcessFallBack 0x226df8)
 std::string EncodeFallback(int team, scene::Vec3 direction) {
     auto s = order(14,team,20);
@@ -190,7 +198,7 @@ bool Dispatch(std::string_view s) {
         return false;
     }
     if (s[0] == 9) {
-        if (s.size() != 64 || word(s,56) > 2 || (word(s,60) != 1 && word(s,60) != 2)) return false;
+        if (s.size() != 64 || word(s,56) > 3 || (word(s,60) != 1 && word(s,60) != 2)) return false;
         auto* ai = game::CAIManager::Get();
         auto* squad = ai->GetTeamByCRC(word(s,8));
         if (!squad || !CanCommand(game::UIGetTeamID(squad))) return false;
@@ -200,7 +208,6 @@ bool Dispatch(std::string_view s) {
             if (actor->role != int(word(s,12))) continue;
             constexpr int slots[] = {4,6,7,5};  // 3: the low toss
             const uint32_t slot = word(s,56);
-            if (slot >= 4) return false;
             ai->HandleGrenadeOrder(*actor,start,int(word(s,60)),slots[slot],velocity);
             break;
         }
@@ -239,6 +246,20 @@ bool Dispatch(std::string_view s) {
         if (s[0] == 6) ai->HandleTakeCoverOrder(team);
         else ai->HandleCancelOrder(team);
         return true;
+    case 15: {
+        scene::Vec3 target;
+        if (team == 3 || s.size() != 20 || !read(s,8,target)) return false;
+        auto* squad = ai->GetTeamFromUI(team);
+        if (!squad) return false;
+        // ProcessIndirectFire 0x226e80. The first confirmation in a turn consumes the shared request.
+        auto* areas = game::CMovementCursor::MissionAreas();
+        if (areas->supportAvailable && game::CMovementCursor::IsTargetPos(target)) {
+            areas->supportCaller = squad->crc;
+            areas->supportRequested = true;
+            areas->supportAvailable = false;
+        }
+        return true;
+    }
     case 14: {
         scene::Vec3 direction;
         if (s.size() != 20 || !read(s,8,direction)) return false;

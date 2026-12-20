@@ -5,7 +5,7 @@ if(POLICY CMP0135)
 endif()
 # FSWLauncher: native ports of Full Spectrum Warrior (and later Ten Hammers) plus their launcher.
 # The repository contains no game content; the launcher installs the data from the owner's own disc image.
-project(FSWLauncher VERSION 0.1.1 LANGUAGES C CXX)
+project(FSWLauncher VERSION 0.1.2 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -32,6 +32,11 @@ option(FSW_BUILD_TESTS "Build the unit tests" ON)
 set(FSW_BUILD_COMMIT "" CACHE STRING "The commit the build is made from (short hash; set by CI)")
 set(FSW_BUILD_DATE "" CACHE STRING "UTC build date, YYYY-MM-DDTHH:MM:SSZ (set by CI)")
 option(FSW_RELEASE_BUILD "A published release package (the launcher checks GitHub releases for updates)" OFF)
+
+if(APPLE)
+  # As on Windows, allow room on the main thread for level loading and the test fixtures.
+  add_link_options("$<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,EXECUTABLE>:LINKER:-stack_size,0x1000000>")
+endif()
 
 if(ANDROID)
   include(cmake/android.cmake)

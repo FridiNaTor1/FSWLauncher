@@ -716,6 +716,11 @@ if(FSW_LEVEL_CYCLER)
     endforeach()
     return()
   endif()
+  if(FSW_BUILD_TESTS)
+    add_test(NAME mission_reload COMMAND ${CMAKE_COMMAND} -DFSW=$<TARGET_FILE:fsw>
+             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/mission_reload -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/mission_reload.cmake)
+    set_tests_properties(mission_reload PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED:" TIMEOUT 240)
+  endif()
   foreach(call vkBindBufferMemory vkBindImageMemory vkAllocateMemory vkFreeMemory vkCreateBuffer vkDestroyBuffer vkCreateImage vkDestroyImage
           vkCreateDescriptorPool vkDestroyDescriptorPool vkCreateGraphicsPipelines vkDestroyPipeline
           avcodec_alloc_context3 avcodec_free_context)

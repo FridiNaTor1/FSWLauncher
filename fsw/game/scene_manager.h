@@ -113,8 +113,7 @@ public:
     bool InitBlock(ZeroWorld& w, const char* name, float f);
     // SetInactive 0x1a7c28 / SetActive 0x1a7c58: the object's LitObject (FindLitObject) +0x40 bit 0, which
     // UpdateObjects skips (neither culled nor drawn); nothing when the object has no LitObject
-    void SetInactive(int node);
-    void SetActive(int node);
+    void SetActive(ZeroWorld& w, int node, bool active);
     void SetWorldRoot(int node) { m_worldRoot = node; }
     int WorldRoot() const { return m_worldRoot; }
     float BlockValue(int node) const;  // CLODObject +0xb0 as InitBlock set it, 0 if none

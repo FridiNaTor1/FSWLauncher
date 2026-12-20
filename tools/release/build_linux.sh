@@ -53,7 +53,8 @@ export CC=gcc-12 CXX=g++-12
 tools/release/linux_deps.sh "$deps"
 deps=$(realpath "$deps")
 export VULKAN_SDK=$deps/vulkan PATH=$deps/vulkan/bin:$PATH PKG_CONFIG_PATH=$deps/lib/pkgconfig
-cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$deps" -DFSW_RELEASE_BUILD=ON -DFSW_BUILD_COMMIT="$commit" -DFSW_BUILD_DATE="$date" \
+cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$deps" \
+    -DFSW_VITA_ENCODER="$deps/encoder/bin/ffmpeg" -DFSW_RELEASE_BUILD=ON -DFSW_BUILD_COMMIT="$commit" -DFSW_BUILD_DATE="$date" \
     -DOPENSSL_USE_STATIC_LIBS=ON -DFSW_OPUS_DOWNLOAD=ON -DFSW_BUILD_TESTS=$((tests ? 1 : 0))
 cmake --build "$build" -j"$jobs"
 if ((tests)); then

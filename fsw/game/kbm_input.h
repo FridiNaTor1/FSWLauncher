@@ -23,7 +23,8 @@
 // Triangle, SELECT_TL / G / AR / R -> D-pad Up / Down / Left / Right (the PC's HUD commands 1..4 are the pad's D-pad
 // ids), GPS -> R2, REPORTING -> L2, ZOOM (held) or the ZOOM_IN / OUT latch -> L1, Escape -> Start. TAKE_COVER and
 // FRAG / M203 / SMOKE / INDIRECT go to the HUD as the PC's own ids 18..22 (CHUDCmd::PcCommand), MOVEMENT_CURSOR as 29.
-// The mouse: captured outside the pointer states, its motion (and the held arrow keys) turns the camera; in the
+// The captured mouse turns the camera for point, suppression and M203 fire. Frag and smoke use raw counts
+// to turn and adjust the throw. In the
 // movement cursor (and the indirect-fire target) it is the pointer, held in the window, with the PC's edge scroll
 // (above) on the port's CMainCamera. CHAT: bound and shown, online only (not mapped).
 #include <cstdint>
@@ -55,12 +56,11 @@ struct PlayerInput {
     bool movementCursorHeld = false; // bound PC HUD command 29
     bool movementCursorReleased = false;
     // the PC's own HUD commands without a PS2 button (TAKE_COVER 18, FRAG / M203 / SMOKE grenade 19..21, INDIRECT_FIRE
-    // 22): bit (id - 18) set on the tick the key went down / up
+    // 22): bit (id - 18) latched until the next HUD tick
     uint32_t pcDown = 0, pcUp = 0;
     // mouse look (the PC's mouse axes on the camera outside the pointer states): this tick's motion in mouse counts
     int lookX = 0, lookY = 0;
     bool lookMode = false;           // the mouse is captured for the camera (relative motion), not a pointer
-    int lastMouseX = 0, lastMouseY = 0;
     // Escape already down when the HUD took the input (the press that closed the pause menu as its Back): no Start
     // until it is let go, so one press does not close the menu and open it again
     bool escapeFromMenu = false;
@@ -71,7 +71,7 @@ bool KeyDown(const input::KbmState& now, const input::KbmState& prev, int key);
 bool CommandDown(const Bindings& b, int command, const input::KbmState& now, const input::KbmState& prev);
 
 // The tick's pad from the keyboard and mouse (OR-ed into `pad`): the port mapping above. `viewW` / `viewH`: the
-// window size the mouse coordinates are in (the pointer becomes 0..16384 of it).
+// viewport size in window pixels. Captured counts move the PC pointer within it (0..16383).
 void MapToPad(PlayerInput& p, const Bindings& b, const input::KbmState& now, int viewW, int viewH,
               input::PadState& pad);
 
@@ -120,7 +120,7 @@ void CentrePointer();
 // CHUDCmd::Update's hook (the HUD tick): the edge scroll of player 1 while the keyboard / mouse is in use.
 void HudTick(float dt);
 // The captured mouse (and the arrow keys) drive the camera this tick: the pointer is not shown and the HUD is not in
-// the GPS or the grenade state. The pad's camera axes (the PS2's right stick, CMainCamera::HandleAxes) stand aside
+// the GPS or throwing a hand grenade. The pad's camera axes (the PS2's right stick, CMainCamera::HandleAxes) stand aside
 // meanwhile, as the PC's camera axes are the mouse's (CInputMapManager::Update 0x1032f1f0).
 bool MouseLooks();
 

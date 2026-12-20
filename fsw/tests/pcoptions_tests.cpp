@@ -11,6 +11,7 @@
 #include <string>
 
 #include "game/camera.h"
+#include "game/hud_cmd.h"
 #include "game/kbm_bindings.h"
 #include "game/kbm_input.h"
 #include "game/pc_art.h"
@@ -111,6 +112,13 @@ static void testRebind() {
 
 static void testIni() {
     kbm::Bindings b = kbm::Bindings::Defaults();
+    CHECK(b.cameraSensitivity == 192 && b.cursorSensitivity == 192 && b.mouseInvertY == -1);
+    const auto limits = kbm::ReadBindings(fsw::ini::parse(
+        "[controls]\ncamera_sensitivity = 999\ncursor_sensitivity = -3\nmouse_invert_y = bad\n"));
+    CHECK(limits.cameraSensitivity == 254 && limits.cursorSensitivity == 0 && limits.mouseInvertY == -1);
+    b.cameraSensitivity = 128;
+    b.cursorSensitivity = 256;
+    b.mouseInvertY = 1;
     b.Bind(kbm::kCancel, 0, kbm::KeyFromName(";"));  // a key the INI parser would take for a comment
     b.Clear(kbm::kChat, 0), b.Clear(kbm::kChat, 1), b.Clear(kbm::kChat, 2);
     fsw::ini::Document doc = fsw::ini::parse("[game]\nlanguage = ENG\n[other]\nkept = 1\n");
@@ -281,6 +289,12 @@ static void testPad() {
     k.setKey(81, true);  // down
     kbm::MapToPad(p, b, k, 640, 480, pad);
     CHECK(p.moveH == -1 && p.moveV == 1);
+    // DirectInput MOUSE3, the first side button, cancels without opening the movement cursor.
+    k = KbmState{};
+    k.mouseButtons = 1u << 4;
+    pad = PadState{};
+    kbm::MapToPad(p, b, k, 640, 480, pad);
+    CHECK((pad.buttons & kCircle) && !p.movementCursorHeld);
     // Movement cursor uses an absolute position and leaves a real pad's axes intact.
     k = KbmState{};
     k.mouseX = 320, k.mouseY = 240;
@@ -402,6 +416,32 @@ static void testEdgeScroll() {
     CHECK(near(mainCamera->stick, 81 * 0.0091552455f, 1e-6f));
     CHECK(near(mainCamera->inclination, 0.4f * 32 * 0.0091552455f, 1e-6f));
     CHECK(mainCamera->azimuth == 0.5f);  // the turn is the camera's own (UpdateAngularMotion)
+    const float turn = 81 * 0.0091552455f * 0.75f;  // PC 0x10200450, +0x334 x DAT_106dc784
+    mainCamera->UpdateAngularMotion(.02f);
+    CHECK(near(mainCamera->azimuth, .5f + turn, 1e-6f));
+    CHECK(mainCamera->stick == 0);
+    mainCamera->PostUpdate();
+    mainCamera->azimuth = .5f;
+    mainCamera->inclination = 0;
+    kbm::PlayerBindings().mouseInvertY = 1;
+    fsw::input::KbmState mouse;
+    fsw::input::PadState lookPad;
+    mouse.hasMousePosition = true;
+    for (int count : {0, 40, 100, 100}) {
+        mouse.mouseX = count;
+        mouse.mouseY = -count * 2 / 5;
+        kbm::MapToPad(kbm::Player(), kbm::PlayerBindings(), mouse, 5120, 1440, lookPad);
+    }
+    kbm::HudTick(1.f / 60);
+    mainCamera->UpdateAngularMotion(1.f / 60);
+    CHECK(near(mainCamera->azimuth, .5f + turn, 1e-6f));
+    CHECK(near(mainCamera->inclination, -.4f * 32 * .0091552455f, 1e-6f));
+    CHECK(kbm::Player().lookX == 0 && kbm::Player().lookY == 0);
+    kbm::Player().lookX = 100;
+    kbm::PlayerBindings().cameraSensitivity = 0;
+    kbm::HudTick(.02f);
+    CHECK(near(mainCamera->stick, 25 * .0091552455f, 1e-6f));
+    kbm::PlayerBindings().Reset();
     kbm::Player(0).lookX = kbm::Player(0).lookY = 0;
     kbm::Player(0).moveH = -1;  // a held arrow key: int(450 x dt) = 9 counts, scaled 7
     kbm::HudTick(0.02f);
@@ -427,8 +467,64 @@ static void testEdgeScroll() {
         CHECK(q.pcDown == (1u << 1) && q.pcUp == 0);
         k = {};
         kbm::MapToPad(q, kbm::Bindings::Defaults(), k, 640, 480, pad);
-        CHECK(q.pcUp == ((1u << 0) | (1u << 1)) && q.pcDown == 0);
+        kbm::MapToPad(q, kbm::Bindings::Defaults(), k, 640, 480, pad);  // another poll during a LAN wait
+        CHECK(q.pcUp == ((1u << 0) | (1u << 1)) && q.pcDown == (1u << 1));
     }
+    auto* hud = fsw::game::CHUDCmd::Get();
+    auto* saved = hud->state;
+    hud->state = &fsw::game::CHUDGrenadeState::s_Instance;
+    kbm::Player().lookMode = true;
+    CHECK(!kbm::MouseLooks());
+    hud->grenade.yaw = 0.5f;
+    hud->grenade.power = 0.4f;
+    kbm::Player().lookX = 100;
+    kbm::Player().lookY = 120;
+    kbm::HudTick(1.f / 60);
+    CHECK(std::abs(hud->grenade.yaw - 0.5604246f) < .00001f);
+    CHECK(std::abs(hud->grenade.power - 0.4769041f) < .00001f);
+    hud->grenade.HandleMouse(0, -2000);
+    CHECK(hud->grenade.power == 0.f);
+    auto* tc = fsw::game::CTargetCursor::Get();
+    tc->active = true;
+    tc->kind = 7;
+    CHECK(kbm::MouseLooks());
+    fsw::game::CCameraManager::Get()->Reset();
+    mainCamera->physics.matrix.m[0][0] = 0;
+    mainCamera->physics.matrix.m[0][1] = 0.6f;
+    mainCamera->physics.matrix.m[0][2] = 0.8f;
+    tc->Update(.02f);
+    // Zero_atan2 uses the engine's rational approximation, so pitch is .75 / (1 + .28 * .75^2).
+    CHECK(near(tc->box.dir.z, .797324f, .00001f) && near(tc->box.dir.y, .603552f, .00001f));
+    hud->state = &fsw::game::CHUDTeamTargetingState::s_Instance;
+    tc->kind = 0;
+    mainCamera->physics.matrix.m[0][2] = -0.8f;
+    tc->Update(.02f);
+    CHECK(near(tc->box.dir.z, -.797324f, .00001f));
+    hud->state = &fsw::game::CHUDGrenadeState::s_Instance;
+    tc->active = false;
+    tc->kind = 0;
+    hud->flags |= 0x2000;
+    CHECK(kbm::PointerState());
+    hud->flags &= ~0x2000u;
+    hud->state = &fsw::game::CHUDMoveCursorState::s_Instance;
+    for (int width : {640, 5120}) {
+        kbm::PlayerInput q;
+        fsw::input::KbmState k;
+        fsw::input::PadState pad;
+        k.hasMousePosition = true;
+        auto b = kbm::Bindings::Defaults();
+        kbm::MapToPad(q, b, k, width, 480, pad);
+        k.mouseX += 100;
+        k.mouseY -= 40;
+        kbm::MapToPad(q, b, k, width, 480, pad);
+        CHECK(q.pointerX == (width / 2 + 108) * 16384 / width);
+        CHECK(q.pointerY == (240 - 43) * 16384 / 480);
+        b.cursorSensitivity = 0;
+        k.mouseX -= 100;
+        kbm::MapToPad(q, b, k, width, 480, pad);
+        CHECK(q.pointerX == (width / 2 + 75) * 16384 / width);
+    }
+    hud->state = saved;
     kbm::SetMissionHud(false);
 }
 

@@ -2,6 +2,7 @@
 #include "scene/det_math.h"
 
 #include "game/players.h"
+#include "game/kbm_input.h"
 
 #include <algorithm>
 #include <cmath>
@@ -201,7 +202,18 @@ void CTargetCursor::HandleAxes(float x, float y, float dt) {
 }
 
 void CTargetCursor::Update(float dt) {
-    if (State() == 1) {
+    // FSW.dll 0x10307db0 / 0x103058a0: point, suppression and M203 track the camera ray.
+    // Keep the box aligned through camera smoothing, without nudging the camera back to the old ray.
+    if (active && kbm::MouseLooks() && (kind == 7 || CHUDCmd::Get()->State() == &CHUDTeamTargetingState::s_Instance)) {
+        if (const scene::Mat4* cm = MainCameraMatrix()) {
+            const Vec3 f = cm->Row(0);
+            yaw = Zero_atan2(f.z, f.x);
+            pitch = Zero_atan2(f.y, float(scene::det::Hypot(double(f.x), double(f.z))));
+            DetermineSideOffset();
+            UpdateMat();
+            UpdateTargetBoxInfo();
+        }
+    } else if (State() == 1) {
         if (const scene::Mat4* cm = MainCameraMatrix()) {
             // the aim's and the camera's forward flattened and normalised (a zero length gives 0)
             const Vec3 a = rows[0], c0 = cm->Row(0);
@@ -302,6 +314,14 @@ void CGrenadeCursor::Open(const CAISoldier& soldier, int selection) {
     if (const auto* m = MainCameraMatrix()) yaw = Zero_atan2(m->Row(0).z, m->Row(0).x);
     CameraInput().grenadeCursorActive = true;
     CameraInput().grenadeCursorState = 1;
+}
+
+// FSW.dll 0x10309a50: axes 1 carry raw mouse counts. The 33 ms factor on yaw is constant.
+void CGrenadeCursor::HandleMouse(int dx, int dy) {
+    const float zoom = CCameraManager::Get()->Main()->flags & 8 ? 0.25f : 1.0f;
+    yaw += 2.0f * zoom * (float(dx) * 0.0091552455f) * 0.033f;
+    AngleNormalize(&yaw);
+    power = std::clamp(power + 0.07f * zoom * (float(dy) * 0.0091552455f), 0.0f, 1.0f);
 }
 
 // 0x203888. Camera nudge follows the projected endpoint even when the stick rests.

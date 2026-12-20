@@ -2290,12 +2290,16 @@ int App::run() {
 #if defined(__linux__) && !defined(__ANDROID__)
     std::fprintf(stderr, "launcher: window system %s\n", glfwGetPlatform() == GLFW_PLATFORM_X11 ? "X11" : "Wayland");
 #endif
+#ifdef __APPLE__
+    // NSOpenGL offers 3.2 and 4.1 core. The launcher's shaders require GLSL 330.
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 1);
+    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
+#else
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-#ifdef __APPLE__
-    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
 #endif
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     if (screenshotMode()) glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
     glfwWindowHintString(GLFW_WAYLAND_APP_ID, "fsw-launcher");
     glfwWindowHintString(GLFW_X11_CLASS_NAME, "fsw-launcher");
@@ -2306,7 +2310,7 @@ int App::run() {
     }
     glfwSetWindowSizeLimits(m_window, 960, 600, GLFW_DONT_CARE, GLFW_DONT_CARE);
     // the app icon (X11 / Windows; Wayland takes it from fsw-launcher.desktop and the hicolor theme)
-    if (glfwGetPlatform() != GLFW_PLATFORM_WAYLAND) {
+    if (glfwGetPlatform() != GLFW_PLATFORM_WAYLAND && glfwGetPlatform() != GLFW_PLATFORM_COCOA) {
         const std::vector<Pixels> icons = windowIcons();
         std::vector<GLFWimage> images;
         for (const Pixels& p : icons)

@@ -7,7 +7,7 @@
 FSWLauncher-update.json is what the launcher's update check reads (launcher/core/update.h): the version, commit and
 UTC build date, the release's "what's new" text (--notes-file: CHANGELOG.md's section, release_info.py changes),
 every package's file name, size and SHA-256, and which package updates which kind of installation
-(only the Linux AppImage and the Windows portable zip update themselves; the Vita VPK and the Android APK are listed
+(the desktop packages update themselves, the Vita VPK and the Android APK are listed
 as plain downloads). The asset names stay the same in every release, so .../releases/latest/download/<name> always
 works (the launcher's Vita page downloads FSWPORT01.vpk and FSWPORT01.vpk.sha256 that way). Other files in DIR (the
 WarriorSpy server package and its signature) are covered by SHA256SUMS too.
@@ -24,6 +24,7 @@ import sys
 # android/build.py)
 PACKAGES = {
     'linux-appimage': 'FSWLauncher-Linux-x86_64.AppImage',
+    'macos-arm64': 'FSWLauncher-macOS-arm64.zip',
     'windows-portable': 'FSWLauncher-Windows-x64-Portable.zip',
     'vita-vpk': 'FSWPORT01.vpk',
     'android-apk': 'FSWLauncher-Android.apk',
@@ -32,6 +33,7 @@ PACKAGES = {
 UPDATER = {
     'linux-appimage': 'linux-appimage',
     'windows-portable': 'windows-portable',
+    'macos-arm64': 'macos-arm64',
 }
 MANIFEST = 'FSWLauncher-update.json'
 SUMS = 'SHA256SUMS'

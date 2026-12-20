@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package only the release executables, runtime DLLs, notices and LGPL source.
+"""Package only the release executables, runtime DLLs, notices and corresponding sources.
 
   python3 tools/windows/package.py                       build/windows-cross/FSWLauncher-Windows-x64.zip (flat)
   python3 tools/windows/package.py --release [--output DIR] [--version 0.2.0]
@@ -16,7 +16,7 @@ root = Path(__file__).resolve().parents[2]
 build = root / "build/windows-cross"
 src = root / "build/src"
 runtime = [
-    "fsw-launcher.exe", "fsw.exe", "SDL2.dll", "libc++.dll", "libunwind.dll",
+    "fsw-launcher.exe", "fsw.exe", "ffmpeg.exe", "SDL2.dll", "libc++.dll", "libunwind.dll",
     "avcodec-61.dll", "avformat-61.dll", "avutil-59.dll", "swresample-5.dll", "swscale-8.dll",
 ]
 licenses = {
@@ -38,6 +38,9 @@ top = "FSWLauncher-Windows-x64/" if args.release else ""
 output = (args.output or build) / ("FSWLauncher-Windows-x64-Portable.zip" if args.release else "FSWLauncher-Windows-x64.zip")
 output.parent.mkdir(parents=True, exist_ok=True)
 building = output.with_name(output.name + ".building")
+encoder = build / "bin/ffmpeg.exe"
+if not encoder.is_file() or not encoder.stat().st_size:
+    raise SystemExit(f"Missing Vita encoder {encoder}")
 with ZipFile(building, "w", ZIP_DEFLATED) as package:
     for name in runtime:
         package.write(build / "bin" / name, top + name)
@@ -50,6 +53,10 @@ with ZipFile(building, "w", ZIP_DEFLATED) as package:
     for name, path in licenses.items():
         package.write(path, top + "licenses/" + name)
     package.write(src / "ffmpeg-7.1.1.tar.xz", top + "source/ffmpeg-7.1.1.tar.xz")
+    package.write(src / "ffmpeg-7.1.1/COPYING.GPLv2", top + "licenses/ffmpeg-x264/GPL-2.0.txt")
+    x264 = "x264-31e19f92f00c7003fa115047ce50978bc98c3a0d.tar.gz"
+    package.write(src / x264, top + "source/" + x264)
+    package.write(root / "tools/release/build_encoder.sh", top + "source/build_encoder.sh")
     package.write(root / "tools/windows/deps.sh", top + "source/deps.sh")
     if args.release:
         package.writestr(top + "fsw-package.ini",

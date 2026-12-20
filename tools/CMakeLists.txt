@@ -43,6 +43,10 @@ if(FSW_BUILD_TESTS)
         add_test(NAME ${name} COMMAND Python3::Interpreter -B ${CMAKE_CURRENT_SOURCE_DIR}/${script})
       endif()
     endforeach()
+    if(TARGET update_tests AND UNIX AND NOT CMAKE_CROSSCOMPILING)
+      add_test(NAME macos_update COMMAND Python3::Interpreter -B
+               ${CMAKE_CURRENT_SOURCE_DIR}/release/test_macos_update.py $<TARGET_FILE:update_tests>)
+    endif()
     if(TARGET fx-ref AND NOT CMAKE_CROSSCOMPILING)
       add_test(NAME display_dither COMMAND Python3::Interpreter -B
                ${CMAKE_CURRENT_SOURCE_DIR}/fx-ref/test_dither.py $<TARGET_FILE:fx-ref>)

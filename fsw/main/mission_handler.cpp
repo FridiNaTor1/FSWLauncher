@@ -1276,18 +1276,29 @@ void Exit() {
     fsw::game::CRulesManager::SetLoadedDifficulty(-1);
     fsw::game::SetVideoCamera(nullptr);
     fsw::game::SetMissionIndex(0xffffffffu);
-    fsw::effects::ShutdownLevel();
     fsw::game::CCinematicManager::Get()->Reset();
     gReplayDisplay.Detach();
     gReplay = {};
     CInteractiveMusic::Get()->Stop();
     if (gMission) for (auto& sound : gMission->sim.ambient) sound.Stop();
     primaryAim = {};
+    // FreeLevel (0x16dc58) discards the level pools and reinstates the globals
+    // together. Drop every owner of an emitter (chapter scripts, projectiles,
+    // world objects) before resetting its pool, or its destructor will return
+    // the old list to the next mission.
+    fsw::script::CScriptManager::Get()->Reset();
+    fsw::game::CAIVOManager::Get()->Reset();
+    fsw::game::CAIOratorManager::Get()->Reset();
+    fsw::game::CAIManager::Get()->Reset();
+    fsw::game::SetSoldierSpawner({});
+    fsw::game::SetRagdollHumans(nullptr);
     gMission.reset();
+    fsw::game::CPropManager::Get()->Reset();
+    fsw::effects::ShutdownLevel();
     fsw::game::CHavokManager::Get()->Reset();
     fsw::game::CSceneManager::Get()->Reset();
-    fsw::game::CAIManager::Get()->Reset();
     coop::ForEachView([] {
+        fsw::game::CMovementCursor::Get()->SetWorld(nullptr);
         fsw::game::CCameraManager::Get()->Reset();
         fsw::game::CHUDGPSManager::Destroy();
     });

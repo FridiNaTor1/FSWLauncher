@@ -47,9 +47,11 @@ int gDirection = 0, gRepeatMs = 0;
 Family gFamily = Family::PlayStation;
 Family gPadFamily = Family::PlayStation;
 
+constexpr int kResetBindings = kbm::kCommandCount + int(std::size(kbm::kMouseOptions));
+
 int rowCount() {
     if (gTab == Controller) return 0;
-    return gTab == Graphics ? kGraphicsRows + 1 : kbm::kCommandCount + 1;
+    return gTab == Graphics ? kGraphicsRows + 1 : kResetBindings + 1;
 }
 
 void SelectTab(int tab) {
@@ -121,9 +123,11 @@ void Activate() {
             StepGraphics(gRow, 1);
         }
     } else if (gTab == Bindings) {
-        if (gRow == kbm::kCommandCount) {
+        if (gRow == kResetBindings) {
             kbm::PlayerBindings(0).Reset();
             gMessage = "Keyboard and mouse defaults restored";
+        } else if (gRow >= kbm::kCommandCount) {
+            kbm::AdjustMouse(kbm::PlayerBindings(), gRow - kbm::kCommandCount, 1);
         } else {
             gCapturing = true;
             gMessage.clear();
@@ -133,7 +137,9 @@ void Activate() {
 
 void Horizontal(int direction) {
     if (gTab == Graphics && gRow < kGraphicsRows) StepGraphics(gRow, direction);
-    if (gTab == Bindings) gSlot = (gSlot + direction + kbm::kSlots) % kbm::kSlots;
+    if (gTab == Bindings && gRow >= kbm::kCommandCount && gRow < kResetBindings)
+        kbm::AdjustMouse(kbm::PlayerBindings(), gRow - kbm::kCommandCount, direction);
+    else if (gTab == Bindings) gSlot = (gSlot + direction + kbm::kSlots) % kbm::kSlots;
 }
 
 void Back() {
@@ -239,7 +245,18 @@ void DrawBindings(const Canvas& c) {
         const float y = kListY + (row - gFirstRow) * kRowHeight;
         c.fill(kListX, y, kListWidth, kRowHeight - 3, row == gRow ? kFocus : kRow);
         if (row == gRow) c.fill(kListX, y, 3, kRowHeight - 3, kAccent);
-        if (row == kbm::kCommandCount) {
+        if (row >= kbm::kCommandCount && row < kResetBindings) {
+            const int i = row - kbm::kCommandCount;
+            c.text(kListX + 12, y + 7, 18, kText, kbm::kMouseOptions[i]);
+            const auto value = kbm::AdjustMouse(kbm::PlayerBindings(), i, 0);
+            c.text(keyX + 8, y + 7, 18, kAccent, "<");
+            c.text(keyX + keyW, y + 7, 18, kText, value.c_str());
+            c.text(keyX + keyW * 2 + 8, y + 7, 18, kAccent, ">");
+            if (c.button("mouse", keyX, y, keyW * 3, kRowHeight - 3) && !gCapturing) {
+                SelectRow(row);
+                Horizontal(ImGui::GetMousePos().x < ImGui::GetItemRectMin().x + ImGui::GetItemRectSize().x / 2 ? -1 : 1);
+            }
+        } else if (row == kResetBindings) {
             c.text(kListX + 12, y + 7, 18, kText, "Restore defaults");
             if (c.button("reset", kListX, y, kListWidth, kRowHeight - 3) && !gCapturing) {
                 SelectRow(row);
@@ -311,6 +328,9 @@ void DrawHelp(const Canvas& c) {
         c.text(kSideX + 17, y + 96, 21, kAccent, "Press a new binding");
         c.text(kSideX + 17, y + 133, 18, kText, "Use a key, mouse button or wheel.", kSideWidth - 34);
         c.text(kSideX + 17, y + 199, 16, kMuted, "Delete clears  /  Esc cancels", kSideWidth - 34);
+    } else if (gTab == Bindings && gRow >= kbm::kCommandCount && gRow < kResetBindings) {
+        c.text(kSideX + 17, y + 96, 21, kAccent, "Mouse controls");
+        c.text(kSideX + 17, y + 133, 18, kText, "Left / Right to adjust. Default sensitivity is 192.", kSideWidth - 34);
     } else if (gTab == Bindings) {
         c.text(kSideX + 17, y + 96, 21, kAccent, "Change a binding");
         c.text(kSideX + 17, y + 133, 18, kText, "Select a slot, then press the new key or mouse button.", kSideWidth - 34);

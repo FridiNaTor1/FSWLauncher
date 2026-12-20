@@ -314,7 +314,7 @@ struct Resources::State {
     }
 
     bool upload(render::TextureStore& store, unsigned id) {
-        if (!id) return true;
+        if (!id || id == render::kSceneColour) return true;
         auto* image = store.get(id);
         if (!image) return false;
         if (textures.size() <= id) textures.resize(id + 1);

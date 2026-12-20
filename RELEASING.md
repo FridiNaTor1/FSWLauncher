@@ -54,8 +54,9 @@ These names are fixed: launchers already out there look for them.
 
 ## How the launcher updates (launcher/core/update.h)
 
-- Only the AppImage and the portable zip update themselves: they carry `fsw-package.ini` (`kind = linux-appimage` /
-  `windows-portable`) beside the programs. Other builds (source builds, distribution packages, Android, Vita) never
+- The AppImage and Windows portable zip carry `fsw-package.ini` (`kind = linux-appimage` /
+  `windows-portable`) beside the programs. The Mac app has `kind = macos-arm64` in `Contents/Resources/fsw-package.ini`.
+  Other builds (source builds, distribution packages, Android, Vita) never
   look for updates unless `FSW_UPDATE_URL` is set (tests).
 - At start (Settings > Updates > "Check for updates at start", on by default) and with CHECK FOR UPDATES it reads
   `https://api.github.com/repos/FridiNaTor1/FSWLauncher/releases/latest` (drafts and pre-releases are never offered)
@@ -63,13 +64,16 @@ These names are fixed: launchers already out there look for them.
 - A newer version shows a dialog with the release's notes; UPDATE NOW downloads the package, checks its size and
   SHA-256 against the manifest (a mismatch: refused, nothing changes), then:
   - AppImage: the new file replaces the old one atomically (rename in the same folder), then it starts again;
+  - On macOS the launcher stages the zip in a private folder beside the app, restores execute permission on
+    the three programs and verifies the extracted signature with `codesign`. A single `renamex_np(RENAME_SWAP)`
+    exchanges the bundles before the new launcher starts. Keep personal files outside the app.
   - Windows: a copy of the new `fsw-launcher.exe` in `<folder>\.update\helper` waits for the launcher to exit,
     replaces the folder's files (the old ones kept as a backup and put back if anything fails) and starts the new
     launcher.
 - Settings, installs, saves and logs live outside the package (`$XDG_CONFIG_HOME` / `$XDG_DATA_HOME`,
-  `%APPDATA%` / `%LOCALAPPDATA%`); an update never touches them.
-- There is no signature beyond SHA-256 over HTTPS from GitHub (as SafeHouse's launcher). The server archive is
-  signed (Ed25519) because the server installs it unattended.
+  `%APPDATA%` / `%LOCALAPPDATA%`, or `~/Library/Application Support/FSWLauncher` on Mac).
+- Desktop packages rely on SHA-256 over HTTPS from GitHub for updates. The Mac ad-hoc signature checks bundle integrity only.
+  The server archive is signed (Ed25519) because the server installs it unattended.
 - Command line: `fsw-launcher --check-update`, `fsw-launcher --update [--restart]` (launcher/README.md).
 
 ## Owner setup (once)
@@ -113,3 +117,30 @@ The Linux package locally, in the same Ubuntu 22.04 as CI:
 podman run --rm -v "$PWD:/src:Z" -w /src ubuntu:22.04 \
   bash -c 'apt-get update && apt-get install -y sudo && tools/release/build_linux.sh --apt'
 ```
+
+## macOS arm64
+
+The `macos.yml` workflow builds `FSWLauncher-macOS-arm64.zip` on Apple Silicon for `ci-macos`.
+To reproduce it on macOS 15 with Xcode 26 selected and Python 3.10 or later on PATH, run these from the repository root.
+
+```sh
+brew install cmake ninja pkgconf xz openssl@3 shaderc vulkan-headers vulkan-loader molten-vk
+bash tools/release/build_macos.sh
+bash tools/release/check_macos.sh
+```
+
+The first script builds SDL2, the LGPL playback libraries and the separate GPL encoder, then packages the app
+with a [bundle-local Vulkan loader and ICD](https://vulkan.lunarg.com/doc/view/1.4.328.1/mac/getting_started.html).
+The second runs the fast tests, including a bit-for-bit comparison against the Linux math trace. It checks
+the extracted signature and version, two headless frames with an empty data folder, a Vita encode and a local
+update with bad-checksum, invalid-signature and successful replacement cases. Data-dependent tests skip in CI.
+
+### Checks on a physical Mac
+
+- On a machine without Homebrew or the Vulkan SDK, launch the extracted app from Finder. Install and verify
+  your copy. Check each available source (PS2 Europe and USA, PC folder, GOG and Xbox).
+- In `~/Library/Application Support/FSWLauncher/logs/fsw.log`, check for an Apple Vulkan device. Compare a
+  4:3 scene with the reference, including colour, shadows and movies. Try Retina resizing and fullscreen.
+- Test audio, keyboard and mouse, controller, pause, saves and reload. Prepare and verify a Vita folder.
+- Check LAN discovery and voice permission. With a second platform, check online co-op,
+  matching simulation traces and cross-save. Check that an update relaunches and keeps the install and saves.

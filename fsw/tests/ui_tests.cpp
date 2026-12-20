@@ -828,11 +828,20 @@ static void testControllerPage() {
     auto parent = std::make_shared<CUIMenu>(CalcStrCRC("ControlsMenu"));
     auto* mm = MenuManager();
     mm->LaunchMenu(parent->Crc(), 0, 0, 1, parent);
-    ui::OpenControllerMenu();
+    ui::OpenKeyboardMenu();
     auto send = [&](const char* name, int message) {
         auto* c = mm->FindControl(CalcStrCRC(name));
         UCHECK(c && c->ProcessMessage({1, message, 0}));
     };
+    send("Camera sensitivity", kMsgLeft);
+    send("Cursor sensitivity", kMsgRight);
+    send("Invert mouse Y", kMsgA);
+    UCHECK(kbm::PlayerBindings().cameraSensitivity == 176 && kbm::PlayerBindings().cursorSensitivity == 208);
+    UCHECK(kbm::PlayerBindings().mouseInvertY == 0);
+    send("DefaultButton", kMsgA);
+    UCHECK(kbm::PlayerBindings() == kbm::Bindings::Defaults());
+    send("ApplyButton", kMsgA);
+    ui::OpenControllerMenu();
     kbm::PlayerButtonMap(0) = {};
     kbm::PlayerButtonMap(1) = {};
     send("PadRow0", kMsgRight);  // player 1: Action from the next button
@@ -1132,6 +1141,7 @@ static void testKbmLegendButtons() {
     UCHECK(page->LegendRect(2, &gx, &gy, &gw, &gh));
     // the keyboard / mouse: buttons (the touch layout), the keycap of the entry's key (Q: Square)
     frame({0, 0}, false);
+    UCHECK(LegendMouseKeycap(0) == 5 && LegendMouseKeycap(1) == 49 && LegendMouseKeycap(2) == -1);
     UCHECK(ButtonLegend() && LegendKeycap(2) == 29 && LegendKeycap(1) == 1);
     float bx, by, bw, bh;
     UCHECK(page->LegendRect(2, &bx, &by, &bw, &bh) && (bw != gw || bh != gh || bx != gx || by != gy));

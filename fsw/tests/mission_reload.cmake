@@ -1,0 +1,28 @@
+# Chapter 2's resumed fires retain particle lists across a second retry if
+# the script manager outlives the pool. Exercise both ways back to Oscar.
+if("$ENV{FSW_TEST_INSTALL}" STREQUAL "")
+  message("SKIPPED: FSW_TEST_INSTALL is not set")
+  return()
+endif()
+file(REMOVE_RECURSE "${OUT}")
+file(MAKE_DIRECTORY "${OUT}/saves")
+file(WRITE "${OUT}/fsw.ini" "[audio]\nvoice=0\n")
+set(ENV{FSW_DEV_CYCLE} 2)
+set(ENV{FSW_DEV_CYCLE_MODE} reload)
+set(ENV{FSW_DEV_CYCLE_CSV} "${OUT}/cycle.csv")
+set(ENV{FSW_DEV_CYCLE_LEVEL} 1)
+set(ENV{FSW_DEV_CYCLE_TICK} 140)
+set(ENV{VK_DRIVER_FILES} "/dev/null")
+execute_process(COMMAND "${FSW}" --headless --frames 10000 --size 320x240 --data "$ENV{FSW_TEST_INSTALL}"
+                --settings "${OUT}/fsw.ini" --saves "${OUT}/saves" --log "${OUT}/boot.log"
+                RESULT_VARIABLE result TIMEOUT 220)
+if(NOT result EQUAL 0)
+  message(FATAL_ERROR "Mission reload failed (${result}), see ${OUT}/boot.log")
+endif()
+file(READ "${OUT}/boot.log" log)
+foreach(expect "CMissionScript::OnStop" "LaunchMenu(RedeployMenu)" "Chapter1_2: resumed Oscar" "reload 4 Chapter1_2.pak")
+  string(FIND "${log}" "${expect}" at)
+  if(at LESS 0)
+    message(FATAL_ERROR "Missing ${expect} in ${OUT}/boot.log")
+  endif()
+endforeach()

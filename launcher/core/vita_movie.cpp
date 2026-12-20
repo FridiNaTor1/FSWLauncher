@@ -7,94 +7,14 @@
 #include "media/ipustream.h"
 #include "video/video_table.h"
 #include <cstring>
-#ifdef FSW_OPENH264
-#include <wels/codec_api.h>
+#ifdef FSW_VITA_MOVIES
+#include "vita_encoder.h"
 extern "C" {
 #include <libswscale/swscale.h>
 }
 #endif
 
 namespace fsw::vita {
-#ifdef FSW_OPENH264
-namespace {
-struct Encoder {
-    ISVCEncoder* codec = nullptr;
-    Movie info;
-    std::ofstream video, index;
-    int qp = 23;
-    explicit Encoder(const std::filesystem::path& base, int quantiser = 23)
-        : video(std::filesystem::path(base) += ".h264", std::ios::binary),
-          index(std::filesystem::path(base) += ".avc", std::ios::binary), qp(quantiser) {
-        index.write(reinterpret_cast<const char*>(&info), sizeof info);
-    }
-    ~Encoder() {
-        if (codec) {
-            codec->Uninitialize();
-            WelsDestroySVCEncoder(codec);
-        }
-    }
-    bool start(int w, int h) {
-        if (!video || !index || WelsCreateSVCEncoder(&codec)) return false;
-        SEncParamExt options{};
-        if (codec->GetDefaultParams(&options)) return false;
-        info.width = w;
-        info.height = h;
-        options.iUsageType = CAMERA_VIDEO_REAL_TIME;
-        options.iPicWidth = w;
-        options.iPicHeight = h;
-        options.fMaxFrameRate = float(info.rate) / info.scale;
-        options.iRCMode = RC_OFF_MODE;
-        options.iMultipleThreadIdc = 1;
-        options.bEnableFrameSkip = false;
-        options.iTemporalLayerNum = options.iSpatialLayerNum = 1;
-        options.uiIntraPeriod = 60;
-        auto& layer = options.sSpatialLayers[0];
-        layer.uiProfileIdc = PRO_BASELINE;
-        layer.iVideoWidth = w;
-        layer.iVideoHeight = h;
-        layer.fFrameRate = options.fMaxFrameRate;
-        layer.iDLayerQp = qp;
-        return !codec->InitializeExt(&options);
-    }
-    bool frame(const MMI::YuvFrame& f) {
-        if (!codec && !start(f.width, f.height)) return false;
-        if (unsigned(f.width) != info.width || unsigned(f.height) != info.height) return false;
-        SSourcePicture pic{};
-        pic.iColorFormat = videoFormatI420;
-        pic.iPicWidth = f.width;
-        pic.iPicHeight = f.height;
-        pic.iStride[0] = f.yStride;
-        pic.iStride[1] = pic.iStride[2] = f.cStride;
-        pic.pData[0] = const_cast<uint8_t*>(f.y);
-        pic.pData[1] = const_cast<uint8_t*>(f.cb);
-        pic.pData[2] = const_cast<uint8_t*>(f.cr);
-        pic.uiTimeStamp = uint64_t(info.frames) * 1000 * info.scale / info.rate;
-        SFrameBSInfo encoded{};
-        if (codec->EncodeFrame(&pic, &encoded)) return false;
-        uint32_t size = 0;
-        for (int i = 0; i < encoded.iLayerNum; ++i) {
-            const auto& layer = encoded.sLayerInfo[i];
-            int n = 0;
-            for (int j = 0; j < layer.iNalCount; ++j) n += layer.pNalLengthInByte[j];
-            video.write(reinterpret_cast<const char*>(layer.pBsBuf), n);
-            size += n;
-        }
-        index.write(reinterpret_cast<const char*>(&size), sizeof size);
-        ++info.frames;
-        return size && video && index;
-    }
-    bool finish() {
-        index.seekp(0);
-        index.write(reinterpret_cast<const char*>(&info), sizeof info);
-        index.close();
-        video.close();
-        return info.valid() && index && video;
-    }
-};
-}
-
-#endif
-
 namespace {
 // One IPU stream frame's own Y / Cb / Cr samples (before the IPU's colour conversion) as tightly packed 4:2:0
 // planes: Y (w x h), then Cb and Cr (w / 2 x h / 2).
@@ -172,7 +92,7 @@ std::vector<const VideoEntry*> ipuMovieEntries() {
     return out;
 }
 
-#ifdef FSW_OPENH264
+#ifdef FSW_VITA_MOVIES
 // The in-game movies with an IPU stream of their own (FSWINTRO, FSWOUTRO, TRAINING1-5, FSWCONCEPT): the IPU's own
 // samples of every frame, one AVC picture each (ipuMoviePath), for the Vita's hardware decoder. The streams' timing,
 // range and sound stay the archive's. The panel reel keeps its lossless cache (panels()).
@@ -202,9 +122,7 @@ bool ipuMovies(const std::filesystem::path& root, const std::filesystem::path& a
     }
     return true;
 }
-#endif
 
-#ifdef FSW_OPENH264
 bool movie(const std::filesystem::path& path, bool pss, const std::function<bool()>& progress) {
     Encoder encoder(path);
     std::ofstream sound(std::filesystem::path(path) += ".pcm", std::ios::binary);

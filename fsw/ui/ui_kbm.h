@@ -100,5 +100,6 @@ enum class LegendLook { Plain, Hovered, Pressed };
 LegendLook LegendButtonLook(const CUIMenu* m, int i);
 // The keyboard atlas' keycap cell (KeycapMaterial) of the key that does legend entry i (0..5); -1 none.
 int LegendKeycap(int i);
+int LegendMouseKeycap(int i);
 
 }  // namespace ui::kbm

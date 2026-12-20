@@ -15,6 +15,7 @@ std::string Report(uint32_t teamCrc);
 std::string UIDenyVO(uint32_t teamCrc, uint32_t event);
 std::string Encode(TeamOrder type, int team);
 std::string Encode(int team, scene::Vec3 heading);
+std::string EncodeIndirect(int team, scene::Vec3 target);
 std::string EncodeFallback(int team, scene::Vec3 direction);
 std::string Encode(const game::MCommandOrder& order);
 std::string Encode(const game::MFireOrder& order);

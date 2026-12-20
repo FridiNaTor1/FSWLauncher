@@ -628,11 +628,15 @@ struct Renderer::State {
         }
     }
     bool twoSidedFrontCCW = false, twoSidedVolumes = true;
+    Texture sceneColour;
+    const Texture* textureFor(TextureId id) const {
+        return id == kSceneColour ? &sceneColour : resources.texture(id);
+    }
     void bind(unsigned unit, TextureId id, const SamplerDesc& sampler) {
         auto& last = bound.unit[unit];
         if (last.valid && last.id == id && (!id || last.sampler == sampler)) return;
         last = {id, sampler, true};
-        auto* t = force == ForceWhite ? nullptr : resources.texture(id);
+        auto* t = force == ForceWhite ? nullptr : textureFor(id);
         SceGxmTexture texture = t ? t->handle : white;
         auto wrap = [](Wrap w) { return w == Wrap::Repeat ? SCE_GXM_TEXTURE_ADDR_REPEAT : SCE_GXM_TEXTURE_ADDR_CLAMP; };
         sceGxmTextureSetUAddrMode(&texture, wrap(sampler.wrapU));
@@ -1009,7 +1013,7 @@ struct Renderer::State {
         }
         bind(0, s.texture, s.sampler);
         bind(1, s.secondTexture, s.sampler);
-        const auto* tex = resources.texture(s.texture);
+        const auto* tex = textureFor(s.texture);
         const auto* layer = resources.texture(s.secondTexture);
         // GXM normalizes 1555 to [0,1]. Restore CompactTexture's original
         // GS channel ranges before texture functions and alpha testing.
@@ -1402,7 +1406,11 @@ struct Renderer::State {
                              p.mode == FxMode::DepthColour;
         return sampled || (!p.target && (p.unseenOnly || readsDepth(p.depthTest)));
     }
+    size_t copyAt[2]{};
+    bool copiesScene(size_t i) const { return i == copyAt[0] || i == copyAt[1]; }
     void planDepth(const DisplayList& list) {
+        copyAt[0] = list.sceneCopyAt();
+        copyAt[1] = list.sceneCopyAt(true);
         const auto& draws = list.draws();
         depthFrom.assign(draws.size() + 1, 0);
         nextEffect.assign(draws.size() + 1, uint32_t(draws.size()));
@@ -1414,7 +1422,7 @@ struct Renderer::State {
                 nextEffect[i] = uint32_t(i);
             } else {
                 reads = readsDepth(d.state);
-                nextEffect[i] = nextEffect[i + 1];
+                nextEffect[i] = copiesScene(i) ? uint32_t(i) : nextEffect[i + 1];
             }
             depthFrom[i] = reads || depthFrom[i + 1];
         }
@@ -1467,6 +1475,20 @@ struct Renderer::State {
         return sceGxmReserveFragmentDefaultUniformBuffer(ctx, &buf) >= 0 &&
                sceGxmSetUniformDataF(buf, filterInfo, 0, 4, params) >= 0 &&
                sceGxmDraw(ctx, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, indices, 3) >= 0;
+    }
+
+    // Reuse a filter surface before the postprocessing chain. Decal is effect.fp's unmodified sample.
+    bool copyScene(fsw::gxm::Display& display, size_t at) {
+        FxSetup copy;
+        auto& pass = copy.passes.emplace_back();
+        pass.target = 1;
+        pass.source = FxSource::Frame;
+        pass.linear = false;
+        if (!effectPass(display, copy, at, 0) || display.end() < 0 ||
+            display.begin(true, 0, true, depthFrom[nextEffect[at + 1]]) < 0) return false;
+        sceneColour.handle = *display.frameTexture(1);
+        bound = {};
+        return true;
     }
 
     // One axis of the blur chain. `mode` 10 applies the bloom's final
@@ -1709,8 +1731,30 @@ struct Renderer::State {
             }
             if (head.indexCount) {
                 if (head.firstIndex + head.indexCount > list.indices().size()) return false;
-                if (!submit(head.state, vertices + head.first, head.count, false, view, list.hudAspect, nullptr,
-                            list.vertices().data() + head.first, listIndices + head.firstIndex, head.indexCount))
+                auto draw = head.state;
+                const auto* host = list.vertices().data() + head.first;
+                if (draw.texture == kSceneColour) {
+                    if (copiesScene(first) && !copyScene(display, first)) return false;
+                    const auto layout = ComputeFrameLayout(view.width, view.height);
+                    const auto world = WorldViewport(layout);
+                    // The scene camera is final here. Read the host list, only write the GPU stream.
+                    for (unsigned i = 0; i < head.count; ++i) {
+                        const auto& v = host[i];
+                        if (v.w <= 0) continue;
+                        float x, y;
+                        FrameToOutput(layout, v.x / v.w + .5f, v.y / v.w + .5f, &x, &y);
+                        auto& dst = vertices[head.first + i];
+                        dst.s = (view.x + x + v.s * world.width) / sceneWidth;
+                        dst.t = (view.y + y + v.t * world.height) / sceneHeight;
+                    }
+                    draw.sampler.wrapU = draw.sampler.wrapV = Wrap::RegionClamp;
+                    draw.region[0] = float(view.x + world.x);
+                    draw.region[1] = draw.region[0] + world.width - 1;
+                    draw.region[2] = float(view.y + world.y);
+                    draw.region[3] = draw.region[2] + world.height - 1;
+                }
+                if (!submit(draw, vertices + head.first, head.count, false, view, list.hudAspect, nullptr,
+                            host, listIndices + head.firstIndex, head.indexCount))
                     return false;
                 ++first;
                 continue;

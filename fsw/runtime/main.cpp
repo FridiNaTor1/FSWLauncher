@@ -900,12 +900,11 @@ bool platformFrame() {
                                  view.width, view.height, in.pad[0]);
     }
     ui::touch::AfterMapping();
-    // The PC's mouse (game/kbm_input.h PointerState): captured for the camera in the mission, a pointer held in the
-    // window in the movement cursor; free in the menus.
+    // Like DirectInput, keep relative motion for both camera and HUD pointer. Menus use the OS cursor.
     if (hasWindow && !gReplaying) {
         const bool focus = fsw::window::hasFocus();
         const bool hudMouse = missionHud && focus && fsw::game::kbm::KeyboardPointer();
-        fsw::pad::setCapturedMouse(fsw::window::handle(), hudMouse && fsw::game::kbm::Player(0).lookMode, ww / 2, wh / 2);
+        fsw::pad::setCapturedMouse(fsw::window::handle(), hudMouse, ww / 2, wh / 2);
         static bool grabbed = false;
         if (grabbed != hudMouse) {
             grabbed = hudMouse;

@@ -16,6 +16,7 @@
 #include "game/weapon.h"
 #include "game/zero_world.h"
 #include "game/kbm_bindings.h"
+#include "game/kbm_input.h"
 #include "game/ui_config.h"
 #include "interface/crc.h"
 #include "main/location.h"
@@ -1020,6 +1021,17 @@ const HUDInputPrompt* FindInputPrompt(const std::string& texture) {
     return nullptr;
 }
 
+// In an aim state prefer the bound mouse buttons, including CANCEL in the third default slot.
+int AimPromptKey(int command) {
+    if (kbm::KeyboardPointer() && (command == kbm::kActionButton || command == kbm::kCancel)) {
+        const auto* state = CHUDCmd::Get()->State();
+        if (state == &CHUDGrenadeState::s_Instance || state == &CHUDTeamTargetingState::s_Instance)
+            for (int key : kbm::PlayerBindings().keys[size_t(command)])
+                if (key >= kbm::kMouseBase && KeyAtlasCell(key) >= 0) return key;
+    }
+    return kbm::PromptKey(command, 0);
+}
+
 bool DrawInputPrompt(const HUDCanvas& c, const std::string& texture, float x, float y, float width, float height) {
     const CHUDConfig& config = HUDConfig();
     const HUDInputPrompt* prompt = FindInputPrompt(texture);
@@ -1038,7 +1050,7 @@ bool DrawInputPrompt(const HUDCanvas& c, const std::string& texture, float x, fl
     for (int i = 0; i < prompt->count; ++i) {
         const float cx = single ? x : x + offsets[i][0] * kw;
         const float cy = single ? y : y + offsets[i][1] * kh;
-        const int key = kbm::PromptKey(prompt->commands[i], 0);
+        const int key = AimPromptKey(prompt->commands[i]);
         if (ui::kbm::KeycapMaterial(KeyAtlasCell(key), &m, uv)) {
             if (key < kbm::kMouseBase)
                 PromptRect(c, cx - kw * 0.4f, cy - kh * 0.4f, kw * 0.8f, kh * 0.8f, 0xff202020u);
@@ -1057,7 +1069,7 @@ bool InputPromptGlyph(const std::string& texture, render::Material2D* m, float u
     if (!prompt || prompt->count > 1) return false;
     *keycap = false;
     if (prompt->count == 1 && ui::kbm::PromptFamily() == ui::kbm::Family::Keyboard) {
-        const int key = kbm::PromptKey(prompt->commands[0], 0);
+        const int key = AimPromptKey(prompt->commands[0]);
         if (!ui::kbm::KeycapMaterial(KeyAtlasCell(key), m, uv)) return false;
         *keycap = key < kbm::kMouseBase;
         return true;
@@ -1209,6 +1221,22 @@ void SubmitHUD(render::DisplayList& list) {
     // FUN_0030b000: CUICompass::Render (the drawing half; its logic ran in the tick), CBreachUI (the breach task)
     c.anchor = k.AnchorOf(kHwCompass);
     CUICompass::Get()->Submit(c);
+    // Captured pointer: put its centre on the same ray as UpdatePointer, including wide views.
+    if (kbm::KeyboardPointer() && kbm::PointerState()) {
+        const auto& p = kbm::Player();
+        if (!p.pointerMoved || !p.pointerViewWidth || !p.pointerViewHeight) return;
+        const auto l = render::ComputeFrameLayout(p.pointerViewWidth, p.pointerViewHeight);
+        const float x = 320 + (p.pointerX * l.outW / 16384.f - l.centreX) / l.scaleX;
+        const float y = 224 + (p.pointerY * l.outH / 16384.f - l.centreY) / l.scaleY;
+        render::Material2D mat;
+        mat.space = render::Space2D::Frame;
+        auto cross = [&](float w, float r, uint32_t colour) {
+            render::DrawQuad2D(list, mat, x - w, y - r, x + w, y + r, 0, 0, 0, 0, colour);
+            render::DrawQuad2D(list, mat, x - r, y - w, x + r, y + w, 0, 0, 0, 0, colour);
+        };
+        cross(1.75f, 7, 0xff000000);
+        cross(.75f, 6, 0xffffffff);
+    }
 }
 
 }  // namespace fsw::game

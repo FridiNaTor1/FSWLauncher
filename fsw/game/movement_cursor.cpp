@@ -845,11 +845,11 @@ void CMovementCursor::DetermineCursorType() {
 }
 
 // 0x20b4e0: the target trigger is independent of navigation cell validity.
-bool CMovementCursor::IsTargetPos() const {
+bool CMovementCursor::IsTargetPos(scene::Vec3 pos) {
     const auto* areas = MissionAreas();
-    if (areas->supportArea && script::CBoxTrigger(areas->supportArea).PointInside(loc.pos)) return true;
+    if (areas->supportArea && script::CBoxTrigger(areas->supportArea).PointInside(pos)) return true;
     for (auto box : areas->targetTriggers)
-        if (script::CBoxTrigger(box).PointInside(loc.pos)) return true;
+        if (script::CBoxTrigger(box).PointInside(pos)) return true;
     return false;
 }
 
@@ -923,8 +923,7 @@ void CMovementCursor::Update(float dt, const ZeroCamera& camera, int outputWidth
         m_alpha = std::max(targetAlpha, m_alpha - config.cursorFadeOutSpeed * dt);
     m_alpha = std::clamp(m_alpha, 0.0f, 1.0f);
     if (!UpdateCameraInfo()) return;
-    const bool usingPointer = kbm::UsingPointer() && state != kStateOff &&
-                              CHUDCmd::Get()->state == &CHUDMoveCursorState::s_Instance;
+    const bool usingPointer = kbm::UsingPointer() && state != kStateOff && kbm::PointerState();
     if (usingPointer) UpdatePointer(camera, outputWidth, outputHeight);
     else m_lastPointerX = m_lastPointerY = -1;
     Step(dt, usingPointer);

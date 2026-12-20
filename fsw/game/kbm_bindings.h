@@ -54,7 +54,10 @@ std::string KeyLabel(int key);
 struct Bindings {
     std::array<std::array<int, kSlots>, kCommandCount> keys;
     Bindings() { for (auto& c : keys) c.fill(kNoKey); }
-    bool operator==(const Bindings& o) const { return keys == o.keys; }
+    // PC CSettings +0x248 / +0x244, DefaultControlsMenu 0x101a14f0.
+    int cameraSensitivity = 192, cursorSensitivity = 192;
+    int mouseInvertY = -1;  // -1 follows the profile's Camera Y Axis, 0 normal, 1 inverted
+    bool operator==(const Bindings&) const = default;
 
     // The Steam release's KeyMap.txt plus Soldier View.
     static const Bindings& Defaults();
@@ -73,6 +76,10 @@ struct Bindings {
     // Keys bound to more than one command (none after Bind; a hand-edited fsw.ini may have some).
     std::vector<int> Conflicts() const;
 };
+
+// Shared by the shell and the PC options overlay.
+inline constexpr const char* kMouseOptions[] = {"Camera sensitivity", "Cursor sensitivity", "Invert mouse Y"};
+std::string AdjustMouse(Bindings& b, int row, int direction);
 
 Bindings& PlayerBindings(int player = 0);  // player 0: the keyboard and mouse of player 1
 

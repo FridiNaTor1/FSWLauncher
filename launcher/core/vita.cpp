@@ -1,4 +1,5 @@
 #include "vita.h"
+#include "vita_encoder.h"
 #include "assets/languages.h"
 #include "platform/sha256.h"
 #include "main/collision_patch.h"
@@ -158,11 +159,16 @@ Result prepare(const fs::path& source, const fs::path& output, const ProgressFn&
         fs::path dir;
         ~Cleanup() { std::error_code ec; if (!dir.empty()) fs::remove_all(dir, ec); }
     } cleanup{stage};
-#ifndef FSW_OPENH264
+#ifndef FSW_VITA_MOVIES
     // Keep the GUI and the rest of the launcher available on decoder-only builds.
     if (!report || report(p))
-        return {Status::IoError, "Vita preparation requires a launcher built with OpenH264 and movie decoding."};
+        return {Status::IoError, "Vita preparation requires a launcher built with movie decoding."};
     return {Status::Cancelled, "Preparation cancelled."};
+#else
+    if (!fs::is_regular_file(encoderPath())) {
+        if (report && !report(p)) return {Status::Cancelled, "Preparation cancelled."};
+        return {Status::IoError, "Vita movie encoder missing. Restore the bundled ffmpeg next to the launcher."};
+    }
 #endif
     std::vector<char> buffer(1 << 20);
     std::map<std::string, std::string> hashes;
@@ -297,7 +303,7 @@ Result prepare(const fs::path& source, const fs::path& output, const ProgressFn&
         it = rewritten ? hashes.erase(it) : std::next(it);
     }
     p.bytesDone = sourceSize + sourceSize * ++p.fileIndex / p.fileCount;
-#ifdef FSW_OPENH264
+#ifdef FSW_VITA_MOVIES
     if (hasPanels) {
         if (!panels(stage, stage / videoArchive, [&] { return progress(videoArchive); })) return failed();
         p.bytesDone = sourceSize + sourceSize * ++p.fileIndex / p.fileCount;

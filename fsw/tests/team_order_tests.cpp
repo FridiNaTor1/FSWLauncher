@@ -5,6 +5,10 @@
 #include "game/players.h"
 #include "game/ai_voice.h"
 #include "game/objects.h"
+#include "game/movement_cursor.h"
+#include "game/hud_cmd.h"
+#include "game/hud_dpad.h"
+#include "script/script_manager.h"
 #include <iostream>
 
 using namespace fsw;
@@ -25,7 +29,44 @@ int main() {
         CHECK(Dispatch(denial));
         CHECK(!Dispatch(denial.substr(0, 11)) && !Dispatch(denial + "x"));
         CHECK(!Dispatch(UIDenyVO(123, 0x7903df66u)));
+        game::CGrenadeCursor arc;
+        arc.count = 2;
+        arc.tossSlot = 5;
+        auto low = Encode(leader, arc, 1);
+        CHECK(low.size() == 64 && low[56] == 3 && Dispatch(low));
+        low[56] = 4;
+        CHECK(!Dispatch(low));
+        auto* areas = game::CMovementCursor::MissionAreas();
+        game::LevelTriggerBox region;
+        region.nameCrc = 101;
+        region.halfX = region.halfZ = 2;
+        script::CScriptManager::Get()->AddTriggerBox(region);
+        areas->supportArea = region.nameCrc;
+        areas->supportAvailable = true;
+        auto strike = EncodeIndirect(1, {});
+        CHECK(strike.size() == 20 && strike[0] == 15 && strike[4] == 1);
+        CHECK(!Dispatch(strike.substr(0, 19)));
+        CHECK(Dispatch(EncodeIndirect(1, {10,0,0})) && !areas->supportRequested);
+        CHECK(Dispatch(strike) && areas->supportRequested && !areas->supportAvailable);
+        CHECK(areas->supportCaller == game::kTeam0);
+        // A valid pick and ACTION up (LMOUSE) take the same path through the HUD and split-screen queue.
+        Configure(Mode::Split);
+        auto* hud = game::CHUDCmd::Get();
+        hud->state = &game::CHUDGrenadeState::s_Instance;
+        hud->flags = 0x2001;
+        game::CHUDDPad::Get()->SetSelectedGrenade(3);
+        areas->supportAvailable = areas->valid = true;
+        areas->supportRequested = false;
+        areas->supportCaller = 0;
+        areas->loc.pos = {1,0,1};
+        hud->OnButtonUp({0, 0x140, 0});
+        CHECK(areas->supportRequested && !areas->supportAvailable && areas->supportCaller == game::kTeam0);
+        CHECK(hud->state == &game::CHUDInactiveState::s_Instance && !(hud->flags & 0x2000));
+        Configure(Mode::Online, Player::One);
+        script::CScriptManager::Get()->Reset();
+        areas->Reset();
         PlayerScope bravo(Player::Two);
+        CHECK(!Dispatch(strike));
         CHECK(!Dispatch(denial));
         game::CAIVOManager::Get()->Reset();
         ai->Reset();

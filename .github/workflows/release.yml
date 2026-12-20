@@ -87,13 +87,17 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: build/linux-deps
-          key: linux-deps-ubuntu-22.04-${{ hashFiles('tools/release/linux_deps.sh') }}
+          key: linux-deps-ubuntu-22.04-${{ hashFiles('tools/release/linux_deps.sh', 'tools/release/build_encoder.sh') }}
       - name: Build, test and package
         env:
           JOBS: 4
         run: >-
           tools/release/build_linux.sh --apt --deps build/linux-deps --build build/linux-release --output dist
           --commit "${{ needs.version.outputs.commit }}" --date "${{ needs.version.outputs.date }}"
+      - name: Decode a test movie made with the AppImage encoder
+        run: |
+          command -v ffprobe || sudo apt-get install -y --no-install-recommends ffmpeg
+          python3 tools/release/check_encoder.py dist/FSWLauncher-Linux-x86_64.AppImage build/linux-release/bin/vita_encoder_test
       - name: The package's version
         run: |
           set -euo pipefail
@@ -115,7 +119,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build nasm python3
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build nasm python3 pkg-config
       - name: LLVM/MinGW cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
@@ -139,11 +143,11 @@ jobs:
           path: |
             build/windows-deps
             build/src
-          key: windows-deps-llvm-mingw-20260616-${{ hashFiles('tools/windows/deps.sh') }}
+          key: windows-deps-llvm-mingw-20260616-${{ hashFiles('tools/windows/deps.sh', 'tools/release/build_encoder.sh') }}
       - name: Libraries (tools/windows/deps.sh)
         run: |
           set -euo pipefail
-          [ -f build/windows-deps/lib/libSDL2.dll.a ] || tools/windows/deps.sh
+          [ -f build/windows-deps/lib/libSDL2.dll.a ] && [ -f build/windows-deps/encoder/bin/ffmpeg.exe ] || tools/windows/deps.sh
       - name: Build
         run: |
           set -euo pipefail
@@ -152,6 +156,12 @@ jobs:
           cmake --build --preset windows-cross
       - name: Package
         run: python3 tools/windows/package.py --release --output dist --version "${{ needs.version.outputs.version }}"
+      - name: Check the portable Vita encoder and sources
+        run: |
+          if command -v wine64 || command -v wine; then
+            command -v ffprobe || sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          python3 tools/release/check_encoder.py dist/FSWLauncher-Windows-x64-Portable.zip build/windows-cross/bin/vita_encoder_test.exe
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows

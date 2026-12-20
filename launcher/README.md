@@ -21,7 +21,7 @@ fsw-launcher --quiet ...                         no progress lines on stderr
 fsw-launcher --check-update                      look for a newer release (RELEASING.md): exit 0 (newer or not),
                                   4 no answer from GitHub
 fsw-launcher --update [--restart]                the same, then download, check (size, SHA-256) and install it in
-                                  place (AppImage / Windows portable packages only); --restart starts the new version.
+                                  place (AppImage, Windows portable or Mac app); --restart starts the new version.
                                   Exit 0 up to date or updated, 1 the update failed (the old version stays), 4 no answer
 ```
 Without `--dest` / `<dir>` the folder from the settings is used (default `$XDG_DATA_HOME/FSWLauncher/games/fsw`).
@@ -83,6 +83,7 @@ fsw --data <install dir> --settings <config dir>/fsw.ini
   `[audio] sound, music, speech` (0..100, default 100: the options' sound effects / music / speech levels).
   Unknown keys are kept when the launcher saves.
 The config folder is `$XDG_CONFIG_HOME/FSWLauncher` (`launcher.ini` for the launcher's own settings, `fsw.ini`).
+On macOS the config and data folders share `~/Library/Application Support/FSWLauncher`.
 The button is disabled with a note while no runtime exists.
 In the game's menus the keyboard and mouse work too (QoL, `fsw/ui/ui_kbm.h`): the keyboard's pad keys, Escape = Back,
 Return / keypad Enter = select; the mouse focuses and clicks the menus' controls, the right button is Back, the wheel
@@ -151,11 +152,13 @@ launcher creates `data/FSW`. Keep any existing folder elsewhere, including
 your saves. Interrupted writes use `data/FSW.partial`. The launcher refuses
 to overwrite an existing folder.
 
-For a desktop build, install the OpenH264 development files and the existing
-movie decoder dependencies before configuring CMake. A private OpenH264
-prefix works with `-DCMAKE_PREFIX_PATH=/path/to/prefix`. Tested with Cisco
-OpenH264 2.6.0 built using `make -j4 install-static PREFIX=/path/to/prefix`.
-Preparation needs the desktop movie decoders. No encoder is needed on Vita.
+Desktop packages include a separate ffmpeg program with libx264 for offline
+Vita preparation. For a development build, enable the FFmpeg movie decoders
+and place an ffmpeg with libx264 beside fsw-launcher (ffmpeg.exe on Windows).
+The launcher only looks in its own directory. Set
+`-DFSW_VITA_ENCODER=/path/to/ffmpeg` to copy the program there during
+the build and enable the encoder test. Desktop release builds require it.
+No encoder is needed on Vita.
 
 ```
 fsw-launcher --prepare-vita <install> <existing-output-folder>

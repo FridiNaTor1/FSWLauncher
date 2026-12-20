@@ -161,7 +161,7 @@ bool Bird::Spawn(game::ZeroWorld& world, Species species, const Vec3& pos, unsig
         }
         if (species == Chicken) clips[Agitated] = clips[Hop];
     } else {
-        game::CSceneManager::Get()->SetActive(model.node);
+        game::CSceneManager::Get()->SetActive(world, model.node, true);
     }
     Reset();
     position = pos;
@@ -653,7 +653,7 @@ void Birds::Update(float dt, const Mat4& activeCamera) {
         for (auto at = e.birds.begin(); at != e.birds.end();) {
             Bird& bird = state.pool[*at];
             if (!bird.Update(dt, e, state.pool, actors, camera, state.tick)) {
-                game::CSceneManager::Get()->SetInactive(bird.model.node);
+                game::CSceneManager::Get()->SetActive(*state.world, bird.model.node, false);
                 bird.Reset();
                 --state.alive;
                 sceneListChanged = true;

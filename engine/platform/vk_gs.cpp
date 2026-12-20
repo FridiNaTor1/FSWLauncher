@@ -214,7 +214,7 @@ struct State {
     std::deque<GpuMesh> meshes;
     uint32_t liveTextures = 0;
     uint64_t generation = 1;  // counts descriptor pool resets of every slot
-    GpuTexture white;
+    GpuTexture white, sceneColour;
     // full-screen effects
     VkRenderPass fxTargetPass = VK_NULL_HANDLE;
     VkDescriptorSetLayout fxSetLayout = VK_NULL_HANDLE;
@@ -711,6 +711,7 @@ bool makeImage(VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspe
 }
 
 void destroyFramebuffer() {
+    freeTexture(g.sceneColour);
     for (FxTarget& t : g.fxTargets) freeFxTarget(t);
     g.fxTargets.clear();
     if (g.alphaView) vkDestroyImageView(g.device, g.alphaView, nullptr);
@@ -810,7 +811,8 @@ bool ensureFramebuffer(const vi::Context& c, int samples) {
     if (vkCreateFramebuffer(g.device, &fi, nullptr, &g.framebuffer) != VK_SUCCESS) return false;
     // the PSMCT32 target of Remap16 frames
     ii.format = VK_FORMAT_R8G8B8A8_UNORM;
-    ii.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    ii.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+               VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     if (vkCreateImage(g.device, &ii, nullptr, &g.frame) != VK_SUCCESS) return false;
     vkGetImageMemoryRequirements(g.device, g.frame, &req);
     ai.allocationSize = req.size;
@@ -2163,6 +2165,10 @@ bool recordRange(VkCommandBuffer cmd, const vi::Context* c, const DisplayList& l
         const TextureImage* img = s.texture ? Textures().get(s.texture) : nullptr;
         GpuTexture* tex = img && s.texture < g.textures.size() && g.textures[s.texture].ready
                               ? &g.textures[s.texture] : &g.white;
+        if (s.texture == kSceneColour) {
+            if (!g.sceneColour.image) continue;
+            tex = &g.sceneColour;
+        }
         const SamplerDesc& sd = s.sampler;
         if (!bindTexture(0, *tex, sd)) return false;
         // Set 2 must be valid even when this draw only samples set 0.
@@ -2218,7 +2224,15 @@ bool recordRange(VkCommandBuffer cmd, const vi::Context* c, const DisplayList& l
         };
         pc.sampling = sampling(*tex);
         if (s.secondTexture) pc.sampling |= sampling(g.textures[s.secondTexture]) << 16;
-        if (img && tex != &g.white) flags |= F_TEXTURED;
+        if (s.texture == kSceneColour) {
+            // gs.frag samples after camera interpolation, in pixels of the current render target.
+            const auto world = WorldViewport(lay);
+            pc.region[0] = float(view.x + world.x);
+            pc.region[1] = float(view.y + world.y);
+            pc.region[2] = float(world.width);
+            pc.region[3] = float(world.height);
+            flags |= F_TEXTURED;
+        } else if (img && tex != &g.white) flags |= F_TEXTURED;
         if (s.texAlpha) flags |= F_TCC;
         if (s.fog) flags |= F_FOG;
         if (sd.wrapU == Wrap::RegionClamp || sd.wrapU == Wrap::RegionRepeat) flags |= F_REGION_U;
@@ -2235,6 +2249,7 @@ bool recordRange(VkCommandBuffer cmd, const vi::Context* c, const DisplayList& l
         if (lod.nearestLevel) flags |= F_MIP_NEAREST;
         if (lod.gradients || (video.anisotropy > 1 && maxAnisotropy > 1 && sd.mipmap)) flags |= F_GRADIENTS;
         pc.tfx = s.combine == TextureCombine::Standard ? int32_t(s.texFunc) : 3 + int32_t(s.combine);
+        if (s.texture == kSceneColour) pc.tfx = 8;
         pc.atst = int32_t(s.alphaTest);
         pc.aref = int32_t(s.alphaRef);
         pc.mesh = int32_t(d.mesh.uniform);
@@ -2341,6 +2356,26 @@ bool recordLane(Lane& lane, const vi::Context& c, const VkRenderPassBeginInfo& p
     lane.stats = {};
     const bool ok = recordRange(lane.buffer, &c, list, first, end, true, lane.stats);
     return vkEndCommandBuffer(lane.buffer) == VK_SUCCESS && ok;
+}
+
+// Copy the resolved attachment once per view, before its first refractive draw. Keep depth, stencil and
+// multisample colour live across this break just as for the postprocessing passes.
+void copyScene(VkCommandBuffer cmd, VkImage source, const vi::Context& c, Viewport view) {
+    auto& t = g.sceneColour;
+    if (!t.image && !makeTexture(t, c.targetW, c.targetH, 1)) {
+        freeTexture(t);
+        return;
+    }
+    imageBarrier(cmd, source, 1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    imageBarrier(cmd, t.image, 1, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    VkImageCopy copy{};
+    copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    copy.srcOffset = copy.dstOffset = {view.x, view.y, 0};
+    copy.extent = {uint32_t(view.width), uint32_t(view.height), 1};
+    vkCmdCopyImage(cmd, source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, t.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                   1, &copy);
+    imageBarrier(cmd, t.image, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    imageBarrier(cmd, source, 1, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 }
 
 void draw(VkCommandBuffer cmd) {
@@ -2458,18 +2493,19 @@ void draw(VkCommandBuffer cmd) {
     clears[0].color.float32[3] = 1;
     clears[2].depthStencil = {0.0f, 0};
     VkRenderPassBeginInfo rb{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-    rb.renderPass = picture ? beginPass : (fxSets ? clearPass : clearOnlyPass);
+    const auto& draws = list.draws();
+    size_t sceneCopy = std::min(list.sceneCopyAt(), list.sceneCopyAt(true));
+    rb.renderPass = picture ? beginPass : (fxSets || sceneCopy < draws.size() ? clearPass : clearOnlyPass);
     rb.framebuffer = remap ? g.frameFramebuffer : g.framebuffer;
     rb.renderArea.extent = {uint32_t(c->targetW), uint32_t(c->targetH)};
     rb.clearValueCount = 3;
     rb.pClearValues = clears;
     // Split only the initial geometry pass. Later passes use the primary
     // buffer, so effects and overlays never recycle a pending secondary.
-    const auto& draws = list.draws();
     size_t first = 0;
     for (;;) {
         size_t end = first;
-        while (end < draws.size()) {
+        while (end < sceneCopy) {
             const auto& d = draws[end];
             if (remap && fxSets && d.kind == DrawKind::Effect && d.effect < list.effects().size()) break;
             ++end;
@@ -2510,7 +2546,10 @@ void draw(VkCommandBuffer cmd) {
         vkCmdEndRenderPass(cmd);
         vi::endPass(cmd, vi::Pass::Scene);
         const auto& d = draws[end];
-        if (remap && fxSets && d.effect < list.effects().size()) {
+        if (end == sceneCopy) {
+            copyScene(cmd, remap ? g.frame : c->targetImage, *c, viewFor(list, *c, end));
+            sceneCopy = end < list.secondStart ? list.sceneCopyAt(true) : draws.size();
+        } else if (remap && fxSets && d.effect < list.effects().size()) {
             size_t base = 0;
             for (size_t e = 0; e < d.effect; ++e) base += list.effects()[e].targets.size();
             const auto view = viewFor(list, *c, end);
@@ -2523,7 +2562,7 @@ void draw(VkCommandBuffer cmd) {
         rb.renderPass = loadPass;
         rb.clearValueCount = 0;
         rb.pClearValues = nullptr;
-        first = end + 1;
+        first = d.kind == DrawKind::Effect ? end + 1 : end;
     }
     if (remap && g.remapBypass == 2 && g.depthSampled) {
         // the Z buffer into the frame (tools)

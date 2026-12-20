@@ -56,6 +56,7 @@ struct ActorState {
     bool invincible;
     bool inflictsDamage = true;  // World8: CHuman +0x208 (CHuman::LoadSave 0x10ab40 writes it after +0x209)
     int civilianIdle = game::IDLE_NONE;
+    game::CSoldier* carried = nullptr;
     bool hasGear = false;
     game::CSoldier::Gear gear;
     struct Scanner {
@@ -150,6 +151,16 @@ struct WorldState {
     // World16: the inventories of teams 0 and 3 (CInvenManager::LoadSave 0x13b380)
     bool hasInven = false;
     int inven[2][8]{};
+    struct Roster {
+        game::CAISoldier* leader = nullptr;
+        std::vector<game::CAISoldier*> members;
+    };
+    std::optional<Roster> fireTeams[2];
+    struct View {
+        scene::Mat4 pose;
+        float azimuth;
+    };
+    std::vector<View> cameras;
 };
 
 void WriteWorld(std::ostream& out, uint32_t responder) {
@@ -164,7 +175,7 @@ void WriteWorld(std::ostream& out, uint32_t responder) {
     // CMissionScript::LoadSave 0x2e2e28 saves the actor referenced by
     // OnLoadedSavePoint. A peer can receive the redeploy before its
     // own script runs the save callback, so the host supplies the actor.
-    out << " World17 " << responder << ' ' << game::CObjectiveManager::Get()->FlashTime() << ' ';
+    out << " World19 " << responder << ' ' << game::CObjectiveManager::Get()->FlashTime() << ' ';
     out << radio->Reminder() << ' ' << radio->Pending() << ' '
         << game::CHUDCmd::Get()->radioDuration << ' ' << sm->lastDigital << ' ' << sm->lastAnalog << ' ' << locks << ' ';
     // CScriptManager::Save 0x2eda48, between input locks and casualties.
@@ -290,8 +301,7 @@ void WriteWorld(std::ostream& out, uint32_t responder) {
     }
     // World16: CAITeam::LoadSave 0x24f6c0 writes each team's member count, its leader and the members. The chapters
     // move soldiers in and out of the third asset team (Chapter2_1 / Chapter4_2 / Chapter6_1 AddThirdAsset, their
-    // RemoveThirdAsset, Chapter6_2's rangers), so its members are saved here, the leader first; the fire teams'
-    // members are the roster above.
+    // RemoveThirdAsset, Chapter6_2's rangers), so its members are saved here, the leader first; the fire teams follow below.
     out << " Charlie";
     const auto* charlie = game::CAIManager::Get()->GetTeamByCRC(game::kTeam2);
     std::vector<const game::CAISoldier*> members;
@@ -338,6 +348,35 @@ void WriteWorld(std::ostream& out, uint32_t responder) {
         else out << " 0 " << (r.soldier ? r.soldier->name : 0);
         out << ' ' << r.position.x << ' ' << r.position.y << ' ' << r.position.z;
     }
+    // CSoldier::LoadSave 0x11fe30 saves +0x644 with SavePtr. Use the same one-based creation
+    // indices as the actor records. A secured casualty need not be from either fire team.
+    auto ref = [&](const game::CAISoldier* s) {
+        return s ? size_t(std::find(soldiers.begin(), soldiers.end(), s) - soldiers.begin()) + 1 : 0;
+    };
+    out << " Carry";
+    for (const auto* actor : soldiers) {
+        if (actor->human && actor->human->carried)
+            out << ' ' << ref(actor) << ' ' << ref(actor->human->carried->aiSoldier);
+    }
+    out << " 0 FireTeams";
+    for (int id : {1, 2}) {
+        const auto* team = game::CAIManager::Get()->GetTeamFromUI(id);
+        out << ' ' << (team ? ref(team->leader) : 0);
+        if (team)
+            for (const auto* member : team->soldiers) out << ' ' << ref(member);
+        out << " 0";
+    }
+    // CHUDLoadSave::LoadSave 0x20e6b0 uses camera slot 1 even during a blend. The current
+    // team is in the checkpoint header. Split screen has a second local view for Bravo.
+    out << " Cameras " << (coop::Split() ? 2 : 1);
+    coop::ForEachView([&] {
+        const auto viewed = ref(game::CHUDCmd::Get()->viewed);
+        out << ' ' << (viewed <= soldiers.size() ? viewed : 0);
+        const auto* camera = game::CCameraManager::Get()->Main();
+        for (const auto& row : camera->GetWorldMatrix().m)
+            for (float value : row) out << ' ' << value;
+        out << ' ' << camera->azimuth;
+    });
 }
 
 bool ReadWorld(std::istream& in, WorldState& world) {
@@ -346,8 +385,10 @@ bool ReadWorld(std::istream& in, WorldState& world) {
                          tag != "World6" && tag != "World7" && tag != "World8" &&
                          tag != "World9" && tag != "World10" && tag != "World11" && tag != "World12" &&
                          tag != "World13" && tag != "World14" && tag != "World15" && tag != "World16" &&
-                         tag != "World17")) return false;
-    const bool v17 = tag == "World17";
+                         tag != "World17" && tag != "World18" && tag != "World19")) return false;
+    const bool v19 = tag == "World19";
+    const bool v18 = tag == "World18" || v19;
+    const bool v17 = tag == "World17" || v18;
     const bool v16 = tag == "World16" || v17;
     const bool v15 = tag == "World15" || v16;
     const bool v14 = tag == "World14" || v15;
@@ -431,11 +472,16 @@ bool ReadWorld(std::istream& in, WorldState& world) {
             a.switches.push_back(value);
         }
     }
+    // SavePtr references in the tail use these indices. Reserving once keeps the
+    // parsed records stable, including when some level actors have no body.
+    world.actors.reserve(actors.size());
+    std::vector<ActorState*> records(actors.size() + 1);
     size_t index, last = 0;
     while (in >> index && index) {
         if (index <= last || index > actors.size()) return false;
         last = index;
         auto& a = world.actors.emplace_back();
+        records[index] = &a;
         a.actor = actors[index - 1];
         if (!(in >> id >> a.active >> a.damageState >> a.outTime >> a.pos.x >> a.pos.y >> a.pos.z >> a.angle) ||
             id != a.actor->name || !a.actor->body || a.damageState < 0 || a.damageState > 6 ||
@@ -603,7 +649,119 @@ bool ReadWorld(std::istream& in, WorldState& world) {
             world.recon.push_back(r);
         }
     }
+    if (v18) {
+        if (!(in >> tag) || tag != "Carry") return false;
+        std::set<size_t> patients;
+        while (in >> index && index) {
+            size_t target;
+            if (!(in >> target) || index > actors.size() || target > actors.size()) return false;
+            auto* helper = records[index];
+            auto* patient = records[target];
+            if (!helper || !patient || !helper->hasGear || !patient->hasGear || helper->damageState >= 4 ||
+                patient->damageState < 4 || helper->carried || !patients.insert(target).second) return false;
+            helper->carried = patient->actor->human;
+        }
+        if (!(in >> tag) || tag != "FireTeams") return false;
+        for (int t : {1, 2}) {
+            const auto* team = game::CAIManager::Get()->GetTeamFromUI(t);
+            auto& roster = world.fireTeams[t - 1].emplace();
+            if (!team || !(in >> index) || index > actors.size()) return false;
+            if (index) roster.leader = actors[index - 1];
+            while (in >> index && index) {
+                if (index > actors.size() || !records[index]) return false;
+                auto* member = actors[index - 1];
+                if (member->team != team ||
+                    std::find(roster.members.begin(), roster.members.end(), member) != roster.members.end()) return false;
+                roster.members.push_back(member);
+            }
+            if (roster.members.empty() || (roster.leader &&
+                std::find(roster.members.begin(), roster.members.end(), roster.leader) == roster.members.end())) return false;
+            for (auto* member : team->soldiers) {
+                if (std::find(roster.members.begin(), roster.members.end(), member) != roster.members.end()) continue;
+                const auto it = std::find_if(world.actors.begin(), world.actors.end(),
+                                             [member](const ActorState& a) { return a.actor == member; });
+                if (it == world.actors.end() || it->damageState < 4) return false;
+            }
+        }
+    } else if (v6) {
+        // Through World17 the paired track still saved both identical actor origins (UpdateBody)
+        // and the secured bit. Recover only an unambiguous pair from those older saves.
+        std::set<game::CSoldier*> patients;
+        for (auto& a : world.actors) {
+            if (!a.hasGear || a.damageState >= 4 ||
+                (a.gear.idle != game::IDLE_KNL_CARRY && a.gear.idle != game::IDLE_STD_CARRY)) continue;
+            for (const auto& p : world.actors) {
+                if (!p.hasGear || p.damageState < 4 || !(p.soldierFlags & 0x80) ||
+                    p.pos.x != a.pos.x || p.pos.y != a.pos.y || p.pos.z != a.pos.z) continue;
+                if (a.carried || !patients.insert(p.actor->human).second) return false;
+                a.carried = p.actor->human;
+            }
+        }
+    }
+    if (v19) {
+        int count;
+        if (!(in >> tag >> count) || tag != "Cameras" || count < 1 || count > 2) return false;
+        for (int i = 0; i < count; ++i) {
+            // +0x108 is staged by LoadSave, but SetupFinalize selects the restored leader.
+            if (!(in >> index) || index > actors.size()) return false;
+            auto& view = world.cameras.emplace_back();
+            for (auto& row : view.pose.m)
+                for (auto& value : row)
+                    if (!(in >> value) || !std::isfinite(value) || std::fabs(value) > 10000) return false;
+            if (!(in >> view.azimuth) || !std::isfinite(view.azimuth) || std::fabs(view.azimuth) > 100) return false;
+        }
+    }
     return in && (in >> std::ws).eof();
+}
+
+// OnSavePoint 0x2e4600 arms this action before the modal save. When
+// play resumes, OnLoadedSavePoint 0x2e4f60 runs the reply in cineractive
+// mode until the radio line and the leader's return to idle finish.
+void QueueSaveReply(CScript* owner, game::CAISoldier* leader) {
+    auto* sm = CScriptManager::Get();
+    sm->CreateScriptAction(owner, ActionCRC("CMissionScript::OnLoadedSavePoint"), [sm, leader] {
+        if (!sm->aidDisabled)
+            game::CCinematicManager::Get()->StartCinematic(leader, CalcStrCRC("S_SaveReportYes"),
+                                                          false, true, nullptr, 1.0f, false, true);
+        return 0;
+    }, CreateTrigger<CTimerTrigger>(0.01f, false, true, false));
+}
+
+// CHUDCmd::SetupFinalize 0x1f5120 follows LoadStream on PAL. Here scripts restore after
+// SetupFinalize, so rebind the view once the positions, leaders and third asset are back.
+void RestoreViews(const WorldState& world, int savedTeam) {
+    coop::ForEachView([&] {
+        auto* hud = game::CHUDCmd::Get();
+        // Network and recorded co-op use the local player's default team. A split-screen
+        // save also has a local pose for player two, who commands Bravo.
+        const bool localSplit = coop::Split() && world.cameras.size() == 2;
+        const bool local = !coop::Lockstep() && coop::mode != coop::Mode::Replay && (!coop::Split() || localSplit);
+        const int team = local && !(coop::Split() && coop::Index()) ? savedTeam : hud->GetDefaultTeam();
+        auto* squad = game::CAIManager::Get()->GetTeamFromUI(team);
+        if (!squad || !squad->leader) return;
+        if (team != hud->GetCurrTeam()) hud->SwitchTeams(team, true);
+        hud->viewed = squad->leader;
+        hud->SetSelectedAISoldier(squad->leader);
+        if (!hud->world || !hud->viewed->human || hud->viewed->human->node < 0) return;
+        auto& w = *hud->world;
+        const int node = hud->viewed->human->node;
+        auto* camera = game::CCameraManager::Get()->Main();
+        // Invalidate the level-start target filters even when the leader hasn't changed.
+        camera->SetViewedObject(w, -1, false);
+        camera->SetReferenceObject(w, -1, false);
+        if (world.cameras.empty()) {
+            camera->CutTo(w, node);  // older checkpoints have no saved pose
+            return;
+        }
+        camera->SwitchViewTo(w, node, 0);
+        if (!local) return;
+        const auto& view = world.cameras[localSplit ? coop::Index() : 0];
+        camera->SetState(1);
+        camera->SetViewedObject(w, node, true);
+        camera->SetReferenceObject(w, node, true);
+        camera->azimuth = view.azimuth;
+        camera->SetWorldMatrix(view.pose);
+    });
 }
 
 void ApplyWorld(const WorldState& world) {
@@ -688,6 +846,16 @@ void ApplyWorld(const WorldState& world) {
         body->bodyState = a.damageState;
         a.actor->outTime = a.outTime;
     }
+    // CSoldier::LoadSave 0x1204bc: SetCarriedBody, SetIsBody(true, carrier, false).
+    // Link after Down on both sides, with +0x64c already past the blend. IsReadyToSave excludes
+    // the lift action itself. The saved +0x98 therefore already includes Finish's flag changes.
+    for (const auto& a : world.actors) {
+        if (!a.carried) continue;
+        a.actor->human->carried = a.carried;
+        a.carried->carrier = a.actor->human;
+        a.carried->bodyBlendTime = 1.25f;
+        a.carried->bodyReleased = false;
+    }
     // The load stream holds the objects in creation order (CLoadSave::s_List, the WLD's record order): every soldier
     // (CSoldier::LoadSave above: weapons, clips, inventory, idle) before the behaviour scripts, whose
     // CBehavior::LoadSave 0x2dce50 reads +0x122 and calls Setup again, in script order (the descriptor order). So
@@ -727,6 +895,24 @@ void ApplyWorld(const WorldState& world) {
             MMI::BootLog("Checkpoint: third asset team restored with %zu members", team->soldiers.size());
         }
     }
+    // CAITeam::LoadSave 0x24f6c0 restores the active membership independently of each
+    // soldier's team pointer. Down alone leaves casualties in the D-pad and formation lists.
+    auto* ai = game::CAIManager::Get();
+    for (int t : {1, 2}) {
+        auto* team = ai->GetTeamFromUI(t);
+        const auto& roster = world.fireTeams[t - 1];
+        const auto initial = team->soldiers;
+        for (auto* s : initial) {
+            const bool absent = roster ? std::find(roster->members.begin(), roster->members.end(), s) == roster->members.end()
+                                       : s->IsDeadOrKnockedOut();
+            if (absent) ai->RemoveCasualty(*s);
+        }
+        if (roster) {
+            team->soldiers = roster->members;
+            team->leader = roster->leader;
+            for (auto* s : team->soldiers) s->leader = s == team->leader;
+        }
+    }
     // World17: CAISoldier::LoadSave 0x24d060 sets the role and the slot outright. Here the soldiers' Down / Rejoin
     // above moved the roles, so the saved ones are put back last, as the stream leaves them on the PS2.
     for (const auto& a : world.actors) {
@@ -746,12 +932,7 @@ void ApplyWorld(const WorldState& world) {
         for (const auto& script : sm->Scripts()) {
             auto* mission = dynamic_cast<CMissionScript*>(script.get());
             if (!mission || !mission->active) continue;
-            sm->CreateScriptAction(mission, ActionCRC("CMissionScript::OnLoadedSavePoint"), [sm, leader] {
-                if (!sm->aidDisabled)
-                    game::CCinematicManager::Get()->StartCinematic(leader, CalcStrCRC("S_SaveReportYes"),
-                                                                  false, true, nullptr, 1.0f, false, true);
-                return 0;
-            }, CreateTrigger<CTimerTrigger>(0.01f, false, true, false));
+            QueueSaveReply(mission, leader);
             break;
         }
     }
@@ -775,7 +956,11 @@ static Lesson5* ActiveLesson() {
 std::string CaptureCheckpoint(Checkpoint point, uint32_t responder) {
     std::ostringstream out;
     out.imbue(std::locale::classic());
-    out << std::setprecision(9) << SnapshotVersion(point) << ' ' << game::CHUDCmd::Get()->GetCurrTeam() << ' ';
+    out << std::setprecision(9) << SnapshotVersion(point) << ' ';
+    {
+        coop::PlayerScope primary(coop::Split() ? coop::Player::One : coop::current);
+        out << game::CHUDCmd::Get()->GetCurrTeam() << ' ';
+    }
     if (point == Checkpoint::Training) {
         auto* lesson = ActiveLesson();
         if (!lesson) return {};
@@ -867,6 +1052,13 @@ static bool RestoreCheckpoint(Checkpoint point, const std::string& data) {
     const bool hasWorld = !(in >> std::ws).eof() && in.peek() == 'W';
     if (hasWorld) {
         if (!ReadWorld(in, world)) return false;
+        // A carry idle with no patient cannot take a move order. Refuse an incomplete
+        // link before changing the level. Older lesson saves have a separate helper ID.
+        for (const auto& a : world.actors) {
+            if (!a.hasGear || a.damageState >= 4 || a.carried) continue;
+            if (lesson && !world.fireTeams[0] && carrier == a.actor->name) continue;
+            if (a.gear.idle == game::IDLE_KNL_CARRY || a.gear.idle == game::IDLE_STD_CARRY) return false;
+        }
         // Older worlds only included an idle for active, non-hostile civilians in the roster.
         for (auto& a : world.actors) {
             if (a.civilianIdle != game::IDLE_NONE || !dynamic_cast<game::CCivilian*>(a.actor->body)) continue;
@@ -877,7 +1069,6 @@ static bool RestoreCheckpoint(Checkpoint point, const std::string& data) {
     } else if (!in.eof() && (point != Checkpoint::Oscar || !ReadCompletedScenes(in, scenes))) return false;
     // A mission saved with the third asset selected needs its team in the save (World16).
     if (team == 3 && point != Checkpoint::Training && world.charlie.empty()) return false;
-    const bool viewCharlie = team == 3 && point != Checkpoint::Training && !coop::Active();
     for (int id : {1, 2}) {
         auto* squad = ai->GetTeamFromUI(id);
         if (!squad || squad->soldiers.empty()) return false;
@@ -889,7 +1080,7 @@ static bool RestoreCheckpoint(Checkpoint point, const std::string& data) {
     if (lesson) {
         if (!hasWorld || !world.hasMission || world.mission.bits.size() < 34) return false;
         game::CSoldier* helper = nullptr;
-        if (carrier) {
+        if (carrier && !world.fireTeams[0]) {  // Before World18 only the lesson recorded a carrier.
             for (const auto& actor : world.actors)
                 if (actor.actor->name == carrier && actor.damageState < 4) helper = actor.actor->human;
             if (!helper || !lesson->m_710 || !lesson->m_710->human || helper == lesson->m_710->human) return false;
@@ -904,24 +1095,14 @@ static bool RestoreCheckpoint(Checkpoint point, const std::string& data) {
                 auto* patient = lesson->m_710->human;
                 patient->carrier = helper;
                 helper->carried = patient;
+                patient->bodyBlendTime = 1.25f;
             }
-            // MakeThirdAsset installs Charlie during Lesson5::LoadSave.
-            auto* squad = game::CAIManager::Get()->GetTeamFromUI(team);
-            if (squad && squad->leader) {
-                auto* hud = game::CHUDCmd::Get();
-                if (team != hud->GetCurrTeam()) hud->SwitchTeams(team, true);
-                hud->SetViewedAISoldier(squad->leader, false, false);
-            }
+            RestoreViews(state, team);
         });
     } else if (hasWorld)
-        CScriptManager::Get()->QueueRestore([state = std::move(world), viewCharlie] {
+        CScriptManager::Get()->QueueRestore([state = std::move(world), team] {
             ApplyWorld(state);
-            // the third asset's view once ApplyWorld has put its team back
-            auto* charlie = game::CAIManager::Get()->GetTeamFromUI(3);
-            if (!viewCharlie || !charlie || !charlie->leader) return;
-            auto* hud = game::CHUDCmd::Get();
-            if (hud->GetCurrTeam() != 3) hud->SwitchTeams(3, true);
-            hud->SetViewedAISoldier(charlie->leader, false, false);
+            RestoreViews(state, team);
         });
     CScriptManager::Get()->completedBehaviors.insert(scenes.begin(), scenes.end());
     for (const auto& r : actors) {
@@ -941,14 +1122,7 @@ static bool RestoreCheckpoint(Checkpoint point, const std::string& data) {
         auto* inv = game::CInvenManager::Get()->GetTeamInven(t);
         for (int i = 0; i < 8; ++i) inv->SetQuantity(i, supplies[t - 1][i]);
     }
-    if (lesson) return true;
-    auto* hud = game::CHUDCmd::Get();
-    // The saved camera belonged to the host. Each peer keeps its fire team.
-    if (coop::Active()) team = coop::DefaultTeam();
-    // the queued world restore selects the third asset (above); until then the default fire team
-    if (team == 3) team = hud->GetDefaultTeam();
-    if (team != hud->GetCurrTeam()) hud->SwitchTeams(team, true);
-    hud->SetViewedAISoldier(ai->GetTeamFromUI(team)->leader, false, false);
+    if (!hasWorld) RestoreViews(world, team);
     return true;
 }
 
@@ -1138,11 +1312,14 @@ void Play(game::CAITeam* team, const char* scene) {
                                                        nullptr, 1.0f, false, true);
 }
 
-// the save, then QueueSaveRebootLoad: the level comes back from the save
+// Only the direct answer (state 3) records a responder. After a refusal
+// (state 4) the original queues the save without another radio exchange.
 void SaveAndReload(SavePoint& sp, game::CAITeam* team) {
     SetEnabledPoint(nullptr);
+    auto* responder = sp.state == 3 ? team->leader : nullptr;
+    if (responder) QueueSaveReply(sp.owner, responder);
     const bool saved = (sp.point != Checkpoint::Report || CurrentChapterUnlocked()) &&
-                       SaveCheckpointFor(sp.point, sp.label, team->leader ? team->leader->name : 0);
+                       SaveCheckpointFor(sp.point, sp.label, responder ? responder->name : 0);
     MMI::BootLog("CMissionScript::OnSavePoint: %s %s", sp.label.empty() ? "point" : sp.label.c_str(),
                  saved ? "saved" : "not saved");
     if (!saved) {
@@ -1157,10 +1334,9 @@ void SaveAndReload(SavePoint& sp, game::CAITeam* team) {
         const auto names = CProfileManager::Get()->ReportLabels(CSettings::Get()->missionIndex1000);
         slot = int(std::find(names.begin(), names.end(), sp.label) - names.begin());
     }
-    if (!ReloadFromSavePoint(slot, sp.point)) {
-        // online play without the reboot stays in the level: the answer now
-        Play(team, "S_SaveReportYes");
-    }
+    // A reboot discards the action with the mission. ApplyWorld rebuilds
+    // it from the snapshot. Otherwise the live action is still pending.
+    ReloadFromSavePoint(slot, sp.point);
 }
 
 // OnSavePoint 0x2e4600 for one point while its box holds a soldier (the action stays: it runs every tick)

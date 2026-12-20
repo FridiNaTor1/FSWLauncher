@@ -7,7 +7,7 @@
 #include <optional>
 #include <utility>
 #include <atomic>
-#if defined(__vita__) && defined(__ARM_NEON)
+#if defined(__ARM_NEON) && (defined(__vita__) || (defined(__APPLE__) && defined(__aarch64__)))
 #include <arm_neon.h>
 #endif
 #include <cmath>
@@ -162,7 +162,7 @@ SceneTexture& SceneTexture::operator=(SceneTexture&& other) noexcept {
 
 template<size_t Count>
 static bool SameBytes(const void* a, const void* b) {
-#if defined(__vita__) && defined(__ARM_NEON)
+#if defined(__ARM_NEON) && (defined(__vita__) || (defined(__APPLE__) && defined(__aarch64__)))
     // Compare the last vector against the end of the record. It can
     // overlap the previous vector but never extends into the next row.
     static_assert(Count >= 16);
@@ -645,6 +645,7 @@ private:
     }
 public:
     std::vector<render::Vertex> immediate;
+    std::vector<uint16_t> fanIndices;
     Prepared serial;
     std::vector<Prepared> prepared;
     struct Hit {
@@ -1192,7 +1193,7 @@ struct Scene::Snapshot {
 
     struct Strip { uint8_t flags; std::vector<StatePair> states; };
     std::vector<Strip> strips;
-    enum Kind { Quads, Triangles, Lines, Points, ColourStrip };
+    enum Kind { Quads, Triangles, Lines, Points, ColourStrip, Refraction };
     struct Command {
         Kind kind;
         size_t first, count;
@@ -1300,6 +1301,7 @@ struct Scene::Snapshot {
                 const auto& c = commands[i];
                 const auto* v = vertices.data() + c.first;
                 if (c.kind == Lines) view.RenderLineList(v, c.count, c.material != 0, target, st);
+                else if (c.kind == Refraction) view.RenderRefraction(v, c.count, target, st);
                 else if (c.kind == Points) view.RenderPointList(v, c.count, target, st);
                 else if (c.kind == ColourStrip) {
                     const auto& strip = strips[c.material];
@@ -2575,7 +2577,7 @@ void Scene::FlushShadows(render::DisplayList& list, RenderStats* st) {
         m_shadowIndices.resize(firstIndex + job.corners.size());
         auto* out = m_shadowIndices.data() + firstIndex;
         size_t k = 0;
-#if defined(__vita__) && defined(__ARM_NEON)
+#if defined(__ARM_NEON) && (defined(__vita__) || (defined(__APPLE__) && defined(__aarch64__)))
         const auto offset = vdupq_n_u16(base);
         for (; k + 8 <= job.corners.size(); k += 8)
             vst1q_u16(out + k, vaddq_u16(vld1q_u16(job.corners.data() + k), offset));
@@ -3215,6 +3217,59 @@ void Scene::RenderTriList(int material, const ImmediateVertex* v, size_t count, 
     RenderImmediatePolygons(material, v, count, false, list, st, colour);
 }
 
+static float ProjectImmediate(const ViewportState& vp, const ImmediateVertex& iv, render::Vertex& o) {
+    const float frameX = 2048.0f - render::kFrameWidth / 2.0f, frameY = 2048.0f - render::kFrameHeight / 2.0f;
+    const Mat4& vm = vp.view;
+    float vv[3];
+    for (int k = 0; k < 3; ++k) vv[k] = vm.m[3][k] + vm.m[0][k] * iv.pos.x + vm.m[1][k] * iv.pos.y + vm.m[2][k] * iv.pos.z;
+    float clip[4];
+    for (int k = 0; k < 4; ++k)
+        clip[k] = vp.proj.m[3][k] + vp.proj.m[0][k] * vv[0] + vp.proj.m[1][k] * vv[1] + vp.proj.m[2][k] * vv[2];
+    o.x = clip[0] - frameX * clip[3];
+    o.y = clip[1] - frameY * clip[3];
+    o.z = clip[2] * (1.0f / 16777216.0f);
+    o.w = clip[3];
+    return vv[2];
+}
+
+void Scene::RenderRefraction(const ImmediateVertex* v, size_t count, render::DisplayList& list, RenderStats* st) {
+    if (!count || count % 5 || count > 65536) return;
+    if (m_capture) return m_capture->add(Snapshot::Refraction, v, count, 0, 0);
+    if (m_dirtyTransforms) {
+        RenderViewport();
+        m_dirtyTransforms = false;
+    }
+    auto& out = m_batches->immediate;
+    auto& indices = m_batches->fanIndices;
+    indices.clear();
+    if (out.size() < count) out.resize(count);
+    for (size_t i = 0; i < count; ++i) {
+        auto& o = out[i];
+        o = {};
+        ProjectImmediate(m_vp, v[i], o);
+        o.s = v[i].u;
+        o.t = v[i].v;
+    }
+    for (size_t i = 0; i < count; i += 5) {
+        for (unsigned j = 0; j < 4; ++j) {
+            indices.push_back(uint16_t(i + j));
+            indices.push_back(uint16_t(i + (j + 1) % 4));
+            indices.push_back(uint16_t(i + 4));
+        }
+    }
+    render::DrawState s;
+    s.wide = true;
+    s.texture = render::kSceneColour;
+    s.texFunc = render::TexFunc::Decal;
+    s.sampler.mag = s.sampler.min = render::Filter::Linear;
+    s.sampler.wrapU = s.sampler.wrapV = render::Wrap::Clamp;
+    s.depthTest = render::CompareOp::GreaterOrEqual;
+    s.colourMask = m_colourMask & 7;  // leave visibility / bloom alpha intact
+    const render::VertexCameraScope worldVertices(list, ListCamera(list));
+    list.addIndexed(s, out.data(), count, indices.data(), indices.size());
+    if (st) ++st->kicks, st->triangles += uint32_t(indices.size() / 3);
+}
+
 void Scene::RenderImmediatePolygons(int material, const ImmediateVertex* v, size_t count, bool quads,
                                     render::DisplayList& list, RenderStats* st, uint32_t colour) {
     const size_t polygonSize = quads ? 4 : 3;
@@ -3297,7 +3352,6 @@ void Scene::RenderImmediatePolygons(int material, const ImmediateVertex* v, size
         f[k] = ch.layerColour[k] * stack;
         f[k] = (tex || k == 3) ? f[k] * half : f[k];
     }
-    const float frameX = 2048.0f - render::kFrameWidth / 2.0f, frameY = 2048.0f - render::kFrameHeight / 2.0f;
     auto& out = m_batches->immediate;
     const size_t polygons = count / polygonSize;
     const size_t stride = quads ? 6 : 3;
@@ -3312,17 +3366,8 @@ void Scene::RenderImmediatePolygons(int material, const ImmediateVertex* v, size
             auto* q = out.data() + polygon * stride;
             for (size_t j = 0; j < polygonSize; ++j) {
                 const ImmediateVertex& iv = v[i + j];
-                const Mat4& vm = m_vp.view;
-                float vv[3];
-                for (int k = 0; k < 3; ++k) vv[k] = vm.m[3][k] + vm.m[0][k] * iv.pos.x + vm.m[1][k] * iv.pos.y + vm.m[2][k] * iv.pos.z;
-                float clip[4];
-                for (int k = 0; k < 4; ++k)
-                    clip[k] = m_vp.proj.m[3][k] + m_vp.proj.m[0][k] * vv[0] + m_vp.proj.m[1][k] * vv[1] + m_vp.proj.m[2][k] * vv[2];
                 render::Vertex& o = q[j];
-                o.x = clip[0] - frameX * clip[3];
-                o.y = clip[1] - frameY * clip[3];
-                o.z = clip[2] * (1.0f / 16777216.0f);
-                o.w = clip[3];
+                const float depth = ProjectImmediate(m_vp, iv, o);
                 // lane k of the factors times the colour word's bytes 2, 1, 0, 3 (R G B A), truncated to the GS byte
                 const uint32_t c = iv.colour;
                 o.r = uint8_t(int(f[0] * float(c >> 16 & 0xff)) & 0xff);
@@ -3332,7 +3377,7 @@ void Scene::RenderImmediatePolygons(int material, const ImmediateVertex* v, size
                 o.s = iv.u, o.t = iv.v, o.q = 1.0f;
                 o.fog = 0xff;
                 if (fogOn) {
-                    const int fv = int(m_vp.fog.x * vv[2] + m_vp.fog.y);
+                    const int fv = int(m_vp.fog.x * depth + m_vp.fog.y);
                     o.fog = uint8_t(fv < 0 ? 0 : (fv < 0x100 ? fv : 0xff));
                 }
             }

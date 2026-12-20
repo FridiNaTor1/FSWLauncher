@@ -359,6 +359,8 @@ public:
     // +0x124 at the draw (CParticleEffect::RenderSetup sets 0xffffffff).
     void RenderQuadList(int material, const ImmediateVertex* v, size_t count, render::DisplayList& list,
                         RenderStats* stats, uint32_t colour = 0xffffffffu);
+    // Four corners and a centre per fan. UVs are offsets from the projected screen position.
+    void RenderRefraction(const ImmediateVertex* v, size_t count, render::DisplayList& list, RenderStats* stats);
     void RenderTriList(int material, const ImmediateVertex* v, size_t count, render::DisplayList& list,
                        RenderStats* stats, uint32_t colour = 0xffffffffu);
     // WorldCLine 0x42ed48: a line list (PS2VertexRecord type 3) in world space with ZeroLine's "LineMtl" (state

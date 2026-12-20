@@ -897,7 +897,8 @@ bool frame() {
     else if (fsw::cycle::shell) {
         in.pad[0].connected = true;
 #ifdef FSW_LEVEL_CYCLER
-        if (!fsw::cycle::MenuWarmup() && !(fsw::cycle::scriptedOrders && MissionHudInput()) &&
+        if (!fsw::cycle::MenuWarmup() && !fsw::cycle::scriptedMenus &&
+            !(fsw::cycle::scriptedOrders && MissionHudInput()) &&
             MMI::BOLTVBlankCount % 8 == 2)
             in.pad[0].buttons = fsw::input::kCross;
 #endif

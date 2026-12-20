@@ -56,6 +56,7 @@ public:
     int item = 1, tossSlot = 4;
     bool highToss = true;  // +0x374 (GetRelativeOffset's bool out: false for the low toss, trigger 5)
     void HandleAxes(float x, float y, float dt);
+    void HandleMouse(int dx, int dy);
     void Update(const CAISoldier& soldier, float dt);
     void Submit(ZeroWorld& world, render::DisplayList& list, scene::RenderStats* stats);
     std::array<scene::Vec3, 64> points{};

@@ -4,6 +4,7 @@
 #include "languages.h"
 #include <random>
 #include "vita.h"
+#include "vita_encoder.h"
 #include "video/video_table.h"
 #include "platform/vita_pack.h"
 #include "assets/vfs.h"
@@ -244,6 +245,30 @@ int main() {
         const uint8_t sps[] = {0, 0, 0, 1, 0x67, 0x42}, idr[] = {0, 0, 1, 0x65}, p[] = {0, 0, 0, 1, 0x41, 0};
         CHECK(firstNalType(sps, sizeof sps) == 7 && firstNalType(idr, sizeof idr) == 5 && firstNalType(p, sizeof p) == 1);
         CHECK(firstNalType(sps, 3) == -1);
+    }
+    {
+        // Mixed start codes, SEI with an escaped start code, an SPS straddling the read buffer.
+        const std::string idr("\0\0\0\1\x67\0\0\1\x68\0\0\1\x06\0\0\3\1\0\0\1\x65", 21);
+        const std::string p("\0\0\0\1\x41", 5);
+        const auto inter = p + std::string(65534 - idr.size() - p.size(), 'x');
+        auto test = [&](const std::string& data, unsigned frames) {
+            std::istringstream input(data);
+            std::ostringstream output;
+            Movie info;
+            info.width = info.height = 32;
+            info.rate = 30;
+            info.scale = 1;
+            info.frames = frames;
+            return indexMovie(input, output, info) ? output.str() : std::string();
+        };
+        std::istringstream index(test(idr + inter + idr, 3));
+        Movie header;
+        uint32_t sizes[3];
+        CHECK(index.read(reinterpret_cast<char*>(&header), sizeof header) && header.frames == 3);
+        CHECK(index.read(reinterpret_cast<char*>(sizes), sizeof sizes));
+        CHECK(sizes[0] == idr.size() && sizes[1] == inter.size() && sizes[2] == idr.size());
+        CHECK(test(idr + p, 1).empty() && test(idr, 2).empty() && test(p, 1).empty());
+        CHECK(test(idr + idr.substr(0, 9), 1).empty() && test(idr + p.substr(0, 4), 1).empty());
     }
     for (auto count : {16u, 256u, 257u}) {
         fsw::render::TextureImage src;

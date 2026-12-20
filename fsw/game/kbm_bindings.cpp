@@ -207,6 +207,17 @@ std::vector<int> Bindings::Conflicts() const {
     return out;
 }
 
+std::string AdjustMouse(Bindings& b, int row, int direction) {
+    if (row == 2) {
+        b.mouseInvertY = (b.mouseInvertY + 4 + direction) % 3 - 1;
+        return b.mouseInvertY < 0 ? "Use profile" : b.mouseInvertY ? "On" : "Off";
+    }
+    int& value = row == 0 ? b.cameraSensitivity : b.cursorSensitivity;
+    // PC SetupControlsMenu 0x101a0000 ranges. Step by 16 for wheel / D-pad navigation.
+    value = std::clamp(value + 16 * direction, 0, row == 0 ? 254 : 256);
+    return std::to_string(value);
+}
+
 Bindings& PlayerBindings(int player) {
     static Bindings b[2] = {Bindings::Defaults(), Bindings::Defaults()};
     return b[player <= 0 ? 0 : 1];
@@ -223,6 +234,17 @@ Bindings ReadBindings(const ini::Document& doc, int player) {
     Bindings b = Bindings::Defaults();
     const ini::Section* s = doc.section(SectionName(player));
     if (!s) return b;
+    auto setting = [&](const char* name, int fallback, int low, int high) {
+        const auto* text = doc.find(s->name, name);
+        if (!text) return fallback;
+        int n;
+        std::istringstream input(*text);
+        if (!(input >> n) || !input.eof()) return fallback;
+        return std::clamp(n, low, high);
+    };
+    b.cameraSensitivity = setting("camera_sensitivity", b.cameraSensitivity, 0, 254);
+    b.cursorSensitivity = setting("cursor_sensitivity", b.cursorSensitivity, 0, 256);
+    b.mouseInvertY = setting("mouse_invert_y", b.mouseInvertY, -1, 1);
     // An older controls file may have assigned C already. Preserve that binding without firing two actions.
     bool hasView = false;
     for (const ini::Entry& e : s->entries) {
@@ -255,6 +277,9 @@ Bindings ReadBindings(const ini::Document& doc, int player) {
 
 void WriteBindings(const Bindings& b, ini::Document& doc, int player) {
     const std::string sec = SectionName(player);
+    doc.set(sec, "camera_sensitivity", std::to_string(b.cameraSensitivity));
+    doc.set(sec, "cursor_sensitivity", std::to_string(b.cursorSensitivity));
+    doc.set(sec, "mouse_invert_y", std::to_string(b.mouseInvertY));
     for (int c = 0; c < kCommandCount; ++c) {
         std::string v;
         for (int k : b.keys[size_t(c)]) {

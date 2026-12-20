@@ -118,6 +118,11 @@ void main() {
     vec4 c = cf;
     if ((pc.flags & F_TEXTURED) != 0) {
         vec2 uv = vSTQ.xy / vSTQ.z;
+        if (kGeneral && pc.tfx == 8) {
+            // Scene refraction. Clamp to this view's texel centres, including along a split-screen seam.
+            vec2 pixel = gl_FragCoord.xy + uv * pc.region.zw;
+            uv = clamp(pixel, pc.region.xy + 0.5, pc.region.xy + pc.region.zw - 0.5) / pc.texSize;
+        }
         if (kGeneral && (pc.flags & F_REGION_U) != 0) uv.x = wrapRegion(uv.x, pc.texSize.x, pc.region.x, pc.region.y, (pc.flags & F_REPEAT_U) != 0);
         if (kGeneral && (pc.flags & F_REGION_V) != 0) uv.y = wrapRegion(uv.y, pc.texSize.y, pc.region.z, pc.region.w, (pc.flags & F_REPEAT_V) != 0);
         vec4 sample0 = sampleLayer(uTex, uv, pc.sampling & 65535, false);
@@ -140,7 +145,7 @@ void main() {
         } else if (pc.tfx == 0) {         // MODULATE
             c.rgb = floor(cf.rgb * ct.rgb / 128.0);
             c.a = tcc ? floor(cf.a * ct.a / 128.0) : cf.a;
-        } else if (pc.tfx == 1) {  // DECAL
+        } else if (pc.tfx == 1 || pc.tfx == 8) {  // DECAL / refracted scene
             c.rgb = ct.rgb;
             c.a = tcc ? ct.a : cf.a;
         } else if (pc.tfx == 2) {  // HIGHLIGHT

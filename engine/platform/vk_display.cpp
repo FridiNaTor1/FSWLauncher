@@ -610,6 +610,13 @@ bool init(const Options& o) {
     app.apiVersion = VK_API_VERSION_1_1;
     VkInstanceCreateInfo ii{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     ii.pApplicationInfo = &app;
+#ifdef __APPLE__
+    // SDL supplies the Metal surface extensions. The Vulkan loader hides
+    // portability drivers such as MoltenVK unless the instance opts in.
+    exts.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
+    exts.push_back(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
+    ii.flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+#endif
     ii.enabledExtensionCount = uint32_t(exts.size());
     ii.ppEnabledExtensionNames = exts.data();
     if (vkCreateInstance(&ii, nullptr, &s.instance) != VK_SUCCESS) {
@@ -662,12 +669,28 @@ bool init(const Options& o) {
     qi.queueFamilyIndex = s.queueFamily;
     qi.queueCount = 1;
     qi.pQueuePriorities = &priority;
-    const char* swapExt = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+    const char* deviceExts[2]{};
+    uint32_t deviceExtCount = 0;
+    if (s.surface) deviceExts[deviceExtCount++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+#ifdef __APPLE__
+    // The device extension is mandatory when advertised. Its name macro
+    // requires the beta headers, although we use no beta structures.
+    uint32_t count = 0;
+    vkEnumerateDeviceExtensionProperties(s.physical, nullptr, &count, nullptr);
+    std::vector<VkExtensionProperties> supported(count);
+    vkEnumerateDeviceExtensionProperties(s.physical, nullptr, &count, supported.data());
+    for (const auto& extension : supported) {
+        if (std::strcmp(extension.extensionName, "VK_KHR_portability_subset") == 0) {
+            deviceExts[deviceExtCount++] = "VK_KHR_portability_subset";
+            break;
+        }
+    }
+#endif
     VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     di.queueCreateInfoCount = 1;
     di.pQueueCreateInfos = &qi;
-    di.enabledExtensionCount = s.surface ? 1 : 0;
-    di.ppEnabledExtensionNames = &swapExt;
+    di.enabledExtensionCount = deviceExtCount;
+    di.ppEnabledExtensionNames = deviceExts;
     VkPhysicalDeviceFeatures available{}, enabled{};
     vkGetPhysicalDeviceFeatures(s.physical, &available);
     enabled.samplerAnisotropy = available.samplerAnisotropy;

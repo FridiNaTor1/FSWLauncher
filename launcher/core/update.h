@@ -7,8 +7,7 @@
 // build date, each package's file name, size and SHA-256, and which package updates which kind of installation. The
 // manifest's notes (CHANGELOG.md's section for that version) are what the launcher shows as "what's new".
 //
-// Only two kinds of installation update themselves, recognised by the fsw-package.ini the release packaging puts
-// beside the programs (tools/release/package.py):
+// The release packaging identifies self-updating installations with fsw-package.ini:
 //   Linux AppImage    (kind linux-appimage, $APPIMAGE set by the AppImage runtime): the new AppImage is downloaded
 //                     beside the old one, checked, and renamed over it (one atomic rename, the old file's permissions).
 //   Windows portable  (kind windows-portable): the zip is downloaded into <folder>\.update, checked and unpacked. The
@@ -16,10 +15,12 @@
 //                     DLLs) runs from <folder>\.update\helper, waits for the launcher to exit, swaps the files (each
 //                     replaced file kept aside until the whole swap succeeded; any failure puts every old file back),
 //                     and starts the launcher again.
+//   macOS arm64       (kind macos-arm64, marker in Contents/Resources): verify the new app and atomically exchange
+//                     whole bundles on the same volume, keeping all signed resources together.
 // Android and the Vita have no update check (their packages are plain downloads on the release page).
 // Nothing outside the package's own files is touched: settings, saves and the game install live in the user's
-// config / data folders (settings.h), never in the package folder, and files the package does not contain (a mod, a
-// note the player put there) are left alone. A failed update keeps the old version and says why (update-result.ini,
+// config / data folders (settings.h), never in the package folder, and extra files beside the programs in a
+// Windows portable install are left alone. A failed update keeps the old version and says why (update-result.ini,
 // shown by the next start).
 #include <atomic>
 #include <cstdint>
@@ -38,7 +39,7 @@ namespace fs = std::filesystem;
 inline constexpr const char* kApiUrl = "https://api.github.com/repos/FridiNaTor1/FSWLauncher/releases/latest";
 inline constexpr const char* kReleasesPage = "https://github.com/FridiNaTor1/FSWLauncher/releases/latest";
 inline constexpr const char* kManifestName = "FSWLauncher-update.json";
-inline constexpr const char* kPackageMarker = "fsw-package.ini";  // beside the programs in a release package
+inline constexpr const char* kPackageMarker = "fsw-package.ini";
 // Test hooks: another API address (a local server), and with it a pretended version of this build (so a development
 // build can be tested). The version hook is ignored without the address.
 inline constexpr const char* kApiUrlEnv = "FSW_UPDATE_URL";
@@ -73,8 +74,8 @@ Release parseRelease(const std::string& apiJson, const std::string& manifestJson
 Release fetchLatest(const std::atomic<bool>* cancel = nullptr);
 
 // ------------------------------------------------------------ this installation
-enum class Kind { Unsupported, AppImage, WindowsPortable };
-const char* kindKey(Kind kind);  // "linux-appimage", "windows-portable", ""
+enum class Kind { Unsupported, AppImage, WindowsPortable, MacBundle };
+const char* kindKey(Kind kind);
 Kind kindFromKey(const std::string& key);
 struct Install {
     Kind kind = Kind::Unsupported;
@@ -98,7 +99,7 @@ void savePlan(const Plan& plan, const fs::path& file);
 Plan loadPlan(const fs::path& file);  // throws when it is not a plan
 // Downloads the package beside the installation, checks its size and SHA-256 against the manifest and unpacks it.
 // Nothing of the installation changes. Throws with a reason (the download is removed again).
-Plan stage(const Release& release, const Install& install, const net::Progress& progress, const std::atomic<bool>* cancel,
+Plan stage(const Release& release, Install install, const net::Progress& progress, const std::atomic<bool>* cancel,
            const Log& log);
 // The swap. Throws with a message for the player; the previous version stays in place on failure.
 void apply(const Plan& plan, const Log& log, int attempts = 40);
@@ -112,7 +113,7 @@ void launchHelper(const Plan& plan, bool restart);
 // --apply-update PLAN [--wait-pid PID] [--restart] [--attempts N]: the swap as its own process (the Windows helper;
 // tests). Writes the result file; returns the exit code (0 updated, 1 failed, 2 bad arguments).
 int applyMain(const std::vector<std::string>& args);
-// After the launcher's window closed with a staged plan: Linux applies it here, Windows hands it to the helper; the
+// After the launcher's window closed with a staged plan: Linux and macOS apply it here, Windows hands it to the helper; the
 // result is written for the next start, and (restart) the launcher starts again (the new one, or the old one after a
 // failure, which then shows why).
 void finish(const Plan& plan, bool restart);

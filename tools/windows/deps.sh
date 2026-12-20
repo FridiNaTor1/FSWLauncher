@@ -4,6 +4,7 @@ set -euo pipefail
 export PATH="${FSW_MINGW_ROOT:?Set FSW_MINGW_ROOT to LLVM/MinGW}/bin:$PATH"
 prefix=$PWD/build/windows-deps
 tool=$PWD/cmake/mingw.cmake
+encoder=$PWD/tools/release/build_encoder.sh
 mkdir -p "$prefix"/{include,lib} build/src
 cd build/src
 
@@ -56,6 +57,7 @@ build_lib opus-1.5.2 -DBUILD_SHARED_LIBS=OFF -DOPUS_BUILD_PROGRAMS=OFF -DOPUS_BU
     cp libcrypto.a "$prefix/lib/"
     cp -r include/openssl "$prefix/include/"
 )
+"$encoder" windows "$prefix/encoder" "$PWD"
 (
     cd ffmpeg-7.1.1
     ./configure \

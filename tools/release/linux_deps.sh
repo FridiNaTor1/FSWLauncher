@@ -2,11 +2,13 @@
 # The Linux release build's own libraries (RELEASING.md), built on Ubuntu 22.04 (the glibc baseline of the AppImage):
 #   SDL2 2.32.10   shared, with ALSA / PulseAudio / PipeWire / udev / HIDAPI / X11 / Wayland (all loaded at run time)
 #   FFmpeg 7.1.1   shared, LGPL, only the movies' decoders (the same set as tools/windows/deps.sh)
+#   ffmpeg       standalone GPL encoder for Vita preparation (build_encoder.sh)
 #   Vulkan SDK     LunarG 1.4.370.0: headers, the loader to link against (the system's at run time) and glslc
 # Every download is pinned by SHA-256. Usage: tools/release/linux_deps.sh <prefix> [vulkan] (CI caches the prefix;
 # "vulkan": only the Vulkan SDK, for the Windows cross build's headers and glslc).
 # The packages it needs from Ubuntu: see .github/workflows/release.yml (Linux job, "Build packages").
 set -euo pipefail
+scripts=$(cd "$(dirname "$0")" && pwd)
 prefix=$(realpath -m "${1:?usage: linux_deps.sh <prefix> [vulkan]}")
 only=${2:-}
 jobs=${JOBS:-4}
@@ -56,8 +58,11 @@ if [[ ! -f $prefix/lib/libSDL2-2.0.so.0 ]]; then
     done
 fi
 
+ffmpeg=$(fetch https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz 733984395e0dbbe5c046abda2dc49a5544e7e0e1e2366bba849222ae9e3a03b1)
+if [[ ! -x $prefix/encoder/bin/ffmpeg ]]; then
+    "$scripts/build_encoder.sh" linux "$prefix/encoder" "$prefix/dl"
+fi
 if [[ ! -f $prefix/lib/libavcodec.so ]]; then
-    ffmpeg=$(fetch https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz 733984395e0dbbe5c046abda2dc49a5544e7e0e1e2366bba849222ae9e3a03b1)
     tar -xJf "$ffmpeg" -C "$prefix/src"
     (
         cd "$prefix/src/ffmpeg-7.1.1"

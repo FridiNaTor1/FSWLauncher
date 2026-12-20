@@ -80,11 +80,13 @@ int __wrap_sceKernelFreeMemBlock(SceUID id) {
 #include "game/scene_manager.h"
 #include "interface/crc.h"
 #include "mmi/audio.h"
+#include "mmi/system.h"
 #include "audio/mixer.h"
 #include "script/checkpoint.h"
 #include "ui/multiplayer.h"
 #include "ui/profile.h"
 #include "script/script_manager.h"
+#include "script/training.h"
 #include "ui/shell.h"
 #include "ui/ui_menu.h"
 #include "render/display_list.h"
@@ -632,10 +634,73 @@ void syncProbe(int tick) {
                  unsigned(CRandomManager::Get()->HashState()), count, unsigned(digest));
 }
 
+// Retry through the failure prompt, then use the pause menu's confirmation.
+// During pause the simulation tick stands still, so advance one menu per frame.
+void reload(int tick) {
+    static int attempt, menuFrame;
+    const int level = steps.front().level;
+    // Take a clean checkpoint, then alternate knocked-out and dead soldiers
+    // on subsequent attempts. The lesson controls its own invincibility.
+    if (tick == sampleTick - 12 && attempt > 0 && attempt < passes * 2) {
+        auto* team = game::CAIManager::Get()->GetTeamFromUI(1);
+        if (team && team->leader) team->leader->QueueDamageState(attempt % 2 ? 4 : 6);
+    }
+    if (tick < sampleTick) return;
+    if (menuFrame) {
+        if (++menuFrame == 2) CallFunctionalButton(CalcStrCRC("SETUP_REDEPLOY_MENU"), nullptr);
+        else if (menuFrame == 3) CallFunctionalButton(CalcStrCRC("CONFIRM_REDEPLOY"), nullptr);
+        else {
+            UIMB_Button1Pressed();
+            menuFrame = 0;
+            scriptedMenus = false;
+            ++attempt;
+        }
+        return;
+    }
+    if (tick != sampleTick) return;
+    const bool lesson = CSettings::Get()->levelCRC == CSettings::s_TrainingCRC;
+    const auto bytes = MissionHandler::ReplayStart().size();
+    int down = 0, dead = 0;
+    for (auto* actor : game::CAIManager::Get()->AllSoldiers()) {
+        if (!actor->human || actor->side != 0) continue;
+        down += actor->human->bodyState == 4;
+        dead += actor->human->bodyState == 6;
+    }
+    MMI::BootLog("reload %d %s restored %zu bytes, down %d dead %d", attempt, CSettings::Get()->pakPath,
+                 bytes, down, dead);
+    if (attempt && level >= 0 && (!bytes || CSettings::Get()->missionIndex1000 != level))
+        return MissionHandler::Shutdown();
+    if (attempt == passes * 2) {
+        ++index;
+        return ExitOnlineMission();
+    }
+    if (!attempt && !lesson && !script::SaveCheckpoint(ChapterCheckpoint())) return MissionHandler::Shutdown();
+    if (attempt < passes) {
+        ++attempt;
+        auto* scripts = script::CScriptManager::Get();
+        if (!lesson) return scripts->LoseMission(nullptr, 0, 0);
+        for (const auto& item : scripts->Scripts())
+            if (auto* training = dynamic_cast<script::LessonBase*>(item.get()); training && training->active) {
+                training->OnLessonFailed();
+                return;
+            }
+        return MissionHandler::Shutdown();
+    }
+    // Unlock this chapter on the test profile. Training's Redeploy opens
+    // the campaign selector, whose default destination is Chapter 1.
+    auto* profiles = CProfileManager::Get();
+    if (level > 0 && level < 14)
+        profiles->Profile(profiles->GetCurrentProfileIdx()).chaptersDone |= (1u << level) - 1;
+    scriptedMenus = true;
+    SetupPauseMenu(true);
+    menuFrame = 1;
+}
+
 void play(int tick) {
 #ifndef __vita__
     probe(tick);
 #endif
+    if (mode == "reload") return reload(tick);
     // (online: FSW_DEV_CYCLE_TICK, else tick 30)
     if (online) syncProbe(tick);
     // Peers can leave the previous mission on different ticks. Compare and schedule orders
@@ -693,7 +758,10 @@ bool Start(std::string_view sequence) {
         mission = play;
         return true;
     }
-    if (sequence == "benchmark") {
+    if (sequence == "reload") {
+        // Two retries and two Redeploys from Chapter 2's Oscar checkpoint.
+        steps = {{1, 1, Retreat}};
+    } else if (sequence == "benchmark") {
         // Lesson 1, Chapter 1 and Chapter 4. Hold the first menu for
         // the same number of frames as the missions.
         steps = {{1, -5, Retreat}, {1, 0, Retreat}, {1, 3, Retreat}};
@@ -702,7 +770,7 @@ bool Start(std::string_view sequence) {
     tracking = true;
     mode = sequence;
     if (mode != "repeat") sampleTick = 100;
-    passes = mode == "repeat" ? 10 : 1;
+    passes = mode == "repeat" ? 10 : mode == "reload" ? 2 : 1;
     shell = menu;
     mission = play;
     return true;
@@ -720,17 +788,18 @@ bool Start() {
     // started at FSW_DEV_BEHAVIOR_TICK, shots at FSW_DEV_CYCLE_SHOT_TICKS (comma list), retreat at the sample tick
     // "levelsave": the same, but a Kilo save at the sample tick, then the mission again from that save and a retreat
     // at the sample tick of the loaded run
-    if (mode == "level" || mode == "levelsave") {
+    // "reload": FSW_DEV_CYCLE retries via Cross, then the same number via Pause / Redeploy
+    const bool singleLevel = mode == "level" || mode == "levelsave" || mode == "reload";
+    if (singleLevel) {
         const char* level = std::getenv("FSW_DEV_CYCLE_LEVEL");
         if (!level) return false;
-        if (mode == "level") steps = {{1, std::atoi(level), Retreat}};
+        if (mode != "levelsave") steps = {{1, std::atoi(level), Retreat}};
         else steps = {{1, std::atoi(level), Save}, {1, std::atoi(level), Continue}};
     } else if (const char* level = std::getenv("FSW_DEV_CYCLE_LEVEL"); level && online) {
         steps = {{1, std::atoi(level), Retreat}};  // host / guest: one chapter
     }
     if (!path || passes < 1 ||
-        (mode != "all" && mode != "short" && mode != "repeat" && mode != "level" && mode != "levelsave" && !split &&
-         !online))
+        (mode != "all" && mode != "short" && mode != "repeat" && !singleLevel && !split && !online))
         return false;
     if (const char* tick = std::getenv("FSW_DEV_CYCLE_TICK")) {
         sampleTick = onlineTick = std::atoi(tick);

@@ -138,8 +138,12 @@ struct Curl {
         Curl c;
         if (const char* v = std::getenv("FSW_HTTP_NO_LIBCURL"); v && *v) return c;  // tests: the curl program path
         void* lib = nullptr;
+#ifdef __APPLE__
+        lib = dlopen("/usr/lib/libcurl.4.dylib", RTLD_NOW | RTLD_LOCAL);
+#else
         for (const char* name : {"libcurl.so.4", "libcurl-gnutls.so.4", "libcurl.so"})
             if ((lib = dlopen(name, RTLD_NOW | RTLD_LOCAL))) break;
+#endif
         if (!lib) return c;
         auto sym = [&](auto& target, const char* name) { target = reinterpret_cast<std::remove_reference_t<decltype(target)>>(dlsym(lib, name)); };
         sym(c.easyInit, "curl_easy_init");

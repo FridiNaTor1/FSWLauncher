@@ -8,6 +8,7 @@
 #include "game/hud_cmd.h"
 #include "game/kbm_bindings.h"
 #include "main/settings.h"
+#include "script/script_manager.h"
 #include "render/frame_layout.h"
 #include "scene/viewport.h"
 #include "ui/ui_kbm.h"
@@ -61,7 +62,8 @@ void MapToPad(PlayerInput& p, const Bindings& b, const input::KbmState& now, int
         p.escapeFromMenu = now.key(41);
     }
     const KbmState& prev = p.prev;
-    p.lookMode = KeyboardPointer() && !PointerState();
+    const bool keyboard = KeyboardPointer();
+    p.lookMode = keyboard && !PointerState();
     auto down = [&](int c) { return CommandDown(b, c, now, prev); };
     uint16_t bits = 0;
     // ACTION is the PS2's Cross in every HUD state; the team state's own PC meaning (the target cursor) is
@@ -94,50 +96,60 @@ void MapToPad(PlayerInput& p, const Bindings& b, const input::KbmState& now, int
     p.gpsX = (down(kSelectR) ? 1 : 0) - (down(kSelectAR) ? 1 : 0);
     p.gpsY = (down(kSelectTL) ? 1 : 0) - (down(kSelectG) ? 1 : 0);
     // TAKE_COVER and the grenade / indirect commands: the PC's own HUD ids 18..22, edges for CHUDCmd::Update
-    p.pcDown = p.pcUp = 0;
+    // A lockstep wait can poll several times before the next HUD tick consumes these edges.
+    if (!keyboard) p.pcDown = p.pcUp = 0;
     for (int c = kTakeCover, id = 18; id <= 22; c = c == kTakeCover ? kFragGrenade : c + 1, ++id) {
         const bool was = CommandDown(b, c, prev, prev), is = down(c);
         if (is && !was) p.pcDown |= 1u << (id - 18);
         if (was && !is) p.pcUp |= 1u << (id - 18);
     }
     // Captured mouse: the motion is the camera's (the window layer reports relative motion as a running position).
-    p.lookX = p.lookY = 0;
-    if (p.lookMode) {
-        if (now.hasMousePosition && prev.hasMousePosition) {
-            p.lookX = now.mouseX - prev.mouseX;
-            p.lookY = now.mouseY - prev.mouseY;
-        }
-        const bool cursorHeld = down(kMovementCursor);
-        p.movementCursorReleased = p.movementCursorHeld && !cursorHeld;
-        p.movementCursorHeld = cursorHeld;
-        pad.buttons |= bits;
-        pad.connected = true;
-        SetPressuresFromButtons(pad);
-        p.prev = now;
-        return;
-    }
-    // The touch controls own the pointer (TouchPointer) and the MOVEMENT_CURSOR command while touch is in use.
-    if (gTouch) {
-        pad.buttons |= bits;
-        pad.connected = true;
-        SetPressuresFromButtons(pad);
-        p.prev = now;
-        return;
-    }
-    // The first absolute position can also arrive with a stationary click.
-    const bool resized = viewW != p.pointerViewWidth || viewH != p.pointerViewHeight;
-    if (viewW > 0 && viewH > 0 &&
-        ((now.hasMousePosition && (clicked || !prev.hasMousePosition || resized)) ||
-         now.mouseX != prev.mouseX || now.mouseY != prev.mouseY)) {
-        p.pointerX = NormalizePointer(now.mouseX, viewW);
-        p.pointerY = NormalizePointer(now.mouseY, viewH);
-        p.pointerMoved = true;
+    if (!p.lookMode) p.lookX = p.lookY = 0;
+    if (keyboard) {
         p.pointerViewWidth = viewW;
         p.pointerViewHeight = viewH;
+        if (now.hasMousePosition && prev.hasMousePosition) {
+            auto delta = [](int a, int b) { return int(std::clamp<int64_t>(int64_t(a) - b, -32768, 32767)); };
+            const int dx = delta(now.mouseX, prev.mouseX), dy = delta(now.mouseY, prev.mouseY);
+            if (p.lookMode) {
+                // Several VBlanks can pass during a LAN frame wait. Input::Query consumes
+                // all motion since the last game tick, once.
+                p.lookX = std::clamp(p.lookX + dx, -32768, 32767);
+                p.lookY = std::clamp(p.lookY + dy, -32768, 32767);
+            } else if (viewW > 0 && viewH > 0) {
+                // DirectInput 0x10454e00 -> 0x10454ca0: scale the count delta in pixels, then
+                // clamp and convert to 14-bit pointer coordinates. Round back to the nearest
+                // pixel before the next step so a stationary axis never drifts.
+                const int gain = 64 + 192 * std::min(b.cursorSensitivity, 255) / 256;
+                auto move = [gain](int pos, int counts, int extent) {
+                    if (!counts) return pos;
+                    const int pixel = int((int64_t(pos) * extent + 8192) / 16384);
+                    return NormalizePointer(std::clamp(pixel + counts * gain / 192, 0, extent - 1), extent);
+                };
+                p.pointerX = move(p.pointerX, dx, viewW);
+                p.pointerY = move(p.pointerY, dy, viewH);
+                p.pointerMoved |= dx != 0 || dy != 0;
+            }
+        }
+    } else if (!gTouch) {
+        // The first absolute position can also arrive with a stationary click.
+        const bool resized = viewW != p.pointerViewWidth || viewH != p.pointerViewHeight;
+        if (viewW > 0 && viewH > 0 &&
+            ((now.hasMousePosition && (clicked || !prev.hasMousePosition || resized)) ||
+             now.mouseX != prev.mouseX || now.mouseY != prev.mouseY)) {
+            p.pointerX = NormalizePointer(now.mouseX, viewW);
+            p.pointerY = NormalizePointer(now.mouseY, viewH);
+            p.pointerMoved = true;
+            p.pointerViewWidth = viewW;
+            p.pointerViewHeight = viewH;
+        }
     }
-    const bool cursorHeld = down(kMovementCursor);
-    p.movementCursorReleased = p.movementCursorHeld && !cursorHeld;
-    p.movementCursorHeld = cursorHeld;
+    // TouchPointer supplies its own MOVEMENT_CURSOR edges.
+    if (!gTouch) {
+        const bool cursorHeld = down(kMovementCursor);
+        p.movementCursorReleased = (keyboard && p.movementCursorReleased) || (p.movementCursorHeld && !cursorHeld);
+        p.movementCursorHeld = cursorHeld;
+    }
     pad.buttons |= bits;
     pad.connected = true;
     SetPressuresFromButtons(pad);
@@ -253,10 +265,9 @@ void CentrePointer() {
 // poll FUN_10454e00 sums lX / lY into DAT_10a23844 / 48, Input::Query hands them over and clears them), each
 // replaced by 450 (DAT_106df088) x dt, truncated, while its arrow keys are held (right / down add, left / up
 // subtract), kept as shorts; CameraHData / CameraVData negate them (FUN_1032de60), FUN_1032de80 scales them by the
-// camera sensitivity (CSettings +0x248, 0xc0 from DefaultControlsMenu 0x101a14f0; the port has no slider for it):
+// camera sensitivity (CSettings +0x248, 0xc0 from DefaultControlsMenu 0x101a14f0):
 // (((256 - 64) x s / 256 + 64) x v) / 256, both divisions truncating; FUN_1032ef20 sends each as v x 0.0091552455
 // (MAxisMove) to the camera: CMainCamera::HandleAxes 0x101ffe50 (HandlePcAxes).
-constexpr int kCameraSensitivity = 0xc0;
 int PcAxisScale(int v, int sensitivity) {
     int s = (0x100 - 64) * sensitivity;
     s = (s + ((s >> 31) & 0xff)) >> 8;
@@ -266,10 +277,13 @@ int PcAxisScale(int v, int sensitivity) {
 int PcAxisInvert(int v) { return v == -0x8000 ? 0x7fff : -v; }
 
 void HudTick(float dt) {
+    if (coop::Split() && coop::Index()) return;
+    PlayerInput& p = Player();
+    int x = p.lookX, y = p.lookY;
+    p.lookX = p.lookY = 0;
     if (!UsingPointer()) return;
     CCameraManager* m = CCameraManager::Get();
     if (!m) return;
-    PlayerInput& p = Player(0);
     // CHUDGPSState::HandleAxes 0x10305360: the PC's GPS map scrolls by the held SELECT_* counts each tick, as the
     // camera stick does on the PS2 (CHUDGPS::HandleAxes, axes 2); the mouse does not move it
     CHUDCmd* gps = CHUDCmd::Get();
@@ -279,33 +293,38 @@ void HudTick(float dt) {
     }
     // FUN_10304620 runs from CHUDMoveCursorState's Update (0x10306830) and the grenade state's: the edge scroll
     if (PointerState()) {
-        EdgeScroll(p, *m->Main(), dt);
+        EdgeScroll(p, *m->Main(), dt, PlayerBindings().cursorSensitivity);
         return;
     }
     // the grenade state (CHUDGrenadeState::Enter 0x103058a0 each tick): the held arrow keys (BaseHandleButton's
     // MOVE_* counts) aim the grenade arc as the PS2's left stick
     CHUDCmd* h = CHUDCmd::Get();
-    if (h->State() == &CHUDGrenadeState::s_Instance && (p.moveH || p.moveV))
-        h->State()->HandleAxes(*h, 1, float(p.moveH), float(p.moveV), dt);
+    if (h->State() == &CHUDGrenadeState::s_Instance && !CTargetCursor::Get()->active) {
+        if (p.moveH || p.moveV) h->State()->HandleAxes(*h, 1, float(p.moveH), float(p.moveV), dt);
+        if ((x || y) && KeyboardPointer() && !script::CScriptManager::Get()->GetAnalogIsLocked(1, true))
+            h->grenade.HandleMouse(x, y);
+        return;
+    }
     if (!MouseLooks()) return;
     // the camera axes every tick, as FUN_1032ef20 sends them (zero included)
-    int x = int(int16_t(std::clamp(p.lookX, -0x8000, 0x7fff))), y = int(int16_t(std::clamp(p.lookY, -0x8000, 0x7fff)));
     const int step = int(450.0f * dt);
     if (p.moveH) x = int16_t(p.moveH * step);
     if (p.moveV) y = int16_t(p.moveV * step);
-    if (const CSettings* st = CSettings::Get()) {
-        if (st->cameraH) x = int16_t(PcAxisInvert(x));
-        if (st->cameraV) y = int16_t(PcAxisInvert(y));
-    }
-    x = int16_t(PcAxisScale(x, kCameraSensitivity));
-    y = int16_t(PcAxisScale(y, kCameraSensitivity));
+    const auto& b = PlayerBindings();
+    const CSettings* st = CSettings::Get();
+    if (st && st->cameraH) x = PcAxisInvert(x);
+    const bool invertY = (b.mouseInvertY < 0 || p.moveV) ? st && st->cameraV : b.mouseInvertY != 0;
+    if (invertY) y = PcAxisInvert(y);
+    x = PcAxisScale(x, b.cameraSensitivity);
+    y = PcAxisScale(y, b.cameraSensitivity);
     m->Main()->HandlePcAxes(float(x) * 0.0091552455f, float(y) * 0.0091552455f);
 }
 
 bool MouseLooks() {
     if (!UsingPointer() || PointerState() || !Player(0).lookMode) return false;
     const CHUDCmd* h = CHUDCmd::Get();
-    return h->State() != &CHUDGPSState::s_Instance && h->State() != &CHUDGrenadeState::s_Instance;
+    return h->State() != &CHUDGPSState::s_Instance &&
+           (h->State() != &CHUDGrenadeState::s_Instance || CTargetCursor::Get()->active);
 }
 
 }  // namespace fsw::game::kbm

@@ -571,6 +571,14 @@ void CMainCamera::UpdateAngularMotion(float dt) {
     const float resist = azimuthResist[size_t(view)];
     float r = resist;
     const CameraInputState& in = CameraInput();
+    // PC FUN_10200450: in team follow outside a cinematic, +0x334 is displacement.
+    // The pad path below integrates acceleration instead and would scale counts by dt twice.
+    if (pcAxes && state == 1 && !(CHUDCmd::Get()->flags & 0x1000)) {
+        azimuth += ((in.camFlags >> 3) & 1 ? -0.75f : 0.75f) * stick;
+        CFCamMisc::RenormAng(&azimuth);
+        stick = 0;
+        return;
+    }
     if (!in.uiOpt1 && in.movementCursorState != 0) {
         // the movement cursor pulls the camera round (_FollowCursorFactor / _FollowCursorResist)
         const float az = Zero_atan2(in.movementCursorPos.z - refFiltered.z, in.movementCursorPos.x - refFiltered.x);
@@ -664,6 +672,7 @@ void CMainCamera::HandlePcAxes(float x, float y) {
     }
     if ((flags >> 3) & 1) x *= 0.5f;
     stick = x;
+    pcAxes = true;
     if (state == 1) {
         const float inv = (CameraInput().camFlags >> 1) & 1 ? -1.0f : 1.0f;
         const float v = inclination - inv * y * 0.4f;
@@ -683,6 +692,7 @@ void CMainCamera::HandleAxes(float x, float y, float dt) {
         mc->SetActiveState(CMovementCursor::kStateCamera, mc->GetSoldierPos());
     }
     if ((flags >> 3) & 1) sx *= 0.5f;  // s_ZoomRotSpeed 0x70e6b8
+    pcAxes = false;
     stick = sx;
     if (state == 1) {
         const float inv = (in.camFlags >> 1) & 1 ? -1.0f : 1.0f;

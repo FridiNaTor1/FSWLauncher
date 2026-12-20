@@ -1,8 +1,10 @@
 #include "effects/particle_render.h"
 
+#include <array>
 #include <cmath>
 
 #include "mmi/trig.h"
+#include "zero/random.h"
 
 namespace fsw::effects {
 
@@ -10,9 +12,41 @@ using scene::ImmediateVertex;
 using scene::Mat4;
 using scene::Vec3;
 
-void ParticleRenderer::Setup(scene::Scene* scene, const ParticleLibrary& lib, bool pcLevel) {
+namespace {
+constexpr uint32_t kHeatTexture = 0xf123331c;  // CalcStrCRC("heat")
+
+// FSW.dll 0x101effa0 fills 128 pairs once. Use a private generator so drawing PC art never moves a game stream.
+const auto& HeatOffsets() {
+    static const auto table = [] {
+        ZeroRandom rand;
+        std::array<std::array<float, 2>, 128> offsets;
+        // PC ZeroRandom::GetRandFloat (0x103e7d80) uses the entire 32-bit result.
+        for (auto& pair : offsets)
+            for (float& f : pair) f = float(rand.GetRand()) * 0x1p-32f * 0.02f - 0.01f;
+        return offsets;
+    }();
+    return table;
+}
+
+// Render 0x101eec20 ignores rotation. The four edges stay fixed, only the centre sample moves.
+void HeatFans(const ParticleEmitter& em, const Mat4& cam, std::vector<ImmediateVertex>& out) {
+    const auto& table = HeatOffsets();
+    em.ForEach([&](const Particle& p) {
+        const auto& jitter = table[p.index & 127];
+        const Vec3 a = cam.Row(1) * p.size, b = cam.Row(2) * p.size;
+        out.push_back({p.pos + a + b});
+        out.push_back({p.pos + a - b});
+        out.push_back({p.pos - a - b});
+        out.push_back({p.pos - a + b});
+        out.push_back({p.pos, 0xffffffffu, jitter[0] * p.colour[3] / 255.f, jitter[1] * p.colour[3] / 255.f});
+    });
+}
+}  // namespace
+
+void ParticleRenderer::Setup(scene::Scene* scene, const ParticleLibrary& lib, Heat heat) {
     m_renderers.clear();
     m_scene = scene;
+    m_heat = heat;
     if (!scene) return;
     for (const ParticleDesc& d : lib.descs) {
         if (d.geometry == 0 || d.geometryType != ParticleGeometry::Texture) continue;
@@ -22,17 +56,12 @@ void ParticleRenderer::Setup(scene::Scene* scene, const ParticleLibrary& lib, bo
         if (known) continue;
         Entry e;
         e.key = k;
-        // the standard renderer's constructor: UseSurface(CRC) and, for blend 0 / 1, XBVideo::CreateMaterial with
-        // {CalcStrID("ParticleNormal" / "ParticleAdditive"), 0x534 / 0xf34, 0, 1 surface}
-        // STAND-IN: FSW.dll's CParticleHeatTextureRenderer (the PC's heat haze over fires, particle_render.h) is not
-        // ported yet: its particles draw nothing here, which is also how they look on the PS2 (transparent texture).
-        // The real thing needs a copy of the scene picture as a texture (Vulkan and GXM) and Render 0x101eec20's
-        // five-vertex fans with the back-buffer UVs and the DAT_1073f080 jitter table.
-        constexpr uint32_t kHeatTexture = 0xf123331c;  // CalcStrCRC("heat")
-        if (pcLevel && k.geometry == kHeatTexture) {
+        if (heat != Heat::Texture && k.geometry == kHeatTexture) {
             m_renderers.push_back(e);
             continue;
         }
+        // the standard renderer's constructor: UseSurface(CRC) and, for blend 0 / 1, XBVideo::CreateMaterial with
+        // {CalcStrID("ParticleNormal" / "ParticleAdditive"), 0x534 / 0xf34, 0, 1 surface}
         if (k.blend == 0 || k.blend == 1) {
             scene::SceneMaterial sm;
             scene::MaterialDesc md;
@@ -53,6 +82,7 @@ void ParticleRenderer::Setup(scene::Scene* scene, const ParticleLibrary& lib, bo
 void ParticleRenderer::Clear() {
     m_renderers.clear();
     m_scene = nullptr;
+    m_heat = Heat::Texture;
 }
 
 int ParticleRenderer::Material(const RendererKey& k) const {
@@ -142,7 +172,12 @@ void ParticleRenderer::RenderSetup(scene::Scene& scene, const ParticleEffect& e,
         for (int i = 0; i < g.count && at + size_t(i) < rl.size(); ++i) n += rl[at + size_t(i)]->alive;
         const int material = Material(g.renderer);
         // BeginRender: nothing for no particles or no material
-        if (n != 0 && material >= 0) {
+        if (n && m_heat == Heat::Refraction && g.renderer.geometry == kHeatTexture && scene.pcProps) {
+            quads.clear();
+            for (int i = 0; i < g.count && at + size_t(i) < rl.size(); ++i)
+                HeatFans(*rl[at + size_t(i)], cam, quads);
+            scene.RenderRefraction(quads.data(), quads.size(), list, st);
+        } else if (n != 0 && material >= 0) {
             quads.clear();
             for (int i = 0; i < g.count && at + size_t(i) < rl.size(); ++i)
                 BuildQuads(g.renderer, *rl[at + size_t(i)], world, cam, &quads);

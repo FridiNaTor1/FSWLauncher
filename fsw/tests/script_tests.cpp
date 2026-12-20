@@ -8,10 +8,12 @@
 #include "game/dev_protection.h"
 #include <algorithm>
 #include <cfloat>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -422,6 +424,153 @@ void testThirdAssetCheckpoint() {
     ai->Reset();
 }
 
+void testCameraCheckpoint() {
+    using namespace game;
+    auto* sm = CScriptManager::Get();
+    auto* ai = CAIManager::Get();
+    sm->Reset();
+    sm->Activate();
+    ai->Reset();
+    ZeroWorld world;
+    auto tables = std::make_unique<SoldierTables>();
+    CSoldier alpha, bravo, rifle;
+    auto add = [&](CSoldier& s, uint32_t name, uint32_t team, int role) {
+        s.world = &world;
+        s.node = world.NewObject(name);
+        s.tables = tables.get();
+        s.aiSoldier = ai->NewSoldier(name, &s, role, 0);
+        ai->AddUSSoldier(s.aiSoldier, team);
+    };
+    add(alpha, 1, kTeam0, 4);
+    add(bravo, 2, kTeam1, 4);
+    add(rifle, 3, kTeam1, 1);
+    auto setup = [&] {
+        auto* hud = CHUDCmd::Get();
+        hud->Reset();
+        hud->world = &world;
+        CCameraManager::Get()->Reset();
+        CCameraManager::Get()->Setup(nullptr);
+        hud->SwitchTeams(hud->GetDefaultTeam(), true);
+    };
+    setup();
+    auto* hud = CHUDCmd::Get();
+    hud->SwitchTeams(2, true);
+    hud->viewed = rifle.aiSoldier;
+    auto* cam = CCameraManager::Get()->Main();
+    // Main camera, even during a blend. The control azimuth can differ from the forward row.
+    CCameraManager::Get()->SetActiveCamera(kCamBlend);
+    CFCamMisc::CalcOrient(-0.2f, 0.1f, &cam->physics.matrix);
+    cam->physics.CutTo({-82.18017f, 2.07331f, -41.28867f}, -0.2f, 0.1f);
+    cam->azimuth = -0.12936f;
+    const auto save = CaptureCheckpoint(Checkpoint::Oscar);
+    setup();
+    cam->physics.velocity = {1, 2, 3};
+    const auto at = save.find(" Cameras ");
+    CHECK(at != std::string::npos);
+    if (at != std::string::npos) {
+        CHECK(!DevRestoreCheckpoint(Checkpoint::Oscar, save.substr(0, save.rfind(' '))));
+        CHECK(!DevRestoreCheckpoint(Checkpoint::Oscar, save.substr(0, at) + " Cameras 1 99"));
+        CHECK(hud->GetCurrTeam() == 1 && cam->physics.velocity.x == 1);
+    }
+    CHECK(DevRestoreCheckpoint(Checkpoint::Oscar, save));
+    CHECK(hud->GetCurrTeam() == 2 && hud->viewed == bravo.aiSoldier && hud->selected == bravo.aiSoldier);
+    CHECK(cam->viewed == bravo.node && cam->reference == bravo.node && cam->state == 1);
+    const auto p = cam->GetWorldMatrix().Translation();
+    CHECK(p.x == -82.18017f && p.y == 2.07331f && p.z == -41.28867f);
+    CHECK(cam->azimuth == -0.12936f && cam->physics.velocity.x == 0);
+    CHECK(std::fabs(cam->physics.azimuth.value + 0.2f) < 0.001f);
+    CHECK(std::fabs(cam->physics.inclination.value - 0.1f) < 0.001f);
+    if (at != std::string::npos) {
+        auto legacy = save.substr(0, at);
+        legacy.replace(legacy.find("World19"), 7, "World18");
+        setup();
+        CHECK(DevRestoreCheckpoint(Checkpoint::Oscar, legacy));
+        CHECK(hud->viewed == bravo.aiSoldier && cam->reference == bravo.node);
+    }
+    coop::Configure(coop::Mode::Online);
+    setup();
+    CHECK(DevRestoreCheckpoint(Checkpoint::Oscar, save));
+    CHECK(hud->GetCurrTeam() == 1 && hud->viewed == alpha.aiSoldier && cam->azimuth != -0.12936f);
+    coop::Configure(coop::Mode::Split);
+    coop::ForEachView([&] {
+        setup();
+        CCameraManager::Get()->Main()->azimuth = 0.5f + coop::Index();
+    });
+    const auto split = CaptureCheckpoint(Checkpoint::Oscar);
+    coop::ForEachView(setup);
+    CHECK(DevRestoreCheckpoint(Checkpoint::Oscar, split));
+    coop::ForEachView([&] {
+        CHECK(CCameraManager::Get()->Main()->azimuth == 0.5f + coop::Index());
+        CHECK(CHUDCmd::Get()->viewed == (coop::Index() ? bravo.aiSoldier : alpha.aiSoldier));
+        CHUDCmd::Get()->Reset();
+        CCameraManager::Get()->Reset();
+    });
+    coop::Configure(coop::Mode::Solo);
+    sm->Reset();
+    ai->Reset();
+}
+
+void testCarryCheckpoint() {
+    auto* sm = CScriptManager::Get();
+    sm->Reset();
+    sm->Activate();
+    auto* ai = game::CAIManager::Get();
+    ai->Reset();
+    game::CSoldier alpha, bravo, patient;
+    auto tables = std::make_unique<game::SoldierTables>();
+    alpha.tables = patient.tables = tables.get();
+    auto* helper = alpha.aiSoldier = ai->NewSoldier(1, &alpha, 4, 0);
+    auto* casualty = patient.aiSoldier = ai->NewSoldier(2, &patient, 1, 0);
+    ai->AddUSSoldier(helper, game::kTeam0);
+    ai->AddUSSoldier(casualty, game::kTeam0);
+    ai->AddUSSoldier(ai->NewSoldier(3, nullptr, 4, 0, &bravo), game::kTeam1);
+    auto* hud = game::CHUDCmd::Get();
+    hud->SwitchTeams(1, true);
+    patient.bodyState = 4;
+    ai->RemoveCasualty(*casualty);
+    casualty->flags98 |= 0x80;
+    patient.carrier = &alpha;
+    alpha.carried = &patient;
+    alpha.idleReq = game::IDLE_KNL_CARRY;
+    auto saved = CaptureCheckpoint(Checkpoint::Kilo);
+    const auto start = saved.find(" Carry ");
+    CHECK(saved.find(" Carry 1 2 0 ") != std::string::npos);
+    auto reset = [&] {
+        patient.bodyState = 0;
+        patient.carrier = alpha.carried = nullptr;
+        patient.bodyBlendTime = -1;
+        helper->flags98 = 1ull << 31;
+        casualty->flags98 = 0;
+        ai->Rejoin(*casualty);
+        CHECK(hud->GetAISoldier(4) == casualty);
+    };
+    auto restore = [&](const std::string& snapshot) {
+        CHECK(DevRestoreCheckpoint(Checkpoint::Kilo, snapshot));
+        CHECK(helper->IsCarrying() && casualty->IsCarried());
+        CHECK(alpha.carried == &patient && patient.carrier == &alpha && patient.bodyBlendTime == 1.25f);
+        CHECK((helper->flags98 & ((1ull << 31) | (1ull << 35))) == (1ull << 35));
+        CHECK(casualty->IsDeadOrKnockedOut() && (casualty->flags98 & 0x80));
+        CHECK(casualty->team == helper->team && helper->team->soldiers.size() == 1);
+        CHECK(hud->GetAISoldier(4) == helper && helper->team->leader == helper);
+    };
+    reset();
+    if (start != std::string::npos) {
+        for (const char* invalid : {"", "1 1", "1 9", "1 2 1 2"}) {
+            auto bad = saved;
+            bad.replace(start + 7, 3, invalid);
+            CHECK(!DevRestoreCheckpoint(Checkpoint::Kilo, bad));
+            CHECK(!alpha.carried && !patient.carrier && patient.bodyState == 0);
+        }
+        auto legacy = saved.substr(0, start);
+        legacy.replace(legacy.find("World19"), 7, "World17");
+        restore(legacy);
+        reset();
+    }
+    restore(saved);
+    sm->Reset();
+    ai->Reset();
+}
+
 void testLessonCheckpoint() {
     auto& sm = *CScriptManager::Get();
     auto makeLesson = [&]() {
@@ -493,8 +642,8 @@ void testLessonCheckpoint() {
     // The responding leader travels with the snapshot, even on a peer
     // that did not run the local save callback. Reject stale references.
     const auto reply = CaptureCheckpoint(Checkpoint::Training, 1);
-    CHECK(snapshot.find(" World17 0 2.25 ") != std::string::npos);
-    CHECK(reply.find(" World17 1 ") != std::string::npos);
+    CHECK(snapshot.find(" World19 0 2.25 ") != std::string::npos);
+    CHECK(reply.find(" World19 1 ") != std::string::npos);
     CHECK(!DevRestoreCheckpoint(Checkpoint::Training, CaptureCheckpoint(Checkpoint::Training, 9999)));
     first->scanFacing = {};
     first->scanLimitLo = first->scanLimitHi = first->scanFov = 0;
@@ -527,7 +676,7 @@ void testLessonCheckpoint() {
     CHECK(DevRestoreCheckpoint(Checkpoint::Training, reply));
     const auto callbacks = sm.PendingActions();
     CHECK(std::count(callbacks.begin(), callbacks.end(), ActionCRC("CMissionScript::OnLoadedSavePoint")) == 1);
-    const std::string marker = " World17 0 2.25 ";
+    const std::string marker = " World19 0 2.25 ";
     if (const auto at = snapshot.find(marker); at != std::string::npos) {
         auto legacy = [&](const char* header) {
             auto saved = snapshot.substr(0, snapshot.find(" Scanners"));
@@ -718,7 +867,7 @@ void testSavePointRange() {
     // Enable 0x2e80e0 announces the point once, through Alpha's leader.
     auto* cinema = CCinematicManager::Get();
     const auto available = CalcStrCRC("G_SaveAvailable");
-    const std::string csv = "Save,PAUSE,,,,\n,*Root,none,none,60,\n";
+    const std::string csv = "Save,PAUSE,,,,\n,*Root,none,none,1,\n";
     std::vector<uint8_t> cin;
     Put32(cin, 0, 1);
     Put32(cin, 4, 44);
@@ -755,6 +904,67 @@ void testSavePointRange() {
     CHECK(cinema->CacheCinData(true, cin.data(), cin.size()));
     RegisterSavePoint(nullptr, 11, Checkpoint::Report);
     CHECK(cinema->IsDone());
+    cinema->Reset();
+    scripts->Reset();
+
+    // Save in place (Save Replays off). The request can finish without
+    // a cue. Hold the answer open so both button edges land in it.
+    scripts->AddTriggerBox(box);
+    const auto reply = CalcStrCRC("S_SaveReportYes");
+    Put32(cin, 12, reply);
+    CHECK(cinema->CacheCinData(true, cin.data(), cin.size()));
+    auto* hud = CHUDCmd::Get();
+    hud->Reset();
+    hud->EarlySetup();
+    hud->flags |= 1;
+    hud->currTeam = 1;
+    hud->viewed = hud->selected = first;
+    CSoldier gunner;
+    CWeapon saw;
+    saw.typeCrc = 0xab99537c;
+    gunner.weapons[0] = &saw;
+    auto* ar = ai->NewSoldier(3, &gunner, 3, 0);
+    ai->AddUSSoldier(ar, kTeam0);
+    const auto root = std::filesystem::temp_directory_path() /
+        ("fsw_save_reply_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto previous = CProfileManager::SaveRoot();
+    CProfileManager::SetSaveRoot(root);
+    MMI::SetVSyncHook([] {
+        if (Waiting) {
+            UIMessageBoxClose();
+            DoYes();
+        }
+        return true;
+    });
+    CHECK(CProfileManager::Get()->AddProfile("Test", 0, 0));
+    RegisterSavePoint(nullptr, 11, Checkpoint::Kilo);
+    for (int i = 0; i < 8 && cinema->IsDone(); ++i) scripts->Update(.02f);
+    MMI::SetVSyncHook(nullptr);
+    CHECK(!CProfileManager::Get()->ReadCheckpoint(Checkpoint::Kilo, CSettings::Get()->missionIndex1000).empty());
+    CProfileManager::Reset();
+    CProfileManager::SetSaveRoot(previous);
+    std::filesystem::remove_all(root);
+
+    cinema->Update(.02f);
+    CHECK(cinema->IsPaused(reply) && cinema->CurrentActor() == first);
+    CHECK(cinema->Cineractive() && (hud->flags & 0x1800) == 0x1800);
+    const MButtonMsg left{5, 0x13a, 0}, cross{5, 0x140, 0};
+    hud->OnButtonDown(left);
+    hud->OnButtonDown(cross);
+    CHECK(!(hud->flags & 0x4000));
+    hud->OnButtonUp(left);
+    hud->OnButtonUp(cross);
+    hud->PcCommand(0, 18);  // direct take cover bypasses the pad state
+    CHECK(hud->viewed == first && hud->selected == first && !hud->teamFlags[1]);
+    cinema->Continue();
+    for (int i = 0; i < 5 && !cinema->IsDone(); ++i) cinema->Update(.02f);
+    CHECK(cinema->IsDone() && !(hud->flags & 0x1800));
+    hud->OnButtonDown(left);
+    hud->OnButtonUp(left);
+    CHECK(hud->viewed == ar && hud->selected == ar);
+    hud->Reset();
+    CHUDDesignatorManager::Get()->selected = nullptr;
+    CAIOratorManager::Get()->Reset();
     cinema->Reset();
     scripts->Reset();
     ai->Reset();
@@ -1737,9 +1947,32 @@ void testCinemaSeat() {
     pose.m[3][0] = 2;
     world.SetLocal(seat, pose);
     props->AddGenericProp(vehicle);
+    const int dummy = world.NewObject(CalcStrID("dummy2"));
+    world.Attach(dummy, vehicle.node);
+    scene::AnimationSet set;
+    auto& exitClip = set.anims.emplace_back();
+    exitClip.nameCrc = CalcStrCRC("sld1_exit_soldier_RF");
+    exitClip.duration = 2;
+    scene::Animation idle;
+    idle.duration = 1;
+    idle.tracks.resize(2);
+    auto tables = std::make_unique<SoldierTables>();
+    tables->stdIdles[IDLE_KNL] = CalcLowerCRC("IDLE_KNL");
+    tables->transitions[IDLE_KNL][IDLE_KNL][0] = {&idle, 0};
+    tables->transitions[IDLE_STD][IDLE_STD][0] = {&idle, 0};
     CSoldier passenger;
+    passenger.world = &world;
+    passenger.node = world.NewObject(CalcStrID("Passenger"));
+    passenger.tables = tables.get();
+    passenger.set = &set;
+    passenger.QueueAnim(HumanAnim::IDLE, IDLE_STD, 0, 0, {&idle, 0}, {}, 0, 1, 1);
     auto* actor = ai->NewSoldier(CalcStrCRC("Passenger"), &passenger, 4, 0);
+    passenger.aiSoldier = actor;
     actor->actorFlags |= 2;
+    auto* manager = CSceneManager::Get();
+    manager->Reset();
+    manager->AddSceneObject(world, passenger.node, 4);
+    manager->SyncScene(world);
     auto* scripts = CScriptManager::Get();
     scripts->Reset();
     CCivilian guest;
@@ -1774,6 +2007,8 @@ void testCinemaSeat() {
         Put32(cin, base, 0x414e494d);
         Put32(cin, base + 24, 0x44415441);
     }
+    Put32(cin, start + 32 + 20, exitClip.nameCrc);
+    Put32(cin, start + 32 + 28, tables->stdIdles[IDLE_KNL]);
     Put32(cin, bank + 4, 1);
     Put32(cin, bank + 28, 68);
     Put32(cin, bank + 32, CalcStrCRC("sld1_m923_Passenger_GetOut"));
@@ -1792,6 +2027,25 @@ void testCinemaSeat() {
     world.SetLocal(vehicle.node, pose);
     scripts->Update(3.1f);
     scripts->Update(.02f);
+    // The exit starts seated, without blending from the old pose at the door.
+    passenger.SkipIdles();
+    CHECK(!passenger.queue.empty() && passenger.queue.front().mode == HumanAnim::CUSTOM && passenger.queue.front().inBlend == 0);
+    CHECK(!passenger.queue.empty() && passenger.queue.back().idle == IDLE_KNL && passenger.idleReq == IDLE_KNL);
+    passenger.HandleEvent(0xb580183b, 0);
+    CHECK((world.NodeAt(dummy).flags & 2) && !(world.NodeAt(passenger.node).flags & 2));
+    // The inverse swap must reach culling immediately, even if the cinematic
+    // forces full alpha on the same tick and no new props have been added.
+    scene::Animation enter;
+    enter.nameCrc = CalcStrCRC("sld1_enter_soldier_RF");
+    passenger.ClearQueue();
+    passenger.QueueAnim(HumanAnim::CUSTOM, IDLE_NONE, 0, 0, {&enter, 0}, {}, 0, 1, 1);
+    passenger.HandleEvent(0x67e14fe4, 0);
+    CHECK(!passenger.physicsActive && !(world.NodeAt(dummy).flags & 2));
+    CHECK(!world.Scene().objects.front().active);
+    manager->SyncScene(world);
+    SetHumanActive(actor, true);
+    CHECK(world.Scene().objects.front().active);
+    manager->Reset();
     CHECK(passenger.curPos.x == 202);
     CHECK(guest.physicsActive && guest.curPos.x == 202);
     CHECK(!guest.queue.empty() && guest.queue.front().mode == HumanAnim::CUSTOM);
@@ -5922,6 +6176,8 @@ int main(int argc, char** argv) {
     testDownTrigger();
     testLessonFiveProtection();
     testLessonCheckpoint();
+    testCarryCheckpoint();
+    testCameraCheckpoint();
     testThirdAssetCheckpoint();
     testInactiveLessons();
     testTrainingFailure();
