@@ -1,0 +1,15 @@
+# Call for the desktop packer and the VPK reader. Keep the existing runtime
+# importers responsible for applying the edits once, immediately after import.
+function(fsw_vita_pack_version target)
+  get_filename_component(data "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../fsw/data" REALPATH)
+  file(GLOB files CONFIGURE_DEPENDS "${data}/collision/*.fsc" "${data}/motion/*.fsm")
+  list(APPEND files "${data}/content-unify.txt" "${data}/sound-timing.txt")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${files})
+  set(hashes "")
+  foreach(file IN LISTS files)
+    file(SHA256 "${file}" digest)
+    string(APPEND hashes "${digest}")
+  endforeach()
+  string(SHA256 id "${hashes}")
+  target_compile_definitions(${target} PUBLIC FSW_VITA_PATCH_ID="${id}")
+endfunction()

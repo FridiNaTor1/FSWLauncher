@@ -1,0 +1,28 @@
+# tools/pcsx2/ordercap.py build/oc_turn.txt 2000 --abs --unlock --humans 0,2,3,7 --keys '1790 down cross; 1794 up cross'
+# from mout1_start: the checkpoints of tools/routes/mout1_reorient.route. Ticks are MissionHandler::_nFrames (the
+# port's VBlank - 3354: the trace's t). Lines: turn <tick> <x y z> (the CAITeamTurnAction +0x30, the tick it shows up); pos <tick>
+# <human> <x y z> (CHuman +0x43c: the soldiers turn in place); facing <tick> <human> <f> (CHuman +0xb0 after the turns)
+turn 1797 -0.56547 0.00000 0.82477
+pos 1790 0 -83.63496 0.91043 86.84248
+pos 1790 2 -83.66557 0.46345 87.87340
+pos 1790 3 -83.62051 0.91043 90.54124
+pos 1790 7 -83.61669 0.91043 89.17199
+pos 1900 0 -83.63470 0.91043 86.84234
+pos 1900 2 -83.66531 0.46345 87.87326
+pos 1900 3 -83.62026 0.91043 90.54111
+pos 1900 7 -83.61644 0.91043 89.17185
+pos 1950 0 -83.63470 0.91043 86.84234
+pos 1950 2 -83.66531 0.46345 87.87326
+pos 1950 3 -83.62026 0.91043 90.54111
+pos 1950 7 -83.61644 0.91043 89.17185
+facing 1950 0 -0.60618
+facing 1950 2 -0.60619
+facing 1950 3 -0.60618
+facing 1950 7 -0.60618
+facing 2000 0 -0.60618
+facing 2000 2 -0.60619
+facing 2000 3 -0.60618
+facing 2000 7 -0.60618
+# the AI / camera seeds of mout1_reorient_steps.txt are compared up to tick 1795: on 1796 the original's VO picks the
+# speaker (CAIVOSubscriber::BuildWildcardSoldierList -> CAITeam::RandomMember, one draw; the VO is not ported)
+seedsto 1795

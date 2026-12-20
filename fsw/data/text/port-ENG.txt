@@ -1,0 +1,200 @@
+# English: the port's menu text over game-ENG.txt (main/menu_text.h): console wording made neutral
+# (memory cards, controller ports, console button names, network configuration files, Xbox Live) and the
+# port's own keys. Tokens: {OK} / {BACK} the menus' accept / back, {A} {B} {X} {Y} the pad's face buttons
+# (South, East, West, North; the keyboard's Action / Cancel / Take cover / Switch teams keys), {START}.
+code.info.pressAndHoldA	Remember to press and hold {A}.
+code.info.pressAndHoldB	Remember to press and hold {B}.
+code.info.pressAndHoldX	Remember to press and hold {X}.
+code.info.pressAndHoldY	Remember to press and hold {Y}.
+menu.Error.Adapter	No network connection was found. Please check your network connection and try again. Alternatively, return to the main menu to play an offline game.
+menu.Error.DeleteFailB	Could not delete the save data. Check that the save folder can be written to. Select Yes to Try Again or No to Continue Without Saving.
+menu.Error.SaveFailB	Could not save. Check that the save folder can be written to. Select Yes to Try Again or No to Continue Without Saving.
+menu.Error.LoadFailB	The data may be corrupted. Check that the save folder can be read. Select Yes to Try Again or No to Continue Without Saving.
+Menu.Error.Disconnected	Unable to connect. Check your network connection and try again.
+Menu.Error.ObtainingUserAccounts	Unable to connect. Check your network connection and try again.
+Menu.Error.StartOnlineServiceFailed	Unable to connect. Check your network connection and try again.
+Menu.Error.Live.Accountold	This account is not current. Press {OK} to update the account or {BACK} to cancel.
+Menu.Error.Live.AcctHasMessage	You have a new online message. Press {OK} to read the message now, or {BACK} to read it later.
+Menu.Error.Live.Busy	The online service is very busy. Press {OK} to Try Again or {BACK} to Cancel.
+Menu.Error.Live.ServiceBusy	The WarriorSpy service is very busy. Press {OK} to Try Again or {BACK} to Cancel.
+Menu.Error.Live.FailedAccessService	A network error has occurred. Press {OK} to continue.
+Menu.Error.Live.ServiceUnavailable	A network error has occurred. Press {OK} to continue.
+menu.Error.Live.NoLiveIngame	A network error has occurred. Press {OK} to continue.
+Menu.Error.Live.ImpMsgWaiting	You have an important message from WarriorSpy. Press {OK} to read the message.
+Menu.Error.Live.NoNetworkConnection	The network connection was lost. You will be disconnected from the network. Press {OK} to go to the Main Menu.
+Menu.Error.Live.UpdateRequired	A required update is available for the WarriorSpy service. Press {OK} to update or {BACK} to cancel. You cannot connect to WarriorSpy until the update is installed.
+Menu.Error.Live.SilentLogonDisabled	Automatic sign-in is not enabled.
+Menu.Error.Live.NoAccount	No User Accounts Found.
+menu.Error.OutOfSpace	There is not enough free space to save your data. You need to free another %1KB. Choose Yes to Try Again or choose No to Continue Without Saving.
+menu.error.UnformattedCard	The save data could not be read. Do you want to reset it? Choose Yes to Reset. Choose No to Continue Without Saving.
+menu.warnings.FormatConfirm	Are you sure you want to reset the save data? Choose Yes to Reset. Choose No to Continue Without Saving.
+menu.warnings.Formatting	Resetting the save data. Please don't switch off or quit the game.
+menu.warnings.FormatFailed	Reset Failed.
+menu.warnings.FormatFailedB	Do you want to retry resetting the save data? Choose Yes to Try Again or No to Continue Without Saving.
+menu.Globals.DontTurnOffConsole	Please don't switch off or quit the game.
+menu.ingame.loseoption2	Mission failed!  Press {OK} to restart the mission.
+menu.ingame.loseoption3	Mission failed!  Press {OK} to load from the last save point.
+menu.Intro.StartMenu.PressStartBegin	Press {START} to Begin
+menu.Intro.StartMenu.PressStartBegin@touch	Touch the Screen to Begin
+menu.Profile.NoMore	Only one profile can be kept without enough free space for save data (%1KB). If you create a new profile now, you will lose your current profile.
+menu.Shell.Memcard.Checking	Checking save data.
+menu.warnings.Autosave	Full Spectrum Warrior uses an Autosave feature. While the save icon is shown, please don't switch off or quit the game.
+menu.warnings.LoseProfile	Do you want to save your current profile and settings?  If you select No you will lose your unsaved profile.
+menu.warnings.MissingCard	The save data could not be written. %1KB of free space is needed to save this game data. Choose Yes to Try Again. Choose No to Continue Without Saving.
+menu.warnings.NoMemcard	The save data could not be written. Choose Yes to Try Again or choose No to Continue Without Saving.
+menu.Shell.Online.DNASAuth	Connecting to the network...
+menu.Shell.Online.DNASLogo	 
+menu.warnings.DNASUserCancel	Connecting to the network was cancelled.
+menu.Shell.Online.GetCFG	Loading your network settings
+menu.Shell.Online.NetCFGError	Your network settings are damaged and cannot be used.
+menu.Shell.Online.NetCFGMagic	Your network settings are damaged and cannot be used.
+menu.Shell.Online.NetworkCFG	SELECT YOUR NETWORK SETTINGS
+menu.Shell.Online.NoNetCFG	No valid network settings found.
+menu.warnings.NoYNCF	No valid network settings found.
+menu.warnings.controller.OutBoot	No controller detected.\r\nPlease connect a controller.
+menu.warnings.controller.EFIGSOutBoot	No controller detected.\r\nPlease connect a controller.
+menu.warnings.Controller.out0	Please reconnect controller 1.
+menu.warnings.Controller.out1	Please reconnect controller 2.
+menu.warnings.Controller.out2	Please reconnect controller 3.
+menu.warnings.Controller.out3	Please reconnect controller 4.
+menu.warnings.xlive.CrossGameInvite	%1 is needed to join this game.
+menu.xboxlive.feedback.cancel_loading	Press {BACK} to cancel and return to Main Menu.
+menu.XBoxLive.XBoxLiveLogin.ObtainPasswordMenu.EnterPassCode	Enter Pass Code and press {OK} to confirm
+menu.xlive.game.warningbadconnection	Network conditions may affect this game. Press {OK} to play anyway. Press {BACK} to quit.
+menu.XBoxLive.Trade.NoSpace	There is not enough free space to receive a replay.
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.HearVoiceOver	Voice Through Speakers
+menu.InGame.PauseMenu.LiveLobby	WarriorSpy LOBBY
+menu.InGame.PauseMenu.MyLive	Online Options
+menu.XBoxLive.General.LiveMainMenu.MyLive	Online Options
+menu.XBoxLive.General.MyLiveMenu.Header	ONLINE OPTIONS
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.XBoxLiveOptions	ONLINE OPTIONS
+menu.Shell.General.MainMenu.XBoxLive	Online\r\n
+menu.Shell.Options.OptionsMenu.XboxLive	Online
+menu.xboxLive.General.XboxLive	ONLINE
+menu.XBoxLive.XBoxLiveLogin.LogonLiveMenu.XBoxLive	WarriorSpy ACCOUNT
+menu.XBoxLive.XBoxLiveLogin.ConfirmAcctCreationMenu.CreateNewAccount	CREATE NEW ACCOUNT
+menu.XBoxLive.XBoxLiveLogin.AuthenticatingProcess.ConnectingXboxLive	Connecting....Please Wait
+menu.Shell.Options.ControlsMenu.ViewController	View Controls
+port.button.cross	Cross
+port.button.circle	Circle
+port.button.square	Square
+port.button.triangle	Triangle
+port.key.enter	Enter
+port.key.escape	Esc
+menu.port.adhoc.Unavailable	Ad hoc mode could not be started. Check that Wi-Fi is turned on and airplane mode is off, then try again.
+menu.port.friends.SignIn	Sign in to WarriorSpy with an account to use the friends list.
+menu.port.adhoc.Lost	The ad hoc connection was lost.
+menu.port.adhoc.NoAnswer	The host did not answer. Keep both systems close together and try again.
+menu.port.adhoc.Full	This game is full.
+menu.port.adhoc.Declined	The host could not accept you. Try again.
+menu.port.adhoc.NoResponse	The other player did not respond.
+menu.port.adhoc.Title	AD HOC
+menu.port.adhoc.Lobby	AD HOC LOBBY
+# LAN co-op errors (network/lan.cpp), in the network error message box
+menu.port.lan.Title	LAN
+menu.port.lan.Lobby	LAN LOBBY
+menu.port.lan.Unavailable	LAN play could not be started. Check the network connection and try again.
+menu.port.lan.PortBusy	The LAN port is in use by another program. Close it and try again.
+menu.port.lan.Lost	The LAN connection was lost.
+menu.port.lan.NoAnswer	The host did not answer. Check that both players are on the same network and try again.
+menu.port.lan.Full	This game is full.
+menu.port.lan.Version	The host runs a different version of the game.
+menu.port.lan.NoResponse	The other player did not respond.
+menu.port.online.Version	The other player runs a different version of the game. Both players need the same version to play together.
+menu.port.online.Content	The other player's mission data or gameplay options differ from yours. Both players need the same game release and version.
+menu.port.online.UpdateRequired	This version of the game is too old for WarriorSpy. Update the game to the newest version to play online.
+menu.port.online.NewerVersion	A newer version of the game (%1) is available. You can keep playing online; update when you can.
+menu.port.online.Restart	Server will restart in %1 minutes
+menu.port.online.RestartOne	Server will restart in 1 minute
+menu.port.online.RestartNow	Server is restarting now
+menu.port.online.Restarting	The WarriorSpy server is restarting for an update. Sign in again in a minute.
+# Button names for the tokens (ui/ui_kbm.cpp TokenLabel: pad words, mouse buttons, Vita touch zones)
+port.pad.lstick	the left stick
+port.pad.rstick	the right stick
+port.pad.lsbutton	Left stick button
+port.pad.rsbutton	Right stick button
+port.pad.dpad	the D-pad
+port.pad.dpad.ps	the directional buttons
+port.pad.dup	D-pad up
+port.pad.ddown	D-pad down
+port.pad.dleft	D-pad left
+port.pad.dright	D-pad right
+port.pad.dup.ps	the up button
+port.pad.ddown.ps	the down button
+port.pad.dleft.ps	the left button
+port.pad.dright.ps	the right button
+port.vita.rear	the rear touchpad
+port.vita.gps	the GPS icon
+port.vita.report	the Report icon
+port.key.mouse	the mouse
+port.key.lmouse	the left mouse button
+port.key.mmouse	the middle mouse button
+port.key.rmouse	the right mouse button
+port.key.wheelup	the mouse wheel (up)
+port.key.wheeldown	the mouse wheel (down)
+port.key.space	Space
+# Lesson objectives and hints that name buttons (owner 2026-12-15: the device in use, the same on every
+# install): PS2 PAL wording, `@kbm` rows the PC's steps for keyboard and mouse; `0x` keys: CRCs the levels name
+script.training1_0.L1_OBJ_FaceEast	Use {RS} to rotate the camera to face east, then press {A} to change Alpha's facing.
+script.training1_0.L1_OBJ_Short_FaceEast	Face east then press {A}.
+script.training1_0.L1_OBJ_FaceNorth	Use {RS} to rotate the camera to face north, then press {A} to change Alpha's facing.
+script.training1_0.L1_OBJ_Short_FaceNorth	Face north then press {A}.
+script.training1_0.L1_OBJ_FaceWest	Use {RS} to rotate the camera to face west, then press {A} to change Alpha's facing.
+script.training1_0.L1_OBJ_Short_FaceWest	Face west then press {A}.
+script.training1_0.L1_OBJ_FaceSouth	Use {RS} to rotate the camera to face south, then press {A} to change Alpha's facing.
+script.training1_0.L1_OBJ_Short_FaceSouth	Face south then press {A}.
+script.training1_0.L1_OBJ_MoveCancel	Move Alpha to the objective. Press {B} to cancel their move before they arrive.
+script.training1_0.L1_OBJ_Short_MoveCancel	Move Alpha but press {B} to cancel.
+script.training1_1.L2_OBJ_FireSector	Press {X}, move {LS} to put the cursor over the OPFOR, then press {A} to confirm the order.
+script.training1_1.L2_OBJ_FireSector@kbm	Press {ACTION_BUTTON}, move the mouse to put the cursor over the OPFOR, then press {ACTION_BUTTON} again to confirm the order.
+script.training1_3.L4_OBJ_BoundWall	Bound Bravo to the objective. Put the movement cursor on the location, then press and hold {A}. Set the fire sector south and press {A}.
+script.training1_3.L4_OBJ_BoundCorner	Bound Alpha to the objective. Put the movement cursor on the location, then press and hold {A}. Set the fire sector west and press {A}.
+script.training1_3.L4_OBJ_FireSectorEast	Place a fire sector to cover the east by pressing {X}, moving the sector, then pressing {A} to confirm the location.
+script.training1_3.L4_OBJ_FireSectorEast@kbm	Place a fire sector to cover the east by pressing {ACTION_BUTTON}, moving the sector, then pressing {ACTION_BUTTON} again to confirm the location.
+script.training1_3.L4_OBJ_FireSector	Place a fire sector to cover the north by pressing {X}, moving the sector, then pressing {A} to confirm the location.
+script.training1_3.L4_OBJ_FireSector@kbm	Place a fire sector to cover the north by pressing {ACTION_BUTTON}, moving the sector, then pressing {ACTION_BUTTON} again to confirm the location.
+script.training1_3.L4_OBJ_Suppress	Suppress the OPFOR by placing the fire sector on them, then press and hold {A}.
+script.training1_4.L5_OBJ_Mortar	Call in a mortar strike on the armor. Press and hold {X}, press {DUP}, then move the cursor over the armor and press {A}.
+script.training1_4.L5_OBJ_Mortar@kbm	Call in a mortar strike on the armor. Press {INDIRECT_FIRE} to bring up the airstrike cursor, then move the cursor over the armor and press {ACTION_BUTTON} to confirm.
+script.trainingAll.OBJ_ZoomHere	Zoom in on the location at the objective marker by holding {LB}.
+0x75f92a91	Put the movement cursor for Bravo on the objective, press and hold {A}, move the fire sector over the objective, then press and hold {A}.
+0x80b1b352	Press {X} to display the fire sector cursor.
+0x80b1b352@kbm	Press {ACTION_BUTTON} to display the fire sector cursor.
+0xb2a18a2f	Move the team carrying the wounded soldier to the CASEVAC. Make sure you see the cross icon at the bottom right of your screen, then press {A}.
+0xfafee1cc	Aim it into the blurry area with {LS} and press {A}.
+0xbb26e6b2	First, press and hold {RB}.
+0x1e65f063	Use {RS} to pivot your view around the corner\nto scan for enemies.
+0xafebfa3e	Use {RS} to look around \nthe corner.
+0x204e90c4	Pressing {RT} brings up your GPS mini-map.\n{A} toggles between map and mission objective mode.
+0xfd2ec9bc	Whenever you see the flashing red light on the squawk, press\n{LT} to report in and receive new orders.
+0x77345530	Next, select a team position with {DPAD}.
+# WarriorSpy cross-save (ui/shell.cpp, the profile menu's L1 / R1) and the replay limit
+menu.port.cloud.Title	WARRIORSPY
+menu.port.cloud.LegendUpload	Upload
+menu.port.cloud.LegendDownload	Download
+menu.port.cloud.Connecting	Connecting to WarriorSpy...
+menu.port.cloud.Uploading	Uploading profile %1 to WarriorSpy...
+menu.port.cloud.Downloading	Downloading profile %1 from WarriorSpy...
+menu.port.cloud.ConfirmUpload	Upload profile %1 to WarriorSpy?\r\nThis system: %2\r\nWarriorSpy: %3\r\nThe profile on WarriorSpy will be replaced.
+menu.port.cloud.ConfirmDownload	Download profile %1 from WarriorSpy?\r\nWarriorSpy: %2\r\nThis system: %3\r\nA backup of the profile on this system is kept.
+menu.port.cloud.Slot	%1, saved %2 on %3
+menu.port.cloud.SlotNone	no profile saved
+menu.port.cloud.Local	%1, saved %2
+menu.port.cloud.LocalNone	no profile with this name
+menu.port.cloud.Uploaded	Profile %1 was uploaded to WarriorSpy.
+menu.port.cloud.Downloaded	Profile %1 was downloaded from WarriorSpy.
+menu.port.cloud.Empty	No profile is saved on WarriorSpy for this account.
+menu.port.cloud.Denied	Wrong username or password.
+menu.port.online.PasswordLength	Your password is too short. Passwords must be 8 to 16 characters long.
+menu.port.online.ShowPassword	Show password
+menu.port.online.HidePassword	Hide password
+menu.port.cloud.Limited	Too many requests. Wait a while and try again.
+menu.port.cloud.Full	WarriorSpy has no room for more saves right now. Try again later.
+menu.port.cloud.TooLarge	This profile is too large for WarriorSpy. Delete some replays and try again.
+menu.port.cloud.Disabled	Online play is disabled.
+menu.port.cloud.Failed	The profile could not be transferred. Check the network connection and try again.
+menu.port.cloud.Damaged	The profile on WarriorSpy is damaged and was not installed.
+menu.port.cloud.NoRoom	There is no room for another profile. Delete a profile and try again.
+menu.port.replay.Full	There is no room for another replay in this profile. Delete a replay or save over one with the same name.
+# the Online menu's Discord screen (ui/discord_menu.h): Open Link failed
+port.discord.openFailed	Could not open the link.

@@ -1,0 +1,148 @@
+# Japanese: the port's native English captions ("Video", "Quit"...) translated, by English text
+# (main/menu_text.h). The controls draw a caption's translation when there is one.
+Video	ビデオ
+Vita settings	Vita 設定
+VITA SETTINGS	Vita 設定
+Touch controls	タッチ操作
+TOUCH CONTROLS	タッチ操作
+Rear left	背面左
+Rear right	背面右
+Front left	前面左
+Front right	前面右
+VIDEO OPTIONS	ビデオオプション
+ADVANCED VIDEO	ビデオ詳細設定
+RENDERING	レンダリング
+DISPLAY	ディスプレイ
+Display	ディスプレイ
+Advanced	詳細設定
+Rendering	レンダリング
+Brightness	明るさ
+Quality	画質
+Texture detail	テクスチャ詳細
+Environment detail	環境詳細
+Character detail	キャラクター詳細
+Shadows	影
+Bloom	ブルーム
+Dynamic lights	動的ライト
+Dynamic resolution	動的解像度
+Target FPS	目標 FPS
+Minimum scale	最小スケール
+Anisotropy	異方性フィルタ
+Texture filter	テクスチャフィルタ
+Anti-aliasing	アンチエイリアス
+Window mode	ウィンドウモード
+Windowed	ウィンドウ
+Borderless	ボーダーレス
+Fullscreen	フルスクリーン
+Window size	ウィンドウサイズ
+Aspect ratio	アスペクト比
+Resolution	解像度
+HUD aspect	HUD のアスペクト比
+Screen	画面
+V-sync	垂直同期
+Frame cap	フレームレート上限
+Frame rate	フレームレート
+30 (locked)	30 (固定)
+25 (locked)	25 (固定)
+Unlocked	制限なし
+PS2 colours	PS2 カラー
+Colours	カラー
+Port	移植版
+Sharp fonts	鮮明なフォント
+Original menu textures	オリジナルのメニューテクスチャ
+Lowest	最低
+Lower	低め
+Normal	標準
+Low	低
+Medium	中
+High	高
+Highest	最高
+Custom	カスタム
+Original	オリジナル
+Nearest	ニアレスト
+Linear	リニア
+Default	デフォルト
+Dynamic	動的
+Native	ネイティブ
+On	オン
+Off	オフ
+AUDIO	オーディオ
+Disable sound	サウンドを無効化
+Quality level	品質レベル
+Sound effects	効果音
+Music	音楽
+Speech	音声
+Sound type	サウンドタイプ
+Mono	モノラル
+Stereo 3D	ステレオ 3D
+Subtitles	字幕
+Language	言語
+Co-op voice: N/A	協力プレイ音声: なし
+Defaults	デフォルト
+Apply	適用
+Back	戻る
+Quit	終了
+Multiplayer	マルチプレイ
+Port Credits	移植版クレジット
+PORT CREDITS	移植版クレジット
+Native port   FridiNaTor1	ネイティブ移植   FridiNaTor1
+WarriorSpy protocol reference   OpenSpy	WarriorSpy プロトコル参照   OpenSpy
+Split Screen	画面分割
+Online	オンライン
+ONLINE	オンライン
+Deploy	出撃
+No missions installed	ミッションがインストールされていません
+Mission unavailable	ミッションは利用できません
+Host has an older game version	ホストのゲームは以前のバージョンです
+Host has a newer game version	ホストのゲームは新しいバージョンです
+P1 Pad 1   /   P2 Pad 2	P1 パッド 1   /   P2 パッド 2
+P1 Keyboard + Mouse   /   P2 Pad 1	P1 キーボード + マウス   /   P2 パッド 1
+P1 Pad 2   /   P2 Pad 1	P1 パッド 2   /   P2 パッド 1
+Layout   /   Auto	レイアウト   /   自動
+Layout   /   Side by side	レイアウト   /   左右
+Layout   /   Top and bottom	レイアウト   /   上下
+Create Game	ゲームを作成
+Join Game	ゲームに参加
+Logout	ログアウト
+WarriorSpy ACCOUNT	WarriorSpy アカウント
+WarriorSpy LIVE LOBBY	WarriorSpy ロビー
+Create WarriorSpy Account	WarriorSpy アカウントを作成
+Login To WarriorSpy Account	WarriorSpy アカウントにログイン
+Disconnect From Network	ネットワークから切断
+ENTER USERNAME	ユーザー名を入力
+ENTER PASSWORD	パスワードを入力
+ENTER GAME SEARCH FILTER	ゲーム検索フィルタを入力
+Space	スペース
+Del	削除
+Unknown	不明
+Chat	チャット
+Create Replay	リプレイを作成
+Continue solo	ソロで続ける
+Mission complete. The session has ended.	ミッション完了。セッションを終了しました
+Your teammate left. You can continue offline without saving.	チームメイトが抜けました。セーブなしでオフラインのまま続けられます
+Your teammate left. This chapter is locked at this difficulty. You can continue without saving.	チームメイトが抜けました。この難易度ではこのチャプターはロックされています。セーブなしで続けられます
+# controller / keyboard page: player selector and status lines
+Player 1	プレイヤー1
+Player 2	プレイヤー2
+Player 1 controller defaults restored	プレイヤー1 コントローラー: デフォルトに戻しました
+Player 2 controller defaults restored	プレイヤー2 コントローラー: デフォルトに戻しました
+Keyboard and mouse defaults restored	キーボードとマウス: デフォルトに戻しました
+Ad Hoc	アドホック
+Disconnect	切断
+# LAN co-op (network/lan.h)
+LAN	LAN
+Host Game	ゲームをホスト
+PC EXTRAS	PC版の追加要素
+PC extras	PC版の追加要素
+Stressed voices	ストレス時のボイス
+Lasting bullet holes	消えない弾の跡
+Visible flies	見えるハエ
+Burning buildings	火事の建物
+Faster AI awareness	AIの素早い索敵
+Body limit	死体の上限
+Field of view	視野角
+PC art	PC版のグラフィック
+Auto	自動
+# the Online menu's Discord screen (ui/discord_menu.h)
+Join our Discord!	Discordに参加しよう！
+Open Link	リンクを開く

@@ -1,0 +1,8 @@
+# Restarts WarriorSpy when a service stops answering (warriorspy-health.timer).
+[Unit]
+Description=WarriorSpy health check
+After=warriorspy.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c '/usr/bin/python3 -B /opt/warriorspy/current/healthcheck.py --quiet --web http://127.0.0.1:8090/ 127.0.0.1 || { echo "WarriorSpy unhealthy, restarting"; systemctl restart warriorspy.service; }'

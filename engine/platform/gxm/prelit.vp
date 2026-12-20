@@ -1,0 +1,35 @@
+// Final lit colour bytes in the colour stream.
+struct MeshUniforms {
+    float4 modelView[4];
+    float4 proj[4];
+    float4 frame;
+    float4 ambient;
+    float4 dirColour[4];
+    float4 pointColour[4];
+    float4 atten[3];
+    float4 dirAxis[3];
+    float4 pointAxis[3];
+    float4 material;
+    float4 texMatrix[3];
+    float4 texMatrix2[3];
+    int4 mode;
+    int4 lights;
+};
+uniform MeshUniforms objects[32] : BUFFER[0];
+
+void main(float3 aPos : POSITION, float4 aUV : TEXCOORD0,
+          float2 flags : TEXCOORD2, float4 vc : COLOR0, uniform float4 mapping,
+          out float4 position : POSITION, out float4 col : TEXCOORD0,
+          out float4 stq : TEXCOORD1, out float4 extra : TEXCOORD2) {
+    int m = int(flags.y) >> 2;
+    int layer = objects[m].mode.y;
+    float4 vColor = vc / 255.0;
+    // proj holds the model -> clip product (the renderer's ring copy, gxm_clip.h): frame offset and 1 / 2^24 folded in
+    float4 projected = objects[m].proj[3] + objects[m].proj[0] * aPos.x + objects[m].proj[1] * aPos.y + objects[m].proj[2] * aPos.z;
+    float vz = objects[m].modelView[3].z + objects[m].modelView[0].z * aPos.x + objects[m].modelView[1].z * aPos.y + objects[m].modelView[2].z * aPos.z;
+    float f = floor(clamp(vz * objects[m].frame.z + objects[m].frame.w, 0.0, 255.0));
+    position = float4(projected.xy * mapping.xy + mapping.zw * projected.w, projected.zw);
+    col = vColor;
+    stq = float4(layer == 1 ? aUV.zw : aUV.xy, 1, projected.w);
+    extra = float4(aUV.zw, f / 255.0, 0);
+}

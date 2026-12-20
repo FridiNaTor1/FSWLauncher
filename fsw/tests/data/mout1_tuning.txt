@@ -1,0 +1,2 @@
+# tools/pcsx2/tuningcap.py of mout1_start (Train1's ai.ini / ui.ini as the original holds them), as a digest
+digest ai:71:e82e04d16d76768e ui:44:43a4cc8156475f04

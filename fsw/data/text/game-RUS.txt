@@ -1,0 +1,615 @@
+# Русский перевод проекта. Исправления приветствуются.
+code.info.button_locked	Кнопка отключена
+code.info.movement_locked	Неверная позиция
+code.info.pressAndHoldA	Удерживайте {A}.
+code.info.pressAndHoldB	Удерживайте {B}.
+code.info.pressAndHoldX	Удерживайте {X}.
+code.info.pressAndHoldY	Удерживайте {Y}.
+code.misc.fast_forward	Перемотка
+code.misc.play_pause	Пуск/пауза
+menu.CDKEY.EnterCDKey	Введите ключ игры
+menu.CDKey.InvalidCDKey	Неверный ключ игры. Проверьте правильность ввода.
+menu.Chapter.Any	Любая
+menu.Chapter.Chapter1	Глава 1
+menu.Chapter.Chapter10	Глава 10
+menu.Chapter.Chapter11	Глава 11
+menu.Chapter.Chapter2	Глава 2
+menu.Chapter.Chapter3	Глава 3
+menu.Chapter.Chapter4	Глава 4
+menu.Chapter.Chapter5	Глава 5
+menu.Chapter.Chapter6	Глава 6
+menu.Chapter.Chapter7	Глава 7
+menu.Chapter.Chapter8	Глава 8
+menu.Chapter.Chapter9	Глава 9
+menu.chapter.DL1	Эпилог 1
+menu.chapter.DL2	Эпилог 2
+menu.Difficulty.Easy	Сержант
+menu.Difficulty.EasyDesc	Испытание для любого игрока.
+menu.Difficulty.Hard	Сержант-майор
+menu.Difficulty.HardDesc	Для опытных игроков.
+menu.Difficulty.Iron	Реализм
+menu.Difficulty.IronDesc	Максимально близко к реальному бою!
+menu.Error.Adapter	Сеть недоступна. Проверьте подключение и повторите попытку или вернитесь в главное меню для игры без сети.
+Menu.Error.AddedFriendSuccessfully	Друг добавлен.
+menu.Error.Corrupt	Возможно, данные повреждены. Удалить их?
+Menu.Error.DashboardLaunchFailed	Не удалось открыть панель.
+menu.Error.DeleteFail	Ошибка удаления!
+menu.Error.DeleteFailB	Не удалось удалить данные. Проверьте доступ к папке сохранений. «Да» — повторить, «Нет» — продолжить без сохранения.
+menu.Error.DeleteSure	Удалить повреждённые данные?
+Menu.Error.Disconnected	Нет связи. Проверьте подключение и повторите попытку.
+Menu.Error.DuplicateUserName	Имя занято
+Menu.Error.FailedAcceptFriendRequest	Не удалось принять заявку в друзья.
+Menu.Error.FailedAddasFriend	Не удалось добавить в друзья.
+Menu.Error.FailedBeginMatch	Не удалось начать сеанс.
+Menu.Error.FailedBlockFriend	Не удалось заблокировать друга
+Menu.Error.FailedCreateGame	Не удалось создать игру
+Menu.Error.FailedEndMatch	Ошибка при завершении игры.
+Menu.Error.FailedFeedbackMenu	Не удалось загрузить меню отзывов.
+Menu.Error.FailedFeedbackSelectionList	Не удалось открыть меню отзывов.
+Menu.Error.FailedFindMatch	Игра не найдена.
+Menu.Error.FailedJoinFriendsGame	Не удалось войти в игру друга
+Menu.Error.FailedJoinGame	Не удалось войти в игру
+Menu.Error.FailedKickPlayer	Не удалось исключить игрока
+Menu.Error.FailedLaunchDashboard	Не удалось открыть окно регистрации
+Menu.Error.FailedListFriends	Не удалось создать список друзей
+Menu.Error.FailedListGame	Не удалось получить список игр
+Menu.Error.FailedListRecentPlayers	Не удалось создать список недавних игроков
+Menu.Error.FailedLoadingWLd	Файл уровня не найден
+Menu.Error.FailedRecentPlayerOperation	Для выбранного игрока действие недоступно
+Menu.Error.FailedRejectFriendRequest	Не удалось отклонить заявку
+Menu.Error.FailedRemoveFriend	Не удалось удалить друга
+Menu.Error.FailedSendingFeedback	Не удалось отправить отзыв
+Menu.Error.FailedUpdateFriends	Не удалось обновить список друзей
+Menu.Error.FailedUpdateRecentPlayers	Не удалось обновить список игроков
+Menu.Error.FailedValidatePassword	Неверный код. Попробуйте ещё раз.
+Menu.Error.FailedWithdrawFriendRequest	Не удалось отозвать заявку
+Menu.Error.FeedbackSentSuccessfully	Отзыв отправлен
+Menu.Error.GuestNoFriends	Гостям недоступен список друзей
+Menu.Error.GuestNoRecentPlayers	Гостям недоступен список недавних игроков
+Menu.Error.IncorrectPassword	Неверный код.
+Menu.Error.InvalidFeedback	Выбран недопустимый отзыв.
+Menu.Error.Live.AccessDenied	Доступ к службе запрещён.
+Menu.Error.Live.Accountold	Обновите учётную запись. {OK} — обновить, {BACK} — отмена.
+Menu.Error.Live.AcctHasMessage	Новое сообщение. {OK} — прочитать сейчас, {BACK} — позже.
+Menu.Error.Live.BadAddress	Критическая ошибка сети.
+Menu.Error.Live.BadFeedbackType	Критическая ошибка сети.
+Menu.Error.Live.BadTarget	Критическая ошибка сети.
+Menu.Error.Live.BlobTooLong	Критическая ошибка сети.
+Menu.Error.Live.Busy	Служба перегружена. {OK} — повторить, {BACK} — отмена.
+menu.error.live.disconnected	Соединение с WarriorSpy разорвано.
+Menu.Error.Live.FailedAccessService	Ошибка сети. Нажмите {OK}, чтобы продолжить.
+Menu.Error.Live.FailedLoggingFeedback	Не удалось отправить отзыв.
+menu.error.live.failedrestorenetsession	Напарник покинул сеанс.
+Menu.Error.Live.FriendInvitePending	Критическая ошибка сети.
+Menu.Error.Live.ImpMsgWaiting	Важное сообщение WarriorSpy. Нажмите {OK}, чтобы прочитать.
+Menu.Error.Live.InvalidAttr	Критическая ошибка сети.
+Menu.Error.Live.InvalidOffset	Критическая ошибка сети.
+Menu.Error.Live.InvalidParam	Критическая ошибка сети.
+Menu.Error.Live.InvalidSearchRequest	Критическая ошибка сети.
+Menu.Error.Live.InvalidSessionID	Критическая ошибка сети.
+Menu.Error.Live.InvalidTitleID	Критическая ошибка сети.
+menu.error.live.invitedsessionfull	Все места заняты.
+menu.Error.Live.invitedsessioninvalid	Сеанс больше недоступен.
+Menu.Error.Live.ListFull	Список друзей заполнен.
+Menu.Error.Live.NoAccount	Нет учётных записей.
+menu.Error.Live.NoLiveIngame	Ошибка сети. Нажмите {OK}, чтобы продолжить.
+Menu.Error.Live.NoNetworkConnection	Соединение потеряно. Нажмите {OK} для возврата в главное меню.
+Menu.Error.Live.NoNetworkContinueSolo	Критическая ошибка сети. Продолжите в одиночку.
+Menu.Error.Live.NoTask	Критическая ошибка сети.
+menu.error.live.partnerleftatend	Миссия выполнена. Сеанс завершён.
+Menu.Error.Live.Self	Критическая ошибка сети.
+Menu.Error.Live.ServiceBusy	WarriorSpy перегружен. {OK} — повторить, {BACK} — отмена.
+Menu.Error.Live.ServiceUnavailable	Ошибка сети. Нажмите {OK}, чтобы продолжить.
+Menu.Error.Live.SignedOff	Вход в WarriorSpy невозможен. Другой игрок уже использует эту учётную запись.
+Menu.Error.Live.SilentLogonDisabled	Автовход отключён.
+Menu.Error.Live.TooLongMatchString	Критическая ошибка сети.
+Menu.Error.Live.TooManyRequests	Критическая ошибка сети.
+Menu.Error.Live.UpdateRequired	Для подключения к WarriorSpy требуется обновление. {OK} — обновить, {BACK} — отмена.
+Menu.Error.Live.UserAlreadyExists	Критическая ошибка сети.
+Menu.Error.Live.UserNotFound	Критическая ошибка сети.
+menu.Error.LoadFail	Ошибка загрузки!\r\n
+menu.Error.LoadFailB	Данные могут быть повреждены. Проверьте доступ к папке сохранений. «Да» — повторить, «Нет» — продолжить без сохранения.
+Menu.Error.LogOffFailed	Не удалось выйти
+Menu.Error.NoAccountsFound	Нет учётных записей.
+Menu.Error.NoError	Непредвиденная ошибка
+menu.Error.NoExist	Данные не найдены. «Да» — повторить, «Нет» — продолжить без сохранения.
+menu.error.noreplayname	Введите название повтора.
+Menu.Error.NoReplays	Повторов нет
+Menu.Error.ObtainingUserAccounts	Нет связи. Проверьте подключение и повторите попытку.
+menu.Error.OutOfSpace	Освободите ещё %1 КБ. «Да» — повторить, «Нет» — продолжить без сохранения.
+Menu.Error.PartnerLeftLobby	Напарник покинул сеанс.
+menu.Error.Retry	Повторить?
+menu.Error.SaveFail	Ошибка сохранения!\r\n
+menu.Error.SaveFailB	Не удалось сохранить данные. Проверьте доступ к папке сохранений. «Да» — повторить, «Нет» — продолжить без сохранения.
+Menu.Error.StackOverflow	Критическая ошибка
+Menu.Error.StartOnlineServiceFailed	Нет связи. Проверьте подключение и повторите попытку.
+menu.Error.UnableToLoadProfile	Не удалось загрузить профиль.
+menu.error.UnformattedCard	Не удалось прочитать сохранения. Сбросить данные? «Да» — сбросить, «Нет» — продолжить без сохранения.
+menu.GameSpy.BadNick	Имя уже занято в WarriorSpy. Выберите другое имя.\r\n
+menu.GameSpy.Connecting	Подключение к WarriorSpy
+menu.GameSpy.CreateAccountError	Не удалось создать учётную запись WarriorSpy.\r\n
+menu.GameSpy.CreateLogin	Регистрация в WarriorSpy.
+menu.GameSpy.CreateOK	Учётная запись создана. Выполняется вход в WarriorSpy.
+menu.GameSpy.Disconnect	Выход из службы подбора игр WarriorSpy. Подключение к сети сохранено.
+menu.GameSpy.LoginError	Ошибка входа в WarriorSpy. Проверьте имя и пароль и повторите попытку.
+menu.GameSpy.LoginSuccess	Вход в WarriorSpy выполнен.
+menu.GameSpy.NoConnect	Не удалось подключиться к WarriorSpy. Проверьте сеть. «Да» — повторить, «Нет» — вернуться в меню учётной записи.
+menu.General.DeleteSuccess	Удалено.
+menu.General.ErrorMenu.Back	Назад
+menu.General.ErrorMenu.Error	Ошибка
+menu.General.ErrorMenu.ErrorAgain	Ошибка
+menu.General.LoadSuccess	Загружено.
+menu.General.SaveSuccess	Игра сохранена.
+menu.Globals.Accept	Принять
+menu.Globals.Agree	Принять
+menu.Globals.Apply	Применить и выйти
+menu.Globals.Back	Назад
+menu.globals.Blank	 
+menu.Globals.BootPlayer	Исключить игрока
+menu.Globals.Cancel	Отмена
+menu.globals.Change	Изменить
+menu.Globals.Clear	Очистить
+menu.globals.confirmation	Подтверждение
+menu.Globals.Congrats	Поздравляем!
+menu.Globals.Continue	Продолжить
+menu.Globals.Delete	Удалить
+menu.Globals.Disagree	Отмена
+menu.Globals.Dolby	Dolby® Pro Logic® II
+menu.Globals.DontTurnOffConsole	Не выходите из игры.
+menu.globals.Friends	Друзья
+menu.Globals.Join	Войти
+menu.Globals.Load	Загрузить
+menu.Globals.MainMenu	Главное меню
+menu.Globals.Mono	Моно
+menu.Globals.No	Нет
+menu.Globals.None	Нет
+menu.Globals.Null	  
+menu.Globals.Off	Выкл.
+menu.Globals.OK	ОК
+menu.Globals.On	Вкл.
+menu.globals.refresh	Обновить
+menu.Globals.ReplaysOff	Повторы с контрольных точек выкл.
+menu.Globals.ReplaysOn	Повторы с контрольных точек вкл.
+menu.Globals.RestoreDefaults	ПО УМОЛЧАНИЮ
+menu.globals.retry	Повторить
+menu.Globals.Save	Сохранить
+menu.Globals.Saving	Сохранение...
+menu.globals.Select	Выбрать
+menu.Globals.Stereo	Стерео 3D
+menu.Globals.Unlock	Открыты три главы эпилога. При создании профиля теперь доступен новый уровень сложности.
+menu.Globals.UnsavedLost	Несохранённый прогресс будет потерян.
+menu.Globals.Yes	Да
+menu.InGame.ConfirmQuit.SureQuit	Выйти из игры?
+menu.InGame.ControllerHelp.Camera	Камера
+menu.InGame.ControllerHelp.CancelCover	Отмена/укрытие
+menu.InGame.ControllerHelp.Cursor	Курсор
+menu.InGame.ControllerHelp.Execute	Выполнить
+menu.InGame.ControllerHelp.FireSectorGrenade	Сектор огня
+menu.InGame.ControllerHelp.GameControls	Основы управления
+menu.InGame.ControllerHelp.GPS	GPS
+menu.InGame.ControllerHelp.Pause	Пауза
+menu.InGame.ControllerHelp.ReportIn	Доложить
+menu.InGame.ControllerHelp.SoldierSelect	Выбор бойца
+menu.InGame.ControllerHelp.SoldierView	Вид от бойца
+menu.InGame.ControllerHelp.SwitchTeams	Смена группы
+menu.InGame.ControllerHelp.Zoom	Приближение
+menu.InGame.DispatchReplayMenu.ReplaySaved	Повтор %1 сохранён
+menu.InGame.DispatchReplayMenu.TradeReplay	Отправить повтор
+menu.ingame.loseoption	Миссия провалена!
+menu.ingame.loseoption2	Миссия провалена! Нажмите {OK}, чтобы начать заново.
+menu.ingame.loseoption3	Миссия провалена! Нажмите {OK}, чтобы загрузить последнее сохранение.
+menu.InGame.PauseMenu.CreateReplay	Создать повтор
+menu.InGame.PauseMenu.Deploy	В бой
+menu.InGame.PauseMenu.JumpIntoReplay	Вступить в игру
+menu.InGame.PauseMenu.Level	Уровень:
+menu.InGame.PauseMenu.LiveLobby	ЗАЛ WarriorSpy
+menu.InGame.PauseMenu.MyLive	Настройки сети
+menu.InGame.PauseMenu.Name	Имя:
+menu.InGame.PauseMenu.NameAgain	Имя
+menu.InGame.PauseMenu.Options	Настройки
+menu.InGame.PauseMenu.PauseMenu	ПАУЗА
+menu.InGame.PauseMenu.Redeploy	Сменить миссию
+menu.InGame.PauseMenu.Replay	Повтор
+menu.InGame.PauseMenu.ResumeGame	Продолжить игру
+menu.InGame.PauseMenu.Retreat	Отступить
+menu.InGame.PauseMenu.SaveReplay	Сохранить повтор
+menu.InGame.PauseMenu.Teammate	Напарник:
+menu.InGame.PauseMenu.Waiting	Ожидание...
+menu.InGame.RedeployMenu.Chapter	Глава
+menu.InGame.RedeployMenu.Redeploy	Сменить миссию
+menu.InGame.RedeployMenu.RedeployMenu	СМЕНА МИССИИ
+menu.InGame.SaveReplayMenu.EnterNameForReplay	ВВЕДИТЕ НАЗВАНИЕ ПОВТОРА
+menu.InGame.SaveSitrep	Сохранить точку %s?
+menu.InGame.saving.Accessing	Чтение данных
+menu.InGame.saving.ClientMissionFailed	Миссия провалена! Идёт перезапуск.
+menu.InGame.saving.HostRedeploying	Ведущий выбрал новую миссию. Подождите.
+menu.InGame.saving.HostSavingGameAndReplay	Ведущий сохраняет игру и повтор. Подождите.
+menu.InGame.saving.SavingGameAndReplay	Сохранение игры и повтора.
+menu.InGame.saving.SavingOnly	Сохранение игры.
+menu.InGame.saving.SavingReplay	Сохранение повтора.
+menu.InGame.saving.TrainingSaveWarning	Сохранение игры. Не выходите из игры. Временные сохранения будут удалены при выходе из обучения.
+menu.InGame.UnlockBonus	Открыт бонус.
+menu.Intro.LoadingMenu.Loading	Загрузка
+menu.Intro.StartMenu.PressStartBegin	Нажмите {START}, чтобы начать
+menu.Language.English	English
+menu.Language.French	Français
+menu.Language.German	Deutsch
+menu.Language.Italian	Italiano
+menu.Language.Spanish	Español
+menu.Profile.Add	Создать профиль
+menu.profile.AlreadyExists	Такой профиль уже есть. Выберите другое имя.
+menu.Profile.Corrupt	Настройки профилей повреждены. Для продолжения удалите профили. Все сохранения также будут удалены.
+menu.Profile.CreateProfile	Профилей нет. Перед началом игры создайте профиль.
+menu.Profile.DeleteProfile	Создать профиль?
+menu.profile.maxprofilereached	Достигнут предел числа профилей. Удалите один из них, чтобы создать новый.
+menu.Profile.NoMore	Для сохранения нужно %1 КБ. Пока места не хватает, новый профиль заменит текущий.
+menu.profile.OutofHardDiskSpace	Мало места для нового профиля. Освободите ещё %1.
+menu.profile.OutofHardDiskSpace2	Мало места для сохранения. Освободите ещё %1.
+menu.Profile.SaveProfile	Сохранение профиля.
+menu.Profile.saving	Сохранение профиля.
+menu.Shell.Extras.Bonus.NoBonus.SorryNoBonuses	Бонусы ещё не открыты.
+menu.Shell.Extras.Bonus.ShowBonuses.Bonuses	Бонусы
+menu.Shell.Extras.Bonus.ShowBonuses.ChooseBonus	ВЫБЕРИТЕ БОНУС
+menu.Shell.Extras.Cheats.CheatFailed.InvalidCheat	НЕВЕРНЫЙ КОД
+menu.Shell.Extras.Cheats.CheatFailed.TryAgain	Повторить
+menu.Shell.Extras.Cheats.CheatMenu.ApplyCheat	Применить
+menu.Shell.Extras.Cheats.CheatMenu.InputCheatConfirm	ВВЕДИТЕ КОД И НАЖМИТЕ «ПРИМЕНИТЬ»
+menu.Shell.Extras.Cheats.CheatSuccessful	Код принят.
+menu.Shell.Extras.General.ExtrasMenu.BonusMaterial	Бонусные материалы
+menu.Shell.Extras.General.ExtrasMenu.CheatCodes	Чит-коды
+menu.Shell.Extras.General.ExtrasMenu.Credits	Авторы
+menu.Shell.Extras.General.ExtrasMenu.DownloadedContent	Загрузка материалов
+menu.Shell.Extras.General.ExtrasMenu.Extras	ДОПОЛНЕНИЯ
+menu.Shell.Extras.General.ExtrasMenu.SavedReplays	Сохранённые повторы
+menu.Shell.Extras.General.SelectReplayMenu.ChooseReplay	ВЫБЕРИТЕ ПОВТОР
+menu.Shell.Extras.General.SelectReplayMenu.Replays	Повторы
+menu.shell.general.confirmexit	Выйти из FSW?
+menu.Shell.General.DeployMenu.Beginning	Начало
+menu.Shell.General.DeployMenu.Chapter	Глава
+menu.Shell.General.DeployMenu.Deploy	В бой
+menu.Shell.General.DeployMenu.LoadLastSave	Последнее сохранение
+menu.Shell.General.DeployMenu.LoadReplay	Загрузить повтор
+menu.shell.general.deploymenu.private	Закрытая игра
+menu.shell.general.deploymenu.public	Открытая игра
+menu.shell.general.deploymenu.ServerName	Имя сервера
+menu.Shell.General.Exit	Выйти из демоверсии
+menu.Shell.General.LinkMenu.Header	Совместная игра
+menu.Shell.General.LinkMenu.Host	Создать игру
+menu.Shell.General.LinkMenu.Join	Войти в игру
+menu.Shell.General.MainMenu.Exit	Выход
+menu.Shell.General.MainMenu.ExtraContent	Дополнения
+menu.Shell.General.MainMenu.Options	Настройки
+menu.Shell.General.MainMenu.Play	Играть
+menu.Shell.General.MainMenu.Profile	Профиль
+menu.Shell.General.MainMenu.XBoxLive	По сети\r\n
+menu.Shell.General.PLayMenu.COOP	Совместная кампания
+menu.Shell.General.PLayMenu.COOPHost	Создать игру
+menu.Shell.General.PLayMenu.COOPJoin	Войти в игру
+menu.Shell.General.PLayMenu.COOPSpecificJoin	Войти по IP
+menu.Shell.General.PLayMenu.Header	ВПЕРЁД!
+menu.Shell.General.PLayMenu.MOUTCourse	Курс городского боя
+menu.Shell.General.PLayMenu.Solo	Одиночная кампания
+menu.shell.Keyboard.Action	Действие
+menu.shell.Keyboard.ActionControl	ЛКМ, правый Ctrl
+menu.shell.Keyboard.AR	Пулемётчик
+menu.shell.Keyboard.ARControl	A
+menu.Shell.Keyboard.Camera	Камера
+menu.shell.Keyboard.Cancel	Отмена
+menu.shell.Keyboard.CancelControl	`, X
+menu.shell.Keyboard.Chat	Чат
+menu.shell.Keyboard.ChatControl	T, /, \\
+menu.shell.Keyboard.Facing	Направление
+menu.shell.Keyboard.FacingControl	F
+menu.shell.Keyboard.Frag	Осколочная
+menu.shell.Keyboard.FragControl	1
+menu.shell.Keyboard.GPS	GPS
+menu.shell.Keyboard.GPSControl	E
+menu.shell.Keyboard.Grenadier	Гранатомётчик
+menu.shell.Keyboard.GrenadierControl	S
+menu.shell.Keyboard.Indirect	Огневая поддержка
+menu.shell.Keyboard.IndirectControl	4
+menu.shell.Keyboard.M4203	M203
+menu.shell.Keyboard.M4203Control	2
+menu.shell.Keyboard.MovementCursor	Курсор движения
+menu.shell.Keyboard.MovementCursorControl	ПКМ, Num 0
+menu.Shell.Keyboard.Orders	Приказы
+menu.shell.Keyboard.Reporting	Доклад
+menu.shell.Keyboard.ReportingControl	F1, Q
+menu.shell.Keyboard.RifleMan	Стрелок
+menu.shell.Keyboard.RifleManControl	D
+menu.Shell.Keyboard.RolesAndG	Роли/гранаты
+menu.Shell.Keyboard.Settings	Настройки
+menu.shell.Keyboard.Smoke	Дымовая
+menu.shell.Keyboard.SmokeControl	3
+menu.shell.Keyboard.SwitchTeam	Смена группы
+menu.shell.Keyboard.SwitchTeamControl	СКМ, Tab
+menu.shell.Keyboard.TakeCover	В укрытие
+menu.shell.Keyboard.TakeCoverControl	Пробел
+menu.shell.Keyboard.TeamLeader	Командир группы
+menu.shell.Keyboard.TeamLeaderControl	W
+menu.shell.Keyboard.Zoom	Приближение
+menu.shell.Keyboard.ZoomControl	Левый Shift
+menu.Shell.Memcard.Checking	Проверка сохранений.
+menu.shell.Multiplayer.Begin	Начать
+menu.Shell.Multiplayer.Boot	Удалить игрока
+menu.Shell.Multiplayer.Chapter	Глава
+menu.shell.Multiplayer.Connection.Connection	Соединение
+menu.Shell.Multiplayer.Connection.Excellent	Отлично
+menu.Shell.Multiplayer.Connection.Good	Хорошо
+menu.Shell.Multiplayer.Connection.Medium	Средне
+menu.Shell.Multiplayer.Connection.OK	Нормально
+menu.Shell.Multiplayer.Connection.Poor	Плохо
+menu.Shell.Multiplayer.EnterIP	Введите IP-адрес сервера.
+menu.Shell.Multiplayer.Enterthepassword	Введите пароль игры.
+menu.Shell.Multiplayer.EnterValidIP	Неверный IP-адрес. Проверьте его и повторите попытку.
+menu.shell.multiplayer.InvalidGameToJoin	Сеанс больше не существует.
+menu.shell.multiplayer.InvalidPassword	Неверный пароль. Повторить?
+Menu.Shell.Multiplayer.Join	Войти
+menu.shell.multiplayer.JoinError	Не удалось войти в выбранную игру.
+menu.shell.multiplayer.losthost	Связь с ведущим потеряна.
+menu.shell.multiplayer.onlypublic	Только открытые игры
+menu.shell.multiplayer.onlyvoiceenabled	Только с голосовой связью
+menu.shell.multiplayer.password	Пароль
+Menu.Shell.Multiplayer.Refresh	Обновить
+menu.shell.multiplayer.search	Поиск
+menu.shell.multiplayer.SearchOptions	Условия поиска
+menu.Shell.Multiplayer.ServerName	Имя
+menu.Shell.multiplayer.stagingroom	Зал ожидания
+menu.Shell.Multiplayer.StagingRoomStatus.OtherIsSlow	Слабое устройство напарника может замедлить игру.
+menu.Shell.Multiplayer.StagingRoomStatus.playerjoined	Игрок %1 вошёл в игру.
+menu.Shell.Multiplayer.StagingRoomStatus.TeammateHasSlowSound	Голосовой чат напарника может замедлить игру.
+menu.Shell.Multiplayer.StagingRoomStatus.WaitingforPlayer	Ждём подключения напарника.
+menu.Shell.Multiplayer.StagingRoomStatus.Waitingtostart	Ждём запуска игры ведущим (%1).
+menu.Shell.Multiplayer.StagingRoomStatus.YouHaveSlowSound	Голосовой чат может замедлить игру.
+menu.Shell.Multiplayer.State	Статус
+menu.shell.Multiplayer.WaitingToJoin	Вход в игру... Подождите.
+menu.Shell.Online.Connected	Подключено
+menu.Shell.Online.Connecting	Подключение
+menu.Shell.Online.Create	Создать или изменить
+menu.Shell.Online.DNASAuth	Подключение к сети...
+menu.Shell.Online.DNASLogo	 
+menu.Shell.Online.EnterPWD	ВВЕДИТЕ ПАРОЛЬ
+menu.Shell.Online.EnterUsername	ВВЕДИТЕ ИМЯ
+menu.Shell.Online.GetCFG	Загрузка настроек сети
+menu.Shell.Online.NetCFGError	Настройки сети повреждены.
+menu.Shell.Online.NetCFGMagic	Настройки сети повреждены.
+menu.Shell.Online.NetworkCFG	ВЫБЕРИТЕ НАСТРОЙКИ СЕТИ
+menu.Shell.Online.NoMatch	Пароли не совпадают. Повторите ввод.\r\n\r\n
+menu.Shell.Online.NoNetCFG	Настройки сети не найдены.
+menu.Shell.Online.VerifyPWD	ПОВТОРИТЕ ПАРОЛЬ
+menu.Shell.Options.AudioMenu.AudioOptions	НАСТРОЙКИ ЗВУКА
+menu.Shell.Options.AudioMenu.DisableSoundOptions	Отключить звук
+menu.Shell.Options.AudioMenu.EnableEAX	Включить EAX
+menu.Shell.Options.AudioMenu.MultiplayerSound	Отключить голосовой чат
+menu.Shell.Options.AudioMenu.Music	Музыка
+menu.Shell.Options.AudioMenu.QualityLevel	Качество
+menu.Shell.Options.AudioMenu.SoundEffects	Эффекты
+menu.Shell.Options.AudioMenu.SoundType	Режим звука
+menu.Shell.Options.AudioMenu.Speech	Речь
+menu.Shell.Options.AudioMenu.Subtitles	Субтитры
+menu.Shell.Options.ControlsMenu.CameraSensitivity	Чувствительность камеры
+menu.Shell.Options.ControlsMenu.CameraXAxis	Камера по X
+menu.Shell.Options.ControlsMenu.CameraYAxis	Камера по Y
+menu.Shell.Options.ControlsMenu.ControlOptions	УПРАВЛЕНИЕ
+menu.Shell.Options.ControlsMenu.CursorSensitivity	Чувствительность курсора
+menu.Shell.Options.ControlsMenu.Inverted	Инверсия
+menu.Shell.Options.ControlsMenu.Normal	Обычная
+menu.Shell.Options.ControlsMenu.Vibration	Вибрация
+menu.Shell.Options.ControlsMenu.ViewController	Схема управления
+menu.Shell.Options.DetailSettings.Custom	Свои
+menu.Shell.Options.DetailSettings.High	Высокое
+menu.Shell.Options.DetailSettings.HighQuality	Высокое качество
+menu.Shell.Options.DetailSettings.Low	Низкое
+menu.Shell.Options.DetailSettings.Lower	Ниже
+menu.Shell.Options.DetailSettings.Lowest	Минимум
+menu.Shell.Options.DetailSettings.LowQuality	Низкое качество
+menu.Shell.Options.DetailSettings.MediumQuality	Среднее качество
+menu.Shell.Options.DetailSettings.Normal	Обычная
+menu.Shell.Options.DetailSettings.Off	Выкл.
+menu.Shell.Options.OptionsMenu.Audio	Звук
+menu.Shell.Options.OptionsMenu.Controls	Управление
+menu.Shell.Options.OptionsMenu.Options	НАСТРОЙКИ
+menu.Shell.Options.OptionsMenu.Video	Видео
+menu.Shell.Options.OptionsMenu.XboxLive	По сети
+menu.Shell.Options.VideoMenu.Advanced	Дополнительно
+menu.Shell.Options.VideoMenu.AntiAliasing	Сглаживание
+menu.Shell.Options.VideoMenu.Back	Назад
+menu.Shell.Options.VideoMenu.Blooming	Свечение
+menu.Shell.Options.VideoMenu.CharacterDetail	Детализация бойцов
+menu.Shell.Options.VideoMenu.DynamicLights	Динамический свет
+menu.Shell.Options.VideoMenu.EnvironmentDetail	Детализация мира
+menu.Shell.Options.VideoMenu.Gamma	Гамма
+menu.Shell.Options.VideoMenu.Quality	Качество
+menu.Shell.Options.VideoMenu.Resolution	Разрешение
+menu.Shell.Options.VideoMenu.Resolutions.1024	1024 x 768
+menu.Shell.Options.VideoMenu.Resolutions.1280	1280 x 1024
+menu.Shell.Options.VideoMenu.Resolutions.640	640 x 480
+menu.Shell.Options.VideoMenu.Resolutions.800	800 x 600
+menu.Shell.Options.VideoMenu.Shadows	Тени
+menu.Shell.Options.VideoMenu.TextureDetail	Детализация текстур
+menu.Shell.Options.VideoMenu.VideoOptions	НАСТРОЙКИ ВИДЕО
+menu.Shell.Profile.ConfirmDeleteProfileMenu.AllGamesLost	Удалить профиль вместе со всеми его сохранениями и повторами?
+menu.Shell.Profile.ConfirmDeleteProfileMenu.ConfirmingProfileDeletion	УДАЛЕНИЕ ПРОФИЛЯ
+menu.Shell.Profile.Difficulty	Сложность
+menu.Shell.Profile.LoadProfileMenu.ChooseProfile	ПРОФИЛИ
+menu.Shell.Profile.LoadProfileMenu.Profiles	Профили
+menu.Shell.Profile.NewProfileDifficultyMenu.SelectDifficultyLevel	ВЫБЕРИТЕ СЛОЖНОСТЬ
+menu.Shell.Profile.NewProfileMenu.InputProfileName	СОЗДАТЬ ПРОФИЛЬ
+menu.Shell.Profile.NoDelete	Нет профилей для удаления.
+menu.Shell.Profile.PlayerProfileInfoMenu.Difficulty	Сложность:
+menu.Shell.Profile.ProfileName	Имя профиля
+menu.Shell.Profile.SaveProfile	Сохранить профиль?
+menu.shell.training.basictrainingmenu.deploy	В бой
+menu.Shell.Training.BasicTrainingMenu.SelectTrainingLesson	ГОРОДСКОЙ БОЙ
+menu.shell.training.names.training	Городской бой
+menu.shell.training.names.training1	Урок 1
+menu.shell.training.names.training2	Урок 2
+menu.shell.training.names.training3	Урок 3
+menu.shell.training.names.training4	Урок 4
+menu.shell.training.names.training5	Урок 5
+menu.warnings.Autosave	В игре есть автосохранение. Не выходите из игры, пока виден значок сохранения.
+menu.warnings.controller.EFIGSOutBoot	Геймпад не найден.\r\nПодключите геймпад.
+menu.warnings.Controller.out0	Подключите геймпад 1 заново.
+menu.warnings.Controller.out1	Подключите геймпад 2 заново.
+menu.warnings.Controller.out2	Подключите геймпад 3 заново.
+menu.warnings.Controller.out3	Подключите геймпад 4 заново.
+menu.warnings.controller.OutBoot	Геймпад не найден.\r\nПодключите геймпад.
+menu.warnings.coopreplay	Повтор совместной игры откроется без напарника. Если продолжить игру из повтора, все последующие одиночные сохранения и повторы этой главы будут перезаписаны.
+menu.warnings.CWS	Повторить?
+menu.warnings.Deleting	Удаление данных.
+menu.warnings.disconnect	Отключиться от сети?
+menu.warnings.DNASUserCancel	Подключение отменено.
+menu.warnings.FormatConfirm	Сбросить сохранения? «Да» — сбросить, «Нет» — продолжить без сохранения.
+menu.warnings.FormatFailed	Сброс не удался.
+menu.warnings.FormatFailedB	Повторить сброс? «Да» — повторить, «Нет» — продолжить без сохранения.
+menu.warnings.FormatSuccess	Данные сброшены.
+menu.warnings.Formatting	Сброс сохранений. Не выходите из игры.
+menu.warnings.FormattingH	Сброс данных.
+menu.warnings.general.DiskSpace	Мало места для сохранения. Освободите ещё %1.
+menu.warnings.general.SavesDisabled	В этом профиле глава на данной сложности ещё закрыта. Можно продолжить без сохранения.
+menu.Warnings.InternetQueryFailed	Не удалось подключиться к серверу.
+menu.Warnings.InvalidServerName	Недопустимое имя сервера.
+menu.warnings.kick	Исключить игрока %1 из сеанса?
+menu.Warnings.Loading	Загрузка данных.
+menu.warnings.LoseProfile	Сохранить профиль и настройки? При отказе несохранённый профиль будет потерян.
+menu.warnings.LoseSITREP	«Да» — сбросить позицию доклада, сохранив главу. «Нет» — вернуться в главное меню.
+menu.warnings.MissingCard	Для сохранения нужно %1 КБ. «Да» — повторить, «Нет» — продолжить без сохранения.
+menu.warnings.networkerror	Ошибка сети.
+menu.warnings.NoMemcard	Не удалось сохранить данные. «Да» — повторить, «Нет» — продолжить без сохранения.
+menu.warnings.NoYNCF	Настройки сети не найдены.
+menu.warnings.oldProfileNotFound	Предыдущий профиль не найден. Выберите другой.
+menu.warnings.ProfileChange	Сменить профиль? Будут применены настройки нового профиля.
+menu.warnings.ProfileLost	Прежние профили не найдены. Недоступные сохранения и повторы будут удалены.
+menu.warnings.replay.confirmDelete	Удалить повтор?
+menu.warnings.replay.corrupted	Не удалось загрузить повтор.
+menu.warnings.replay.failedtosave	Не удалось сохранить повтор.
+menu.warnings.replay.ingameoutofspace	Мало места для повтора.
+menu.warnings.replay.invalidname	Недопустимое название. Выберите другое.
+menu.warnings.replay.missingPAK	Для загрузки повтора нужна дополнительная глава %1.
+menu.warnings.replay.noreplay	Для этого сохранения нет повтора.
+menu.warnings.replay.noreplays	Сохранённых повторов нет.
+menu.warnings.replay.outofspace	Мало места для повторов.
+menu.warnings.replay.overwriteWarning	Повтор уже существует. Перезаписать?
+menu.warnings.replay.tooManyReplays	Сохранено 64 повтора. Удалите один, чтобы создать новый.
+menu.warnings.save.corrupted	Не удалось загрузить игру.
+menu.warnings.save.InGameOutofspace	Мало места для сохранения.
+menu.warnings.save.overwriteWarning	Перезаписать данные? Все сохранения и повторы этой главы после выбранной точки будут удалены.
+menu.warnings.save.overwriteWarning2	Все сохранения и повторы с контрольных точек во всех главах этого профиля, включая обучение, будут перезаписаны.
+menu.warnings.savesOutofSequence	Недоступные сохранения этой главы будут удалены.
+menu.warnings.WantSave	Сохранить игру? «Да» — сохранить, «Нет» — продолжить без сохранения.\r\n
+menu.warnings.xlive.CrossGameInvite	Для входа в эту игру требуется %1.
+menu.warnings.xlive.friendsGameNotFound	Сеанс больше недоступен.
+menu.warnings.xlive.incorrectpassword2	Неверный код.
+menu.warnings.xlive.ingameAcceptCrossInviteConfirmation	Выйти и присоединиться к игроку %1 в игре %2? Несохранённый прогресс будет потерян.
+menu.warnings.xlive.ingameAcceptInviteConfirmation	Выйти и присоединиться к игроку %1? Несохранённый прогресс будет потерян.
+menu.warnings.xlive.inshellAcceptCrossInviteConfirmation	Присоединиться к игроку %1 в игре %2?
+menu.warnings.xlive.inshellAcceptInviteConfirmation	Присоединиться к игроку %1?
+menu.XBoxLive.CreateMatch.CreateGameInstead.FailedFindMatch	Игры не найдены. Создать сеанс?
+menu.XBoxLive.CreateMatch.GameCreationProgress.GameCreation	Создание игры... Подождите.
+menu.XBoxLive.CreateMatch.Join.Filter	ВВЕДИТЕ ФИЛЬТР ПОИСКА
+menu.xboxlive.CreateMatch.OptiMatchResultMenu.Chapter	Глава
+menu.xboxlive.CreateMatch.OptiMatchResultMenu.Connection	Соединение
+menu.XBoxLive.CreateMatch.OptiMatchResultMenu.FindHost	Найти ведущего
+menu.XBoxLive.CreateMatch.OptiMatchResultMenu.GamesFound	Найдено игр
+menu.xboxlive.CreateMatch.OptiMatchResultMenu.Host	Ведущий
+menu.XBoxLive.DropPlayer.DropButton	Играть одному
+menu.XBoxLive.DropPlayer.NewWaitingText	Ждём напарника.
+menu.XBoxLive.DropPlayer.WaitingHeader	Напарник покинул сеанс.
+menu.XBoxLive.DropPlayer.WaitingHeader2	Напарник вышел. В этом профиле глава на данной сложности ещё закрыта. Можно продолжить без сохранения.
+menu.XBoxLive.ESRB.FullMessage	Предупреждение ESRB. В сети игра может отличаться.
+menu.xboxlive.feedback.cancel_loading	Нажмите {BACK}, чтобы вернуться в главное меню.
+menu.xboxlive.feedback.waiting_for_peer	Ждём напарника
+menu.XBoxLive.Friends.FriendsListMenu.FriendsList	СПИСОК ДРУЗЕЙ
+menu.XBoxLive.Friends.General.NoFriends	Список друзей пуст.
+menu.xboxlive.friends.in	в
+menu.xboxlive.friends.joinable	В сети, можно войти
+menu.xboxlive.friends.offline	Не в сети
+menu.xboxlive.friends.online	По сети
+menu.xboxlive.friends.playing	В сети, играет
+menu.xboxlive.friends.receivedrequest	Заявка получена
+menu.xboxlive.friends.sentrequest	Заявка отправлена
+menu.XBoxLive.General.LiveMainMenu.CreateGame	Создать игру
+menu.XBoxLive.General.LiveMainMenu.MyLive	Настройки сети
+menu.XBoxLive.General.LiveMainMenu.OptiMatch	Подбор игры
+menu.XBoxLive.General.LiveMainMenu.QuickMatch	Быстрая игра
+menu.XBoxLive.General.LiveMainMenu.SignOut	Выйти
+menu.XBoxLive.General.MyLiveMenu.AcceptTrade	Принять обмен
+menu.XBoxLive.General.MyLiveMenu.FriendsList	Список друзей
+menu.XBoxLive.General.MyLiveMenu.Header	НАСТРОЙКИ СЕТИ
+menu.XBoxLive.General.MyLiveMenu.RecentPlayers	Недавние игроки
+menu.XBoxLive.General.MyLiveMenu.Trade	Обмен
+menu.xboxLive.General.XboxLive	ПО СЕТИ
+menu.xBoxLive.playerLeftGame.ClientKicked	Ведущий исключил вас из игры.
+menu.XBoxLive.PlayerLeftGame.Continue	Играть одному
+menu.XBoxLive.PlayerLeftGame.PlayerLeft	Напарник вышел. Вы продолжите кампанию в одиночку без сохранений.
+menu.XBoxLive.PlayerLeftGame.PlayerLeft2	Напарник вышел. В этом профиле глава на данной сложности ещё закрыта. Можно продолжить без сохранения.
+menu.XBoxLive.PlayerLeftLobby	Напарник покинул сеанс.
+menu.XboxLive.RecentPlayers.General.NoRecent	Список недавних игроков пуст.
+menu.XBoxLive.RecentPlayers.RecentPlayersActionMenu.AddAsFriend	Добавить в друзья
+menu.XBoxLive.RecentPlayers.RecentPlayersActionMenu.Feedback	Отзыв
+menu.XBoxLive.RecentPlayers.RecentPlayersActionMenu.RecentPlayersActions	ДЕЙСТВИЯ С ИГРОКАМИ
+menu.XBoxLive.RecentPlayers.RecentPlayersListMenu.RecentPlayersList	НЕДАВНИЕ ИГРОКИ
+menu.XBoxLive.Trade.AlreadyExistsHeader	Сохранение %1 уже существует.
+menu.XBoxLive.Trade.AlreadyExistsText	Перезаписать?
+menu.XBoxLive.Trade.Cancel	Обмен отменён.
+menu.XBoxLive.Trade.Fail	Не удалось завершить обмен.
+menu.xboxlive.Trade.footnote	Обмениваться можно только повторами, созданными после входа в сеть.
+menu.XBoxLive.Trade.InProgress	Идёт обмен.
+menu.XBoxLive.Trade.MaxReached	Невозможно принять повтор. Уже сохранено 64 повтора.
+menu.XBoxLive.Trade.MustConnect	Для обмена подключитесь к другому игроку.
+menu.XBoxLive.Trade.NoSpace	Мало места для получения повтора.
+menu.xboxlive.Trade.NotLiveSigned	Повтор создан без входа в сеть. Обмен невозможен.
+menu.XBoxLive.Trade.Success	Обмен завершён.
+menu.XBoxLive.Trade.Unable	Не удалось обменяться повтором.
+menu.XBoxLive.Trade.WaintingAccept	Ждём согласия второго игрока.
+menu.XBoxLive.XBoxLiveLogin.AuthenticatingProcess.ConnectingXboxLive	Подключение... Подождите
+menu.XBoxLive.XBoxLiveLogin.ChooseAccounts.NoAccounts	Нет учётных записей
+menu.XBoxLive.XBoxLiveLogin.ChooseAccounts.SelectLiveAccount	ВЫБЕРИТЕ УЧЁТНУЮ ЗАПИСЬ
+menu.XBoxLive.XBoxLiveLogin.ConfirmAcctCreationMenu.AreYouSure	Подтверждаете?
+menu.XBoxLive.XBoxLiveLogin.ConfirmAcctCreationMenu.AreYouSureInGame	Подтверждаете? Несохранённый прогресс будет потерян.
+menu.XBoxLive.XBoxLiveLogin.ConfirmAcctCreationMenu.CreateNewAccount	СОЗДАТЬ АККАУНТ
+menu.XBoxLive.XBoxLiveLogin.ConfirmSignOutMenu.ConfirmSignOut	ПОДТВЕРДИТЕ ВЫХОД
+menu.XBoxLive.XBoxLiveLogin.LogonLiveMenu.Disconnect	Отключиться от сети
+menu.XBoxLive.XBoxLiveLogin.LogonLiveMenu.NewAccount	Новая учётная запись
+menu.XBoxLive.XBoxLiveLogin.LogonLiveMenu.SelectAccount	Выбрать учётную запись
+menu.XBoxLive.XBoxLiveLogin.LogonLiveMenu.XBoxLive	АККАУНТ WarriorSpy
+menu.XBoxLive.XBoxLiveLogin.ObtainPasswordMenu.EnterPassCode	Введите код и нажмите {OK}
+menu.XBoxLive.XBoxLiveLogin.ObtainPasswordMenu.Yes	Да
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.Anonymous	Анонимно
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.AppearOnline	Показывать в сети
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.Audible	Слышно
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.Headset	Выкл.
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.HearVoiceOver	Голос через динамики
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.Muted	Звук выключен
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.RestoreDefaults	ПО УМОЛЧАНИЮ
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.Speakers	Вкл.
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.VoiceMask	Изменение голоса
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.XBoxLiveOptions	НАСТРОЙКИ СЕТИ
+menu.xlive.friends.AcceptFriendRequest	Принять заявку
+menu.xlive.friends.blockconfirm	Заблокировать все заявки от игрока %1?
+menu.xlive.friends.BlockFriendRequest	Заблокировать заявку
+menu.xlive.friends.friendDeleteConfirm	Удалить игрока %1 из друзей?
+menu.xlive.friends.gameRejectConfirm	Отклонить приглашение в игру?
+menu.xlive.friends.invite	Пригласить
+menu.xlive.friends.JoinGame	Войти в игру
+menu.xlive.friends.NoToInvite	Отклонить приглашение
+menu.xlive.friends.rejectconfirm	Отклонить заявку от игрока %1?
+menu.xlive.friends.RejectFriendRequest	Отклонить заявку
+menu.xlive.friends.RemoveFriend	Удалить из друзей
+menu.xlive.friends.unInvite	Отменить приглашение
+menu.xlive.friends.WithDrawFriendRequest	Отозвать заявку
+menu.xlive.friends.YesToInvite	Принять приглашение
+menu.xlive.game.gamelobbyquitconfirmation	Покинуть сеанс?
+menu.xlive.Game.JoiningGame	Подключение...
+menu.xlive.game.probinggames	Подождите...
+menu.xlive.game.searchinggames	Поиск...
+menu.xlive.game.warningbadconnection	Соединение нестабильно. {OK} — играть, {BACK} — выйти.
+menu.xlive.recentplayers.feedback.cheating	Мошенничество
+menu.xlive.recentplayers.feedback.complaints	Жалобы
+menu.xlive.recentplayers.feedback.feedback	Отзыв
+menu.xlive.recentplayers.feedback.goodattitude	Дружелюбие
+menu.xlive.recentplayers.feedback.greatsession	Отличная игра
+menu.xlive.recentplayers.feedback.Lewdness	Грубость и непристойности
+menu.xlive.recentplayers.feedback.offensivename	Недопустимое имя
+menu.xlive.recentplayers.feedback.screaming	Крики
+menu.xlive.recentplayers.feedback.threat	Угрозы и травля

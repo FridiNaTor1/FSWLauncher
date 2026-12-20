@@ -1,0 +1,12 @@
+// Read display-list vertices directly. Colour and fog interpolate natively
+// (perspective correct; the PS2's screen-linear Gouraud needed a per-pixel
+// divide in every fragment program and looks the same).
+void main(float3 pos : POSITION, float4 rgba : COLOR0, float3 stqIn : TEXCOORD0,
+          float fog : TEXCOORD1, float w : TEXCOORD2, uniform float4 mapping,
+          out float4 position : POSITION, out float4 col : TEXCOORD0,
+          out float4 stq : TEXCOORD1, out float4 extra : TEXCOORD2) {
+    position = float4(pos.xy * mapping.xy + mapping.zw * w, pos.z, w);
+    col = rgba;
+    stq = float4(stqIn, w);
+    extra = float4(0, 0, fog, 0);
+}

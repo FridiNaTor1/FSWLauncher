@@ -1,0 +1,69 @@
+# Build output, Ghidra projects, decompile exports, PCSX2 rigs, installs: all under build/
+/build/
+/build-*/
+# Never commit game data or disc images
+*.iso
+*.ISO
+*.BLT
+*.blt
+*.PSS
+*.CIN
+*.LNG
+*.IRX
+SLES_*
+# Editors
+.vscode/
+.idea/
+*.swp
+# PCSX2 rig data (savestates, memory cards, BIOS) stays in build/ and the shared template
+*.p2s
+*.mcd
+*.ps2
+*.ROM0
+*.ROM1
+__pycache__/
+*.pyc
+/dist/android/
+# release packages (RELEASING.md)
+/dist/FSWLauncher*
+
+# Development-only folders and files that are not part of the public repository
+/notes
+/tools/ghidra
+/tools/pcsx2
+/tools/pc-ref
+/tools/routes
+/tools/gsmem-view
+/tools/vu
+/tools/assets
+/tools/lan
+/tools/bolt-dump
+/tools/lng-dump
+/tools/level-dump
+/tools/movie-dump
+/tools/snd-dump
+/tools/tex-dump
+/tools/audio-compare
+/tools/model-view
+/tools/ui-view
+/tools/campaign_trace.py
+/tools/check_lesson.py
+/tools/lesson_port_probe.py
+/tools/test_campaign_trace.py
+/tools/test_check_lesson.py
+/tools/vita/hwtest.md
+/tools/vita/hwtest.py
+/fsw/tests/frontend_route.cmake
+/fsw/tests/lesson_route.cmake
+/fsw/tests/lesson2_route.cmake
+/fsw/tests/lesson3_route.cmake
+/fsw/tests/lesson4_route.cmake
+/fsw/tests/lesson5_route.cmake
+/fsw/tests/orders_route.cmake
+/fsw/tests/pc_boot.cmake
+/fsw/tests/pc_lesson1.cmake
+/fsw/tests/pc_route.cmake
+/fsw/tests/pc_steps.cmake
+/fsw/tests/ps2_route.cmake
+/fsw/tests/route60.cmake
+/fsw/tests/xbox_route.cmake

@@ -1,0 +1,39 @@
+{
+  "version": 3,
+  "configurePresets": [{
+    "name": "vita",
+    "generator": "Ninja",
+    "binaryDir": "${sourceDir}/build/vita",
+    "toolchainFile": "$env{VITASDK}/share/vita.toolchain.cmake",
+    "cacheVariables": {
+      "CMAKE_BUILD_TYPE": "Release",
+      "CMAKE_COMPILE_WARNING_AS_ERROR": "ON",
+      "CMAKE_CXX_FLAGS_RELEASE": "-O2 -DNDEBUG -march=armv7-a -mfpu=neon -mfloat-abi=hard -ffunction-sections -fdata-sections",
+      "FSW_BUILD_TESTS": "OFF",
+      "FSW_BUILD_LAUNCHER": "OFF",
+      "FSW_BUILD_TOOLS": "OFF",
+      "FSW_WITH_FFMPEG": "OFF",
+      "FSW_OPUS_DOWNLOAD": "ON",
+      "FSW_WARRIORSPY_DEV_SERVER": "OFF"
+    }
+  }, {
+    "name": "windows-cross",
+    "generator": "Ninja",
+    "binaryDir": "${sourceDir}/build/windows-cross",
+    "toolchainFile": "${sourceDir}/cmake/mingw.cmake",
+    "environment": {
+      "PKG_CONFIG_PATH": "",
+      "PKG_CONFIG_LIBDIR": "${sourceDir}/build/windows-deps/lib/pkgconfig"
+    },
+    "cacheVariables": {
+      "CMAKE_BUILD_TYPE": "Release",
+      "FSW_BUILD_TESTS": "OFF",
+      "FSW_BUILD_TOOLS": "OFF",
+      "FSW_WARRIORSPY_DEV_SERVER": "OFF",
+      "OPENSSL_USE_STATIC_LIBS": "ON",
+      "ZLIB_LIBRARY": "${sourceDir}/build/windows-deps/lib/libzlibstatic.a"
+    }
+  }],
+  "buildPresets": [{"name": "vita", "configurePreset": "vita", "jobs": 4},
+                   {"name": "windows-cross", "configurePreset": "windows-cross", "jobs": 4}]
+}

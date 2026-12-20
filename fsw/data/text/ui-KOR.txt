@@ -1,0 +1,148 @@
+# Korean: the port's native English captions ("Video", "Quit"...) translated, by English text
+# (main/menu_text.h). The controls draw a caption's translation when there is one.
+Video	비디오
+Vita settings	Vita 설정
+VITA SETTINGS	Vita 설정
+Touch controls	터치 조작
+TOUCH CONTROLS	터치 조작
+Rear left	후면 왼쪽
+Rear right	후면 오른쪽
+Front left	전면 왼쪽
+Front right	전면 오른쪽
+VIDEO OPTIONS	비디오 옵션
+ADVANCED VIDEO	고급 비디오
+RENDERING	렌더링
+DISPLAY	디스플레이
+Display	디스플레이
+Advanced	고급
+Rendering	렌더링
+Brightness	밝기
+Quality	품질
+Texture detail	텍스처 세부 묘사
+Environment detail	환경 세부 묘사
+Character detail	캐릭터 세부 묘사
+Shadows	그림자
+Bloom	블룸
+Dynamic lights	동적 조명
+Dynamic resolution	동적 해상도
+Target FPS	목표 FPS
+Minimum scale	최소 배율
+Anisotropy	이방성 필터
+Texture filter	텍스처 필터
+Anti-aliasing	안티 앨리어싱
+Window mode	창 모드
+Windowed	창 모드
+Borderless	테두리 없음
+Fullscreen	전체 화면
+Window size	창 크기
+Aspect ratio	화면 비율
+Resolution	해상도
+HUD aspect	HUD 비율
+Screen	화면
+V-sync	수직 동기화
+Frame cap	프레임 제한
+Frame rate	프레임 속도
+30 (locked)	30 (고정)
+25 (locked)	25 (고정)
+Unlocked	제한 없음
+PS2 colours	PS2 색상
+Colours	색상
+Port	이식판
+Sharp fonts	선명한 글꼴
+Original menu textures	원본 메뉴 텍스처
+Lowest	최저
+Lower	낮음
+Normal	보통
+Low	낮음
+Medium	중간
+High	높음
+Highest	최고
+Custom	사용자 지정
+Original	원본
+Nearest	최근접
+Linear	선형
+Default	기본값
+Dynamic	동적
+Native	기본
+On	켬
+Off	끔
+AUDIO	오디오
+Disable sound	소리 끄기
+Quality level	품질 수준
+Sound effects	효과음
+Music	음악
+Speech	음성
+Sound type	사운드 유형
+Mono	모노
+Stereo 3D	스테레오 3D
+Subtitles	자막
+Language	언어
+Co-op voice: N/A	협동 음성: 없음
+Defaults	기본값
+Apply	적용
+Back	뒤로
+Quit	종료
+Multiplayer	멀티플레이
+Port Credits	이식판 크레딧
+PORT CREDITS	이식판 크레딧
+Native port   FridiNaTor1	네이티브 이식   FridiNaTor1
+WarriorSpy protocol reference   OpenSpy	WarriorSpy 프로토콜 참고   OpenSpy
+Split Screen	화면 분할
+Online	온라인
+ONLINE	온라인
+Deploy	출격
+No missions installed	설치된 임무 없음
+Mission unavailable	임무를 이용할 수 없음
+Host has an older game version	호스트의 게임 버전이 더 오래됨
+Host has a newer game version	호스트의 게임 버전이 더 새로움
+P1 Pad 1   /   P2 Pad 2	P1 패드 1   /   P2 패드 2
+P1 Keyboard + Mouse   /   P2 Pad 1	P1 키보드 + 마우스   /   P2 패드 1
+P1 Pad 2   /   P2 Pad 1	P1 패드 2   /   P2 패드 1
+Layout   /   Auto	레이아웃   /   자동
+Layout   /   Side by side	레이아웃   /   좌우
+Layout   /   Top and bottom	레이아웃   /   상하
+Create Game	게임 만들기
+Join Game	게임 참가
+Logout	로그아웃
+WarriorSpy ACCOUNT	WarriorSpy 계정
+WarriorSpy LIVE LOBBY	WarriorSpy 대기실
+Create WarriorSpy Account	WarriorSpy 계정 만들기
+Login To WarriorSpy Account	WarriorSpy 계정에 로그인
+Disconnect From Network	네트워크 연결 끊기
+ENTER USERNAME	사용자 이름 입력
+ENTER PASSWORD	비밀번호 입력
+ENTER GAME SEARCH FILTER	게임 검색 필터 입력
+Space	공백
+Del	삭제
+Unknown	알 수 없음
+Chat	채팅
+Create Replay	리플레이 만들기
+Continue solo	혼자 계속하기
+Mission complete. The session has ended.	임무 완료. 세션이 종료되었습니다.
+Your teammate left. You can continue offline without saving.	팀원이 나갔습니다. 저장 없이 오프라인으로 계속할 수 있습니다.
+Your teammate left. This chapter is locked at this difficulty. You can continue without saving.	팀원이 나갔습니다. 이 난이도에서는 이 챕터가 잠겨 있습니다. 저장 없이 계속할 수 있습니다.
+# controller / keyboard page: player selector and status lines
+Player 1	플레이어 1
+Player 2	플레이어 2
+Player 1 controller defaults restored	플레이어 1 컨트롤러: 기본값 복원
+Player 2 controller defaults restored	플레이어 2 컨트롤러: 기본값 복원
+Keyboard and mouse defaults restored	키보드와 마우스: 기본값 복원
+Ad Hoc	애드혹
+Disconnect	연결 끊기
+# LAN co-op (network/lan.h)
+LAN	LAN
+Host Game	게임 호스트
+PC EXTRAS	PC판 추가 요소
+PC extras	PC판 추가 요소
+Stressed voices	스트레스 음성
+Lasting bullet holes	총탄 자국 유지
+Visible flies	보이는 파리
+Burning buildings	불타는 건물
+Faster AI awareness	더 빠른 AI 인지
+Body limit	시체 제한
+Field of view	시야각
+PC art	PC판 비주얼
+Auto	자동
+# the Online menu's Discord screen (ui/discord_menu.h)
+Join our Discord!	디스코드에 참여하세요!
+Open Link	링크 열기

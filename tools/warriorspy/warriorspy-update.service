@@ -1,0 +1,23 @@
+# Self-update from the project's GitHub releases (updater.py; warriorspy-update.timer). Runs as root: it installs
+# a signed release under /opt/warriorspy/releases with that release's install.sh, which restarts the service and
+# switches back when the health check fails. [update] in /etc/warriorspy/server.ini configures it (DEPLOY.md).
+[Unit]
+Description=WarriorSpy self-update check
+After=network-online.target warriorspy.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+StateDirectory=warriorspy-update
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 -B /opt/warriorspy/current/updater.py /etc/warriorspy/server.ini
+TimeoutStartSec=2h
+Nice=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=true
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX

@@ -1,0 +1,17 @@
+# tools/pcsx2/ordercap.py build/oc_r1.txt 1950 --abs --unlock --humans 0,2,3,7 --keys '1790 down r1; 1830 down right;
+# 1834 up right; 1860 down left; 1864 up left; 1900 up r1' from mout1_start: the checkpoints of
+# tools/routes/mout1_soldier.route. Ticks are MissionHandler::_nFrames (the port's VBlank - 3354: the trace's t). Lines: hud <tick>
+# <state> <viewed> <selected> (CHUDCmd +0x128 by its vtable: 0x710b20 CHUDInactiveState, 0x710b50
+# CHUDSoldierInactiveState; +0x134 / +0x138 as human indices) where they change; pos as mout1_move_checkpoints.txt
+hud 1792 CHUDSoldierInactiveState 0 0
+hud 1838 CHUDSoldierInactiveState 0 3
+hud 1867 CHUDSoldierInactiveState 0 2
+hud 1902 CHUDInactiveState 0 0
+pos 1790 0 -83.63496 0.91043 86.84248
+pos 1790 2 -83.66557 0.46345 87.87340
+pos 1790 3 -83.62051 0.91043 90.54124
+pos 1790 7 -83.61669 0.91043 89.17199
+pos 1900 0 -83.63496 0.91043 86.84248
+pos 1900 2 -83.66557 0.46345 87.87340
+pos 1900 3 -83.62051 0.91043 90.54124
+pos 1900 7 -83.61669 0.91043 89.17199

@@ -1,0 +1,6 @@
+add_executable(fx-ref main.cpp)
+target_link_libraries(fx-ref PRIVATE fsw_ps2_reference)
+target_include_directories(fx-ref SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/third_party/stb)
+if(NOT MSVC)
+  target_compile_options(fx-ref PRIVATE -Wall -Wextra)
+endif()

@@ -1,0 +1,199 @@
+# Korean: the port's menu text over game-KOR.txt (main/menu_text.h): console wording made neutral
+# (memory cards, controller ports, console button names, network configuration files, Xbox Live) and the
+# port's own keys. Tokens: {OK} / {BACK} the menus' accept / back, {A} {B} {X} {Y} the pad's face buttons
+# (South, East, West, North; the keyboard's Action / Cancel / Take cover / Switch teams keys), {START}.
+code.info.pressAndHoldA	{A}을(를) 길게 누르십시오.
+code.info.pressAndHoldB	{B}을(를) 길게 누르십시오.
+code.info.pressAndHoldX	{X}을(를) 길게 누르십시오.
+code.info.pressAndHoldY	{Y}을(를) 길게 누르십시오.
+menu.Error.Adapter	네트워크 연결을 찾을 수 없습니다. 네트워크 연결을 확인하고 다시 시도하십시오. 오프라인으로 플레이하려면 주 메뉴로 돌아가십시오.
+menu.Error.DeleteFailB	저장 데이터를 삭제할 수 없습니다. 저장 폴더에 쓸 수 있는지 확인하십시오. 다시 시도하려면 [예], 저장하지 않고 계속하려면 [아니요]를 선택하십시오.
+menu.Error.SaveFailB	저장할 수 없습니다. 저장 폴더에 쓸 수 있는지 확인하십시오. 다시 시도하려면 [예], 저장하지 않고 계속하려면 [아니요]를 선택하십시오.
+menu.Error.LoadFailB	데이터가 손상되었을 수 있습니다. 저장 폴더를 읽을 수 있는지 확인하십시오. 다시 시도하려면 [예], 저장하지 않고 계속하려면 [아니요]를 선택하십시오.
+Menu.Error.Disconnected	연결할 수 없습니다. 네트워크 연결을 확인하고 다시 시도하십시오.
+Menu.Error.ObtainingUserAccounts	연결할 수 없습니다. 네트워크 연결을 확인하고 다시 시도하십시오.
+Menu.Error.StartOnlineServiceFailed	연결할 수 없습니다. 네트워크 연결을 확인하고 다시 시도하십시오.
+Menu.Error.Live.Accountold	이 계정은 최신 상태가 아닙니다. {OK}을(를) 눌러 계정을 업데이트하거나 {BACK}을(를) 눌러 취소하십시오.
+Menu.Error.Live.AcctHasMessage	새 온라인 메시지가 있습니다. 지금 읽으려면 {OK}, 나중에 읽으려면 {BACK}을(를) 누르십시오.
+Menu.Error.Live.Busy	온라인 서비스가 매우 혼잡합니다. 다시 시도하려면 {OK}, 취소하려면 {BACK}을(를) 누르십시오.
+Menu.Error.Live.ServiceBusy	WarriorSpy 서비스가 매우 혼잡합니다. 다시 시도하려면 {OK}, 취소하려면 {BACK}을(를) 누르십시오.
+Menu.Error.Live.FailedAccessService	네트워크 오류가 발생했습니다. 계속하려면 {OK}을(를) 누르십시오.
+Menu.Error.Live.ServiceUnavailable	네트워크 오류가 발생했습니다. 계속하려면 {OK}을(를) 누르십시오.
+menu.Error.Live.NoLiveIngame	네트워크 오류가 발생했습니다. 계속하려면 {OK}을(를) 누르십시오.
+Menu.Error.Live.ImpMsgWaiting	WarriorSpy에서 중요한 메시지가 도착했습니다. 메시지를 읽으려면 {OK}을(를) 누르십시오.
+Menu.Error.Live.NoNetworkConnection	네트워크 연결이 끊어졌습니다. 네트워크에서 연결이 해제됩니다. 주 메뉴로 이동하려면 {OK}을(를) 누르십시오.
+Menu.Error.Live.UpdateRequired	WarriorSpy 서비스에 필요한 업데이트가 있습니다. 업데이트하려면 {OK}, 취소하려면 {BACK}을(를) 누르십시오. 업데이트를 설치해야 WarriorSpy에 연결할 수 있습니다.
+Menu.Error.Live.SilentLogonDisabled	자동 로그인이 활성화되어 있지 않습니다.
+Menu.Error.Live.NoAccount	사용자 계정을 찾을 수 없습니다.
+menu.Error.OutOfSpace	데이터를 저장할 여유 공간이 부족합니다. %1KB를 더 확보해야 합니다. 다시 시도하려면 [예], 저장하지 않고 계속하려면 [아니요]를 선택하십시오.
+menu.error.UnformattedCard	저장 데이터를 읽을 수 없습니다. 초기화하시겠습니까? 초기화하려면 [예], 저장하지 않고 계속하려면 [아니요]를 선택하십시오.
+menu.warnings.FormatConfirm	저장 데이터를 초기화하시겠습니까? 초기화하려면 [예], 저장하지 않고 계속하려면 [아니요]를 선택하십시오.
+menu.warnings.Formatting	저장 데이터를 초기화하는 중입니다. 게임을 종료하거나 전원을 끄지 마십시오.
+menu.warnings.FormatFailed	초기화에 실패했습니다.
+menu.warnings.FormatFailedB	저장 데이터 초기화를 다시 시도하시겠습니까? 다시 시도하려면 [예], 저장하지 않고 계속하려면 [아니요]를 선택하십시오.
+menu.Globals.DontTurnOffConsole	게임을 종료하거나 전원을 끄지 마십시오.
+menu.ingame.loseoption2	임무 실패! 임무를 다시 시작하려면 {OK}을(를) 누르십시오.
+menu.ingame.loseoption3	임무 실패! 마지막 저장 지점에서 불러오려면 {OK}을(를) 누르십시오.
+menu.Intro.StartMenu.PressStartBegin	{START}을(를) 눌러 시작하십시오
+menu.Intro.StartMenu.PressStartBegin@touch	화면을 터치하여 시작하십시오
+menu.Profile.NoMore	저장 데이터를 위한 여유 공간(%1KB)이 부족하여 프로필을 하나만 유지할 수 있습니다. 지금 새 프로필을 만들면 현재 프로필이 삭제됩니다.
+menu.Shell.Memcard.Checking	저장 데이터를 확인하는 중입니다.
+menu.warnings.Autosave	Full Spectrum Warrior는 자동 저장 기능을 사용합니다. 저장 아이콘이 표시되는 동안에는 게임을 종료하거나 전원을 끄지 마십시오.
+menu.warnings.LoseProfile	현재 프로필과 설정을 저장하시겠습니까? [아니요]를 선택하면 저장하지 않은 프로필이 삭제됩니다.
+menu.warnings.MissingCard	저장 데이터를 쓸 수 없습니다. 이 게임 데이터를 저장하려면 %1KB의 여유 공간이 필요합니다. 다시 시도하려면 [예], 저장하지 않고 계속하려면 [아니요]를 선택하십시오.
+menu.warnings.NoMemcard	저장 데이터를 쓸 수 없습니다. 다시 시도하려면 [예], 저장하지 않고 계속하려면 [아니요]를 선택하십시오.
+menu.Shell.Online.DNASAuth	네트워크에 연결하는 중...
+menu.Shell.Online.DNASLogo	 
+menu.warnings.DNASUserCancel	네트워크 연결이 취소되었습니다.
+menu.Shell.Online.GetCFG	네트워크 설정을 불러오는 중
+menu.Shell.Online.NetCFGError	네트워크 설정이 손상되어 사용할 수 없습니다.
+menu.Shell.Online.NetCFGMagic	네트워크 설정이 손상되어 사용할 수 없습니다.
+menu.Shell.Online.NetworkCFG	네트워크 설정 선택
+menu.Shell.Online.NoNetCFG	유효한 네트워크 설정을 찾을 수 없습니다.
+menu.warnings.NoYNCF	유효한 네트워크 설정을 찾을 수 없습니다.
+menu.warnings.controller.OutBoot	컨트롤러가 감지되지 않습니다.\r\n컨트롤러를 연결하십시오.
+menu.warnings.controller.EFIGSOutBoot	컨트롤러가 감지되지 않습니다.\r\n컨트롤러를 연결하십시오.
+menu.warnings.Controller.out0	컨트롤러 1을 다시 연결하십시오.
+menu.warnings.Controller.out1	컨트롤러 2를 다시 연결하십시오.
+menu.warnings.Controller.out2	컨트롤러 3을 다시 연결하십시오.
+menu.warnings.Controller.out3	컨트롤러 4를 다시 연결하십시오.
+menu.warnings.xlive.CrossGameInvite	이 게임에 참가하려면 %1이(가) 필요합니다.
+menu.xboxlive.feedback.cancel_loading	취소하고 주 메뉴로 돌아가려면 {BACK}을(를) 누르십시오.
+menu.XBoxLive.XBoxLiveLogin.ObtainPasswordMenu.EnterPassCode	암호를 입력하고 {OK}을(를) 눌러 확인하십시오.
+menu.xlive.game.warningbadconnection	네트워크 상태가 게임에 영향을 줄 수 있습니다. 그래도 플레이하려면 {OK}, 종료하려면 {BACK}을(를) 누르십시오.
+menu.XBoxLive.Trade.NoSpace	리플레이를 받을 여유 공간이 부족합니다.
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.HearVoiceOver	스피커 음성
+menu.InGame.PauseMenu.LiveLobby	WarriorSpy 대기실
+menu.InGame.PauseMenu.MyLive	온라인 옵션
+menu.XBoxLive.General.LiveMainMenu.MyLive	온라인 옵션
+menu.XBoxLive.General.MyLiveMenu.Header	온라인 옵션
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.XBoxLiveOptions	온라인 옵션
+menu.Shell.General.MainMenu.XBoxLive	온라인
+menu.Shell.Options.OptionsMenu.XboxLive	온라인
+menu.xboxLive.General.XboxLive	온라인
+menu.XBoxLive.XBoxLiveLogin.LogonLiveMenu.XBoxLive	WarriorSpy 계정
+menu.XBoxLive.XBoxLiveLogin.ConfirmAcctCreationMenu.CreateNewAccount	새 계정 만들기
+menu.XBoxLive.XBoxLiveLogin.AuthenticatingProcess.ConnectingXboxLive	연결 중입니다. 잠시만 기다리십시오.
+menu.Shell.Options.ControlsMenu.ViewController	조작 방법 보기
+port.button.cross	× 버튼
+port.button.circle	○ 버튼
+port.button.square	□ 버튼
+port.button.triangle	△ 버튼
+port.key.enter	Enter 키
+port.key.escape	Esc 키
+menu.port.adhoc.Unavailable	애드혹 모드를 시작할 수 없습니다. Wi-Fi가 켜져 있고 비행기 모드가 해제되어 있는지 확인한 후 다시 시도하십시오.
+menu.port.friends.SignIn	친구 목록을 사용하려면 계정으로 WarriorSpy에 로그인하십시오.
+menu.port.adhoc.Lost	애드혹 연결이 끊어졌습니다.
+menu.port.adhoc.NoAnswer	호스트와 연결할 수 없습니다. 두 기기를 가까이 두고 다시 시도하십시오.
+menu.port.adhoc.Full	이 게임은 더 이상 참가할 수 없습니다.
+menu.port.adhoc.Declined	호스트가 참가를 수락하지 못했습니다. 다시 시도하십시오.
+menu.port.adhoc.NoResponse	상대 플레이어와 연결할 수 없습니다.
+menu.port.adhoc.Title	애드혹
+menu.port.adhoc.Lobby	애드혹 로비
+# LAN co-op errors (network/lan.cpp), in the network error message box
+menu.port.lan.Title	LAN
+menu.port.lan.Lobby	LAN 로비
+menu.port.lan.Unavailable	LAN 플레이를 시작할 수 없습니다. 네트워크 연결을 확인한 후 다시 시도하십시오.
+menu.port.lan.PortBusy	LAN 포트가 이미 사용 중입니다. 다른 게임을 종료한 후 다시 시도하십시오.
+menu.port.lan.Lost	LAN 연결이 끊어졌습니다.
+menu.port.lan.NoAnswer	호스트의 반응이 없습니다. 두 플레이어가 같은 네트워크에 있는지 확인한 후 다시 시도하십시오.
+menu.port.lan.Full	이 게임은 이미 두 명이 참가 중입니다.
+menu.port.lan.Version	호스트가 다른 버전의 게임을 사용하고 있습니다.
+menu.port.lan.NoResponse	상대 플레이어의 반응이 없습니다.
+menu.port.online.Version	상대 플레이어가 다른 버전의 게임을 사용하고 있습니다. 함께 플레이하려면 같은 버전이 필요합니다.
+menu.port.online.Content	상대 플레이어의 임무 데이터 또는 게임플레이 옵션이 같지 않습니다. 같은 판과 버전의 게임이 필요합니다.
+menu.port.online.UpdateRequired	이 버전의 게임은 WarriorSpy에서 사용하기에 너무 오래되었습니다. 온라인으로 플레이하려면 게임을 최신 버전으로 업데이트하십시오.
+menu.port.online.NewerVersion	새 버전의 게임(%1)을 사용할 수 있습니다. 계속 온라인으로 플레이할 수 있으며, 가능할 때 업데이트하십시오.
+menu.port.online.Restart	%1분 후 서버가 다시 시작됩니다
+menu.port.online.RestartOne	1분 후 서버가 다시 시작됩니다
+menu.port.online.RestartNow	서버를 다시 시작하는 중입니다
+menu.port.online.Restarting	WarriorSpy 서버가 업데이트를 위해 다시 시작하는 중입니다. 1분 후 다시 로그인하십시오.
+# Button names for the tokens
+port.pad.lstick	왼쪽 스틱
+port.pad.rstick	오른쪽 스틱
+port.pad.lsbutton	왼쪽 스틱 버튼
+port.pad.rsbutton	오른쪽 스틱 버튼
+port.pad.dpad	방향 패드
+port.pad.dpad.ps	방향 버튼
+port.pad.dup	방향 패드 위
+port.pad.ddown	방향 패드 아래
+port.pad.dleft	방향 패드 왼쪽
+port.pad.dright	방향 패드 오른쪽
+port.pad.dup.ps	위 방향 버튼
+port.pad.ddown.ps	아래 방향 버튼
+port.pad.dleft.ps	왼쪽 방향 버튼
+port.pad.dright.ps	오른쪽 방향 버튼
+port.vita.rear	후면 터치패드
+port.vita.gps	GPS 아이콘
+port.vita.report	보고 아이콘
+port.key.mouse	마우스
+port.key.lmouse	왼쪽 마우스 버튼
+port.key.mmouse	가운데 마우스 버튼
+port.key.rmouse	오른쪽 마우스 버튼
+port.key.wheelup	마우스 휠(위)
+port.key.wheeldown	마우스 휠(아래)
+port.key.space	스페이스
+# Lesson objectives and hints that name buttons
+script.training1_0.L1_OBJ_FaceEast	{RS}(으)로 카메라의 시점을 동쪽으로 변환시킨 후, {A}을(를) 눌러 알파팀의 시야를 전환시킨다.
+script.training1_0.L1_OBJ_Short_FaceEast	동쪽으로 향한 후 {A}을(를) 눌러라.
+script.training1_0.L1_OBJ_FaceNorth	{RS}(으)로 카메라의 시점을 북쪽으로 변환시킨 후, {A}을(를) 눌러 알파팀의 시야를 전환시킨다.
+script.training1_0.L1_OBJ_Short_FaceNorth	북쪽으로 향한 후 {A}을(를) 눌러라.
+script.training1_0.L1_OBJ_FaceWest	{RS}(으)로 카메라의 시점을 서쪽으로 변환시킨 후, {A}을(를) 눌러 알파팀의 시야를 전환시킨다.
+script.training1_0.L1_OBJ_Short_FaceWest	서쪽으로 향한 후 {A}을(를) 눌러라.
+script.training1_0.L1_OBJ_FaceSouth	{RS}(으)로 카메라의 시점을 남쪽으로 변환시킨 후, {A}을(를) 눌러 알파팀의 시야를 전환시킨다.
+script.training1_0.L1_OBJ_Short_FaceSouth	남쪽으로 향한 후 {A}을(를) 눌러라.
+script.training1_0.L1_OBJ_MoveCancel	알파팀을 목표 지점으로 이동시켜라. 알파팀이 목표 지점에 도착하기 전에 {B}을(를) 누르면 명령을 취소할 수 있다.
+script.training1_0.L1_OBJ_Short_MoveCancel	알파팀을 이동시켜라. 취소하려면 {B}을(를) 누른다.
+script.training1_1.L2_OBJ_FireSector	{X}을(를) 누르고, {LS}(으)로 커서를 적에게 가져다 놓은 후에 {A}을(를) 눌러 명령을 확정하라.
+script.training1_1.L2_OBJ_FireSector@kbm	{ACTION_BUTTON}을(를) 누르고, 커서를 적에게 가져다 놓은 후에 다시 한 번 {ACTION_BUTTON}을(를) 눌러라.
+script.training1_3.L4_OBJ_BoundWall	브라보팀을 목표 지점으로 경계 이동시켜라. 이동 커서를 위치시키고 {A}을(를) 누르고 있으면 사격 방위 커서가 나타난다. 사격 방위 커서를 남쪽으로 이동시키고 다시 {A}을(를) 눌러라.
+script.training1_3.L4_OBJ_BoundCorner	알파팀을 목표 지점으로 경계 이동시켜라. 이동 커서를 위치시키고 {A}을(를) 누르고 있으면 사격 방위 커서가 나타난다. 사격 방위 커서를 서쪽으로 이동시키고 다시 {A}을(를) 눌러라.
+script.training1_3.L4_OBJ_FireSectorEast	동쪽을 엄호하려면 {X}을(를) 눌러 사격 방위를 동쪽으로 이동시킨 다음 {A}을(를) 눌러라.
+script.training1_3.L4_OBJ_FireSectorEast@kbm	동쪽을 엄호하려면 {ACTION_BUTTON}을(를) 눌러 사격 방위를 동쪽으로 이동시킨 다음 다시 한 번 {ACTION_BUTTON}을(를) 눌러라.
+script.training1_3.L4_OBJ_FireSector	북쪽을 엄호하려면 {X}을(를) 눌러 사격 방위를 북쪽으로 이동시킨 다음 {A}을(를) 눌러라.
+script.training1_3.L4_OBJ_FireSector@kbm	북쪽을 엄호하려면 {ACTION_BUTTON}을(를) 눌러 사격 방위를 북쪽으로 이동시킨 다음 다시 한 번 {ACTION_BUTTON}을(를) 눌러라.
+script.training1_3.L4_OBJ_Suppress	적에게 제압 사격을 실시하라. 사격 방위를 지정하고 {A}을(를) 누르고 있어라.
+script.training1_4.L5_OBJ_Mortar	장갑차를 목표로 박격포 지원을 요청하라. {X}을(를) 누른 채 {DUP}을(를) 누르고, 커서를 장갑차 위에 위치시킨 후 {A}을(를) 눌러라.
+script.training1_4.L5_OBJ_Mortar@kbm	장갑차를 목표로 박격포 지원을 요청하라. {INDIRECT_FIRE}을(를) 눌러 공습 커서를 내보내 장갑차 위에 위치시킨 후 {ACTION_BUTTON}을(를) 눌러 공습을 감행한다.
+script.trainingAll.OBJ_ZoomHere	{LB}을(를) 누르고 있어 목표 지점을 확대하라.
+0x75f92a91	이동 커서를 목표 지점의 브라보팀에게 위치시키고 {A}을(를) 누르고 있어라. 사격 방위를 목표 지점에 위치시키고 다시 한 번 {A}을(를) 누르고 있어라.
+0x80b1b352	{X}을(를) 눌러서 사격 범위 커서가 표시되도록 하라.
+0x80b1b352@kbm	{ACTION_BUTTON}을(를) 눌러서 사격 범위 커서가 표시되도록 하라.
+0xb2a18a2f	부상병 호송 중인 팀을 CASEVAC으로 이동시켜라. 화면 우측 하단에 십자가 아이콘이 보이는지 확인하고 {A}을(를) 눌러 재확인한다.
+0xfafee1cc	{LS}(으)로 흐릿한 지역을 향해 조준하고 \n{A}을(를) 눌러라.
+0xbb26e6b2	먼저 {RB}을(를) 계속 누르고 있어라.
+0x1e65f063	{RS}(으)로 주위의 적을 찾을 수 있다.
+0xafebfa3e	{RS}(으)로 모퉁이 주위를 둘러봐라.
+0x204e90c4	{RT}을(를) 눌러서 GPS 미니맵을 \n불러올 수 있으며, {A}을(를) 눌러 지도와 미션 \n목표를 번갈아 가며 확인할 수 있다.
+0xfd2ec9bc	무전기에 적색등이 점멸하면 {LT}을(를) 눌러서 \n무전을 수신하고 새로운 명령을 전달 받아라.
+0x77345530	다음으로 {DPAD}을(를) 눌러서 대원을 선택하라.
+# WarriorSpy cross-save (ui/shell.cpp, the profile menu's L1 / R1) and the replay limit
+menu.port.cloud.Title	WARRIORSPY
+menu.port.cloud.LegendUpload	업로드
+menu.port.cloud.LegendDownload	다운로드
+menu.port.cloud.Connecting	WarriorSpy에 연결하는 중...
+menu.port.cloud.Uploading	프로필 %1을(를) WarriorSpy에 업로드하는 중...
+menu.port.cloud.Downloading	프로필 %1을(를) WarriorSpy에서 다운로드하는 중...
+menu.port.cloud.ConfirmUpload	프로필 %1을(를) WarriorSpy에 업로드하시겠습니까?\r\n이 시스템: %2\r\nWarriorSpy: %3\r\nWarriorSpy의 프로필은 교체됩니다.
+menu.port.cloud.ConfirmDownload	프로필 %1을(를) WarriorSpy에서 다운로드하시겠습니까?\r\nWarriorSpy: %2\r\n이 시스템: %3\r\n이 시스템의 프로필은 백업으로 보관됩니다.
+menu.port.cloud.Slot	%1, %2에 %3에서 저장
+menu.port.cloud.SlotNone	저장된 프로필 없음
+menu.port.cloud.Local	%1, %2에 저장
+menu.port.cloud.LocalNone	이 이름의 프로필 없음
+menu.port.cloud.Uploaded	프로필 %1을(를) WarriorSpy에 업로드했습니다.
+menu.port.cloud.Downloaded	프로필 %1을(를) WarriorSpy에서 다운로드했습니다.
+menu.port.cloud.Empty	이 계정으로 WarriorSpy에 저장된 프로필이 없습니다.
+menu.port.cloud.Denied	사용자 이름 또는 비밀번호가 올바르지 않습니다.
+menu.port.online.PasswordLength	비밀번호의 글자 수가 부족합니다. 비밀번호는 8~16자로 입력해 주십시오.
+menu.port.online.ShowPassword	비밀번호 표시
+menu.port.online.HidePassword	비밀번호 숨기기
+menu.port.cloud.Limited	요청이 너무 많습니다. 잠시 후 다시 시도하십시오.
+menu.port.cloud.Full	지금은 WarriorSpy에 더 저장할 수 없습니다. 나중에 다시 시도하십시오.
+menu.port.cloud.TooLarge	이 프로필은 크기가 너무 커서 WarriorSpy에 저장할 수 없습니다. 리플레이를 일부 삭제한 후 다시 시도하십시오.
+menu.port.cloud.Disabled	온라인 플레이가 비활성화되어 있습니다.
+menu.port.cloud.Failed	프로필을 전송하지 못했습니다. 네트워크 연결을 확인한 후 다시 시도하십시오.
+menu.port.cloud.Damaged	WarriorSpy의 프로필이 손상되어 설치하지 않았습니다.
+menu.port.cloud.NoRoom	프로필을 더 만들 공간이 없습니다. 프로필을 삭제한 후 다시 시도하십시오.
+menu.port.replay.Full	이 프로필에는 리플레이를 더 저장할 공간이 없습니다. 리플레이를 삭제하거나 같은 이름의 리플레이에 덮어쓰십시오.
+# the Online menu's Discord screen (ui/discord_menu.h): Open Link failed
+port.discord.openFailed	링크를 열 수 없습니다.

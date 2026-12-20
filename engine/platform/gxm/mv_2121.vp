@@ -1,0 +1,267 @@
+#define KIND 2
+#define SKIN 1
+#define LIGHT 2
+#define FOG 1
+#define MERGED 0
+// Template of the mesh vertex variants mv_<K><S><L><F>.vp
+// (tools/vita/mesh-variants.py writes them with the switches below;
+// mesh.vp is the general program they specialise, kept for draws whose
+// objects need different paths and for the self-test's A/B rows). The
+// renderer picks a variant per draw from every object the draw indexes
+// (gxm_renderer.cpp MeshKey); the code of each path is mesh.vp's.
+//   KIND  0 lit (vu1u), 1 dual, 2 lightmap, 3 shadow volume.
+//   SKIN  1: bone matrices (some object is skinned).
+//   LIGHT 0: every object unlit (kinds 0 / 1); 1: no point lights;
+//         2: point lights.
+//   FOG   1: some object computes fog.
+//   MERGED 1 (KIND 2, ml_<S><L><F>.vp): the lightmap's three passes in one
+//         draw (render/lightmap_merge.h, lmerge.fp.in): col = the base and
+//         lightmap passes' colour, col2 = the lit pass's colour.
+// Same MeshUniforms layout and operation order as mesh.vert and ShadeVertex.
+// Slot and bone count share the second byte of the vertex flags.
+struct MeshUniforms {
+    float4 modelView[4];
+    float4 proj[4];
+    float4 frame;          // xy offset, z fog scale, w fog offset
+    float4 ambient;
+    float4 dirColour[4];
+    float4 pointColour[4];
+    float4 atten[3];
+    float4 dirAxis[3];
+    float4 pointAxis[3];
+    float4 material;
+    float4 texMatrix[3];
+    float4 texMatrix2[3];
+    int4 mode;          // kind, layer, flags, bone base
+    int4 lights;        // directional on, point count
+};
+uniform MeshUniforms objects[32] : BUFFER[0];
+uniform float4 bones[1024] : BUFFER[1];
+
+static const int PROG_LIT = 0, PROG_DUAL = 1, PROG_LIGHTMAP = 2, PROG_SHADOW = 3;
+static const int F_UNLIT = 1, F_LIGHT_ONLY = 2, F_ADDITIVE = 4, F_FOG = 8, F_SKINNED = 16;
+
+// the low 8 bits of the truncated value
+float byteOf(float v) { return float(int(v) & 255); }
+
+float fastRsqrt(float x) {
+    // Encode the positive float as exponent and significand, apply the
+    // original seed in units of 2^23, then decode before the Newton step.
+    float e = floor(log2(max(x, 1.17549435e-38)));
+    float bits = x == 0 ? 0 : (e + 126) + x * exp2(-e);
+    float guess = (1597463007.0 / 8388608.0) - bits * 0.5;
+    float y = (1 + frac(guess)) * exp2(floor(guess) - 127);
+    float xyyy = (y * y) * (y * x);
+    return y * 1.5 - xyyy * 0.5;
+}
+
+float3 directional4(int m, float3 n, float3 s) {
+    for (int i = 0; i < 4; ++i) {
+        float d = max(objects[m].dirAxis[0][i] * n.x + objects[m].dirAxis[1][i] * n.y + objects[m].dirAxis[2][i] * n.z, 0.0);
+        s += objects[m].dirColour[i].xyz * d;
+    }
+    return s;
+}
+
+float3 lightLit(int m, float3 p, float3 n) {
+#if LIGHT == 2
+    int points = objects[m].lights.y;
+#else
+    const int points = 0;
+#endif
+    float3 sumLight = float3(0.0);
+    if (points > 0) {
+        sumLight = directional4(m, n, float3(0.0));
+        int lanes = points == 1 ? 1 : 4;
+        for (int j = 0; j < lanes; ++j) {
+            float3 d = float3(objects[m].pointAxis[0][j], objects[m].pointAxis[1][j], objects[m].pointAxis[2][j]) - p;
+            float d2 = d.x * d.x + d.y * d.y + d.z * d.z;
+            float rs = points == 1 ? 1.0 / sqrt(d2) : fastRsqrt(d2);
+            float dist = d2 * rs;
+            float ndl = max((d.x * n.x + d.y * n.y + d.z * n.z) * rs, 0.0);
+            float att = max(objects[m].atten[0][j] + objects[m].atten[2][j] * d2 + objects[m].atten[1][j] * dist, 1.0);
+            sumLight += objects[m].pointColour[j].xyz * (ndl / att);
+        }
+    } else if (objects[m].lights.x != 0) {
+        sumLight = directional4(m, n, float3(0.0));
+    }
+    return min(sumLight + objects[m].ambient.xyz, float3(1.0));
+}
+
+float pointTerm(int m, int j, float3 p, float3 n) {
+    float3 l = float3(objects[m].pointAxis[0][j], objects[m].pointAxis[1][j], objects[m].pointAxis[2][j]) - p;
+    float d2 = l.x * l.x + l.y * l.y + l.z * l.z;
+    return max(l.x * n.x + l.y * n.y + l.z * n.z, 0.0) / max(objects[m].atten[1][j] * d2, 1.0);
+}
+
+float3 lightDual(int m, float3 p, float3 n) {
+#if LIGHT == 2
+    int points = objects[m].lights.y;
+#else
+    const int points = 0;
+#endif
+    float3 a = objects[m].ambient.xyz;
+    float dl = max(objects[m].dirAxis[0].x * n.x + objects[m].dirAxis[1].x * n.y + objects[m].dirAxis[2].x * n.z, 0.0);
+    if (points == 1) return min(a + objects[m].pointColour[0].xyz * pointTerm(m, 0, p, n) + objects[m].dirColour[0].xyz * dl, float3(1.0));
+    if (points > 1) {
+        float3 s = a;
+        for (int j = 0; j < 4; ++j) s += objects[m].pointColour[j].xyz * pointTerm(m, j, p, n);
+        return min(s + objects[m].dirColour[0].xyz * dl, float3(1.0));
+    }
+    if (objects[m].lights.x != 0) return min(directional4(m, n, a), float3(1.0));
+    return a;
+}
+
+float3 lightLightmap(int m, float3 p, float3 n) {
+#if LIGHT == 2
+    int points = objects[m].lights.y;
+#else
+    const int points = 0;
+#endif
+    float3 a = objects[m].ambient.xyz;
+    if (points == 1) return min(a + objects[m].pointColour[0].xyz * pointTerm(m, 0, p, n), float3(1.0));
+    if (points > 1) {
+        float3 s = float3(0.0);
+        for (int j = 0; j < 4; ++j) s += objects[m].pointColour[j].xyz * pointTerm(m, j, p, n);
+        return min(s + a, float3(1.0));
+    }
+    return a;
+}
+
+void influence(float index, float3 pos, float3 normal, out float3 p, out float3 n) {
+    int b = 4 * int(index);
+    float3 x = bones[b].xyz, y = bones[b + 1].xyz, z = bones[b + 2].xyz;
+    p = bones[b + 3].xyz + x * pos.x + y * pos.y + z * pos.z;
+    n = x * normal.x + y * normal.y + z * normal.z;
+}
+
+void main(float3 aPos : POSITION, float3 aNormal : NORMAL, float4 aUV : TEXCOORD0,
+          float2 aUVLightmap : TEXCOORD1, float2 flags : TEXCOORD2,
+          float4 aBones : TEXCOORD3, float2 aWeights : TEXCOORD4, float4 vc : COLOR0,
+          uniform float4 mapping,
+          out float4 position : POSITION, out float4 col : TEXCOORD0,
+          out float4 stq : TEXCOORD1, out float4 extra : TEXCOORD2
+#if MERGED
+          , out float4 col2 : TEXCOORD3
+#endif
+          ) {
+    // Immutable material batches carry an object offset above the bone flags.
+    int m = int(flags.y) >> 2;
+    const int kind = KIND;
+    int layer = objects[m].mode.y, fl = objects[m].mode.z;
+    bool unlit = (fl & F_UNLIT) != 0, lightOnly = (fl & F_LIGHT_ONLY) != 0, additive = (fl & F_ADDITIVE) != 0;
+    float3 p = aPos, n = aNormal;
+#if SKIN
+    if ((fl & F_SKINNED) != 0) {
+        // one to three bone matrices (row vectors: p * M), then the skinning output's normal precision
+        int count = int(flags.y) & 3;
+        float3 rn;
+        influence(aBones.x, aPos, aNormal, p, rn);
+        if (count > 1) {
+            float3 p1, n1;
+            influence(aBones.y, aPos, aNormal, p1, n1);
+            if (count == 2) {
+                p = p1 + (p - p1) * aWeights.x;
+                rn = n1 + (rn - n1) * aWeights.x;
+            } else {
+                float3 p2, n2;
+                influence(aBones.z, aPos, aNormal, p2, n2);
+                float w2 = 1.0 - aWeights.x - aWeights.y;
+                p = (p * aWeights.x + p1 * aWeights.y) + p2 * w2;
+                rn = (rn * aWeights.x + n1 * aWeights.y) + n2 * w2;
+            }
+        }
+        float len2 = rn.x * rn.x;
+        len2 = len2 + rn.y * rn.y;
+        len2 = len2 + rn.z * rn.z;
+        float q = len2 > 0.0 ? 120.0 / sqrt(len2) : 3.402823e38;
+        int3 c = (int3(rn * q + 120.0) >> 3) & 31;
+        n = float3(c << 3) * 0.00806452 - 1.0;
+    }
+#endif
+    float4 mat = objects[m].material;
+    float4 rgba;
+#if MERGED
+    float4 rgba2 = float4(0.0);
+#endif
+    if (kind == PROG_SHADOW) {
+        // vu1shadowvolume 0x0dc0: L = rows 41..43 x, the dot by MULAx / MADDAy / MADDz, the move when its sign flag
+        // stays clear (the vertex is drawn into the stencil count only)
+        float3 L = float3(objects[m].dirAxis[0][0], objects[m].dirAxis[1][0], objects[m].dirAxis[2][0]);
+        float d = L.x * n.x;
+        d = d + L.y * n.y;
+        d = d + L.z * n.z;
+        if (d >= 0) p = p + L * -50.0;
+        rgba = float4(0.0);
+    } else if (kind == PROG_LIT) {
+#if LIGHT == 0
+        float3 l = float3(1.0);
+#else
+        float3 l = unlit ? float3(1.0) : lightLit(m, p, n);
+#endif
+        float4 c;
+        if (unlit) c = lightOnly ? float4(255.0, 255.0, 255.0, 128.0) : vc;
+        else if (lightOnly) c = float4(255.0 * l, 128.0);
+        else if (additive) {
+            if (flags.x != 0) c = float4(min(vc.xyz + l * 128.0, float3(128.0)), min(vc.w, 128.0));
+            else c = float4(min(vc.xyz + l * 255.0, float3(128.0)), min(vc.w + 128.0, 128.0));
+        } else c = float4(vc.xyz * l, vc.w);
+        rgba = c * mat;
+    } else if (kind == PROG_DUAL) {
+        float4 c;
+        bool clampIt = true;
+        if (unlit) {
+            c = lightOnly ? float4(128.0) : vc;
+            clampIt = false;
+        } else {
+#if LIGHT == 0
+            float3 l = float3(1.0);
+#else
+            float3 l = lightDual(m, p, n);
+#endif
+            if (lightOnly) {
+                c = float4(128.0 * l, 128.0);
+                clampIt = false;
+            } else if (additive) c = float4(vc.xyz + l * 128.0, vc.w);
+            else c = float4(vc.xyz * l, vc.w);
+        }
+        rgba = c * mat;
+        if (clampIt && layer == 0) rgba = min(rgba, float4(255.0));
+    } else {
+#if MERGED
+        layer = 0;
+        rgba2 = min(float4(vc.xyz * lightLightmap(m, p, n), vc.w), float4(255.0));
+#endif
+        if (layer == 2) rgba = min(float4(vc.xyz * lightLightmap(m, p, n), vc.w), float4(255.0));
+        else rgba = vc * mat;
+    }
+    float4 vColor = float4(byteOf(rgba.x), byteOf(rgba.y), byteOf(rgba.z), byteOf(rgba.w)) / 255.0;
+
+    // proj holds the model -> clip product (the renderer's ring copy, gxm_clip.h): frame offset and 1 / 2^24 folded in
+    float4 projected = objects[m].proj[3] + objects[m].proj[0] * p.x + objects[m].proj[1] * p.y + objects[m].proj[2] * p.z;
+    float vz = objects[m].modelView[3].z + objects[m].modelView[0].z * p.x + objects[m].modelView[1].z * p.y + objects[m].modelView[2].z * p.z;
+
+    float2 uv;
+    if (kind == PROG_LIT) uv = aUV.xy;
+    else if (kind == PROG_DUAL && layer == 1)
+        uv = objects[m].texMatrix2[2].xy + objects[m].texMatrix2[0].xy * aUV.z + objects[m].texMatrix2[1].xy * aUV.w;
+    else if (kind == PROG_LIGHTMAP && layer == 1) uv = aUVLightmap;
+    else uv = objects[m].texMatrix[2].xy + objects[m].texMatrix[0].xy * aUV.x + objects[m].texMatrix[1].xy * aUV.y;
+    float2 vSecondUV = kind == PROG_LIGHTMAP ? aUVLightmap :
+        objects[m].texMatrix2[2].xy + objects[m].texMatrix2[0].xy * aUV.z + objects[m].texMatrix2[1].xy * aUV.w;
+
+    float f = 0.0;
+#if FOG
+    if ((fl & F_FOG) != 0) f = floor(clamp(vz * objects[m].frame.z + objects[m].frame.w, 0.0, 255.0));
+#endif
+
+    // frame pixels (the 2048-centred offset removed) times w, then the frame -> output mapping as gs.vert
+    position = float4(projected.xy * mapping.xy + mapping.zw * projected.w, projected.zw);
+    // Cancel perspective for screen-space colour and fog in draw.fp.
+    col = vColor;
+    stq = float4(uv, 1, projected.w);
+    extra = float4(vSecondUV, f / 255.0, 0);
+#if MERGED
+    col2 = float4(byteOf(rgba2.x), byteOf(rgba2.y), byteOf(rgba2.z), byteOf(rgba2.w)) / 255.0;
+#endif
+}

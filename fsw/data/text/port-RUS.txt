@@ -1,0 +1,193 @@
+# Русский перевод проекта. Исправления приветствуются.
+code.info.pressAndHoldA	Удерживайте {A}.
+code.info.pressAndHoldB	Удерживайте {B}.
+code.info.pressAndHoldX	Удерживайте {X}.
+code.info.pressAndHoldY	Удерживайте {Y}.
+menu.Error.Adapter	Сеть недоступна. Проверьте подключение и повторите попытку или вернитесь в главное меню для игры без сети.
+menu.Error.DeleteFailB	Не удалось удалить данные. Проверьте доступ к папке сохранений. «Да» — повторить, «Нет» — продолжить без сохранения.
+menu.Error.SaveFailB	Не удалось сохранить данные. Проверьте доступ к папке сохранений. «Да» — повторить, «Нет» — продолжить без сохранения.
+menu.Error.LoadFailB	Данные могут быть повреждены. Проверьте доступ к папке сохранений. «Да» — повторить, «Нет» — продолжить без сохранения.
+Menu.Error.Disconnected	Нет связи. Проверьте подключение и повторите попытку.
+Menu.Error.ObtainingUserAccounts	Нет связи. Проверьте подключение и повторите попытку.
+Menu.Error.StartOnlineServiceFailed	Нет связи. Проверьте подключение и повторите попытку.
+Menu.Error.Live.Accountold	Обновите учётную запись. {OK} — обновить, {BACK} — отмена.
+Menu.Error.Live.AcctHasMessage	Новое сообщение. {OK} — прочитать сейчас, {BACK} — позже.
+Menu.Error.Live.Busy	Служба перегружена. {OK} — повторить, {BACK} — отмена.
+Menu.Error.Live.ServiceBusy	WarriorSpy перегружен. {OK} — повторить, {BACK} — отмена.
+Menu.Error.Live.FailedAccessService	Ошибка сети. Нажмите {OK}, чтобы продолжить.
+Menu.Error.Live.ServiceUnavailable	Ошибка сети. Нажмите {OK}, чтобы продолжить.
+menu.Error.Live.NoLiveIngame	Ошибка сети. Нажмите {OK}, чтобы продолжить.
+Menu.Error.Live.ImpMsgWaiting	Важное сообщение WarriorSpy. Нажмите {OK}, чтобы прочитать.
+Menu.Error.Live.NoNetworkConnection	Соединение потеряно. Нажмите {OK} для возврата в главное меню.
+Menu.Error.Live.UpdateRequired	Для подключения к WarriorSpy требуется обновление. {OK} — обновить, {BACK} — отмена.
+Menu.Error.Live.SilentLogonDisabled	Автовход отключён.
+Menu.Error.Live.NoAccount	Нет учётных записей.
+menu.Error.OutOfSpace	Освободите ещё %1 КБ. «Да» — повторить, «Нет» — продолжить без сохранения.
+menu.error.UnformattedCard	Не удалось прочитать сохранения. Сбросить данные? «Да» — сбросить, «Нет» — продолжить без сохранения.
+menu.warnings.FormatConfirm	Сбросить сохранения? «Да» — сбросить, «Нет» — продолжить без сохранения.
+menu.warnings.Formatting	Сброс сохранений. Не выходите из игры.
+menu.warnings.FormatFailed	Сброс не удался.
+menu.warnings.FormatFailedB	Повторить сброс? «Да» — повторить, «Нет» — продолжить без сохранения.
+menu.Globals.DontTurnOffConsole	Не выходите из игры.
+menu.ingame.loseoption2	Миссия провалена! Нажмите {OK}, чтобы начать заново.
+menu.ingame.loseoption3	Миссия провалена! Нажмите {OK}, чтобы загрузить последнее сохранение.
+menu.Intro.StartMenu.PressStartBegin	Нажмите {START}, чтобы начать
+menu.Intro.StartMenu.PressStartBegin@touch	Коснитесь экрана, чтобы начать
+menu.Profile.NoMore	Для сохранения нужно %1 КБ. Пока места не хватает, новый профиль заменит текущий.
+menu.Shell.Memcard.Checking	Проверка сохранений.
+menu.warnings.Autosave	В игре есть автосохранение. Не выходите из игры, пока виден значок сохранения.
+menu.warnings.LoseProfile	Сохранить профиль и настройки? При отказе несохранённый профиль будет потерян.
+menu.warnings.MissingCard	Для сохранения нужно %1 КБ. «Да» — повторить, «Нет» — продолжить без сохранения.
+menu.warnings.NoMemcard	Не удалось сохранить данные. «Да» — повторить, «Нет» — продолжить без сохранения.
+menu.Shell.Online.DNASAuth	Подключение к сети...
+menu.Shell.Online.DNASLogo	 
+menu.warnings.DNASUserCancel	Подключение отменено.
+menu.Shell.Online.GetCFG	Загрузка настроек сети
+menu.Shell.Online.NetCFGError	Настройки сети повреждены.
+menu.Shell.Online.NetCFGMagic	Настройки сети повреждены.
+menu.Shell.Online.NetworkCFG	ВЫБЕРИТЕ НАСТРОЙКИ СЕТИ
+menu.Shell.Online.NoNetCFG	Настройки сети не найдены.
+menu.warnings.NoYNCF	Настройки сети не найдены.
+menu.warnings.controller.OutBoot	Геймпад не найден.\r\nПодключите геймпад.
+menu.warnings.controller.EFIGSOutBoot	Геймпад не найден.\r\nПодключите геймпад.
+menu.warnings.Controller.out0	Подключите геймпад 1 заново.
+menu.warnings.Controller.out1	Подключите геймпад 2 заново.
+menu.warnings.Controller.out2	Подключите геймпад 3 заново.
+menu.warnings.Controller.out3	Подключите геймпад 4 заново.
+menu.warnings.xlive.CrossGameInvite	Для входа в эту игру требуется %1.
+menu.xboxlive.feedback.cancel_loading	Нажмите {BACK}, чтобы вернуться в главное меню.
+menu.XBoxLive.XBoxLiveLogin.ObtainPasswordMenu.EnterPassCode	Введите код и нажмите {OK}
+menu.xlive.game.warningbadconnection	Соединение нестабильно. {OK} — играть, {BACK} — выйти.
+menu.XBoxLive.Trade.NoSpace	Мало места для получения повтора.
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.HearVoiceOver	Голос через динамики
+menu.InGame.PauseMenu.LiveLobby	ЗАЛ WarriorSpy
+menu.InGame.PauseMenu.MyLive	Настройки сети
+menu.XBoxLive.General.LiveMainMenu.MyLive	Настройки сети
+menu.XBoxLive.General.MyLiveMenu.Header	НАСТРОЙКИ СЕТИ
+menu.XBoxLive.XBoxLiveLogin.OnlineOptionsMenu.XBoxLiveOptions	НАСТРОЙКИ СЕТИ
+menu.Shell.General.MainMenu.XBoxLive	По сети\r\n
+menu.Shell.Options.OptionsMenu.XboxLive	По сети
+menu.xboxLive.General.XboxLive	ПО СЕТИ
+menu.XBoxLive.XBoxLiveLogin.LogonLiveMenu.XBoxLive	АККАУНТ WarriorSpy
+menu.XBoxLive.XBoxLiveLogin.ConfirmAcctCreationMenu.CreateNewAccount	СОЗДАТЬ АККАУНТ
+menu.XBoxLive.XBoxLiveLogin.AuthenticatingProcess.ConnectingXboxLive	Подключение... Подождите
+menu.Shell.Options.ControlsMenu.ViewController	Схема управления
+port.button.cross	Крест
+port.button.circle	Круг
+port.button.square	Квадрат
+port.button.triangle	Треугольник
+port.key.enter	Enter
+port.key.escape	Esc
+menu.port.adhoc.Unavailable	Не удалось запустить прямое соединение. Включите Wi-Fi, отключите режим полёта и повторите попытку.
+menu.port.friends.SignIn	Чтобы пользоваться списком друзей, войдите в WarriorSpy со своей учётной записью.
+menu.port.adhoc.Lost	Прямое соединение потеряно.
+menu.port.adhoc.NoAnswer	Ведущий не отвечает. Сблизьте устройства и повторите попытку.
+menu.port.adhoc.Full	Все места заняты.
+menu.port.adhoc.Declined	Ведущий не смог вас принять. Повторите попытку.
+menu.port.adhoc.NoResponse	Другой игрок не ответил.
+menu.port.adhoc.Title	НАПРЯМУЮ
+menu.port.adhoc.Lobby	ПРЯМОЕ СОЕДИНЕНИЕ
+menu.port.lan.Title	Локальная сеть
+menu.port.lan.Lobby	ЛОКАЛЬНАЯ СЕТЬ
+menu.port.lan.Unavailable	Не удалось запустить игру по локальной сети. Проверьте подключение и повторите попытку.
+menu.port.lan.PortBusy	Порт занят другой программой. Закройте её и повторите попытку.
+menu.port.lan.Lost	Связь с локальной сетью потеряна.
+menu.port.lan.NoAnswer	Ведущий не отвечает. Убедитесь, что оба игрока в одной сети, и повторите попытку.
+menu.port.lan.Full	Все места заняты.
+menu.port.lan.Version	У ведущего другая версия игры.
+menu.port.lan.NoResponse	Другой игрок не ответил.
+menu.port.online.Version	У другого игрока другая версия игры. Для совместной игры нужна одна и та же версия.
+menu.port.online.Content	Данные миссии или игровые настройки другого игрока отличаются от ваших. Нужны одинаковое издание и версия игры.
+menu.port.online.UpdateRequired	Эта версия игры слишком старая для WarriorSpy. Обновите игру до последней версии, чтобы играть по сети.
+menu.port.online.NewerVersion	Доступна новая версия игры (%1). Можно продолжать играть по сети; обновитесь, когда будет удобно.
+menu.port.online.Restart	Сервер перезапустится через %1 мин.
+menu.port.online.RestartOne	Сервер перезапустится через 1 мин.
+menu.port.online.RestartNow	Сервер перезапускается
+menu.port.online.Restarting	Сервер WarriorSpy перезапускается для обновления. Войдите снова через минуту.
+port.pad.lstick	левый стик
+port.pad.rstick	правый стик
+port.pad.lsbutton	Кнопка левого стика
+port.pad.rsbutton	Кнопка правого стика
+port.pad.dpad	крестовину
+port.pad.dpad.ps	кнопки направления
+port.pad.dup	Вверх
+port.pad.ddown	Вниз
+port.pad.dleft	Влево
+port.pad.dright	Вправо
+port.pad.dup.ps	Вверх
+port.pad.ddown.ps	Вниз
+port.pad.dleft.ps	Влево
+port.pad.dright.ps	Вправо
+port.vita.rear	заднюю сенсорную панель
+port.vita.gps	значок GPS
+port.vita.report	значок доклада
+port.key.mouse	мышь
+port.key.lmouse	ЛКМ
+port.key.mmouse	СКМ
+port.key.rmouse	ПКМ
+port.key.wheelup	колесо вверх
+port.key.wheeldown	колесо вниз
+port.key.space	Пробел
+script.training1_0.L1_OBJ_FaceEast	Поверните камеру на восток ({RS}) и нажмите {A}, чтобы развернуть «Альфу».
+script.training1_0.L1_OBJ_Short_FaceEast	Смотрите на восток и нажмите {A}.
+script.training1_0.L1_OBJ_FaceNorth	Поверните камеру на север ({RS}) и нажмите {A}, чтобы развернуть «Альфу».
+script.training1_0.L1_OBJ_Short_FaceNorth	Смотрите на север и нажмите {A}.
+script.training1_0.L1_OBJ_FaceWest	Поверните камеру на запад ({RS}) и нажмите {A}, чтобы развернуть «Альфу».
+script.training1_0.L1_OBJ_Short_FaceWest	Смотрите на запад и нажмите {A}.
+script.training1_0.L1_OBJ_FaceSouth	Поверните камеру на юг ({RS}) и нажмите {A}, чтобы развернуть «Альфу».
+script.training1_0.L1_OBJ_Short_FaceSouth	Смотрите на юг и нажмите {A}.
+script.training1_0.L1_OBJ_MoveCancel	Направьте «Альфу» к цели. До прибытия нажмите {B}, чтобы отменить приказ.
+script.training1_0.L1_OBJ_Short_MoveCancel	Выдвиньте «Альфу» и отмените приказ ({B}).
+script.training1_1.L2_OBJ_FireSector	Нажмите {X}, наведите курсор на противника ({LS}) и подтвердите приказ ({A}).
+script.training1_1.L2_OBJ_FireSector@kbm	Нажмите {ACTION_BUTTON}, наведите мышь на противника и снова нажмите {ACTION_BUTTON}.
+script.training1_3.L4_OBJ_BoundWall	Ведите «Браво» перебежками. Наведите курсор на цель и удерживайте {A}. Задайте сектор огня на юг и нажмите {A}.
+script.training1_3.L4_OBJ_BoundCorner	Ведите «Альфу» перебежками. Наведите курсор на цель и удерживайте {A}. Задайте сектор огня на запад и нажмите {A}.
+script.training1_3.L4_OBJ_FireSectorEast	Нажмите {X}, направьте сектор огня на восток и нажмите {A}.
+script.training1_3.L4_OBJ_FireSectorEast@kbm	Нажмите {ACTION_BUTTON}, направьте сектор огня на восток и снова нажмите {ACTION_BUTTON}.
+script.training1_3.L4_OBJ_FireSector	Нажмите {X}, направьте сектор огня на север и нажмите {A}.
+script.training1_3.L4_OBJ_FireSector@kbm	Нажмите {ACTION_BUTTON}, направьте сектор огня на север и снова нажмите {ACTION_BUTTON}.
+script.training1_3.L4_OBJ_Suppress	Для подавления наведите сектор огня на противника и удерживайте {A}.
+script.training1_4.L5_OBJ_Mortar	Вызовите миномётный огонь. Удерживайте {X}, нажмите {DUP}, наведите курсор на бронетехнику и нажмите {A}.
+script.training1_4.L5_OBJ_Mortar@kbm	Для вызова миномётного огня нажмите {INDIRECT_FIRE}, наведите курсор на бронетехнику и нажмите {ACTION_BUTTON}.
+script.trainingAll.OBJ_ZoomHere	Удерживайте {LB}, чтобы приблизить участок у отметки цели.
+0x75f92a91	Наведите курсор движения «Браво» на цель и удерживайте {A}. Наведите сектор огня на цель и снова удерживайте {A}.
+0x80b1b352	Нажмите {X}, чтобы вызвать курсор сектора огня.
+0x80b1b352@kbm	Нажмите {ACTION_BUTTON}, чтобы вызвать курсор сектора огня.
+0xb2a18a2f	Направьте группу с раненым к пункту эвакуации. Когда внизу справа появится крест, нажмите {A}.
+0xfafee1cc	Наведите на размытую область ({LS}) и нажмите {A}.
+0xbb26e6b2	Сначала удерживайте {RB}.
+0x1e65f063	Осмотритесь за углом ({RS}),\nчтобы обнаружить противника.
+0xafebfa3e	Загляните за угол ({RS}).
+0x204e90c4	Кнопка {RT} открывает карту GPS.\nКнопка {A} переключает карту и задачи.
+0xfd2ec9bc	Когда на рации мигает красная лампа, нажмите {LT}, чтобы доложить и получить новые приказы.
+0x77345530	Затем выберите бойца через {DPAD}.
+# WarriorSpy cross-save (ui/shell.cpp, the profile menu's L1 / R1) and the replay limit
+menu.port.cloud.Title	WARRIORSPY
+menu.port.cloud.LegendUpload	Выгрузить
+menu.port.cloud.LegendDownload	Загрузить
+menu.port.cloud.Connecting	Подключение к WarriorSpy...
+menu.port.cloud.Uploading	Выгрузка профиля %1 на WarriorSpy...
+menu.port.cloud.Downloading	Загрузка профиля %1 с WarriorSpy...
+menu.port.cloud.ConfirmUpload	Выгрузить профиль %1 на WarriorSpy?\r\nЭта система: %2\r\nWarriorSpy: %3\r\nПрофиль на WarriorSpy будет заменён.
+menu.port.cloud.ConfirmDownload	Загрузить профиль %1 с WarriorSpy?\r\nWarriorSpy: %2\r\nЭта система: %3\r\nРезервная копия профиля этой системы сохранится.
+menu.port.cloud.Slot	%1, сохранён %2 на %3
+menu.port.cloud.SlotNone	нет сохранённого профиля
+menu.port.cloud.Local	%1, сохранён %2
+menu.port.cloud.LocalNone	нет профиля с таким именем
+menu.port.cloud.Uploaded	Профиль %1 выгружен на WarriorSpy.
+menu.port.cloud.Downloaded	Профиль %1 загружен с WarriorSpy.
+menu.port.cloud.Empty	Для этой учётной записи на WarriorSpy нет сохранённого профиля.
+menu.port.cloud.Denied	Неверное имя пользователя или пароль.
+menu.port.online.PasswordLength	Пароль слишком короткий. Пароль должен содержать от 8 до 16 символов.
+menu.port.online.ShowPassword	Показать пароль
+menu.port.online.HidePassword	Скрыть пароль
+menu.port.cloud.Limited	Слишком много запросов. Подождите и попробуйте снова.
+menu.port.cloud.Full	Сейчас на WarriorSpy нет места для новых сохранений. Попробуйте позже.
+menu.port.cloud.TooLarge	Этот профиль слишком велик для WarriorSpy. Удалите часть повторов и попробуйте снова.
+menu.port.cloud.Disabled	Сетевая игра отключена.
+menu.port.cloud.Failed	Не удалось передать профиль. Проверьте подключение к сети и попробуйте снова.
+menu.port.cloud.Damaged	Профиль на WarriorSpy повреждён и не был установлен.
+menu.port.cloud.NoRoom	Нет места для нового профиля. Удалите профиль и попробуйте снова.
+menu.port.replay.Full	В этом профиле нет места для нового повтора. Удалите повтор или сохраните поверх повтора с тем же именем.
+# the Online menu's Discord screen (ui/discord_menu.h): Open Link failed
+port.discord.openFailed	Не удалось открыть ссылку.
