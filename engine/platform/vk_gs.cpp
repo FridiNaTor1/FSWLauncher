@@ -188,7 +188,8 @@ struct State {
     // the frame's whole alpha byte (A / 255) next to the colour attachment's min(A, 0x80) / 0x80
     VkImage alpha = VK_NULL_HANDLE;
     VkDeviceMemory alphaMemory = VK_NULL_HANDLE;
-    VkImageView alphaView = VK_NULL_HANDLE;
+    VkImageView alphaView = VK_NULL_HANDLE, alphaSampleView = VK_NULL_HANDLE;
+    VkFormat alphaFormat = VK_FORMAT_R8_UNORM;
     // RGBREMAP (render/display_remap.h): GS draws of a Remap16 frame go into `frame` (the PSMCT32 target), the remap
     // pass writes the target from it
     VkImage frame = VK_NULL_HANDLE;
@@ -418,6 +419,13 @@ struct PipelineKey {
     }
 };
 
+VkPipelineColorBlendAttachmentState alphaBlendState(const VkPipelineColorBlendAttachmentState& colour) {
+    if (g.alphaFormat != VK_FORMAT_R8_UNORM) return colour;  // same state, sample A (ensureFramebuffer)
+    VkPipelineColorBlendAttachmentState alpha{};
+    if (colour.colorWriteMask & VK_COLOR_COMPONENT_A_BIT) alpha.colorWriteMask = VK_COLOR_COMPONENT_R_BIT;
+    return alpha;
+}
+
 unsigned pipelinesUnsaved = 0;  // pipelines made since the cache file was last written
 VkPipeline pipelineFor(const PipelineKey& k, bool cachedOnly) {
     const uint64_t key = k.pack();
@@ -510,8 +518,7 @@ VkPipeline pipelineFor(const PipelineKey& k, bool cachedOnly) {
     att.alphaBlendOp = VK_BLEND_OP_ADD;
     att.colorWriteMask = k.writeMask;
     // the whole alpha byte: written with A, never blended
-    VkPipelineColorBlendAttachmentState atts[2] = {att, {}};
-    atts[1].colorWriteMask = (k.writeMask & 8) ? VK_COLOR_COMPONENT_R_BIT : 0;
+    VkPipelineColorBlendAttachmentState atts[2] = {att, alphaBlendState(att)};
     VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
     cb.attachmentCount = 2;
     cb.pAttachments = atts;
@@ -714,6 +721,8 @@ void destroyFramebuffer() {
     freeTexture(g.sceneColour);
     for (FxTarget& t : g.fxTargets) freeFxTarget(t);
     g.fxTargets.clear();
+    if (g.alphaSampleView && g.alphaSampleView != g.alphaView) vkDestroyImageView(g.device, g.alphaSampleView, nullptr);
+    g.alphaSampleView = VK_NULL_HANDLE;
     if (g.alphaView) vkDestroyImageView(g.device, g.alphaView, nullptr);
     if (g.alpha) vkDestroyImage(g.device, g.alpha, nullptr);
     if (g.alphaMemory) vkFreeMemory(g.device, g.alphaMemory, nullptr);
@@ -789,12 +798,23 @@ bool ensureFramebuffer(const vi::Context& c, int samples) {
         vci.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
         if (vkCreateImageView(g.device, &vci, nullptr, &g.depthSampleView) != VK_SUCCESS) return false;
     }
-    if (!makeImage(VK_FORMAT_R8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+    if (!makeImage(g.alphaFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                    VK_IMAGE_ASPECT_COLOR_BIT, c.targetW, c.targetH, &g.alpha, &g.alphaMemory, &g.alphaView))
         return false;
+    // Without independentBlend both attachments must use the same blend and write mask. The shaders replicate
+    // the whole alpha byte to RGBA, so keep its A (always replaced, never blended) and sample that as red.
+    if (g.alphaFormat == VK_FORMAT_R8_UNORM) {
+        g.alphaSampleView = g.alphaView;
+    } else {
+        vci.image = g.alpha;
+        vci.format = g.alphaFormat;
+        vci.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        vci.components.r = VK_COMPONENT_SWIZZLE_A;
+        if (vkCreateImageView(g.device, &vci, nullptr, &g.alphaSampleView) != VK_SUCCESS) return false;
+    }
     if (ms && (!makeImage(VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
                           c.targetW, c.targetH, &g.msColour, &g.msColourMemory, &g.msColourView, samples) ||
-               !makeImage(VK_FORMAT_R8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
+               !makeImage(g.alphaFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
                           c.targetW, c.targetH, &g.msAlpha, &g.msAlphaMemory, &g.msAlphaView, samples)))
         return false;
     // single-sampled: colour, alpha, depth; MSAA: the multisampled colour, alpha, depth, then the resolve targets
@@ -809,20 +829,11 @@ bool ensureFramebuffer(const vi::Context& c, int samples) {
     fi.height = uint32_t(std::min(c.targetH, vi::context()->targetH));
     fi.layers = 1;
     if (vkCreateFramebuffer(g.device, &fi, nullptr, &g.framebuffer) != VK_SUCCESS) return false;
-    // the PSMCT32 target of Remap16 frames
-    ii.format = VK_FORMAT_R8G8B8A8_UNORM;
-    ii.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-               VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-    if (vkCreateImage(g.device, &ii, nullptr, &g.frame) != VK_SUCCESS) return false;
-    vkGetImageMemoryRequirements(g.device, g.frame, &req);
-    ai.allocationSize = req.size;
-    ai.memoryTypeIndex = vi::memoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (ai.memoryTypeIndex == UINT32_MAX || vkAllocateMemory(g.device, &ai, nullptr, &g.frameMemory) != VK_SUCCESS) return false;
-    vkBindImageMemory(g.device, g.frame, g.frameMemory, 0);
-    vci.image = g.frame;
-    vci.format = VK_FORMAT_R8G8B8A8_UNORM;
-    vci.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    if (vkCreateImageView(g.device, &vci, nullptr, &g.frameView) != VK_SUCCESS) return false;
+    // The remap and effects sample the resolved frame with sampler2D. Only msColour has multiple samples.
+    if (!makeImage(VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                   VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
+                   c.targetW, c.targetH, &g.frame, &g.frameMemory, &g.frameView))
+        return false;
     const VkImageView frameViews[5] = {ms ? g.msColourView : g.frameView, ms ? g.msAlphaView : g.alphaView, g.depthView,
                                        g.frameView, g.alphaView};
     fi.width = uint32_t(c.targetW);
@@ -947,7 +958,7 @@ bool makeFramePass(Pass kind, VkRenderPass* out, int samples = 1) {
         a.initialLayout = a.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     }
     at[0].format = VK_FORMAT_R8G8B8A8_UNORM;
-    at[1].format = VK_FORMAT_R8_UNORM;
+    at[1].format = g.alphaFormat;
     at[2].format = g.depthFormat;
     if (g.stencil) {
         // the shadows' count lives from STENCIL::Activate's clear to its Draw, across effect passes in between
@@ -993,6 +1004,17 @@ bool makeFramePass(Pass kind, VkRenderPass* out, int samples = 1) {
     sub.pResolveAttachments = ms ? resolveRefs : nullptr;
     sub.pDepthStencilAttachment = &depthRef;
     VkRenderPassCreateInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+    // Consecutive frame passes may resolve again without sampling in between. Order the new layout
+    // transitions and loads after the preceding stores, including both resolve destinations.
+    VkSubpassDependency dep{};
+    dep.srcSubpass = VK_SUBPASS_EXTERNAL;
+    dep.dstSubpass = 0;
+    dep.srcStageMask = dep.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                                          VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+    dep.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    dep.dstAccessMask = dep.srcAccessMask | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
+    rp.dependencyCount = 1;
+    rp.pDependencies = &dep;
     rp.attachmentCount = ms ? 5 : 3;
     rp.pAttachments = at;
     rp.subpassCount = 1;
@@ -1586,7 +1608,7 @@ VkPipeline fxPipelineFor(const FxPipelineKey& k) {
     atts[0].dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
     atts[0].alphaBlendOp = VK_BLEND_OP_ADD;
     atts[0].colorWriteMask = k.writeMask;
-    atts[1].colorWriteMask = (k.writeMask & 8) ? VK_COLOR_COMPONENT_R_BIT : 0;
+    atts[1] = alphaBlendState(atts[0]);
     VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
     cb.attachmentCount = k.frame ? 2 : 1;
     cb.pAttachments = atts;
@@ -1850,7 +1872,7 @@ void drawEffect(VkCommandBuffer cmd, const vi::Context& c, const FrameLayout& la
             {g.fxNearest, g.depthSampled ? g.depthSampleView : g.white.view,
              g.depthSampled ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
         if (srcT) ii[0].imageView = ii[1].imageView = srcT->view;
-        if (p.source == FxSource::Frame) ii[0].imageView = g.frameView, ii[1].imageView = g.alphaView;
+        if (p.source == FxSource::Frame) ii[0].imageView = g.frameView, ii[1].imageView = g.alphaSampleView;
         VkWriteDescriptorSet w[3];
         for (uint32_t k = 0; k < 3; ++k) {
             w[k] = VkWriteDescriptorSet{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
@@ -2632,6 +2654,7 @@ bool init() {
     VkPhysicalDeviceProperties properties{};
     vkGetPhysicalDeviceFeatures(c->physical, &features);
     vkGetPhysicalDeviceProperties(c->physical, &properties);
+    g.alphaFormat = features.independentBlend ? VK_FORMAT_R8_UNORM : VK_FORMAT_R8G8B8A8_UNORM;
     maxAnisotropy = features.samplerAnisotropy ? properties.limits.maxSamplerAnisotropy : 1;
     expandTextures = c->tiler;
     if (const char* value = std::getenv("FSW_VK_EXPAND")) expandTextures = std::strcmp(value, "0") != 0;
@@ -2655,7 +2678,7 @@ bool init() {
             return ip.sampleCounts;
         };
         counts &= formatCounts(VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
-        counts &= formatCounts(VK_FORMAT_R8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
+        counts &= formatCounts(g.alphaFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
         if (g.depthSampled) {
             counts &= l.sampledImageDepthSampleCounts;
             counts &= formatCounts(g.depthFormat, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
@@ -2693,6 +2716,7 @@ bool init() {
 void shutdown() {
     indexedMeshTransforms = false;
     if (!g.registered) return;
+    vkDeviceWaitIdle(g.device);  // the last submitted frames still own their attachments and draw resources
     vi::setHooks(vi::Hooks{});
     releaseAll(true);
 }

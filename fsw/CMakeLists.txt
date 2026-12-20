@@ -545,6 +545,12 @@ elseif(FSW_BUILD_GAME)
   endif()
   # The recorded-input routes (tools/routes, a development-only folder: without it these tests are not registered).
   if(FSW_BUILD_TESTS AND EXISTS "${PROJECT_SOURCE_DIR}/tools/routes")
+    add_executable(menu_msaa_compare tests/menu_msaa.cpp)
+    target_include_directories(menu_msaa_compare SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/third_party/stb)
+    add_test(NAME fsw_menu_msaa COMMAND ${CMAKE_COMMAND} -DFSW=$<TARGET_FILE:fsw> -DCOMPARE=$<TARGET_FILE:menu_msaa_compare>
+             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/menu_msaa -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/menu_msaa.cmake)
+    set_tests_properties(fsw_menu_msaa PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED:" TIMEOUT 180)
+
     add_test(NAME fsw_60hz_route COMMAND ${CMAKE_COMMAND} -DFSW=$<TARGET_FILE:fsw> -DROUTES=${PROJECT_SOURCE_DIR}/tools/routes
              -DOUT=${CMAKE_CURRENT_BINARY_DIR}/fsw_60hz_route -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/route60.cmake)
     set_tests_properties(fsw_60hz_route PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED:" TIMEOUT 600)

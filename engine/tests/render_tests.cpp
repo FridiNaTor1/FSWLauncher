@@ -578,7 +578,12 @@ static void List() {
     CHECK(out[0].modelView[3][0] == 14 && palette[0] == 2);
     old.addMeshUniforms(oldPose, pose);
     now.writePose(out, palette, &old, .5f);
-    CHECK(out[0].modelView[3][0] == 14);
+    CHECK(out[0].modelView[3][0] == 12 && palette[0] == 1.5f);  // another run of the same palette
+    oldPose.mode[3] = old.addBones(bones + 1, 1);
+    old.addMeshUniforms(oldPose, pose);
+    now.writePose(out, palette, &old, .5f);
+    CHECK(out[0].modelView[3][0] == 14 && palette[0] == 2);  // ambiguous palettes
+    oldPose.mode[3] = 0;
     // Interpolation can be the first reader of both views.
     old.clear();
     now.clear();
@@ -1670,10 +1675,9 @@ static void HighRefresh() {
     viewAt(0.1f, 0.05f, v1);  // 10 cm and 2.9 degrees in a tick
     const float world[4][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {2, 0, 8, 1}};
     const float t = 0.25f;
-    // the expected model-view: the world matrix through the linearly blended view
+    // The camera translates in world space and turns without scaling the world.
     float vt[4][4], expect[4][4];
-    for (int r = 0; r < 4; ++r)
-        for (int k = 0; k < 4; ++k) vt[r][k] = v0[r][k] + (v1[r][k] - v0[r][k]) * t;
+    viewAt(.1f * t, 2 * std::atan2(t * std::sin(.025f), 1 - t + t * std::cos(.025f)), vt);
     modelView(world, vt, expect);
     auto near = [](const float (&a)[4][4], const float (&b)[4][4], float eps) {
         for (int r = 0; r < 4; ++r)
@@ -1714,7 +1718,14 @@ static void HighRefresh() {
     now.writePose(out, bones, &old, t, verts.data());
     CHECK(near(out[0].modelView, expect, 1e-4f));  // blended by its own two poses
     CHECK(near(out[1].modelView, expect, 1e-4f));  // held in the world, seen through the blended camera
-    CHECK(near(out[2].modelView, expect, 1e-4f));  // (no camera: the pose blend alone)
+    // Without a camera the two model-views still interpolate directly.
+    float linear[4][4];
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j)
+            linear[i][j] = v0[i][j] + (v1[i][j] - v0[i][j]) * t;
+    float direct[4][4];
+    modelView(world, linear, direct);
+    CHECK(near(out[2].modelView, direct, 1e-4f));
     // the CPU-projected vertex lands where the blended camera projects the point
     {
         float vv[3], clip[4];
@@ -1737,6 +1748,58 @@ static void HighRefresh() {
     now.writePose(out, bones, &old, 1, verts.data());
     CHECK(!std::memcmp(out[0].modelView, now.meshUniforms()[0].modelView, sizeof out[0].modelView));
     CHECK(!std::memcmp(verts.data(), now.vertices().data(), verts.size() * sizeof(Vertex)));
+
+    // The skin palette is bind * joint world. The point (1,0,0)
+    // must follow the joint's translation while its axes turn by 90 degrees.
+    {
+        const float bind[1][16] = {{1,0,0,0, 0,1,0,0, 0,0,1,0, -1,0,0,1}};
+        const float before[1][16] = {{1,0,0,0, 0,1,0,0, 0,0,1,0, 9,0,0,1}};
+        const float after[1][16] = {{0,0,-1,0, 0,1,0,0, 1,0,0,0, 11,0,1,1}};
+        const PoseId id{&scene, 1, 0, 3, 1};
+        DisplayList a, b;
+        a.addBones(before, 1, bind);
+        b.addBones(after, 1, bind);
+        a.addMeshUniforms({}, id);
+        b.addMeshUniforms({}, id);
+        for (float alpha : {.25f, .5f, .75f}) {
+            b.writePose(out, bones, &a, alpha);
+            CHECK(std::abs(bones[0]*bones[0] + bones[2]*bones[2] - 1) < 1e-5f);
+            CHECK(std::abs(bones[12] + bones[0] - (10 + alpha)) < 1e-5f);
+            CHECK(std::abs(bones[14] + bones[2]) < 1e-5f);
+        }
+        b.writePose(out, bones, &a, 1);
+        CHECK(!std::memcmp(bones, after, sizeof bones));
+        // PC palette visibility changes snap even when the part is near the origin.
+        const fsw::scene::Mat4 visible;
+        fsw::scene::Mat4 hidden;
+        for (auto& row : hidden.m) for (float& x : row) x = 0;
+        CHECK(pb::Pose(hidden, visible, .5f).m[0][0] == 1 && pb::Pose(visible, hidden, .5f).m[0][0] == 0);
+    }
+    // A rigid attachment and a CPU-projected particle translate by a metre
+    // while the view turns. Reusing a particle slot starts at the new pose.
+    {
+        DisplayList a, b;
+        float moved[4][4];
+        std::memcpy(moved, world, sizeof world);
+        moved[3][0] += 1;
+        build(a, v0, 5, world);
+        build(b, v1, 5, moved);
+        a.recordParticle(0, 3, 7, 8, .2f);
+        b.recordParticle(0, 3, 7, 8, .3f);
+        auto vb = b.vertices();
+        b.writePose(out, bones, &a, t, vb.data());
+        moved[3][0] = world[3][0] + t;
+        float attachment[4][4];
+        modelView(moved, vt, attachment);
+        CHECK(near(out[0].modelView, attachment, 1e-4f));
+        const float x = attachment[3][0] * 600 + (kFrameWidth / 2) * attachment[3][2];
+        CHECK(std::abs(vb[0].x - x) < .01f && std::abs(vb[0].w - attachment[3][2]) < 1e-4f);
+        a.clear();
+        build(a, v0, 5, world);
+        a.recordParticle(0, 3, 7, 7, .2f);
+        b.writePose(out, bones, &a, t, vb.data());
+        CHECK(std::abs(vb[0].x - x) > 1);
+    }
 
     // a jump: the object 10 m further in one tick shows where it is now (through the blended camera)
     {

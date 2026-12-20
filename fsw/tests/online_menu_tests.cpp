@@ -158,6 +158,59 @@ void tap(ui::Vec2 at, int64_t id = 1) {
     touchFrame({});
 }
 
+// Follow the real D-pad links in both directions. A row may be enabled and still be covered
+// by the next button, so check the drawn rectangles as well as the wrap and focus order.
+void checkRows(const std::vector<const char*>& rows) {
+    float bottom = 0;
+    for (auto name : rows) {
+        auto* row = current()->Focus();
+        if (!row || row->crc != CalcStrCRC(name) || !row->enabled || row->HiddenOrBlinkOff())
+            throw std::runtime_error(std::string("Expected focus on ") + name);
+        if (row->GetPos().y < bottom - .001f)
+            throw std::runtime_error(std::string("Overlapping menu button: ") + name);
+        bottom = row->GetPos().y + row->height;
+        current()->ProcessMessage({1, kMsgDown});
+    }
+    if (current()->Focus() != current()->FindControl(CalcStrCRC(rows.front())))
+        throw std::runtime_error("D-pad did not wrap to the first row");
+    for (auto it = rows.rbegin(); it != rows.rend(); ++it) {
+        current()->ProcessMessage({1, kMsgUp});
+        if (current()->Focus() != current()->FindControl(CalcStrCRC(*it)))
+            throw std::runtime_error(std::string("D-pad up missed ") + *it);
+    }
+}
+
+// The menu plane is common to every output. Change the prompt family while the same room stays open.
+void checkChatLayout() {
+    using Family = fsw::input::ControllerFamily;
+    for (int w : {960, 1280, 2560}) {
+        for (int mode = 0; mode < 3; ++mode) {
+            ui::kbm::SetTouchMenus(mode == 1);
+            ui::kbm::SetFrame({}, w, 720, w, 720, mode == 0 ? Family::Keyboard : Family::PlayStation);
+            current()->Update(20);
+            float bottom = ui::kScreenH;
+            for (int i = 0; i < 6; ++i) {
+                float x, y, width, height;
+                if (current()->LegendRect(i, &x, &y, &width, &height)) bottom = std::min(bottom, y);
+            }
+            auto* chat = find(u"Chat");
+            if (!chat) throw std::runtime_error("Missing Chat button");
+            float top = chat->GetPos().y + chat->height;
+            int count = 0;
+            for (auto& [id, control] : current()->controls) {
+                auto* line = dynamic_cast<CUIStaticControl*>(control.get());
+                if (!line || line->hidden || !line->wtext.starts_with(u"BRAVO: ")) continue;
+                if (line->height <= 0 || line->GetPos().y < top - .001f ||
+                    line->GetPos().y + line->height > bottom + .001f)
+                    throw std::runtime_error("Lobby message outside its row above the legend");
+                top = line->GetPos().y + line->height;
+                ++count;
+            }
+            if (count != 3) throw std::runtime_error("Lost chat history when changing prompts");
+        }
+    }
+}
+
 constexpr std::u16string_view kAlphaPassword = u"FSWALPHA12345678";  // 16 characters
 
 template<class F> void waitFor(F ready) {
@@ -189,10 +242,29 @@ int main(int argc, char** argv) try {
     style.height = 32;
     style.width = 160;
     ui::OpenMultiplayer(style);
+    std::vector<const char*> modes{"Online", "Splitscreen", "Lan"};
+    if (current()->FindControl(CalcStrCRC("AdHoc"))) modes.push_back("AdHoc");
+    modes.push_back("Back");
+    checkRows(modes);
+    const bool installed = !ui::HostMissions().empty();
+    ui::OpenSplit(style);
+    if (installed) checkRows({"SplitMission", "SplitPads", "SplitLayout", "SplitStart", "SplitBack"});
+    else checkRows({"SplitPads", "SplitLayout", "SplitBack"});
+    current()->ProcessMessage({1, kMsgBack});
+    ui::OpenLan();
+    waitFor([] { return find(u"Host Game") && find(u"Host Game")->enabled; });
+    checkRows({"PlayButton", "OptiMatchSelector", "SignOutButton"});
+    press(u"Host Game");
+    if (installed) checkRows({"DeployButton", "ChapterButton", "TimeLine", "ViewReplayButton"});
+    else checkRows({"ChapterButton", "ViewReplayButton"});
+    current()->ProcessMessage({1, kMsgBack});
+    current()->Update(20);
+    press(u"Back");
     ui::OpenWarriorSpy();
     if (current()->Crc() != CalcStrCRC("LogonLiveMenu")) return 1;
     if (current()->Focus() != current()->FindControl(CalcStrCRC("CreateAcctButton")) ||
         !current()->FindControl(CalcStrCRC("ServiceLogo"))) return 1;
+    checkRows({"CreateAcctButton", "SelectGameAcctButton", "TermNetworkButton", "DiscordButton"});
     // The port's "Join our Discord!" below Disconnect From Network (ui/discord_menu.h): the rows wrap through it, it
     // opens the Discord screen, and its Back (and the back button) return here.
     current()->ProcessMessage({1, kMsgUp});
@@ -254,6 +326,7 @@ int main(int argc, char** argv) try {
     enter(kAlphaPassword);
     waitFor([] { return find(u"Join Game"); });
     if (find(u"Chat") || current()->Focus() != find(u"Create Game")) return 1;
+    checkRows({"PlayButton", "OptiMatchSelector", "FriendsListButton", "SignOutButton", "LobbyDiscordButton"});
     // Cross-save reuses this run's sign-in (memory only).
     if (auto run = fsw::warriorspy::rememberedAccount(); !run || run->nick != "ALPHA" || run->password != "FSWALPHA12345678") return 1;
     if (current()->FindControl(CalcStrCRC("OptiMatchSelector")) != find(u"Join Game") ||
@@ -659,6 +732,7 @@ int main(int argc, char** argv) try {
         auto* mate = dynamic_cast<CUIStaticControl*>(current()->FindControl(CalcStrCRC("TeammateText2")));
         if (!options || !deploy || !mate) return 1;
         waitFor([&] { return current()->Focus() == options; });
+        checkRows({"OptionsButton"});
         if (current()->legend[0].x != .1f || current()->legend[1].x != .7f) return 1;
         if (deploy->enabled || find(u"Ready") || find(u"Chat")) return 1;
         auto roster = [](std::u16string_view expected) {
@@ -677,6 +751,7 @@ int main(int argc, char** argv) try {
         if (!games.front().passwordRequired) return 1;
         other.join(games.front(), "ROOM");
         waitFor([&] { return roster(u"Alpha   ALPHA    Bravo   BRAVO"); });
+        checkRows({"OptionsButton", "RedeployButton", "ReplayButton"});
         current()->ProcessMessage({1, kMsgDown});
         if (current()->Focus() != find(u"Ready") || mate->wtext != u"BRAVO") return 1;
         if (!(current()->legendOn & 4) || current()->legend[2].y >= current()->legend[0].y) return 1;
@@ -719,6 +794,7 @@ int main(int argc, char** argv) try {
         waitFor([&] { return transcript() == std::vector<std::u16string>{u"You: HELLO", u"BRAVO: ONE", u"BRAVO: TWO"}; });
         other.say("THREE");
         waitFor([&] { return transcript() == std::vector<std::u16string>{u"BRAVO: ONE", u"BRAVO: TWO", u"BRAVO: THREE"}; });
+        checkChatLayout();
         other.leave();
         waitFor([&] { return mate->wtext.empty() && !find(u"Chat"); });
         other.say("LOBBY");
@@ -822,6 +898,9 @@ int main(int argc, char** argv) try {
         });
         ZeroFile::DelMemFiles(browser);
         if (!transcript().empty() || (current()->legendOn & 4)) return 1;
+        for (auto message : {"ONE", "TWO", "ABCDEFGHIJKLMNOPQRSTUVWXYZ1234"}) other.say(message);
+        waitFor([&] { return transcript().size() == 3; });
+        checkChatLayout();
         current()->ProcessMessage({1, kMsgX});
         if (current()->Crc() == CalcStrCRC("MessageBoxMenu")) return 1;
         auto departure = [](bool kicked) {

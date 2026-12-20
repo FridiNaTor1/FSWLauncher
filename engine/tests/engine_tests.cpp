@@ -156,30 +156,37 @@ static void TestTickWindow() {
   CHECK(w.presents() == 0 && w.more(start + 2 * tick));
   for (int i = 0; i < 64; ++i) w.presented(1.0 / 60);
   CHECK(!w.more(start + tick + 0.001));
-  // 144 Hz presents over many ticks (a slot that did not fit is presented as the next tick begins, as the present
-  // pacer's missed deadline): 2.4 per tick on average, 2 or 3 every tick, each tick's blends rising
-  fsw::TickWindow r;
-  int presents = 0;
-  bool steady = true;
-  double next = 0;
-  for (int t = 0; t < 600; ++t) {
-    const double begin = t * tick;
-    r.begin(begin, begin + tick, tick);
-    double last = -1;
-    for (;;) {
-      const double at = std::max(next, begin);
-      if (!r.more(at)) break;
-      const double f = r.fraction(at);
-      CHECK(f >= 0 && f <= 1 && f > last);
-      last = f;
-      r.presented(0.001);
-      ++presents;
-      next = (next < begin ? begin : next) + 1.0 / 144;
+  // Capped frames have a presentation time independent of the CPU and
+  // swapchain work. Include fractional ratios, PAL and a 30 Hz peer.
+  fsw::PresentationSlots slots;
+  for (int rate : {120, 144, 165, 240}) {
+    for (int sim : {60, 50, 30}) {
+      int count = 0;
+      for (int i = 0; i < sim; ++i) {
+        slots.begin(rate, sim);
+        double elapsed = 0;
+        while (double t = slots.take(elapsed)) {
+          ++count;
+          CHECK(t > 0 && t <= 1);
+          CHECK(std::abs((i + t) * rate - count * sim) < 1e-9);
+          elapsed = t;
+        }
+      }
+      CHECK(count == rate);
     }
-    if (t >= 10 && (r.presents() < 2 || r.presents() > 3)) steady = false;
   }
-  if (std::abs(presents - 1440) > 8) std::fprintf(stderr, "144 Hz: %d presents in 600 ticks\n", presents);
-  CHECK(std::abs(presents - 1440) <= 8 && steady);
+  slots.begin(240, 60);
+  CHECK(slots.take(.12) == .25);
+  CHECK(slots.take(.32) == .50);
+  CHECK(slots.take(.82) == 1);  // missed the third slot
+  CHECK(!slots.take(1.01));
+  slots.begin(240, 60);
+  CHECK(slots.take(.01) == .25);  // no phase change after a miss
+  slots.begin(240, 60);
+  CHECK(slots.take(4) == 1 && !slots.take(4));  // a load
+  slots.begin(144, 60);
+  slots.begin(144, 60);  // skipped a tick
+  CHECK(slots.take(0) == .25);
 }
 
 // FramePacer with catch-up: a late frame within the allowance keeps the schedule (returns at once, Lateness() set);

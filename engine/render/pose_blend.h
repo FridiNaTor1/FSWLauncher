@@ -1,15 +1,15 @@
 #pragma once
 // High refresh presentation (QoL, owner 2026-12-17): the math of the frames between two simulation ticks
-// (platform/frame_pacer.h TickWindow decides when they are presented, DisplayList::writePose blends the draws).
+// (platform/frame_pacer.h decides when they are presented, DisplayList::writePose blends the draws).
 //
 // Matrices are row-vector 4 x 4 as everywhere in the renderer: model-view = world x view, clip = view-space x proj.
-// The blend is linear in the matrix elements (the existing pose blend; at one tick's rotation the shrink of a blended
-// rotation is far below a pixel), so an object blended by its own two model-views and the same object held still and
-// seen through the blended camera land on the same pixels: no cracks between matched and unmatched geometry.
+// Blend rigid transforms in world space. A skin palette maps from bind space, so its translation row is the
+// transformed mesh origin. The joint itself can be far from that origin, particularly for hands and feet.
 //
 // Snaps (the newest state shown at once): a camera that cut (the game's own cut signal with any real move, or a
 // move no camera makes in one tick), an object that jumped further than anything moves in one tick (a teleport,
 // a respawn, a reused node).
+#include "scene/anim.h"
 #include <cmath>
 #include <cstring>
 
@@ -95,11 +95,61 @@ inline double TurnAngle(const M4 a, const M4 b) {
     return std::acos(cosine > 1 ? 1 : cosine < -1 ? -1 : cosine);
 }
 
+// Keep the joint (or a rigid object's origin) on its linear path while
+// rotating around it. A reflected view has the same handedness at both
+// ends, so factor out the reflection before extracting quaternions.
+inline scene::Mat4 Pose(scene::Mat4 a, scene::Mat4 b, float t, scene::Vec3 pivot = {}) {
+    using namespace scene;
+    if (t <= 0) return a;
+    if (t >= 1 || !std::memcmp(a.m, b.m, sizeof a.m)) return b;
+    const Vec3 start = TransformPoint(pivot, a), end = TransformPoint(pivot, b);
+    const auto determinant = [](const Mat4& m) { return Dot(Cross(m.Row(0), m.Row(1)), m.Row(2)); };
+    const float da = determinant(a), db = determinant(b);
+    // Palette visibility is discrete. A null matrix collapses the part,
+    // and interpolating to or from it would fly the part to the world origin.
+    if (da == 0 || db == 0) {
+        static constexpr float zero[4][4]{};
+        if (!std::memcmp(a.m, zero, sizeof zero) || !std::memcmp(b.m, zero, sizeof zero)) return b;
+    }
+    auto rigid = [](const Mat4& m, float det) {
+        constexpr float epsilon = 1e-3f;
+        if (std::fabs(std::fabs(det) - 1) > epsilon) return false;
+        for (int i = 0; i < 3; ++i)
+            if (std::fabs(Dot(m.Row(i), m.Row(i)) - 1) > epsilon) return false;
+        return true;
+    };
+    if (da * db <= 0 || !rigid(a, da) || !rigid(b, db)) {
+        // Scaled or sheared transforms are not rotations.
+        for (int i = 0; i < 4; ++i)
+            for (int j = 0; j < 4; ++j) a.m[i][j] += (b.m[i][j] - a.m[i][j]) * t;
+        return a;
+    }
+    if (da < 0)
+        for (int j = 0; j < 3; ++j) a.m[0][j] = -a.m[0][j], b.m[0][j] = -b.m[0][j];
+    const Quat q = QuatFromMatrix(a), r = QuatFromMatrix(b);
+    const float w = q.x*r.x + q.y*r.y + q.z*r.z + q.w*r.w < 0 ? -t : t;
+    Quat u{(1-t)*q.x + w*r.x, (1-t)*q.y + w*r.y, (1-t)*q.z + w*r.z, (1-t)*q.w + w*r.w};
+    const float k = 1 / std::sqrt(u.x*u.x + u.y*u.y + u.z*u.z + u.w*u.w);
+    Mat4 m = PoseMatrix({k*u.x, k*u.y, k*u.z, k*u.w}, {});
+    if (da < 0)
+        for (int j = 0; j < 3; ++j) m.m[0][j] = -m.m[0][j];
+    const Vec3 p = start + (end - start) * t - TransformVector(pivot, m);
+    m.m[3][0] = p.x, m.m[3][1] = p.y, m.m[3][2] = p.z;
+    return m;
+}
+
+inline scene::Mat4 ToPose(const M4 m) {
+    scene::Mat4 out;
+    for (int r = 0; r < 4; ++r)
+        for (int c = 0; c < 3; ++c) out.m[r][c] = float(m[r][c]);
+    return out;
+}
+
 // The camera between two ticks: `correction` takes a model-view of the newest tick to the blended camera
 // (model-view x correction = world x blended view); `proj` the blended projection. Valid unless the camera cut.
 struct CameraStep {
     bool valid = false;
-    M4 correction{}, proj{}, inverseView{}, inversePrevious{};
+    M4 correction{}, proj{}, inverseView{}, inversePrevious{}, view{};
 };
 // prevView / view: the two ticks' views, `signalled`: the game cut its camera in between
 inline bool CameraCut(const M4 prevView, const M4 view, const M4 inversePrev, const M4 inverseView, bool signalled) {
@@ -117,9 +167,13 @@ inline CameraStep StepCamera(const float (&prevView)[4][4], const float (&prevPr
     LoadAffine(v0, prevView), LoadAffine(v1, view), Load(p0, prevProj), Load(p1, proj);
     if (!Invert(s.inverseView, v1) || !Invert(s.inversePrevious, v0)) return s;
     if (CameraCut(v0, v1, s.inversePrevious, s.inverseView, signalled)) return s;
-    M4 vt;
-    Lerp(vt, v0, v1, t);
-    Mul(s.correction, s.inverseView, vt);
+    if (!std::memcmp(v0, v1, sizeof v0)) LoadAffine(s.view, view);
+    else {
+        M4 world;
+        Load(world, Pose(ToPose(s.inversePrevious), ToPose(s.inverseView), float(t)).m);
+        if (!Invert(s.view, world)) return s;
+    }
+    Mul(s.correction, s.inverseView, s.view);
     Lerp(s.proj, p0, p1, t);
     s.valid = true;
     return s;

@@ -2969,7 +2969,10 @@ void Scene::RenderItem(const Item& it, int gfxMode, render::DisplayList& list, R
     const float alphaRef = m.states[RS_ALPHATEST] ? float(m.states[RS_ALPHAREF]) / 255.0f : 0.0f;
     render::MeshDrawRef ref;
     const MeshGeometry& geo = *p.geometry;
-    const render::PoseId pose{this, it.node, it.prim, 0, 0, ListCamera(list), it.world < 0};
+    // A batched skin uses the same palette as a direct draw. Without its
+    // count the presentation pass treats the model-view as a rigid object
+    // and leaves the entire skeleton at the newest tick.
+    render::PoseId pose{this, it.node, it.prim, 0, skinned ? int(prepared->skin.size()) : 0, ListCamera(list), it.world < 0};
     auto account = [&](bool ordered) {
         if (!st) return;
         st->kicks += ordered ? 1 : int(geo.runs.size()) * draws;
@@ -3099,8 +3102,11 @@ void Scene::RenderItem(const Item& it, int gfxMode, render::DisplayList& list, R
         if (st) ++st->skinned, st->skinnedVertices += int(p.geometry->vertices.size());
     }
 
-    if (skinned && !mats.empty())
-        u.mode[3] = list.addBones(reinterpret_cast<const float(*)[16]>(mats.data()), int(mats.size()));
+    if (skinned && !mats.empty()) {
+        const auto& bind = meshes[nodes[it.node].mesh].bind;
+        u.mode[3] = list.addBones(reinterpret_cast<const float(*)[16]>(mats.data()), int(mats.size()),
+                                 bind.size() == mats.size() ? reinterpret_cast<const float(*)[16]>(bind.data()) : nullptr);
+    }
     render::DrawState passState[3];
     uint32_t passUniform[3] = {0, 0, 0};
     for (int d = 0; d < draws; ++d) {
@@ -3165,6 +3171,7 @@ void Scene::RenderItem(const Item& it, int gfxMode, render::DisplayList& list, R
     }
     ref.geometry = GpuGeometry(*p.geometry);
     ref.colours = GpuColours(*p.colours);
+    pose.geometry = ref.geometry;
     for (int d = 0; d < draws; ++d) {
         render::MeshUniforms pu = u;
         pu.mode[1] = d;
@@ -3173,8 +3180,7 @@ void Scene::RenderItem(const Item& it, int gfxMode, render::DisplayList& list, R
             pu.mode[2] |= render::kMeshEnv;
             for (int r = 0; r < 3; ++r) Row4(pu.texMatrix2[r], m_vp.view.m[r][0], m_vp.view.m[r][1], m_vp.view.m[r][2], 0.0f);
         }
-        passUniform[d] = list.addMeshUniforms(pu, {this, it.node, it.prim, ref.geometry, int(mats.size()),
-                                                  ListCamera(list), it.world < 0});
+        passUniform[d] = list.addMeshUniforms(pu, pose);
     }
     auto emit = [&](int d, uint32_t first, uint32_t count, bool culled) {
         render::DrawState& s = passState[d];

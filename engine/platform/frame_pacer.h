@@ -94,6 +94,43 @@ inline bool PresentsBetweenTicks(bool smooth, int cap, bool vsync, int refresh, 
     return rate == 0 || rate > simRate;
 }
 
+// Sample the two poses at the display deadlines, independent of how long the update,
+// acquire and recording took. A slot advances by simRate / rate ticks. Carry the
+// exact remainder across tick boundaries (e.g. 144 Hz over 60 Hz), even on a skip.
+class PresentationSlots {
+public:
+    // rate > simRate > 0
+    void begin(int rate, int simRate) {
+        if (rate != m_rate || simRate != m_step) {
+            m_rate = rate;
+            m_step = simRate;
+            m_credit = 0;
+        }
+        m_taken = false;
+        m_next = m_step - m_credit;
+        m_credit = (m_credit + rate) % m_step;
+    }
+
+    // First slot still ahead of us, or the newest pose if the whole tick ran
+    // late. Never burst through expired slots to catch up after a stall.
+    double take(double elapsedTicks) {
+        while (m_next <= m_rate && m_next <= elapsedTicks * m_rate) m_next += m_step;
+        if (m_next > m_rate) {
+            if (m_taken) return 0;
+            m_taken = true;
+            return 1;
+        }
+        const double fraction = double(m_next) / m_rate;
+        m_next += m_step;
+        m_taken = true;
+        return fraction;
+    }
+
+private:
+    int m_rate = 0, m_step = 0, m_credit = 0, m_next = 0;
+    bool m_taken = false;
+};
+
 // One tick's presentation window: the presents from the end of the tick's game update until the next tick is due.
 // Times in seconds of one steady clock.
 class TickWindow {

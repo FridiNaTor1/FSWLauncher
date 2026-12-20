@@ -1598,6 +1598,28 @@ static void MeshBatches() {
         CHECK(list.meshUniforms().size() == expected.size() &&
               !std::memcmp(list.meshUniforms().data(), expected.data(), expected.size() * sizeof(MeshUniforms)));
     }
+    // Desktop batches record one opaque skin for each odd node. Node 1
+    // follows bone 0. A zero bone count here used to leave it at x=1 for
+    // all four presents even though the camera interpolated normally.
+    {
+        meshBatchLimit = 0;
+        render();
+        const auto previous = list;
+        const auto start = sc.nodes[0].local;
+        auto moved = start;
+        moved.m[3][0] += 1;
+        sc.SetLocal(0, moved);
+        render();
+        std::vector<MeshUniforms> rows(list.uniformCount());
+        auto palette = list.boneMatrices();
+        CHECK(!palette.empty() && palette[12] == 1);
+        for (float alpha : {.25f, .50f, .75f, 1.f}) {
+            list.writePose(rows.data(), palette.data(), &previous, alpha);
+            CHECK(!palette.empty() && std::abs(palette[12] - alpha) < 1e-5f);
+        }
+        sc.SetLocal(0, start);
+        meshBatchLimit = 1;
+    }
     // Consume a submitted view after the next tick has overwritten
     // camera, material, live bones and callback-owned vertex arrays.
     deferBatchUniforms = true;

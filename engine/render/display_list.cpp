@@ -35,11 +35,13 @@ void DisplayList::trim() {
     m_draws.shrink_to_fit();
     m_poses.shrink_to_fit();
     m_cameras.shrink_to_fit();
+    m_particles.shrink_to_fit();
     m_meshUniforms.shrink_to_fit();
     m_tail.shrink_to_fit();
     m_pending.shrink_to_fit();
     m_banks.shrink_to_fit();
     m_bones.shrink_to_fit();
+    m_pivots.shrink_to_fit();
     m_effects.shrink_to_fit();
 }
 
@@ -70,12 +72,14 @@ void DisplayList::clear() {
     m_draws.clear();
     m_poses.clear();
     m_cameras.clear();
+    m_particles.clear();
     m_vertexCamera = 0;
     m_meshUniforms.clear();
     m_tail.clear();
     m_pending.clear();
     m_banks.clear();
     m_bones.clear();
+    m_pivots.clear();
     m_effects.clear();
     m_output = FrameOutput::Remap16;
 }
@@ -98,8 +102,21 @@ Draw& DisplayList::begin(const DrawState& state, Topology topo) {
     return m_draws.back();
 }
 
-int32_t DisplayList::addBones(const float (*bones)[16], int boneCount) {
+int32_t DisplayList::addBones(const float (*bones)[16], int boneCount, const float (*bind)[16]) {
     const int32_t base = int32_t(m_bones.size() / 16);
+#ifndef __vita__
+    if (bind) {
+        m_pivots.resize(base + boneCount);
+        for (int i = 0; i < boneCount; ++i) {
+            // Translation of inverse bind for an orthogonal basis.
+            const auto m = scene::Mat4::FromFloats(bind[i]);
+            const auto t = m.Translation();
+            m_pivots[base + i] = {-Dot(t, m.Row(0)), -Dot(t, m.Row(1)), -Dot(t, m.Row(2))};
+        }
+    }
+#else
+    (void)bind;
+#endif
     for (int i = 0; i < boneCount; ++i) m_bones.insert(m_bones.end(), bones[i], bones[i] + 16);
     return base;
 }
@@ -269,6 +286,12 @@ uint16_t DisplayList::useCamera(const void* scene, const float (&view)[4][4], co
 #endif
 }
 
+void DisplayList::recordParticle(uint32_t first, uint32_t count, uint32_t slot, uint32_t sequence, float age) {
+    if (m_draws.empty() || !m_draws.back().camera || m_draws.back().camera > m_cameras.size()) return;
+    if (first > m_vertices.size() || count > m_vertices.size() - first) return;
+    m_particles.push_back({first, count, slot, sequence, age, m_draws.back().camera});
+}
+
 void DisplayList::writePose(MeshUniforms* uniforms, float* bones, const DisplayList* previous, float fraction,
                             Vertex* vertices) const {
     meshUniforms();
@@ -280,12 +303,15 @@ void DisplayList::writePose(MeshUniforms* uniforms, float* bones, const DisplayL
     // scene may draw with a changed far plane in between: the sky)
     thread_local std::vector<blend::CameraStep> steps;
     steps.assign(m_cameras.size(), {});
+    thread_local std::vector<const ViewCamera*> oldCameras;
+    oldCameras.assign(m_cameras.size(), nullptr);
     for (size_t i = 0; i < m_cameras.size(); ++i) {
         const ViewCamera& c = m_cameras[i];
         int ordinal = 0;
         for (size_t j = 0; j < i; ++j) ordinal += m_cameras[j].scene == c.scene && m_cameras[j].view == c.view;
         for (const ViewCamera& o : previous->m_cameras) {
             if (o.scene != c.scene || o.view != c.view || ordinal-- > 0) continue;
+            oldCameras[i] = &o;
             steps[i] = blend::StepCamera(o.viewMatrix, o.proj, c.viewMatrix, c.proj, o.cuts != c.cuts, fraction);
             break;
         }
@@ -332,9 +358,17 @@ void DisplayList::writePose(MeshUniforms* uniforms, float* bones, const DisplayL
         if (step && !step->valid) continue;  // the camera cut: the newest tick as it is
         const auto id = key(p, current);
         const auto it = p.id.stable ? std::lower_bound(history.begin(), history.end(), Entry{id, 0}) : history.end();
-        const bool matched = it != history.end() && it->first == id &&
-                             (it + 1 == history.end() || (it + 1)->first != id);
-        const MeshUniforms* old = matched ? &previous->m_meshUniforms[it->second] : nullptr;
+        const MeshUniforms* old = it != history.end() && it->first == id ? &previous->m_meshUniforms[it->second] : nullptr;
+        // One batched primitive may be split into several index runs. A
+        // repeated key is unambiguous if they all refer to the same palette.
+        if (old) {
+            for (auto next = it + 1; next != history.end() && next->first == id; ++next) {
+                if (!p.id.boneCount || previous->m_meshUniforms[next->second].mode[3] != old->mode[3]) {
+                    old = nullptr;
+                    break;
+                }
+            }
+        }
         // Several material passes may share one palette. Always read the original input.
         const size_t a = old ? size_t(old->mode[3]) * 16 : 0, b = size_t(current.mode[3]) * 16;
         const size_t count = size_t(p.id.boneCount) * 16;
@@ -347,7 +381,12 @@ void DisplayList::writePose(MeshUniforms* uniforms, float* bones, const DisplayL
             double from[3], to[3];
             if (count) {
                 if (!bonesOk) continue;
-                for (int k = 0; k < 3; ++k) from[k] = previous->m_bones[a + 12 + k], to[k] = m_bones[b + 12 + k];
+                const auto pivot = b / 16 < m_pivots.size() ? m_pivots[b / 16] : Pivot{};
+                const scene::Vec3 joint{pivot.x, pivot.y, pivot.z};
+                const auto start = TransformPoint(joint, scene::Mat4::FromFloats(&previous->m_bones[a]));
+                const auto end = TransformPoint(joint, scene::Mat4::FromFloats(&m_bones[b]));
+                from[0] = start.x, from[1] = start.y, from[2] = start.z;
+                to[0] = end.x, to[1] = end.y, to[2] = end.z;
             } else {
                 const double p0[3] = {old->modelView[3][0], old->modelView[3][1], old->modelView[3][2]};
                 const double p1[3] = {current.modelView[3][0], current.modelView[3][1], current.modelView[3][2]};
@@ -360,13 +399,32 @@ void DisplayList::writePose(MeshUniforms* uniforms, float* bones, const DisplayL
             if (step) viewThrough(*step, m_cameras[p.id.camera - 1u], current, out);
             continue;
         }
+        if (step) {
+            // Recover the world transforms first. In particular a weapon's
+            // origin must follow the same camera and time as its owner's hand.
+            blend::M4 before, after, mv;
+            blend::LoadAffine(before, old->modelView);
+            blend::LoadAffine(after, current.modelView);
+            blend::Mul(before, before, step->inversePrevious);
+            blend::Mul(after, after, step->inverseView);
+            blend::Load(mv, blend::Pose(blend::ToPose(before), blend::ToPose(after), fraction).m);
+            blend::Mul(mv, mv, step->view);
+            for (int r = 0; r < 4; ++r)
+                for (int c = 0; c < 3; ++c) out.modelView[r][c] = float(mv[r][c]);
+        } else {
+            for (int r = 0; r < 4; ++r)
+                for (int c = 0; c < 4; ++c) out.modelView[r][c] = lerp(old->modelView[r][c], current.modelView[r][c]);
+        }
         for (int r = 0; r < 4; ++r)
-            for (int c = 0; c < 4; ++c) {
-                out.modelView[r][c] = lerp(old->modelView[r][c], current.modelView[r][c]);
-                out.proj[r][c] = lerp(old->proj[r][c], current.proj[r][c]);
-            }
+            for (int c = 0; c < 4; ++c) out.proj[r][c] = lerp(old->proj[r][c], current.proj[r][c]);
         if (!bonesOk) continue;
-        for (size_t i = 0; i < count; ++i) bones[b+i] = lerp(previous->m_bones[a+i], m_bones[b+i]);
+        for (size_t i = 0; i < count; i += 16) {
+            const size_t joint = (b + i) / 16;
+            const Pivot p0 = joint < m_pivots.size() ? m_pivots[joint] : Pivot{};
+            const auto bone = blend::Pose(scene::Mat4::FromFloats(&previous->m_bones[a+i]),
+                                          scene::Mat4::FromFloats(&m_bones[b+i]), fraction, {p0.x, p0.y, p0.z});
+            std::memcpy(bones + b + i, bone.m, sizeof bone.m);
+        }
     }
 
     // The vertex draws projected on the CPU: their vertices through the blended camera (each vertex once: a
@@ -379,27 +437,67 @@ void DisplayList::writePose(MeshUniforms* uniforms, float* bones, const DisplayL
     done.assign(m_vertices.size(), 0);
     frames.resize(m_cameras.size());
     frameValid.assign(m_cameras.size(), 2);  // 2: not computed yet
+    auto project = [](const Vertex& source, const blend::M4& k) {
+        const double x = source.x, y = source.y, z = source.z, w = source.w;
+        Vertex v{};
+        v.x = float(x * k[0][0] + y * k[1][0] + z * k[2][0] + w * k[3][0]);
+        v.y = float(x * k[0][1] + y * k[1][1] + z * k[2][1] + w * k[3][1]);
+        v.z = float(x * k[0][2] + y * k[1][2] + z * k[2][2] + w * k[3][2]);
+        v.w = float(x * k[0][3] + y * k[1][3] + z * k[2][3] + w * k[3][3]);
+        return v;
+    };
+    constexpr double frameX = 2048.0 - kFrameWidth / 2.0, frameY = 2048.0 - kFrameHeight / 2.0;
+    // Bring both sets of corners into the same camera before blending.
+    // A reused pool slot (new sequence or restarted lifetime) has no history.
+    if (!m_particles.empty() && !previous->m_particles.empty()) {
+        thread_local std::vector<const ParticlePose*> bySlot;
+        thread_local std::vector<FrameMatrix> oldFrames;
+        thread_local std::vector<uint8_t> oldValid;
+        bySlot.clear();
+        oldFrames.resize(steps.size());
+        oldValid.assign(steps.size(), 2);
+        for (const ParticlePose& p : previous->m_particles) {
+            const size_t key = size_t(p.slot) * 2 + (previous->m_cameras[p.camera-1].view == 2);
+            if (bySlot.size() <= key) bySlot.resize(key + 1);
+            bySlot[key] = &p;
+        }
+        for (const ParticlePose& p : m_particles) {
+            const size_t c = p.camera - 1u;
+            if (!steps[c].valid) continue;
+            const size_t key = size_t(p.slot) * 2 + (m_cameras[c].view == 2);
+            const auto* old = key < bySlot.size() ? bySlot[key] : nullptr;
+            if (!old || old->sequence != p.sequence || old->age > p.age || old->count != p.count ||
+                &previous->m_cameras[old->camera-1] != oldCameras[c]) continue;
+            if (oldValid[c] == 2) {
+                auto from = steps[c];
+                blend::Mul(from.correction, from.inversePrevious, from.view);
+                oldValid[c] = blend::FrameCorrection(oldFrames[c].m, from, oldCameras[c]->proj, frameX, frameY);
+                frameValid[c] = blend::FrameCorrection(frames[c].m, steps[c], m_cameras[c].proj, frameX, frameY);
+            }
+            if (!oldValid[c] || !frameValid[c]) continue;
+            for (size_t j = 0; j < p.count; ++j) {
+                const Vertex a = project(previous->m_vertices[old->first+j], oldFrames[c].m);
+                const Vertex b = project(m_vertices[p.first+j], frames[c].m);
+                Vertex& v = vertices[p.first+j];
+                v.x = lerp(a.x, b.x), v.y = lerp(a.y, b.y), v.z = lerp(a.z, b.z), v.w = lerp(a.w, b.w);
+                done[p.first+j] = 1;
+            }
+        }
+    }
     for (const Draw& d : m_draws) {
         if (d.kind != DrawKind::Vertices || !d.camera || d.camera > m_cameras.size()) continue;
         const size_t c = d.camera - 1u;
         if (frameValid[c] == 2)
-            frameValid[c] = blend::FrameCorrection(frames[c].m, steps[c], m_cameras[c].proj,
-                                                   2048.0 - kFrameWidth / 2.0, 2048.0 - kFrameHeight / 2.0);
+            frameValid[c] = blend::FrameCorrection(frames[c].m, steps[c], m_cameras[c].proj, frameX, frameY);
         if (!frameValid[c]) continue;
-        const blend::M4& k = frames[c].m;
         const size_t end = std::min<size_t>(size_t(d.first) + d.count, m_vertices.size());
         for (size_t i = d.first; i < end; ++i) {
             if (done[i]) continue;
             done[i] = 1;
-            // Read the list's own vertex, write only to `vertices`: it is usually the mapped device buffer
-            // (write-combined, uncached), where every read stalls on the bus.
+            // Read the list's own vertex. The mapped output is write-combined.
+            const Vertex result = project(m_vertices[i], frames[c].m);
             Vertex& v = vertices[i];
-            const Vertex& source = m_vertices[i];
-            const double x = source.x, y = source.y, z = source.z, w = source.w;
-            v.x = float(x * k[0][0] + y * k[1][0] + z * k[2][0] + w * k[3][0]);
-            v.y = float(x * k[0][1] + y * k[1][1] + z * k[2][1] + w * k[3][1]);
-            v.z = float(x * k[0][2] + y * k[1][2] + z * k[2][2] + w * k[3][2]);
-            v.w = float(x * k[0][3] + y * k[1][3] + z * k[2][3] + w * k[3][3]);
+            v.x = result.x, v.y = result.y, v.z = result.z, v.w = result.w;
         }
     }
 }

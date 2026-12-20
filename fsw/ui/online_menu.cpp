@@ -2,6 +2,7 @@
 #include "ui/our_art.h"
 #include "ui/discord_menu.h"
 #include "ui/ui_menu.h"
+#include "ui/ui_kbm.h"
 #include "ui/online_menu.h"
 #include "main/level.h"
 #include "main/location.h"
@@ -69,7 +70,7 @@ Choice* AddDiscordButton(CUIMenu& menu, Choice& last, const char* name) {
     entry->caption = u"Join our Discord!";
     entry->textCRC = 0;
     entry->action = [entry] { discord::Open(*entry); };
-    entry->SetPos(last.xPos, last.yPos + step);
+    entry->SetProperty(CalcStrCRC("YPos"), last.yPos + step);
     entry->upControl = last.crc;
     entry->downControl = last.downControl;
     if (auto* first = menu.FindControl(last.downControl); first && first->upControl == last.crc)
@@ -822,8 +823,11 @@ struct OnlinePanel final : CUIControl {
         button->caption.clear();
         button->textCRC = CalcStrCRC("menu.XBoxLive.General.MyLiveMenu.FriendsList");
         button->action = [] { friends::GetFriendsList(); };
-        button->SetPos(signOut->xPos, signOut->yPos);
-        signOut->SetPos(signOut->xPos, signOut->yPos + (signOut->yPos - join->yPos));
+        // SetProperty (0x1b1ee8) stores the new row as well as positioning it. AddDiscordButton
+        // measures the next step from these positions, so moving only the image would cover Logout.
+        button->SetProperty(CalcStrCRC("XPos"), signOut->xPos);
+        button->SetProperty(CalcStrCRC("YPos"), signOut->yPos);
+        signOut->SetProperty(CalcStrCRC("YPos"), signOut->yPos + (signOut->yPos - join->yPos));
         button->upControl = join->crc;
         button->downControl = signOut->crc;
         join->downControl = button->crc;
@@ -970,8 +974,47 @@ struct OnlinePanel final : CUIControl {
             page.menu->controls.emplace_back(id, std::move(control));
         }
         // WarriorSpy adds explicit squad ownership and text chat below Options.
-        squads = page.line(u"", 0.68f);
+        squads = page.line(u"", 0);
         stageControls.push_back(squads);
+    }
+    // CUIMenu::Render (0x1e25c0) draws the legend last. Reserve its actual hit rectangles: X can sit
+    // beside the pad prompts, but keyboard and touch stack a second row above Select and Back.
+    void layoutTranscript() {
+        const float top = stageChat->GetPos().y + stageChat->height;
+        auto legendTop = [&] {
+            float bottom = kScreenH;
+            for (int i = 0; i < 6; ++i) {
+                float x, y, w, h;
+                if (menu->LegendRect(i, &x, &y, &w, &h)) bottom = std::min(bottom, y);
+            }
+            return bottom;
+        };
+        // Use the pause menu's status font and its line advance, with DrawText's outline at both ends.
+        // Let the clickable rows use the spare bottom margin before shrinking the text. LegendRect
+        // caps them at the safe edge, and is also what the pointer and renderer will see.
+        const auto face = FontSysGetFont(teammate->font);
+        const float count = float(1 + chatLines.size());
+        float room = legendTop() - top;
+        const float lineH = face.font ? ConvertPixelHeight(face.font->headerByte(5)) : room / count;
+        const float outline = ConvertPixelHeight(2);
+        const float needed = count * lineH + 2 * outline;
+        if (kbm::ButtonLegend() && needed > room) {
+            menu->legend[0].y += (needed - room) / kScreenH;
+            menu->legend[1].y += (needed - room) / kScreenH;
+            room = legendTop() - top;
+        }
+        const float scale = std::min(1.f, room / needed);
+        const float step = (room - 2 * outline * scale) / count;
+        auto place = [&](CUIStaticControl* line, size_t row) {
+            line->font = teammate->font;
+            line->wordWrap = false;
+            line->height = lineH * scale;
+            line->fontScaleX = line->fontScaleY = scale;
+            line->yPos = (top + outline * scale + step * (float(row) + .5f) - line->height * .5f) / kScreenH;
+            line->SetPos(line->xPos, line->yPos);
+        };
+        place(squads, 0);
+        for (size_t i = 0; i < chatLines.size(); ++i) place(chatLines[i], i + 1);
     }
     // X in the staging room: the host boots the other player; alone in a WarriorSpy room, the friends list (to
     // invite a friend: the original's pause menu MyLive -> Friends List).
@@ -1589,13 +1632,18 @@ struct OnlinePanel final : CUIControl {
             if (logon) menu->SetFocusControl(menu->FindControl(menu->defaultControl));
             else if (lobby) menu->SetFocusControl(lobbyFocus);
             else if (staging) menu->SetFocusControl(stageOptions);
-            else if (hosting) menu->SetFocusControl(missions.empty() && !adhoc ? static_cast<CUIControl*>(access) : hostFocus);
-            else for (auto* b : rows) if (b->enabled) {
+            else if (hosting) {
+                // With no chapters, Deploy is disabled and LAN / ad hoc also hide the privacy selector.
+                if (hostFocus->enabled) menu->SetFocusControl(hostFocus);
+                else if (access->enabled) menu->SetFocusControl(access);
+                else menu->SetFocusControl(menu->FindControl(CalcStrCRC("ChapterButton")));
+            } else for (auto* b : rows) if (b->enabled) {
                 menu->SetFocusControl(b);
                 break;
             }
             resetFocus = false;
         }
+        if (staging) layoutTranscript();
     }
 };
 }
@@ -1659,7 +1707,7 @@ void OpenOnlineAccount(const CUIFunctionalButton& style, std::string key, bool a
     // WarriorSpy transcript. PAL UpdatePauseMenu (0x1ca2c0) shows
     // teammate and voice state but has no text chat control.
     for (size_t i = 0; i < driver->chatLines.size(); ++i)
-        driver->chatLines[i] = page.line(u"", 0.725f + float(i) * 0.04f);
+        driver->chatLines[i] = page.line(u"", 0);
     for (int i = 0; i < 5; ++i)
         driver->rows.push_back(page.button(u"", {}, 0.31f + float(i) * 0.085f, 0.5f, 0.65f));
     page.add(std::move(panel), 0, 0);

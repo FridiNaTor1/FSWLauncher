@@ -142,6 +142,9 @@ update with bad-checksum, invalid-signature and successful replacement cases. Da
   your copy. Check each available source (PS2 Europe and USA, PC folder, GOG and Xbox).
 - In `~/Library/Application Support/FSWLauncher/logs/fsw.log`, check for an Apple Vulkan device. Compare a
   4:3 scene with the reference, including colour, shadows and movies. Try Retina resizing and fullscreen.
+- Compare Profiles and the main menu with anti-aliasing off and at 4x MSAA. Check for bands across the
+  video panels. On a display above 60 Hz, enable Smooth motion and set the frame rate cap to Unlocked.
+  Follow a running soldier and check that the camera and limbs move smoothly at normal game speed.
 - Test audio, keyboard and mouse, controller, pause, saves and reload. Prepare and verify a Vita folder.
 - Check LAN discovery and voice permission. With a second platform, check online co-op,
   matching simulation traces and cross-save. Check that an update relaunches and keeps the install and saves.
