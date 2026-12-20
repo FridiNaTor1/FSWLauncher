@@ -38,6 +38,7 @@
 #include "core/assets.h"
 #include "core/epilogue3.h"
 #include "core/upgrade.h"
+#include "assets/vfs.h"
 #include "core/vita.h"
 #include "core/xbox_manifest.h"
 #include "core/process.h"
@@ -914,6 +915,18 @@ void App::jobPanel(bool large) {
     if (m_focusPrimary) ImGui::SetKeyboardFocusHere(-1), m_focusPrimary = false;
 }
 
+static std::string levelSummary(const install::InstallState& state) {
+    int levels = 0;
+    std::string imported;
+    for (int i = 0; i < install::kLevelCount; ++i) {
+        const auto* from = state.levelSource[size_t(i)];
+        levels += from != nullptr;
+        if (from && from != state.primary) imported += (imported.empty() ? "" : ", ") + std::string(install::kLevels[i].title);
+    }
+    return std::to_string(levels) + " " + tr("of") + " " + std::to_string(install::kLevelCount) +
+                          (imported.empty() ? std::string() : "  (" + imported + " " + tr("from") + " " + state.imported->name + ")");
+}
+
 void App::pageFsw() {
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     const float width = ImGui::GetContentRegionAvail().x;
@@ -963,16 +976,7 @@ void App::pageFsw() {
         std::string with;
         for (const auto* r : m_install.upgradedWith) with += (with.empty() ? "" : ", ") + std::string(r->name);
         if (!with.empty()) readout("UPGRADED WITH", with, color::text);
-        int levels = 0;
-        std::string imported;
-        for (int i = 0; i < install::kLevelCount; ++i) {
-            const auto* from = m_install.levelSource[size_t(i)];
-            levels += from != nullptr;
-            if (from && from != m_install.primary) imported += (imported.empty() ? "" : ", ") + std::string(install::kLevels[i].title);
-        }
-        readout("LEVELS", std::to_string(levels) + " " + tr("of") + " " + std::to_string(install::kLevelCount) +
-                              (imported.empty() ? std::string() : "  (" + imported + " " + tr("from") + " " + m_install.imported->name + ")"),
-                color::text);
+        readout("LEVELS", levelSummary(m_install));
     }
     if (m_playing) readout("RUNTIME", "RUNNING", color::success);
     else readout("RUNTIME", m_runtime.empty() ? std::string("NOT BUILT YET") : pathToUtf8(m_runtime), m_runtime.empty() ? color::warning : color::text);
@@ -1264,10 +1268,26 @@ void App::pageVita() {
         return;
     }
     sectionHeading("01", "GAME INSTALLATION");
-    wrappedText(fonts().caption, color::text2, "The game's install (install, repair or upgrade it on the game page).");
-    const bool selected = m_state.kind == install::VerifyReport::Kind::Ok;
-    readout("INSTALL", selected && m_install.primary ? std::string(m_install.primary->name) : std::string("No installation found"),
-            selected ? color::text : color::warning, px(110));
+    const bool selected = m_state.kind == install::VerifyReport::Kind::Ok && m_install.primary;
+    if (selected) {
+        const auto family = m_install.primary->family;
+        const bool ps2 = family == install::Family::Ps2;
+        std::string video = ps2 ? "PSS / IPU" : family == install::Family::Pc ? "Bink" : "XMV";
+        if (!ps2 && std::any_of(m_languages.begin(), m_languages.end(), [](const auto& language) {
+                return std::any_of(language.movies.begin(), language.movies.end(), [](const auto& movie) {
+                    return assets::NormalizePath(movie.second).ends_with(".PSS");
+                });
+            })) video += " + PSS";
+        readout("INSTALL", m_install.primary->name);
+        readout("LEVELS", levelSummary(m_install));
+        readout("GRAPHICS", ps2 ? "Original models and textures per level" : "PS2 look by default. Set pc_look=pc in [vita] for full detail.");
+        readout("AUDIO", std::string(ps2 ? "VAG" : m_install.importedLevels ? "XWB + PS2 VAG" : "XWB") +
+                         "  /  " + tr("Original rates and channels"));
+        readout("MOVIES", video + " > AVC  /  " + (ps2 ? "24 / 48 kHz " : "48 kHz ") + tr("stereo"));
+        readout("LANGUAGES", std::to_string(m_languages.size()));
+    } else {
+        wrappedText(fonts().caption, color::warning, "The game's install (install, repair or upgrade it on the game page).");
+    }
     sectionHeading("02", "OUTPUT FOLDER");
     wrappedText(fonts().caption, color::text2, "Choose a folder on this computer or the root of a card mounted over USB with VitaShell.");
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - px(164));
@@ -1633,14 +1653,20 @@ void App::pageSettings() {
         label("V-Sync");
         int vs = m_game.vsync ? 1 : 0;
         if (combo("##vsync", &vs, { "Off", "On" })) m_game.vsync = vs == 1, saveGame = true;
-        static const int limits[] = { 0, 30, 60, 120, 144, 165, 240 };
-        int lim = 0;
-        for (size_t i = 0; i < std::size(limits); ++i)
-            if (limits[i] == m_game.fpsLimit) lim = int(i);
+        std::vector<std::string> caps;
+        int lim = -1;
+        for (int cap : display::frameCaps) {
+            if (cap == m_game.fpsLimit) lim = int(caps.size());
+            caps.push_back(cap ? std::to_string(cap) : "Unlocked");
+        }
+        if (lim < 0) {
+            lim = int(caps.size());
+            caps.push_back(std::to_string(m_game.fpsLimit));
+        }
         label("Frame rate cap", "Frames shown per second. The game itself always runs at its own rate (Game rate below): "
                                 "a higher cap or Unlocked never makes it faster.");
-        if (combo("##fps", &lim, { "Unlocked", "30", "60", "120", "144", "165", "240" }))
-            m_game.fpsLimit = limits[lim], saveGame = true;
+        if (combo("##fps", &lim, caps) && size_t(lim) < std::size(display::frameCaps))
+            m_game.fpsLimit = display::frameCaps[lim], saveGame = true;
         label("Smooth motion", "Above 60 frames per second (a cap above 60 or Unlocked on a faster display), the frames "
                                "between two game ticks show the moment in between. Off: each tick is shown once.");
         int smooth = m_game.smoothMotion ? 1 : 0;

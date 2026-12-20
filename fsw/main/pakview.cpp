@@ -52,14 +52,14 @@ bool PakView::Load(std::vector<uint8_t> pak) {
     return true;
 }
 
-bool PakView::LoadPc(std::vector<uint8_t> head, std::vector<uint8_t> textures) {
+bool PakView::LoadPcBorrowedHead(std::span<const uint8_t> head, std::vector<uint8_t> textures) {
     m_surfaceNames.clear();
     m_pc.reset();
-    m_pak = std::move(head);
+    std::vector<uint8_t>().swap(m_pak);
     m_texBlock = std::move(textures);
     m_main = m_tex = nullptr;
     m_mainSize = m_texSize = 0;
-    if (!m_pc.emplace().load(m_pak, m_texBlock)) {
+    if (!m_pc.emplace().load(head, m_texBlock)) {
         m_pc.reset();
         m_error = "invalid PC WldHeader or tables";
         return false;
@@ -69,6 +69,18 @@ bool PakView::LoadPc(std::vector<uint8_t> head, std::vector<uint8_t> textures) {
     m_tex = m_pc->textures().data();
     m_texSize = m_pc->textures().size();
     m_error.clear();
+    return true;
+}
+
+bool PakView::LoadPcMain(std::span<const uint8_t> head, size_t remaining) {
+    *this = {};
+    if (!m_pc.emplace().loadMain(head, remaining)) {
+        m_pc.reset();
+        m_error = "invalid PC WldHeader or tables";
+        return false;
+    }
+    m_main = m_pc->main().data();
+    m_mainSize = m_pc->main().size();
     return true;
 }
 
@@ -112,7 +124,7 @@ int PakView::SurfaceTexture(int surface) const {
 }
 
 void PakView::KeepSurfaceNames() {
-    if (m_pak.empty()) return;
+    if (!m_pc && m_pak.empty()) return;
     // Preserve the original first-match order, including duplicate names.
     if (m_pc) {
         for (uint32_t i = 0; i < m_pc->count(pc::Pak::NamedTexture); ++i) {

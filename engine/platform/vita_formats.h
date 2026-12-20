@@ -80,16 +80,35 @@ inline void SwizzleBlocks(const uint8_t* src, uint8_t* dst, unsigned width, unsi
         }
 }
 
-inline bool readTexture(std::istream& input, Texture& info, std::vector<uint8_t>& data) {
+// Optional runtime ceiling on the longer dimension of PC/Xbox mip chains.
+// Keep the full chain on the card so changing fsw.ini needs no new export.
+inline unsigned pcTextureLimit = 0;
+
+inline bool readTexture(std::istream& input, Texture& info, std::vector<uint8_t>& data,
+                        unsigned limit = 0) {
     if (!input.read(reinterpret_cast<char*>(&info), sizeof info)) return false;
-    size_t size = info.bytes();
+    const size_t size = info.bytes();
     if (!size) return false;
-    data.resize(size);
-    if (!input.read(reinterpret_cast<char*>(data.data()), size)) return false;
+    size_t skip = 0;
+    while (limit && info.format != Texture::Linear && info.levels > 1 &&
+           std::max(info.width, info.height) > limit) {
+        skip += Texture::blockBytes(info.format, info.width, info.height, 0);
+        info.width = std::max(1u, info.width / 2);
+        info.height = std::max(1u, info.height / 2);
+        --info.levels;
+        ++info.dropped;
+        const auto w = (info.packed >> 20) & 15, h = (info.packed >> 24) & 15;
+        info.packed = (info.packed & 0xf000ffff) | (info.levels << 16) |
+                      ((w ? w - 1 : 0) << 20) | ((h ? h - 1 : 0) << 24);
+    }
+    if (skip && !input.seekg(std::streamoff(skip), std::ios::cur)) return false;
+    data.resize(size - skip);
+    if (!input.read(reinterpret_cast<char*>(data.data()), data.size())) return false;
     return bool(input.ignore((64 - size % 64) % 64)) && !input.eof();
 }
 
 inline constexpr char panelPath[] = "vita/panels.yuv";
+inline constexpr char panelInfo[] = "vita/panels.idx";  // PC / Xbox reel dimensions and clock (Movie)
 
 // The in-game IPU movies with a stream of their own (MMIVIDEF.BLT: FSWINTRO, FSWOUTRO, TRAINING1-5, FSWCONCEPT),
 // prepared as AVC from the IPU's own Y / Cb / Cr samples, one picture per IPU frame: vita/video/<name up to the

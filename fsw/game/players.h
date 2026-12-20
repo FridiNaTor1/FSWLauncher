@@ -10,6 +10,9 @@ enum class Mode { Solo, Online, Split, Continuation, Replay };
 enum class Player { One, Two };
 
 enum class Controllers { TwoPads, Keyboard, Swapped };
+// Split setup selects a second local control profile. Progress and audio
+// still belong to the active campaign profile. -1 shares its controls.
+inline int splitProfile = -1;
 inline Controllers controllers = Controllers::TwoPads;
 inline render::SplitLayout layout = render::SplitLayout::Automatic;
 inline Mode mode = Mode::Solo;

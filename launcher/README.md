@@ -146,7 +146,8 @@ members join near their team, or at their last position if alone.
 
 ## PlayStation Vita
 
-Choose a verified edition on the PlayStation Vita page, select a local folder
+The PlayStation Vita page uses the current verified installation, including its
+upgrades. Check the listed levels and sources, select a local folder
 or the root of the card mounted via VitaShell USB, and press Prepare. The
 launcher creates `data/FSW`. Keep any existing folder elsewhere, including
 your saves. Interrupted writes use `data/FSW.partial`. The launcher refuses
@@ -167,12 +168,14 @@ fsw-launcher --verify-vita <existing-output-folder>/data/FSW
 
 The pack keeps the importer inputs and omits the disc boot executable and SYSTEM.CNF. The patch fingerprint
 covers collision, soldier motion, text and sound timing. The game applies the
-edits when it imports each level. Each loose movie has three additional files
-with suffixes `.h264` (Annex B), `.avc` (timing and frame lengths) and `.pcm`
-(stereo signed 16-bit little-endian, 48 kHz). The six menu panels share one lossless
-4:2:0 reel (`vita/panels.yuv`, 87.2 MiB for PAL). Older cards play the original archive.
-Run Prepare again for cards made with earlier versions. The texture cache is under
-`vita/textures`. See `engine/platform/vita_pack.h` for the layout.
+edits when it imports each level. PC and Xbox keep the original wave banks and
+use the texture cache in `vita/pc`. The PS2 cache is in `vita/textures`.
+Movies use `.h264` (Annex B) and `.avc` (timing and frame lengths). Bink, XMV
+and PSS sound goes in `.pcm` (48 kHz stereo). PS2 in-game movies retain their
+original audio in the archive. The six menu panels share one lossless 4:2:0
+reel in `vita/panels.yuv`. Prepare earlier PC and Xbox cards again to include
+the movie tracks and panel index. Allow about 3 GB on the card for an upgraded
+install, plus space for saves and mods. See `engine/platform/vita_pack.h` for the layout.
 
 Use **Download** to save the release as `FSW.vpk` beside the data folder
 (requires libcurl 7.85 or newer). In Settings, set the GitHub release asset

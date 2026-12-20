@@ -1,22 +1,94 @@
 #include "platform/vita_panels.h"
+#include "platform/vita_pcm.h"
+#include "media/ipustream.h"
 #include "platform/gxm_texture.h"
 #include "settings.h"
 #include "languages.h"
 #include <random>
 #include "vita.h"
 #include "vita_encoder.h"
+#include "media/bink.h"
+#include "media/mpeg2video.h"
 #include "video/video_table.h"
 #include "platform/vita_pack.h"
 #include "assets/vfs.h"
 #include "assets/writer.h"
 #include <cstdio>
 #include <cstring>
+#include "import/pc/handheld.h"
 #include "import/pc/mesh.h"
 #include "import/pc/pak.h"
 #include "import/ps2/scene_pak.h"
 #include "main/pakview.h"
 
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr,"failure on line %d\n",__LINE__); return 1; } } while (false)
+// PC and Xbox bake the colour of the sun into the map. The handheld
+// path uses a scalar, in the native 0..128 range, at PS2 resolution.
+static int handheldCache() {
+    using namespace fsw;
+    using namespace pc::handheld;
+    render::TextureImage image;
+    image.width = 1024;
+    image.height = 1;
+    image.levels.assign(2, std::vector<uint32_t>(1024));
+    auto& src = image.levels.front();
+    src[0] = 0x80ff00ff;
+    src[1] = 0x000000ff;
+    src[2] = 0x80ffffff;
+    src[3] = 0x8000ff00;
+    src[4] = src[5] = 0x80ffff00;
+    const float sun[] = {1, 0, 0};
+    CHECK(vita::sunMask(image, sun));
+    CHECK(image.width == 512 && image.height == 1 && image.levels.size() == 1);
+    CHECK(image.levels[0].size() == 512 && image.levels[0][0] == 0x80ffffff);
+    CHECK(image.levels[0][1] == 0x40ffffff && image.levels[0][2] == 0xffffff);
+    const float dark[] = {0, 0, 0};
+    CHECK(vita::sunMask(image, dark) && image.levels[0][0] == 0xffffff);
+    image.width = 513;
+    image.levels[0].resize(513);
+    CHECK(!vita::sunMask(image, sun));
+
+    // Single-influence geometry with a per-instance colour. The
+    // reference keeps the geometry alive and supplies a new colour.
+    std::stringstream file;
+    auto put = [&](const auto& v) { file.write(reinterpret_cast<const char*>(&v), sizeof v); };
+    const unsigned flags = DrawHeader::Skin | DrawHeader::OneColour | DrawHeader::MapUv;
+    put(DrawHeader{0, 3, 3, flags});
+    for (unsigned i = 0; i < 3; ++i) {
+        put(Vertex{{float(i), 0, 0}, {1, 0}, {255, 0, 128}, 1});
+        put(0.25f);
+        put(0.5f);
+        put(Skin{{2, 0, 0}, 1, {255, 0}});
+    }
+    for (uint16_t i = 0; i < 3; ++i) put(i);
+    put(0x80504080u);
+    const auto one = file.str();
+    put(DrawHeader{0, 3, 0, flags});
+    put(0x80402010u);
+    Reader reader(file);
+    std::shared_ptr<const scene::MeshGeometry> a, b;
+    std::shared_ptr<const scene::MeshColours> ca, cb;
+    CHECK(reader.next(true, 3, a, ca) && a && ca && a->requiredBones == 3);
+    CHECK(a->vertices.size() == 3 && a->vertices[2].pos[0] == 2 && a->vertices[1].normal[1] == -1);
+    CHECK(a->vertices[1].uvLightmap[0] == 0.25f && a->vertices[0].bones[0] == 2);
+    CHECK(reader.next(true, 3, b, cb) && a == b && ca != cb);
+    CHECK(ca->rgba[2] == 0x80504080u && cb->rgba[2] == 0x80402010u && reader.known.size() == 1);
+    CHECK(!reader.next(true, 3, b, cb));
+    auto rejects = [&](std::string bytes, unsigned bones = 3) {
+        std::istringstream input(bytes);
+        return !Reader(input).next(true, bones, b, cb);
+    };
+    CHECK(rejects(one, 2));
+    for (size_t n = 0; n < one.size(); ++n) CHECK(rejects(one.substr(0, n)));
+    auto bad = one;
+    bad[0] = 1;  // forward reference
+    CHECK(rejects(bad));
+    bad = one;
+    bad[bad.size() - 6] = 3;  // last index outside the draw
+    CHECK(rejects(bad));
+    return 0;
+}
+
 // PC / Xbox level caches (vita_pc.cpp): block order, the CPU decode of a record, and with FSW_TEST_PC_INSTALL a real
 // pak's cache and stripped pak against the desktop decode.
 static int pcCache() {
@@ -86,8 +158,34 @@ static int pcCache() {
         fsw::render::TextureImage cached, desktop;
         CHECK(fsw::pc::decodePrepared({info.format, info.bits, 0, info.width, info.height, info.levels, bytes}, cached));
         CHECK(pak.decodeTexture(0, desktop) && cached.levels.size() == 1 && cached.levels[0] == desktop.levels[1]);
+        // A runtime cap selects the exact same lower level, skips the stored
+        // padding once and leaves the next (single-level) texture intact.
+        std::stringstream full;
+        CHECK(writePcTextures(pak, planPcTextures(pak), full));
+        Texture capped;
+        std::vector<uint8_t> reduced;
+        CHECK(readTexture(full, capped, reduced, 256) && reduced == bytes);
+        CHECK(capped.packed == info.packed && capped.dropped == 1 && capped.width == 256 && capped.height == 4);
+        CHECK(readTexture(full, capped, reduced, 256) && capped.index == 1 && !capped.dropped);
+        CHECK(full.peek() == EOF);
+        full.clear();
+        full.seekg(0);
+        CHECK(readTexture(full, capped, reduced, 512) && capped.width == 512 && capped.levels == 2 && !capped.dropped);
         const auto stripped = stripPcPak(file, pak, plan);
         Pak small;
+        // The Vita keeps memory files in the level's original main block.
+        // The importer can still drop textures, then retire its view.
+        fsw::PakView view;
+        const auto head = std::span(stripped).first(tex);
+        CHECK(!view.LoadPcMain(head, stripped.size() - tex - 1));
+        CHECK(view.LoadPcMain(head, stripped.size() - tex));
+        CHECK(view.Main() == stripped.data() + main && !view.TextureBlock() && view.Pc()->textures().empty());
+        CHECK(view.LoadPcBorrowedHead(head, {stripped.begin() + tex, stripped.end()}));
+        CHECK(view.Main() == stripped.data() + main && view.MapZoomBlock().data() == stripped.data() + 0x800);
+        view.ReleaseTextureBlock();
+        CHECK(!view.TextureBlock() && view.Pc()->file().data() == stripped.data());
+        view.KeepSurfaceNames();
+        CHECK(!view.Main() && !view.Pc() && view.MapZoomBlock().empty());
         CHECK(small.load(stripped) && small.textures().size() == 32);
         CHECK(std::memcmp(small.textures().data(), file.data() + tex + keys, 32) == 0);
         CHECK(std::memcmp(small.main().data() + 0x80, "\0\0\0\0", 4) == 0);
@@ -181,8 +279,8 @@ static int pcCache() {
         const uint64_t split = fsw::pc::Pak::headSize(stripped);
         CHECK(split > 0x800 && split <= stripped.size());
         CHECK(before.Load(file) && whole.Load(stripped) &&
-              after.LoadPc({stripped.begin(), stripped.begin() + std::ptrdiff_t(split)},
-                           {stripped.begin() + std::ptrdiff_t(split), stripped.end()}));
+              after.LoadPcBorrowedHead(std::span(stripped).first(size_t(split)),
+                                       {stripped.begin() + std::ptrdiff_t(split), stripped.end()}));
         CHECK(after.MainSize() == whole.MainSize() && std::equal(after.Main(), after.Main() + after.MainSize(), whole.Main()));
         CHECK(after.TextureBlockSize() == whole.TextureBlockSize() &&
               std::equal(after.TextureBlock(), after.TextureBlock() + after.TextureBlockSize(), whole.TextureBlock()));
@@ -218,13 +316,38 @@ int main() {
     auto row = hash("file") + " file\n";
     auto data = manifest(row);
     CHECK(check(data));
+    auto discPack = [&](std::string rows) {
+        return manifest(rows).replace(0, sizeof(version) - 1, discVersion);
+    };
+    auto disc = hash("FSW.BLT") + " FSW.BLT\n";
+    CHECK(check(discPack(disc)));
+    CHECK(!check(discPack(row)));
+    CHECK(!check(discPack(hash("Chapters/Shell.pak") + " Chapters/Shell.pak\n" + disc)));
+    CHECK(!check(discPack(disc + hash("vita/pc/Shell.gxm") + " vita/pc/Shell.gxm\n")));
+    CHECK(!check(discPack(disc).replace(11, 2, "ZZ")));
     CHECK(!check(data.substr(0, data.size()-1)));
     data[0] = 'X';
     CHECK(!check(data));
     CHECK(!check(manifest(row+row)));
     CHECK(!check(manifest(hash("file")+" other\n")));
     CHECK(!check(manifest(hash("../file")+" ../file\n")));
+    if (int failed = handheldCache()) return failed;
     if (int failed = pcCache()) return failed;
+    // The bundled FFmpeg 7.1 demuxer reports EIO at the last XMV packet.
+    // Opening the first attract loop must drain its complete stereo track.
+    if (const char* xbox = std::getenv("FSW_TEST_XBOX_INSTALL"); xbox && *xbox && fsw::media::Bink::available()) {
+        fsw::media::Bink input;
+        CHECK(input.open(std::filesystem::path(xbox) / "Attract/Attract1.stream"));
+        CHECK(input.next() && input.pcm.size() > 60 * 48000 * 2);
+        CHECK(input.open(std::filesystem::path(xbox) / "Attract/Attract1.stream", {}, 30));
+        CHECK(input.fps == 30 && input.frames == 1830);
+        MMI::YuvFrame frame;
+        for (int i = 0; i < input.frames; ++i) {
+            CHECK(input.nextYuv(frame) && input.frame == i);
+            CHECK(frame.width == 640 && frame.height == 480 && frame.y && frame.cb && frame.cr);
+        }
+        CHECK(!input.nextYuv(frame) && input.rewind() && input.nextYuv(frame) && input.frame == 0);
+    }
     {
         std::istringstream index(std::string("\3\0\0\0\2\0\0\0", 8)), video("abcd");
         std::vector<uint8_t> unit;
@@ -330,6 +453,35 @@ int main() {
             CHECK(pixels[0] == (i ? 255 : 0) && pixels[15] == 128);
         }
     }
+    {
+        // Clock and loop of a prepared reel independent of any video archive.
+        MMI::IPUSTREAM stream;
+        auto decoder = [](int frame, uint8_t* dst) { *dst = uint8_t(frame); return true; };
+        CHECK(!stream.OpenFrames(180, 780, 0, 30, decoder));
+        CHECK(!stream.OpenFrames(180, 780, 3, 0, decoder));
+        CHECK(stream.OpenFrames(180, 780, 3, 30, decoder));
+        CHECK(stream.IsOpen() && stream.Width() == 180 && stream.Height() == 780);
+        stream.SetLoop(true);
+        for (int f : {0, 1, 1, 2, 2, 0}) {
+            CHECK(stream.Play(1.f/60) == f && *stream.Pixels() == f);
+        }
+        CHECK(stream.Close() && !stream.IsOpen());
+        CHECK(stream.OpenFrames(640, 480, 3, 30, decoder));
+        stream.SetLoop(false);
+        for (int f : {0, 1, 1, 2, 2, 2, 3}) CHECK(stream.Play(1.f/60) == f);
+        CHECK(!stream.Failed());
+    }
+    {
+        const auto path = root / "sample.pcm";
+        const int16_t pcm[] = {100, -50, 1234, -2345, 1000, 23};
+        std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(pcm), sizeof pcm);
+        MoviePcm source(path);
+        int16_t out[8]{};
+        CHECK(source.valid() && source.Channels() == 2 && source.Read(out, 2) == 2);
+        CHECK(source.Read(out + 4, 2) == 1 && !std::memcmp(out, pcm, sizeof pcm));
+        CHECK(source.Read(out, 1) == 0 && source.Rewind() && source.Read(out, 4) == 3);
+        CHECK(!MoviePcm(root / "missing.pcm").valid());
+    }
     const auto file = root / "test.vpk";
     if (auto* sample = std::getenv("FSW_TEST_VPK")) fs::copy_file(sample, file);
     else std::ofstream(file, std::ios::binary) << "PK\003\004eboot.bin sce_sys/param.sfo";
@@ -409,5 +561,27 @@ int main() {
               !after->find("Languages/French/Movies/ATTRACT1.PSS") && !after->find("Chapters/Training1.PAK"));
         CHECK(fs::exists(vitaRoot / a::kFolder / "lang-french.fswp"));
         CHECK(after && after->find(fsw::install::kRussianTable) && fs::exists(vitaRoot / a::kFolder / "lang-russian.fswp"));
+
+        // --keep-plain upgrades can supply loose files alongside an older package.
+        const auto loose = root / "loose-vita";
+        fs::create_directories(install / "Languages/French/Movies");
+        std::ofstream(install / "Languages/French/language.ini") << info;
+        std::ofstream(install / "Languages/French/Text.lng") << "loose";
+        std::ofstream(install / movies[0]) << "first";
+        std::ofstream(install / "Languages/French/Movies/second.bik") << "second";
+        movies.clear();
+        CHECK(languages(install, loose, &error, &movies));
+        CHECK(movies.size() == 2);
+        CHECK(fs::file_size(loose / "Languages/French/Movies/ATTRACT1.PSS") == 5);
+        CHECK(fs::file_size(loose / "Languages/French/Movies/second.bik") == 6);
+        after = a::Library::Load(loose / a::kFolder, a::kIndexName, &error);
+        CHECK(after && after->find("Languages/French/language.ini"));
+        auto id = after->find("Languages/French/Text.lng");
+        CHECK(id && after->info(*id).size == 5);
+        // Mod movies take precedence over both copies and need one conversion.
+        sources = {a::BytesSource(movie, "Languages/French/Movies/ATTRACT1.PSS", "")};
+        CHECK(a::Write(install / a::kFolder, a::kOverrideIndexName, "override-", sources, {}, nullptr, &error));
+        CHECK(overrides(install, loose, &error, &movies));
+        CHECK(movies.size() == 2 && fs::file_size(loose / "Languages/French/Movies/ATTRACT1.PSS") == movie.size());
     }
 }

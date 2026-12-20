@@ -154,7 +154,8 @@ scene::Mat4 FlatTextureMatrix(const FlatEnvironment& env, int layer, float time,
 // (XBVideo::UseSurface: the scene texture index, -1 if none) and SkyDome::Build's CLUT change (the importer's).
 struct SkyVideo {
     scene::Scene* scene = nullptr;
-    bool layeredSky = false;
+    bool layeredDome = false;
+    bool layeredClouds = false;
     std::function<int(const char*)> findSurface;
     std::function<bool(int surface, float* brightness)> makeClutOpaque;
     // SetTerrainVisibilityRange: ZeroCamera::SetZoom of the video camera with this far distance (the rest kept)

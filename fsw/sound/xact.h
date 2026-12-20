@@ -66,6 +66,7 @@ struct Playback {
     // The game has already picked one wave per active track.
     struct Selection { unsigned track, wave; };
     void start(const Sound& sound, std::span<const Selection> selected);
+    void startLocal(const Sound& sound);
     void pause(bool paused);
     ~Playback();
 };

@@ -39,6 +39,35 @@ struct BlurKernel {
         k.gain = float(std::pow(double(passGain), blurs));
         return k;
     }
+    // A blur from half size to half size samples at texel centres.
+    // Each original offset reaches half as many texels. Distribute each
+    // linear read over its neighbours, then pair those texels again.
+    // Return offsets in frame pixels, just like make().
+    BlurKernel halfSize() const {
+        BlurKernel k;
+        k.gain = gain;
+        if (!taps) return k;
+        float w[5] = {weight[0]};
+        for (unsigned i = 1; i < taps; i += 2) {
+            const float x = offset[i] * .5f;
+            const unsigned a = unsigned(x);
+            const float t = x - a;
+            w[a] += weight[i] * (1 - t) * (a ? 1 : 2);
+            if (a < 4) w[a + 1] += weight[i] * t;
+        }
+        k.weight[0] = w[0];
+        k.taps = 1;
+        for (unsigned i : {1u, 3u}) {
+            const float sum = w[i] + w[i + 1];
+            if (sum == 0) continue;
+            const float x = 2 * (i + w[i + 1] / sum);
+            for (int sign : {1, -1}) {
+                k.offset[k.taps] = sign * x;
+                k.weight[k.taps++] = sum;
+            }
+        }
+        return k;
+    }
 };
 
 } // namespace fsw::render

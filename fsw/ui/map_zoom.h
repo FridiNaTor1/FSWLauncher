@@ -5,7 +5,7 @@
 #include <random>
 #include <span>
 
-#include "mmi/audio.h"
+#include "sound/xact.h"
 #include "render/display_list.h"
 
 namespace fsw {
@@ -29,6 +29,7 @@ public:
     MapZoom& operator=(const MapZoom&) = delete;
 
     bool Init(const PakView& pak);
+    void StartBankAudio();
     bool ProgressUpdate(bool hideLoading = false);
     bool Poll();
     bool Finish(bool waitForPeer = false);
@@ -65,7 +66,10 @@ private:
     std::chrono::steady_clock::time_point nextUpdate{};
     int sound[3] = {-1, -1, -1};
     bool samples = false;
-    std::array<MMI::AudioSample, 3> looseSamples;
+    std::unique_ptr<xact::Playback> sequence, interference, motor;
+    float staticIntensity = 0;
+    void UpdateBankAudio(float seconds);
+    std::array<float,2> NoiseLevels(float fade) const;
     void Play(unsigned index);
 };
 }  // namespace fsw

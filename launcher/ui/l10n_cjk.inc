@@ -1,5 +1,12 @@
 // The launcher's Japanese and Korean text (launcher/ui/l10n.cpp): {English key, Japanese, Korean}, in kRows' order.
 // Wording: short and plain; the release names, file names and PS2 / PC / Vita terms stay as they are.
+    {"GRAPHICS", "グラフィック", "그래픽"},
+    {"AUDIO", "音声", "오디오"},
+    {"MOVIES", "ムービー", "동영상"},
+    {"LANGUAGES", "言語", "언어"},
+    {"Original models and textures per level", "各レベルの元のモデルとテクスチャ", "각 레벨의 원본 모델 및 텍스처"},
+    {"Original rates and channels", "元のサンプルレートとチャンネル", "원본 샘플 속도 및 채널"},
+    {"stereo", "ステレオ", "스테레오"},
     {"Switch", "切替", "전환"},
     {"BUILD", "ビルド", "빌드"},
     {"OPS", "状態", "상태"},

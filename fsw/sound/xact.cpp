@@ -90,7 +90,10 @@ bool Track::update(unsigned ms, std::array<float,2> gains) {
             sample.sound = data;
             sample.info.rate = uint16_t(data->rate);
             if (data->channels.size() == 2) sample.info.flags = MMI::kAudioStereo;
-            voice.handle = MMI::PlaySampleWithFlagsVolumeRatePriChain(&sample,0,0,0,0,1,nullptr);
+            // Xbox stores the repeated part separately. A one-shot key-on
+            // would enter silence instead of playing that part.
+            const int flags = passes == ~0u && data->channels.front().endRepeats ? 8 : 0;
+            voice.handle = MMI::PlaySampleWithFlagsVolumeRatePriChain(&sample,flags,0,0,0,1,nullptr);
             if (voice.handle < 0) voices.pop_back();
             break;
         }
@@ -168,6 +171,26 @@ void Playback::start(const Sound& sound, std::span<const Selection> selected) {
         track.boost = sound.boost;
     }
 }
+void Playback::startLocal(const Sound& sound) {
+    for (auto& track : tracks) track.stop();
+    tracks.clear();
+    tracks.reserve(sound.tracks.size());
+    for (const auto& events : sound.tracks) {
+        auto& track = tracks.emplace_back();
+        track.events = events;
+        track.volume.base = sound.volume;
+        track.pitch.base = sound.pitch;
+        track.boost = sound.boost;
+        for (auto& event : track.events) {
+            if (!event.waves || event.waves->entries.size() <= 1) continue;
+            auto choices = *event.waves;
+            const int wave = choices.pick(roll());
+            event.waves = std::make_shared<Choices>();
+            if (wave > 0) event.waves->entries.push_back({unsigned(wave),0,9999});
+        }
+    }
+}
+
 void Playback::pause(bool paused) {
     for (auto& track : tracks) for (auto& voice : track.voices) {
         if (paused) MMI::PauseSample(voice.handle);

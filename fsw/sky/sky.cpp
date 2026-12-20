@@ -390,7 +390,7 @@ void BuildDome() {
     sm.surfaces[0] = surface;
     sm.fixedPipeline = true;
 
-    const bool layered = gVideo.layeredSky && surface >= 0;
+    const bool layered = gVideo.layeredDome && surface >= 0;
     if (layered) sm.combine = render::TextureCombine::Dome;
     DomeMesh dm = BuildDomeMesh(d, surface >= 0, layered);
     auto geo = std::make_shared<scene::MeshGeometry>();
@@ -451,7 +451,7 @@ void BuildFlat() {  // SkyFlat::Build 0x312498: the layers' textures, the materi
     sm.surfaceCount = 2;
     sm.surfaces[0] = f.surface[0];
     sm.surfaces[1] = f.surface[1];
-    if (gVideo.layeredSky && f.surface[0] >= 0 && f.surface[1] >= 0)
+    if (gVideo.layeredClouds && f.surface[0] >= 0 && f.surface[1] >= 0)
         sm.combine = render::TextureCombine::Clouds;
     sm.fixedPipeline = true;
     if (f.builtFor != sc || f.material < 0 || size_t(f.material) >= sc->materials.size()) {

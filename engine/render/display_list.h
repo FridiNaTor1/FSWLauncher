@@ -130,6 +130,9 @@ struct ViewCamera {
     uint32_t cuts = 0;
 };
 
+// Native Vita output can skip tiles under fully drawn cinematic bars.
+inline bool clipCinematicTiles = false;
+
 class DisplayList {
 public:
     void clear();
@@ -150,6 +153,7 @@ public:
         return m_draws.size();
     }
     void secondView() { secondStart = m_draws.size(); }
+    bool cinematicBorders = false;  // this frame includes the full-height, full-width pair
     bool split = false;
     SplitLayout splitLayout = SplitLayout::Automatic;
     void endSplit() { overlayStart = m_draws.size(); }
@@ -167,7 +171,7 @@ public:
                  int boneCount = 0);
     // Bone matrices shared by several mesh draws: returns their base for MeshUniforms::mode.w (pass no `bones` to
     // addMesh then)
-    int32_t addBones(const float (*bones)[16], int boneCount);
+    int32_t addBones(const float (*bones)[16], int boneCount, const float (*bind)[16] = nullptr);
     // Parameters shared by several mesh draws (the index for MeshDrawRef::uniform) and a mesh draw using them
     uint32_t addMeshUniforms(const MeshUniforms& u, PoseId id = {});
     // Record the order now and gather the large uniform blocks on the
@@ -206,6 +210,8 @@ public:
     void setVertexCamera(uint16_t camera) { m_vertexCamera = camera; }
     uint16_t vertexCamera() const { return m_vertexCamera; }
     const std::vector<ViewCamera>& cameras() const { return m_cameras; }
+    // Particle vertices just appended, keyed independently of depth sorting, births and deaths.
+    void recordParticle(uint32_t first, uint32_t count, uint32_t slot, uint32_t sequence, float age);
     void addMeshDraw(const DrawState& state, const MeshDrawRef& ref);
     // One more object of a small mesh drawn whole (`ref`: firstIndex 0, indexCount all of its indices) after the
     // previous draw of the same mesh and state, whose uniform rows end where `ref.uniform` starts: the two become one
@@ -240,6 +246,12 @@ private:
     struct Pose { PoseId id; uint32_t uniform; int view; };
     std::vector<Pose> m_poses;
     std::vector<ViewCamera> m_cameras;
+    struct ParticlePose {
+        uint32_t first, count, slot, sequence;
+        float age;
+        uint16_t camera;
+    };
+    std::vector<ParticlePose> m_particles;
     uint16_t m_vertexCamera = 0;
     int viewIndex() const { return split ? (m_draws.size() < secondStart ? 1 : 2) : 0; }
     void gatherUniforms() const;
@@ -257,6 +269,8 @@ private:
     mutable std::vector<Pending> m_pending;
     mutable std::vector<std::shared_ptr<const UniformBank>> m_banks;
     std::vector<float> m_bones;
+    struct Pivot { float x, y, z; };
+    std::vector<Pivot> m_pivots;  // joint origins in mesh bind space
     std::vector<FxSetup> m_effects;
     FrameOutput m_output = FrameOutput::Remap16;
 };

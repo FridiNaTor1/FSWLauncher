@@ -175,6 +175,42 @@ static void testSkyConfig() {
     CHECK(Near(d.lights[0].dir[1], std::sqrt(0.5f), 2e-3f) && Near(d.lights[0].dir[2], std::sqrt(0.5f), 2e-3f));
 }
 
+static void testSkyLayers() {
+    // Both imported editions can draw the cloud grid in one pass
+    // while keeping the dome's PS2 vertex colours and bloom marker.
+    std::vector<MemFileEntry> files(1);
+    files[0].crc = CalcLowerCRC("level.sky");
+    files[0].data = reinterpret_cast<const uint8_t*>(kTrain1Sky);
+    files[0].size = sizeof kTrain1Sky - 1;
+    ZeroFile::AddMemFiles(files, &files);
+    auto check = [](bool dome, bool clouds, bool second) {
+        scene::Scene sc;
+        sky::SkyVideo video;
+        video.scene = &sc;
+        video.layeredDome = dome;
+        video.layeredClouds = clouds;
+        video.findSurface = [second](const char* name) {
+            return std::strstr(name, "_02") ? (second ? 1 : -1) : 0;
+        };
+        sky::SetVideo(video);
+        sky::Init_Sky();
+        sky::Load_Sky("level.sky");
+        CHECK(sky::Errors().empty());
+        using render::TextureCombine;
+        CHECK(sc.materials.at(sky::Flat().material).combine ==
+              (clouds && second ? TextureCombine::Clouds : TextureCombine::Standard));
+        CHECK(sc.materials.at(sky::Dome().material).combine ==
+              (dome ? TextureCombine::Dome : TextureCombine::Standard));
+        sky::SetVideo({});
+        sky::Init_Sky();
+    };
+    check(false, false, true);
+    check(true, true, true);
+    check(false, true, true);
+    check(false, true, false);
+    ZeroFile::DelMemFiles(&files);
+}
+
 static void testBloomAcrossLevels() {
     // A PC sky can disable bloom. A following PAL sky may omit BloomInfo
     // altogether. Its SkyInfo Enable flags must not override the default.
@@ -283,6 +319,7 @@ int main() {
     testVariables();
     testErrors();
     testSkyConfig();
+    testSkyLayers();
     testBloomAcrossLevels();
     testDome();
     testFlat();

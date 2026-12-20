@@ -19,4 +19,7 @@ inline constexpr unsigned meshTransformShift = 10;
 // With a bounded window: a small mesh drawn whole for consecutive objects (scorch marks) joins one draw of its
 // repeated copies (scene.cpp, DisplayList::extendMeshDraw). [vita] repeat_meshes = 0 turns it off.
 inline bool repeatMeshes = true;  // below this are colour and bone flags
+// Per-primitive viewport rejection on the handheld. Keep desktop
+// interpolation free to move a piece back onto the screen between ticks.
+inline bool clipRigidMeshes = false;
 }  // namespace fsw::render

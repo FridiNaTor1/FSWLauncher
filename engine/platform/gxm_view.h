@@ -3,8 +3,32 @@
 #include "render/display_list.h"
 #include <algorithm>
 #include <array>
+#include <cmath>
 
 namespace fsw::gxm {
+
+// CScript::RenderBorders (0x2eb700) leaves at least nine guard rows
+// between a full 32-pixel tile and the picture. The half-size bloom
+// reaches four mask texels each way plus the final bilinear sample.
+// Never clip scene copies, split screens or other postprocessing.
+inline bool CoveredTiles(const render::DisplayList& list, int width, int height, size_t copyAt) {
+    return list.cinematicBorders && !list.split && width == 960 && height == 544 &&
+           copyAt == list.draws().size() && list.effects().size() == 1 &&
+           list.effects()[0].effect == render::FsEffect::Bloom && list.effects()[0].passes.size() == 10;
+}
+
+// Leave the initial sky fill in place under the bars. The world
+// between it and bloom shares one region for mesh and vertex draws.
+constexpr int WorldTileInset(size_t draw, size_t firstEffect, bool fullHeight) {
+    return fullHeight && draw > 0 && draw < firstEffect ? 32 : 0;
+}
+
+// The last uncovered row (502) bilinearly samples up to row 251
+// at half size. Even the outermost blur tap cannot read past 255.
+// Only the bottom edge saves a tile row on the 480 x 272 target.
+constexpr int HalfBloomRows(int rows, bool covered) {
+    return covered && rows == 272 ? 256 : rows;
+}
 
 // Draws in a geometry scene usually share the same projection and
 // scissor. Store view-local coordinates so the other half of a split
@@ -49,5 +73,35 @@ private:
     bool wide = false;
     float hudAspect = 0;
 };
+
+// Each indexed heat emitter samples the same scene snapshot (PC
+// CParticleHeatTextureRenderer::Render, 0x101eec20). Omit the copy only
+// when every emitter misses the view. Preserve the original copy point
+// if any later draw needs it. Split views have separate snapshots.
+inline bool OutsideSceneReads(const render::DisplayList& list, size_t first, int width, int height) {
+    using namespace render;
+    if (list.split || first >= list.draws().size()) return false;
+    DrawView view;
+    for (size_t i = first; i < list.draws().size(); ++i) {
+        const auto& draw = list.draws()[i];
+        if (draw.state.texture != kSceneColour) continue;
+        if (draw.kind != DrawKind::Vertices || !draw.indexCount) return false;
+        view.update({0, 0, width, height}, draw.state, list.hudAspect);
+        const auto& m = view.mapping;
+        // Same clip coordinates as draw.vp, with a guard strip of
+        // 1/256 of the target size outside each edge. Require one
+        // common separating plane for the entire draw.
+        unsigned outside = 15;
+        for (unsigned j = 0; j < draw.count; ++j) {
+            const auto& v = list.vertices()[draw.first + j];
+            const float x = v.x * m[0] + m[2] * v.w;
+            const float y = v.y * m[1] + m[3] * v.w;
+            const float edge = v.w + std::abs(v.w) / 128;
+            outside &= (x < -edge) | (x > edge) << 1 | (y < -edge) << 2 | (y > edge) << 3;
+            if (!outside) return false;
+        }
+    }
+    return true;
+}
 
 }  // namespace fsw::gxm

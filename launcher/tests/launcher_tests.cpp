@@ -628,11 +628,23 @@ void testSettings(const fs::path& work) {
     g.aspect = 4;
     g.internalHeight = 720;
     g.fsr = g.dynamic = true;
+    g.fpsLimit = 50;
+    g.smoothMotion = false;
+    g.colours = 1;
+    g.simHz = 50;
+    g.prompts = PromptStyle::Nintendo;
     g.vsync = false;
+    // A game binding with a cleared slot and a semicolon survives launcher edits.
+    writeFile(gi, "[controls]\nACTION_BUTTON = \"none ; SC200\"\n");
     CHECK(saveGameSettings(g, gi));
+    const auto bindings = fsw::ini::parse(readFile(gi));
+    const auto* action = bindings.find("controls", "ACTION_BUTTON");
+    CHECK(action && *action == "none ; SC200");
     GameSettings gb = loadGameSettings(gi);
     CHECK(gb.language == "GER" && gb.width == 3440 && gb.height == 1440 && gb.windowMode == WindowMode::Fullscreen && !gb.vsync);
     CHECK(gb.internalHeight == 720 && gb.aspect == 4 && gb.dynamic && gb.fsr);
+    CHECK(gb.fpsLimit == 50 && !gb.smoothMotion && gb.colours == 1);
+    CHECK(gb.simHz == 50 && gb.prompts == PromptStyle::Nintendo);
     CHECK(gb.effectiveLanguage() == "GER");
     // the game's PC options ([graphics], fsw/game/pc_options.h): PS2 defaults, the PC values round trip
     CHECK(gb.graphics == game::PcOptions{});
@@ -642,6 +654,15 @@ void testSettings(const fs::path& work) {
     gb.graphics.characterDetail = game::CharacterDetail::Highest;
     gb.graphics.hudAspect = fsw::game::HudAspect::Ratio16x10;
     gb.graphics.bloom = false;
+    gb.graphics.originalMenuArt = true;
+    gb.graphics.fieldOfView = 93;
+    gb.graphics.stressedVoices = false;
+    gb.graphics.lastingBulletHoles = false;
+    gb.graphics.visibleFlies = false;
+    gb.graphics.burningBuildings = false;
+    gb.graphics.fasterAiAwareness = true;
+    gb.graphics.bodyLimit = true;
+    gb.graphics.pcArt = game::PcArt::Off;
     CHECK(saveGameSettings(gb, gi));
     CHECK(loadGameSettings(gi).graphics == gb.graphics);
     CHECK(readFile(gi).find("draw_distance = pc") != std::string::npos);
@@ -720,6 +741,21 @@ int discTests() {
         CHECK(vita::prepare(installEnv, dest, [](const auto&) { return false; }).status == install::Status::Cancelled);
         CHECK(fs::is_empty(dest / "data"));
         fs::create_directory(dest / "data/FSW");
+        CHECK(vita::prepare(installEnv, dest).status == install::Status::Busy);
+        const auto folder = dest / "data/FSW";
+        const auto index = folder / vita::inventory;
+        auto old = vita::manifest(std::string(64, '0') + " fsw_install.ini\n");
+        std::ofstream(index) << old;
+        CHECK(vita::prepare(installEnv, dest).status == install::Status::Busy);
+        old.replace(0, sizeof(vita::version) - 1, vita::discVersion);
+        auto malformed = old;
+        malformed[11] = '?';
+        std::ofstream(index) << malformed;
+        CHECK(vita::prepare(installEnv, dest).status == install::Status::Busy);
+        std::ofstream(index) << old;
+        CHECK(vita::prepare(installEnv, dest, [](const auto&) { return false; }).status == install::Status::Cancelled);
+        CHECK(fs::is_regular_file(index) && !fs::exists(dest / "data/FSW.partial"));
+        fs::create_directory(dest / "data/FSW.previous");
         CHECK(vita::prepare(installEnv, dest).status == install::Status::Busy);
         fs::remove_all(dest);
     }

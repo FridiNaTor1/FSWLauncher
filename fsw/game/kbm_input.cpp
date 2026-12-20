@@ -296,13 +296,16 @@ void HudTick(float dt) {
         EdgeScroll(p, *m->Main(), dt, PlayerBindings().cursorSensitivity);
         return;
     }
+    const auto& b = PlayerBindings();
+    const CSettings* st = CSettings::Get();
+    const bool mouseInvertY = b.mouseInvertY < 0 ? st && st->cameraV : b.mouseInvertY != 0;
     // the grenade state (CHUDGrenadeState::Enter 0x103058a0 each tick): the held arrow keys (BaseHandleButton's
     // MOVE_* counts) aim the grenade arc as the PS2's left stick
     CHUDCmd* h = CHUDCmd::Get();
     if (h->State() == &CHUDGrenadeState::s_Instance && !CTargetCursor::Get()->active) {
         if (p.moveH || p.moveV) h->State()->HandleAxes(*h, 1, float(p.moveH), float(p.moveV), dt);
         if ((x || y) && KeyboardPointer() && !script::CScriptManager::Get()->GetAnalogIsLocked(1, true))
-            h->grenade.HandleMouse(x, y);
+            h->grenade.HandleMouse(x, mouseInvertY ? PcAxisInvert(y) : y);
         return;
     }
     if (!MouseLooks()) return;
@@ -310,11 +313,8 @@ void HudTick(float dt) {
     const int step = int(450.0f * dt);
     if (p.moveH) x = int16_t(p.moveH * step);
     if (p.moveV) y = int16_t(p.moveV * step);
-    const auto& b = PlayerBindings();
-    const CSettings* st = CSettings::Get();
     if (st && st->cameraH) x = PcAxisInvert(x);
-    const bool invertY = (b.mouseInvertY < 0 || p.moveV) ? st && st->cameraV : b.mouseInvertY != 0;
-    if (invertY) y = PcAxisInvert(y);
+    if (p.moveV ? st && st->cameraV : mouseInvertY) y = PcAxisInvert(y);
     x = PcAxisScale(x, b.cameraSensitivity);
     y = PcAxisScale(y, b.cameraSensitivity);
     m->Main()->HandlePcAxes(float(x) * 0.0091552455f, float(y) * 0.0091552455f);

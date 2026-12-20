@@ -257,7 +257,10 @@ Bindings ReadBindings(const ini::Document& doc, int player) {
         std::string tok;
         int slot = 0;
         while (slot < kSlots && in >> tok) {
-            if (ini::equalNoCase(tok, "none")) continue;
+            if (ini::equalNoCase(tok, "none")) {
+                ++slot;
+                continue;
+            }
             const int k = KeyFromName(tok);
             if (k != kNoKey) slots[size_t(slot++)] = k;
         }
@@ -282,13 +285,16 @@ void WriteBindings(const Bindings& b, ini::Document& doc, int player) {
     doc.set(sec, "mouse_invert_y", std::to_string(b.mouseInvertY));
     for (int c = 0; c < kCommandCount; ++c) {
         std::string v;
-        for (int k : b.keys[size_t(c)]) {
-            if (k == kNoKey) continue;
-            if (!v.empty()) v += ' ';
-            v += KeyName(k);
+        // Both binding pages edit numbered columns. Keep holes before a
+        // later binding, and leave trailing empty columns implicit.
+        const auto& slots = b.keys[size_t(c)];
+        int count = kSlots;
+        while (count && slots[size_t(count - 1)] == kNoKey) --count;
+        for (int i = 0; i < count; ++i) {
+            if (i) v += ' ';
+            v += KeyName(slots[size_t(i)]);
         }
-        // (quoted: a ";" key would otherwise start a comment)
-        doc.set(sec, kCommands[c].name, v.empty() ? "none" : "\"" + v + "\"");
+        doc.set(sec, kCommands[c].name, v.empty() ? "none" : v);
     }
 }
 

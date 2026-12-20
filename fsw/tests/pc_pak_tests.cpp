@@ -17,6 +17,8 @@
 #include "import/pc/menu_text.h"
 #include "interface/crc.h"
 #include "scene/anim.h"
+#include "scene/shadow_volume.h"
+#include <cstring>
 #include "import/pc/audio.h"
 #include "sound/sound_engine.h"
 #include "sound/timing.h"
@@ -61,6 +63,44 @@ using fsw::render::TextureImage;
 int failures = 0;
 #define CHECK(expr) do { if (!(expr)) { std::cerr << __LINE__ << ": " #expr "\n"; ++failures; } } while (false)
 
+// Check every input of both the normal test and endpoint selection in
+// triangle order. In particular do not merge positions with different skins.
+size_t checkShadow(const fsw::scene::ShadowVolumeGeometry& source) {
+    auto compact = source;
+    compactShadow(compact);
+    CHECK(compact.boneCount == source.boneCount && compact.triangles.size() == source.triangles.size());
+    CHECK(compact.faces.size() == source.faces.size());
+    const auto same = [&](uint32_t a, uint32_t b) {
+        return b < compact.vertices.size() &&
+               !std::memcmp(&source.vertices[a], &compact.vertices[b], sizeof(fsw::scene::ShadowVertex));
+    };
+    for (size_t i = 0; i < source.faces.size(); ++i) {
+        const auto& a = source.faces[i];
+        const auto& b = compact.faces[i];
+        CHECK(same(a.p, b.p) && same(a.q, b.q) && same(a.r, b.r));
+    }
+    for (size_t i = 0; i < source.triangles.size(); ++i) {
+        const auto& a = source.triangles[i];
+        const auto& b = compact.triangles[i];
+        for (unsigned k = 0; k < 3; ++k)
+            CHECK(same(a.v[k], b.v[k]) && a.face[k] == b.face[k]);
+    }
+    return compact.vertices.size();
+}
+
+void shadowRules() {
+    fsw::scene::ShadowVolumeGeometry v;
+    v.boneCount = 2;
+    v.vertices.resize(6);
+    v.vertices[2].bones[0] = 1;
+    v.vertices[3].pos[2] = -0.0f;
+    v.vertices[4].weights[0] = 0.5f;
+    v.vertices[5] = v.vertices[2];
+    v.faces = {{0, 1, 2}, {5, 4, 3}};
+    v.triangles.push_back({{5, 1, 4}, {1, 0, 1}});
+    CHECK(checkShadow(v) == 4);
+}
+
 void rules() {
     using namespace fsw::xact;
     Choices list{{{8,0,2499},{9,2500,9999}},0,2};
@@ -92,6 +132,9 @@ void rules() {
     const Playback::Selection missing[] = {{0, 2}};
     playback.start(sound, missing);
     CHECK(playback.tracks.front().events.front().waves->entries.empty());
+    playback.startLocal(sound);
+    CHECK(playback.tracks.size() == 2 && play.waves->entries.size() == 2);
+    CHECK(playback.tracks[0].events[0].waves->entries.size() == 1);
     Track track;
     Event fade;
     fade.kind = Event::Volume;
@@ -227,6 +270,74 @@ void xboxOpeningTriggers(fsw::PakView& view, const std::string& level) {
         CHECK(boxes.insert(gate.box).second);
     }
     CHECK(boxes.size() == 8 && boxes.count(736295231u));
+}
+
+// PC MapZoom::Display changes the requested loop only on phase boundaries.
+// Exercise the loaded bank through real mixer key-ons, including the peer hold.
+int mapAudio(bool xbox) {
+    const auto* root = std::getenv(xbox ? "FSW_TEST_XBOX_INSTALL" : "FSW_TEST_PC_INSTALL");
+    if (!root || !*root) return 77;
+    MMI::SetBOLTPath(root);
+    unsigned maps = 0;
+    for (const auto& file : installFiles(root, "Chapters")) {
+        std::vector<uint8_t> bytes;
+        fsw::PakView pak;
+        if (!readWhole(file, bytes) || !pak.Load(std::move(bytes)) || !pak.Pc()) return 1;
+        if (file.stem() == "Shell") continue;
+        auto& audio = levelAudio();
+        if (!audio.load(*pak.Pc(), file)) return 1;
+        MMI::InitAudio();
+        fsw::MapZoom zoom;
+        CHECK(zoom.Init(pak));
+        zoom.StartBankAudio();
+        auto frames = [&](const char* name) {
+            const auto* cue = audio.find(CalcLowerCRC(name));
+            if (!cue || cue->variants.empty() || cue->variants.front().samples.empty()) return size_t{};
+            const auto sample = audio.sample(cue->variants.front().samples.front().member, false);
+            return sample ? sample->channels.front().mainFrames() : size_t{};
+        };
+        const auto beep = frames("mapZoom::zoomin_telemetry_loop");
+        const auto servo = frames("mapZoom::zoomin_servo_loop");
+        CHECK(beep && servo && beep != servo);
+        int peak = 0, closures = 0, zooms = 0;
+        for (int tick = 0; tick < 300; ++tick) {
+            const int stage = zoom.Stage();
+            zoom.Advance(1.f / 30);
+            MMI::AudioHousekeeping();
+            bool telemetry = false, motor = false;
+            for (int i = 0; i < fsw::audio::Mixer::kVoices; ++i) {
+                const auto& v = MMI::VoiceAt(i);
+                if (v.status != 4 || !v.sample || !v.sample->sound) continue;
+                const auto n = v.sample->sound->channels.front().mainFrames();
+                if (n == beep || n == servo) {
+                    CHECK(v.vol[0] < 2500 && v.vol[0] > 0);
+                    CHECK(v.rate > v.sample->info.rate);
+                    telemetry |= n == beep;
+                    motor |= n == servo;
+                }
+            }
+            CHECK(telemetry == (stage % 4 == 1));
+            CHECK(motor == (stage % 4 == 3));
+            closures += telemetry;
+            zooms += motor;
+            std::array<int16_t,3200> pcm{};
+            MMI::AudioMixer()->Render(pcm.data(),1600);
+            for (auto x : pcm) peak = std::max(peak, std::abs(int(x)));
+            if (stage == 20) break;
+        }
+        CHECK(zoom.HoldingMap() && closures && zooms && peak);
+        CHECK(zoom.Finish(true));
+        zoom.SetDoneLoading();
+        zoom.Advance(1.f / 30);
+        MMI::DrainStoppedSamples();
+        for (int i = 0; i < fsw::audio::Mixer::kVoices; ++i)
+            CHECK(!MMI::CheckSample(int(MMI::VoiceAt(i).handle)));
+        MMI::ShutdownAudio();
+        std::cout << file.filename() << " telemetry " << closures << " servo " << zooms << " peak " << peak << '\n';
+        ++maps;
+    }
+    CHECK(maps > 0);
+    return failures != 0;
 }
 
 int audioBanks() {
@@ -542,6 +653,8 @@ void synthetic() {
     put(0x900, 0x7fff8000);
     file[0x906] = 23;
     Draw draw;
+    CHECK(!xbox.loadMain(std::span(file).first(0x900), 8));
+    CHECK(xbox.loadMain(std::span(file).first(0x900), 9) && xbox.textures().empty() && xbox.main().size() == 256);
     CHECK(xbox.load(file) && decodeDraw(xbox, 0, draw));
     CHECK(draw.geometry.vertices.size() == 1 && draw.geometry.vertices[0].pos[0] == -2 &&
           draw.geometry.vertices[0].pos[1] == 2 && draw.colours.rgba[0] == 0x8000000c);
@@ -936,6 +1049,15 @@ int data(bool xbox) {
         }
         fsw::scene::Scene scene;
         auto result = buildScene(pak, scene, false, false);
+        size_t original = 0, compact = 0;
+        for (const auto& mesh : scene.meshes) {
+            for (const auto& prim : mesh.prims) {
+                if (!prim.shadow) continue;
+                original += prim.shadow->vertices.size();
+                compact += checkShadow(*prim.shadow);
+            }
+        }
+        if (original) std::cout << "shadow inputs " << original << " -> " << compact << " ";
         if (!result.ok) { std::cerr << entry << " " << result.error << "\n"; ++failures; }
         Draw draw;
         for (unsigned j = 0; j < pak.count(Pak::Descriptor); ++j) {
@@ -969,8 +1091,10 @@ int data(bool xbox) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc > 1 && std::string_view(argv[1]) == "--map-audio") return mapAudio(argc > 2);
     if (argc > 1 && std::string_view(argv[1]) == "--audio") return audioBanks();
     if (argc > 1) return data(std::string_view(argv[1]) == "--xbox");
+    shadowRules();
     rules();
     ps2Import();
     synthetic();

@@ -22,6 +22,7 @@
 #include "game/hud_compass.h"
 #include "game/pc_options.h"
 #include "import/pc/files.h"
+#include "import/pc/handheld.h"
 #include "game/hud_dpad.h"
 #include "game/hud_gps.h"
 #include "game/hud_widgets.h"
@@ -237,7 +238,7 @@ void DrawMission(MissionLevel& m, render::DisplayList& list, const render::Frame
     sc.ps2Picture = ui::DisplayOptions().ps2Picture != 0;
     sc.bloomEnabled = opt.bloom && (sc.ps2Picture || sky::Info().bloom);
     sc.dynamicLights = opt.dynamicLights;
-    sc.windowReflections = sc.pcProps = PcArtOn(opt, pc::installed());
+    sc.windowReflections = sc.pcProps = PcArtOn(opt, !pc::handheld::enabled && pc::installed());
     sc.shadows = opt.shadows != ShadowDetail::Off;
     // g_ParticleStorm (RenderViewport's denser fog, STENCIL::Draw's alpha) and ZeroVideo +0x5a60 (the faded
     // objects' Z write), both from CParticleStorm::enable
@@ -272,6 +273,10 @@ void DrawMission(MissionLevel& m, render::DisplayList& list, const render::Frame
                 }, borrow);
             } else poses();
         }
+        // Only reuse hulls already built alongside poses. Apply still
+        // tests the restored simulation transforms after submission.
+        if (draw && overlap && scene::occludeRigidMeshes)
+            volumes.CollectDrawOccluders(sc, cam.Translation());
         effects::SubmitParticles(sc, cam);
     };
     // RenderAll's step: the frame time of the ProcessGame that ran before this picture (0 for a picture drawn again
@@ -284,6 +289,7 @@ void DrawMission(MissionLevel& m, render::DisplayList& list, const render::Frame
         manager->UpdateLighting(m.world, step);
     };
     sc.Render(list, layout, st, draw);
+    sc.drawOccluders.clear();
     sc.preSubmit = nullptr;
     sc.updateLighting = nullptr;
     // The next view and the next tick must both start from simulation locals.

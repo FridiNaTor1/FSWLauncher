@@ -668,6 +668,171 @@ static void ObjectVisibility() {
     CHECK(visible(4, 0, 6));
 }
 
+static void PaletteUpload() {
+    using namespace fsw::render;
+    using fsw::gxm::PaletteStream;
+    MeshVertex v[3]{};
+    for (unsigned i = 0; i < 3; ++i) {
+        v[i].pos[2] = -3.5f + i;
+        v[i].normal[0] = float(i);
+        v[i].uv[3] = .37f;
+        v[i].flags = (1u << 8) | (i << meshTransformShift) | kVertexUniformColour;
+        v[i].bones[0] = 255 - i;
+        v[i].weights[0] = 1;
+    }
+    const auto* src = reinterpret_cast<const uint8_t*>(v);
+    CHECK(PaletteStream::accepts(src, 3));
+    uint8_t packed[3 * PaletteStream::stride + 1]{};
+    packed[sizeof packed - 1] = 0xa5;
+    PaletteStream::write(packed, src, 3);
+    CHECK(packed[sizeof packed - 1] == 0xa5);
+    for (unsigned i = 0; i < 3; ++i) {
+        const auto* dst = packed + i * PaletteStream::stride;
+        CHECK(!std::memcmp(dst, &v[i], offsetof(MeshVertex, uvLightmap)));
+        CHECK(!std::memcmp(dst + PaletteStream::flags, &v[i].flags, sizeof v[i].flags));
+        CHECK(!std::memcmp(dst + PaletteStream::bones, v[i].bones, sizeof v[i].bones));
+        CHECK(!dst[PaletteStream::flags + 2] && !dst[PaletteStream::flags + 3]);
+    }
+    v[2].uvLightmap[1] = .125f;
+    CHECK(!PaletteStream::accepts(src, 3));
+    v[2].uvLightmap[1] = 0;
+    for (auto flags : {0u, 0x200u, 0x300u, 0x10100u}) {
+        v[1].flags = flags;
+        CHECK(!PaletteStream::accepts(src, 3));
+    }
+}
+
+// One visible root spans the view and has a rigid piece outside its
+// right edge. Clipping is a draw decision, after one-use light selection.
+static void RigidVisibility() {
+    using namespace fsw::render;
+    const bool saved = clipRigidMeshes;
+    clipRigidMeshes = true;
+    Scene sc;
+    ZeroCameraView camera;
+    camera.proj.m[0][0] = 0;
+    camera.proj.m[2][0] = 1;
+    camera.zoomX = 1;
+    sc.SetCamera(camera);
+    sc.bloomEnabled = sc.shadows = false;
+    sc.materials.resize(1);
+    sc.materials[0].m.bucket = 0;
+    sc.meshes.resize(1);
+    auto geo = std::make_shared<MeshGeometry>();
+    geo->vertices.resize(2);
+    geo->vertices[0].pos[2] = 12;
+    geo->vertices[1].pos[2] = 13;
+    auto& p = sc.meshes[0].prims.emplace_back();
+    p.material = 0;
+    p.geometry = geo;
+    p.kind = PrimitiveKind::Static;
+    p.lighting = 4;
+    sc.nodes.resize(1);
+    auto& node = sc.nodes[0];
+    node.mesh = 0;
+    node.dims[2] = 20;
+    node.local.m[3][0] = 10;
+    sc.AddObject(0);
+    sc.TrackPrimitiveLights();
+    auto count = [&](float extend) {
+        DisplayList list;
+        RenderStats st;
+        FrameLayout layout;
+        layout.hExtend = extend;
+        sc.Render(list, layout, &st);
+        CHECK(sc.objects[0].visible);
+        return st.perBucket[sc.materials[0].m.bucket] + st.perBucket[2];
+    };
+    CHECK(count(1) == 0 && p.lighting == 1);
+    CHECK(count(1.5f) == 1);
+    Mat4 m = node.local;
+    m.m[3][2] = -2.5f;
+    sc.SetLocal(0, m);
+    CHECK(count(1) == 1);  // straddling the edge
+    // Inside a draw occluder. The root remains visible and consumes
+    // its single-use light override even when no draw is submitted.
+    auto& hidden = sc.drawOccluders.emplace_back();
+    hidden.planes[0] = {{-1, 0, 0}, -5};
+    hidden.count = 1;
+    sc.SetPrimitiveLight(0, 0, 4);
+    CHECK(count(1) == 0 && p.lighting == 1);
+    // A pending light forces the ordered walk. Split the subsequent
+    // tests across both halves, keeping callbacks and visible roots.
+    const bool savedParallel = parallelDrawOcclusion;
+    parallelDrawOcclusion = true;
+    int callbacks = 0;
+    sc.preSubmit = [&] { sc.SubmitCallback(0, 0, [&](DisplayList&, RenderStats*) { ++callbacks; }); };
+    for (int i = 0; i < 4; ++i) sc.AddObject(0);
+    sc.SetPrimitiveLight(0, 0, 4);
+    CHECK(count(1) == 1 && p.lighting == 1 && callbacks == 1);
+    hidden.planes[0].distance = -20;
+    sc.SetPrimitiveLight(0, 0, 4);
+    CHECK(count(1) == 6 && p.lighting == 1 && callbacks == 2);
+    hidden.planes[0].distance = -5;
+    sc.objects.resize(1);
+    sc.preSubmit = {};
+    parallelDrawOcclusion = savedParallel;
+    for (int sorted : {4, 6, 7, 8}) {
+        sc.materials[0].m.bucket = sorted;
+        CHECK(count(1) == 1);
+    }
+    sc.materials[0].m.bucket = 0;
+    p.descFlags = 1;
+    CHECK(count(1) == 1);
+    p.descFlags = 0;
+    sc.meshes[0].flags = 1;
+    CHECK(count(1) == 1);
+    sc.meshes[0].flags = 0;
+    geo->dynamic = true;
+    CHECK(count(1) == 1);
+    geo->dynamic = false;
+    sc.drawOccluders.clear();
+    CHECK(count(1) == 1);
+    m.m[3][2] = 0;
+    sc.SetLocal(0, m);
+    sc.meshes[0].flags = 1;
+    CHECK(count(1) == 1);  // extrusion may reach into the view
+    sc.meshes[0].flags = 0;
+    p.kind = PrimitiveKind::Skinned;
+    CHECK(count(1) == 1);
+    // A palette draw with two differently placed pieces. The first
+    // piece misses. A dirty second piece brings the whole draw back.
+    sc.meshes[0].palette = true;
+    sc.meshes[0].skin = true;
+    sc.meshes[0].bind.resize(2);
+    sc.nodes.resize(3);
+    sc.nodes[0].bones = {1, 2};
+    sc.nodes[1].parent = sc.nodes[2].parent = 0;
+    geo->skinned = true;
+    geo->vertices[0].flags = geo->vertices[1].flags = 1 << 8;
+    geo->vertices[1].bones[0] = 1;
+    geo->indices = {0, 0, 0, 1, 1, 1};
+    geo->measureParts(2);
+    CHECK(geo->parts.size() == 2 && count(1) == 0);
+    Mat4 part;
+    part.m[3][2] = -10;
+    sc.SetLocal(2, part);
+    CHECK(count(1) == 1);
+    sc.nodes[2].flags |= 2;
+    CHECK(count(1) == 0);
+    sc.nodes[2].flags &= ~2u;
+    sc.nodes[0].skinMatrices.resize(2);
+    CHECK(count(1) == 1);
+    sc.nodes[0].skinMatrices.clear();
+    geo->indices[2] = 1;
+    geo->measureParts(2);
+    CHECK(geo->parts.empty() && count(1) == 1);
+    sc.meshes[0].skin = sc.meshes[0].palette = geo->skinned = false;
+    geo->indices.clear();
+    p.kind = PrimitiveKind::Static;
+    geo->dynamic = true;
+    CHECK(count(1) == 1);
+    geo->dynamic = false;
+    clipRigidMeshes = false;
+    CHECK(count(1) == 1);
+    clipRigidMeshes = saved;
+}
+
 // All bands share both the leaf and its dirty parent. Visibility must be
 // final before lighting, including while a previous submission owns lane 1.
 static void SharedRootVisibility() {
@@ -1598,6 +1763,28 @@ static void MeshBatches() {
         CHECK(list.meshUniforms().size() == expected.size() &&
               !std::memcmp(list.meshUniforms().data(), expected.data(), expected.size() * sizeof(MeshUniforms)));
     }
+    // Desktop batches record one opaque skin for each odd node. Node 1
+    // follows bone 0. A zero bone count here used to leave it at x=1 for
+    // all four presents even though the camera interpolated normally.
+    {
+        meshBatchLimit = 0;
+        render();
+        const auto previous = list;
+        const auto start = sc.nodes[0].local;
+        auto moved = start;
+        moved.m[3][0] += 1;
+        sc.SetLocal(0, moved);
+        render();
+        std::vector<MeshUniforms> rows(list.uniformCount());
+        auto palette = list.boneMatrices();
+        CHECK(!palette.empty() && palette[12] == 1);
+        for (float alpha : {.25f, .50f, .75f, 1.f}) {
+            list.writePose(rows.data(), palette.data(), &previous, alpha);
+            CHECK(!palette.empty() && std::abs(palette[12] - alpha) < 1e-5f);
+        }
+        sc.SetLocal(0, start);
+        meshBatchLimit = 1;
+    }
     // Consume a submitted view after the next tick has overwritten
     // camera, material, live bones and callback-owned vertex arrays.
     deferBatchUniforms = true;
@@ -1945,6 +2132,48 @@ static void MeshBatches() {
     checkSorted();
     CHECK(nextView.uniformCount() == list.uniformCount() &&
           !std::memcmp(nextView.meshUniforms().data(), list.meshUniforms().data(), list.uniformCount() * sizeof(MeshUniforms)));
+    // Keep the prior view unread as the next one freezes. Both views
+    // must notice each change independently, even a replacement at the
+    // same index. Unchanged worlds keep their revisions.
+    {
+        DisplayList views[2];
+        const Node saved = sc.nodes[0];
+        const uint64_t unchanged = sc.nodes[2].worldRevision;
+        CHECK(unchanged != 0);
+        uint64_t version = 0;
+        const float positions[] = {-10, -10, -10, -20, -20, -30, -30, -30};
+        auto consume = [&](int frame) {
+            auto& view = views[frame % 2];
+            view.finishWorld();
+            const auto& rows = view.meshUniforms();
+            CHECK(std::count_if(rows.begin(), rows.end(), [&](const auto& u) {
+                return u.modelView[3][0] == positions[frame];
+            }) == 1);
+        };
+        for (int i = 0; i < 8; ++i) {
+            const bool moved = !i || positions[i] != positions[i - 1];
+            if (i == 5) {
+                Node replacement;
+                replacement.mesh = saved.mesh;
+                replacement.local.m[3][0] = positions[i];
+                sc.nodes[0] = std::move(replacement);
+            } else if (moved) {
+                Mat4 m = saved.local;
+                m.m[3][0] = positions[i];
+                sc.SetLocal(0, m);
+            }
+            auto& view = views[i % 2];
+            view.clear();
+            sc.Render(view, {}, nullptr);
+            CHECK(view.hasWorld());
+            CHECK(sc.nodes[2].worldRevision == unchanged);
+            CHECK((sc.nodes[0].worldRevision != version) == moved);
+            version = sc.nodes[0].worldRevision;
+            if (i) consume(i - 1);
+        }
+        consume(7);
+        sc.nodes[0] = saved;
+    }
     sc.deferWorldFrom = -1;
     // A non-depth-writing multipass mesh takes no batch slot. Changing its state
     // shifts the suffix while every other input can still match. Compare
@@ -2244,6 +2473,7 @@ int main() {
     RepeatedDynamicMeshes();
     MeshIndices();
     RigidUpload();
+    PaletteUpload();
     IndexedShadows();
     MeshBatches();
     SurfaceLifetime();
@@ -2262,6 +2492,7 @@ int main() {
     FogLock();
     FadedBucket();
     ObjectVisibility();
+    RigidVisibility();
     SharedRootVisibility();
     BoxPlaneOrder();
     BoxVisibility();

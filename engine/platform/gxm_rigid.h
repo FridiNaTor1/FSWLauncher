@@ -10,6 +10,33 @@
 
 namespace fsw::gxm {
 
+// A PC palette mesh has just one bone per vertex (ZeroPaletteMesh::
+// SkinPrim, 0x104025c0). Keep the index and both UV pairs verbatim.
+// The zero bytes above flags supply the general shader's lightmap input.
+struct PaletteStream {
+    static constexpr unsigned flags = offsetof(render::MeshVertex, uvLightmap);
+    static constexpr unsigned bones = flags + 4;
+    static constexpr unsigned stride = bones + 4;
+
+    static bool accepts(const uint8_t* src, unsigned count) {
+        for (; count; --count, src += sizeof(render::MeshVertex)) {
+            uint64_t uv;
+            uint32_t selector;
+            std::memcpy(&uv, src + flags, sizeof uv);
+            std::memcpy(&selector, src + offsetof(render::MeshVertex, flags), sizeof selector);
+            if (uv || (selector & 0xffff0300u) != 0x100u) return false;
+        }
+        return true;
+    }
+
+    static void write(uint8_t* dst, const uint8_t* src, unsigned count) {
+        for (; count; --count, src += sizeof(render::MeshVertex), dst += stride) {
+            std::memcpy(dst, src, flags);
+            std::memcpy(dst + flags, src + offsetof(render::MeshVertex, flags), 8);
+        }
+    }
+};
+
 // Rigid streams end at flags, with an optional lightmap pair. Write each
 // vertex once, including the transform selector. Never read back CDRAM.
 class RigidStream {

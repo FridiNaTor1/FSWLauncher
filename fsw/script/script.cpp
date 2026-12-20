@@ -116,7 +116,14 @@ void CScript::RenderBorders(render::DisplayList& list, const render::FrameLayout
     const float height = 50.0f * g_borderAmount;
     const auto alpha = static_cast<uint8_t>(static_cast<int>(g_borderAmount * 255.0f) >> render::kZeroColourShift);
     const float halfWidth = render::kFrameWidth * 0.5f;
-    const float left = halfWidth * (1.0f - layout.hExtend);
+    // At native Vita size the fully extended pair covers 42 rows
+    // above and 41 below. Include the outermost pixel centre too.
+    // The frame may be recorded after the next border animation step.
+    const bool cover = render::clipCinematicTiles && g_borderAmount == 1 && !list.split &&
+                       layout.outW == 960 && layout.outH == 544 && layout.rectH == 544 &&
+                       render::SideBarWidth(layout) == 0;
+    list.cinematicBorders = cover;
+    const float left = halfWidth * (1.0f - layout.hExtend) - (cover ? 1.f : 0.f);
     const float right = render::kFrameWidth - left;
     render::DrawState state = render::Display::defaults();
     state.blend = render::Material2D{}.blend;

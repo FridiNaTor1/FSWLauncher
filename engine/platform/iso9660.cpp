@@ -66,7 +66,7 @@ bool ImageFile::open(const std::filesystem::path& path, std::string* error) {
     return true;
 }
 
-bool ImageFile::read(uint64_t offset, void* data, size_t size) {
+bool ImageFile::read(uint64_t offset, void* data, size_t size, bool readAhead) {
     if (m_virtual) return m_virtual->read(offset, data, size);
     if (m_fd < 0 || offset > m_size || size > m_size - offset) return false;
     auto* out = static_cast<uint8_t*>(data);
@@ -79,7 +79,7 @@ bool ImageFile::read(uint64_t offset, void* data, size_t size) {
             size -= n;
             continue;
         }
-        if (size >= kBlock) return sceIoPread(m_fd, out, size, SceOff(offset)) == int(size);
+        if (!readAhead || size >= kBlock) return sceIoPread(m_fd, out, size, SceOff(offset)) == int(size);
         const size_t want = size_t(std::min<uint64_t>(kBlock, m_size - offset));
         if (!m_block) m_block = std::make_unique<uint8_t[]>(kBlock);
         m_blockSize = 0;
@@ -117,7 +117,7 @@ bool ImageFile::open(const std::filesystem::path& path, std::string* error) {
     return true;
 }
 
-bool ImageFile::read(uint64_t offset, void* data, size_t size) {
+bool ImageFile::read(uint64_t offset, void* data, size_t size, bool /*readAhead*/) {
     if (m_virtual) return m_virtual->read(offset, data, size);
     if (!m_file || offset > m_size || size > m_size - offset) return false;
 #ifdef _WIN32

@@ -25,6 +25,7 @@ GAME = b'fswps2pal'
 ONLINE, PLAYING, VOICE, JOINABLE = 0x1, 0x2, 0x8, 0x10
 SENTINVITE, RECEIVEDINVITE, ACCEPTED, REJECTED = 0x4000000, 0x8000000, 0x10000000, 0x20000000
 SENTREQUEST, RECEIVEDREQUEST = 0x40000000, 0x80000000
+FRIEND_OPS = 3
 failures = []
 
 
@@ -72,24 +73,26 @@ class Player:
         line, self.buffer = self.buffer.split(b'\r\n', 1)
         return line.decode()
 
-    def pump(self, timeout=0.3):
-        """Read until quiet; keep the newest complete list."""
-        try:
-            while True:
-                parts = self.line(timeout).split(' ')
-                code = parts[1] if len(parts) > 1 else ''
-                if code == '820':
-                    self.partial[int(parts[3])] = (parts[4], int(parts[5]), int(parts[6]), int(parts[7]))
-                elif code == '821':
-                    self.friends, self.partial = self.partial, {}
-                elif code == '822':
-                    self.replies.append((parts[3], int(parts[4]), int(parts[5])))
-                elif code == '823':
-                    self.tokens.append((int(parts[3]), parts[4], parts[5]))
-                else:
-                    self.other.append(' '.join(parts))
-        except (socket.timeout, TimeoutError):
-            pass
+    def pump(self, timeout=5):
+        """Drain through an ordered reply, including list pushes from earlier commands."""
+        self.send('USRIP')
+        deadline = time.monotonic() + timeout
+        while (remaining := deadline - time.monotonic()) > 0:
+            parts = self.line(remaining).split(' ')
+            code = parts[1] if len(parts) > 1 else ''
+            if code == '302':
+                return
+            if code == '820':
+                self.partial[int(parts[3])] = (parts[4], int(parts[5]), int(parts[6]), int(parts[7]))
+            elif code == '821':
+                self.friends, self.partial = self.partial, {}
+            elif code == '822':
+                self.replies.append((parts[3], int(parts[4]), int(parts[5])))
+            elif code == '823':
+                self.tokens.append((int(parts[3]), parts[4], parts[5]))
+            else:
+                self.other.append(' '.join(parts))
+        raise TimeoutError('waiting for USRIP reply')
 
     def expect(self, code, timeout=5):
         deadline = time.monotonic() + timeout
@@ -110,6 +113,13 @@ class Player:
     def flags(self, other):
         entry = self.friends.get(other.id)
         return entry[1] if entry else None
+
+    def sign_out(self):
+        """Wait for the server to drop our presence before checking another socket or signing back in."""
+        self.send('QUIT')
+        while self.sock.recv(4096):
+            pass
+        self.close()
 
     def close(self):
         self.sock.close()
@@ -136,7 +146,8 @@ def main():
         cfg = Path(work) / 'local.ini'
         configure(cfg, ip, web_port=ports.use_free(ip))
         with open(cfg, 'a') as f:
-            f.write('\n[limits]\ninvite_seconds = 3\nfriend_ops = 3\n')
+            # Leave room for the USRIP barriers independently of the friend command limit.
+            f.write(f'\n[limits]\ninvite_seconds = 3\nfriend_ops = {FRIEND_OPS}\nchat_lines = 60\n')
         log = open(Path(work) / 'server.log', 'w')
         server = subprocess.Popen([sys.executable, '-B', str(HERE / 'server.py'), str(cfg)], cwd=work,
                                   stdout=subprocess.PIPE, stderr=log, text=True)
@@ -250,6 +261,8 @@ def run(ip):
     check(b.command(f'ANSWER {a.id} 0') == 0, 'decline an invite')
     a.pump()
     check(a.flags(b) == ONLINE | SENTINVITE | REJECTED, 'inviter sees the declined invite')
+    b.pump()
+    check(b.flags(a) == ONLINE | JOINABLE, "declined invitation gone, public room still joinable")
     a.command(f'INVITE {b.id}')
     check(a.command(f'UNINVITE {b.id}') == 0, 'withdraw an invite')
     b.pump()
@@ -269,15 +282,26 @@ def run(ip):
     b.pump()
     check(b.flags(a) == 0, 'appear offline')
     a.command('PRESENCE 0 0 0 1')
-    a.close()
-    b.pump(0.6)
+    a.sign_out()
+    b.pump()
     check(b.flags(a) == 0, 'signed out: offline')
 
+    burst = '\r\n'.join([f'FRIEND REMOVE {a.id}'] * 36)
     c.replies.clear()
-    for _ in range(36):
-        c.send(f'FRIEND REMOVE {a.id}')
+    start = time.monotonic()
+    c.send(burst)
     c.pump()
-    check(any(status == 4 for _, status, _ in c.replies), 'friend commands are rate limited')
+    check(len(c.replies) == 36 and any(status == 4 for _, status, _ in c.replies), 'friend commands are rate limited')
+    # Count refills over the entire interval so a slow login can earn tokens.
+    first = c.replies
+    c.sign_out()
+    c = Player(ip, 'charlie', 'charlie-pass')
+    c.send(burst)
+    c.pump()
+    allowance = FRIEND_OPS * (10 + time.monotonic() - start)
+    charged = sum(status != 4 for _, status, _ in first + c.replies)
+    check(len(c.replies) == 36 and charged <= allowance, 'reconnecting keeps the account rate limit')
+
     a = Player(ip, 'alpha', 'alpha-pass')
     check(a.command(f'FRIEND REMOVE {b.id}') == 0, 'remove a friend')
     b.pump()

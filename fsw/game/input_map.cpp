@@ -53,13 +53,30 @@ void CInputMapManager::ResetRumble() {
 namespace {
 // The active controller is on port zero even for the guest. Only local split play uses two ports.
 int RumblePort() { return coop::Split() ? coop::Index() : 0; }
+
+const CGameOptions* SecondProfile() {
+    if (!coop::Split() || !coop::Index() || coop::splitProfile < 0) return nullptr;
+    auto* profiles = CProfileManager::Get();
+    return coop::splitProfile < profiles->GetProfileCount() ? &profiles->Profile(coop::splitProfile).options : nullptr;
+}
+
+// Write (0x177730) changes the filtered axes in place before Update
+// (0x177998) maps them. Pad Y is positive up, camera Y positive down.
+void CameraAxes(std::array<short, CInputMapManager::kAxes>& axes, bool horizontal, bool vertical) {
+    auto flip = [](short& v) { v = v == -32768 ? 32767 : short(-v); };
+    for (int i = 3; i < CInputMapManager::kAxes; i += 6) {
+        if (horizontal) flip(axes[i]);
+        if (!vertical) flip(axes[i + 1]);
+    }
+}
 // CReplayManager +4 == 2 with +8: a replay plays
 bool RumbleLocked() { return MissionHandler::PlayingReplay(); }
 }  // namespace
 
 // 0x178638: the motors of the UI's controller (CUIInputManager slot 0x2c: 5 = every pad, port 0; else port + 1)
 void CInputMapManager::SetRumble(float big, float small) {
-    if (!CSettings::Get()->rumble) big = small = 0;
+    const auto* second = SecondProfile();
+    if (!(second ? second->rumble : CSettings::Get()->rumble)) big = small = 0;
     Input::SetInputFeedback(unsigned(RumblePort()), big, small);
 }
 
@@ -217,13 +234,10 @@ float CInputMapManager::GetAnalog(int device, int id) const {
 bool CInputMapManager::Write(CBitStream& bits, ReplayInput& now, const ReplayInput& previous,
                              bool cameraH, bool cameraV) {
     auto axes = now.axes;
+    CameraAxes(axes, cameraH, cameraV);
     size_t analog = 0, digital = 0;
-    for (int i = 0; i < kAxes; ++i) {
-        auto& value = axes[i];
-        if ((i % 6 == 3 && cameraH) || (i % 6 == 4 && !cameraV))
-            value = value == -32768 ? 32767 : short(-value);
-        if (value != previous.axes[i]) ++analog;
-    }
+    for (int i = 0; i < kAxes; ++i)
+        if (axes[i] != previous.axes[i]) ++analog;
     auto changed = [&](int i) {
         return i % 14 != Input::kStart && now.buttons[0x100 + i] != previous.buttons[0x100 + i];
     };
@@ -342,17 +356,30 @@ void CInputMapManager::UpdateFrom(const short* axes, const bool* buttons, float 
     for (int i = 0; i < kAxes; ++i) m_axes[size_t(i)] = axes[i];
     for (int i = 0; i < kButtons; ++i) m_buttons[size_t(i)] = buttons ? buttons[i] : false;
     // 0x177998: recorded events still dispatch while the viewer waits for a release.
-    Map(dt, true);
+    Map(dt, true, true);
     if (IsInPauseMenu()) {  // 0x177d34: allow the options preview during replay pause
         m_rumble[0].Update(*this, dt);
         m_rumble[1].Update(*this, dt);
     }
 }
 
-void CInputMapManager::Map(float dt, bool send) {
+CInputMapManager::CameraInversion CInputMapManager::CameraSettings() {
+    if (const auto* second = SecondProfile()) return {second->cameraH != 0, second->cameraV != 0};
+    const auto* s = CSettings::Get();
+    return {s->cameraH != 0, s->cameraV != 0};
+}
+
+void CInputMapManager::Map(float dt, bool send, bool playback) {
+    // RecordingSnapshot needs the raw sample for Write. Playback already
+    // contains the recorded signs, regardless of the viewer's settings.
+    auto axes = m_axes;
+    if (!playback) {
+        const auto inversion = CameraSettings();
+        CameraAxes(axes, inversion.horizontal, inversion.vertical);
+    }
     for (int i = 1; i < 7; ++i) {
         MapDigital(m_devices[size_t(i)], m_buttons.data(), send, dt);
-        MapAnalog(m_devices[size_t(i)], m_axes.data(), dt);
+        MapAnalog(m_devices[size_t(i)], axes.data(), dt);
     }
 }
 

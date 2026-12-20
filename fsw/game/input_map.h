@@ -58,6 +58,8 @@ public:
         std::array<short, kAxes> axes{};
         std::array<bool, kButtons> buttons{};
     };
+    struct CameraInversion { bool horizontal, vertical; };
+    static CameraInversion CameraSettings();
     static bool Write(CBitStream& bits, ReplayInput& now, const ReplayInput& previous, bool cameraH, bool cameraV);
     static bool Read(CBitStream& bits, ReplayInput& state, bool multiplayer = false);
     struct Digital { bool down = false; int count = 0; float timer = 0; };  // 0xc bytes each
@@ -118,7 +120,7 @@ public:
 private:
     void Clear(short* axes, bool* buttons);
     static void Filter(short* axes);
-    void Map(float dt, bool send);
+    void Map(float dt, bool send, bool playback = false);
     void MapDigital(CDevice& d, const bool* in, bool send, float dt);
     void MapAnalog(CDevice& d, const short* in, float dt);
     float m_repeatDelay = 0.5f, m_repeatRate = 0.25f;  // +4, +8

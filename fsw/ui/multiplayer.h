@@ -38,7 +38,7 @@ uint32_t AdvertisedProtocol(std::string_view map);
 // Why the join list cannot join a room (another game version, the mission is not installed), empty when it can.
 // (The mission content check with the host's options follows in the join itself.)
 std::u16string_view JoinRestriction(std::string_view map);
-// The guest at the session's start: play with the room's gameplay options (restored by fsw::coop::Finish)
+// Both peers at session start: play with the room's gameplay options (restored by fsw::coop::Finish)
 void TakeRoomGameplay(std::string_view map);
 #ifndef __vita__
 void OpenSplit(const CUIFunctionalButton& source);

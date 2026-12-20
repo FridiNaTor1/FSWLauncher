@@ -10,12 +10,21 @@
 
 namespace fsw::gxm {
 
+// The perspective column of SetPerspective (0x3c8c58) sends
+// view Z straight to clip W. The prelit shader can reuse it for fog.
+inline bool clipFogDepth = true;
+inline bool PerspectiveDepth(const render::MeshUniforms& u) {
+    return u.proj[0][3] == 0 && u.proj[1][3] == 0 && u.proj[2][3] == 1 && u.proj[3][3] == 0;
+}
+
+inline bool compactPalette = true;
+
 // dual.vp takes UVs directly and only evaluates the first directional
 // light. LightManager::Upload clears the other lanes when dirCount <= 1.
 // The batch may mix additive and modulated vertex colour.
-inline bool SimpleDual(const render::DisplayList::MeshBinding& u) {
+inline bool SimpleDual(const render::DisplayList::MeshBinding& u, bool palette = false) {
     using namespace render;
-    if (u.mode[0] != kMeshDual || (u.mode[2] & ~kMeshAdditive) != kMeshFog ||
+    if (u.mode[0] != kMeshDual || (u.mode[2] & ~kMeshAdditive) != (kMeshFog | (palette ? kMeshSkinned : 0)) ||
         u.lights[0] > 1 || u.lights[1] != 0) return false;
     // RenderItem marks the default pair in lights.w. Other producers
     // may also supply identity matrices, including 3D HUD draws.

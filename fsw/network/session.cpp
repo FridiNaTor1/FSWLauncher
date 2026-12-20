@@ -412,7 +412,7 @@ void ContinueSolo() {
     Configure(Mode::Continuation, current);
 }
 
-// The guest's own gameplay options back after a session with the host's
+// Restore local preferences after a session with the room's gameplay options.
 static void RestoreGameplay() {
     if (!game::HostGameplayActive()) return;
     game::RestoreOwnGameplay();
@@ -444,7 +444,7 @@ void Finish() {
     VoiceReport();
     RestoreOwnRate();
     match.reset();
-    RestoreGameplay();  // the guest played with the host's gameplay options (ui::TakeRoomGameplay)
+    RestoreGameplay();  // ui::TakeRoomGameplay
     Configure(Mode::Solo);
 }
 }

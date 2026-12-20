@@ -30,6 +30,7 @@
 
 #include "render/display_list.h"
 #include "render/mesh_uniforms.h"
+#include "scene/scene_math.h"
 
 namespace fsw::scene {
 
@@ -43,6 +44,16 @@ struct MeshGeometry {
     std::vector<uint32_t> indices;
     std::vector<IndexRun> runs;
     bool skinned = false;
+    struct Bounds {
+        Vec3 centre, half;
+        bool ready = false;
+    };
+    mutable Bounds bounds;  // static model-space vertices only
+    void measureBounds() const;
+    // ZeroPaletteMesh groups rigid pieces. An empty vector retains
+    // ordinary skin submission for blends and cross-part triangles.
+    std::vector<Bounds> parts;
+    void measureParts(unsigned bones);
     // The immutable vertex stream fixes the required palette size.
     mutable int requiredBones = -1;
     bool dynamic = false;  // CPU-updated vertices cannot be part of an immutable device batch

@@ -25,6 +25,9 @@ public:
     // the texture block can go before the pak does (releaseTextures: the Vita's heap, notes/VITA.md "PC and Xbox
     // levels"). file() is then the head.
     bool load(Bytes head, Bytes textures);
+    // The co-op content check only needs the main block. Validate the
+    // remaining file length without reading or exposing any texture data.
+    bool loadMain(Bytes head, size_t remaining);
     // The bytes before the texture block, from the file's first 0x800 bytes (0 when they are no PC / Xbox pak)
     static uint64_t headSize(Bytes header);
     // After the last texture block reader (the scene's vertex buffers, the animation sets' rotation keys)
@@ -60,7 +63,7 @@ private:
     struct Table { uint32_t address, count, stride; };
     std::array<Table, 31> m_tables{};
     Bytes m_file, m_main, m_textures;
-    bool load(Bytes file, const Bytes* textures);
+    bool loadBlocks(Bytes file, Bytes textures, size_t remaining, bool split);
     bool m_xbox = false;
     uint32_t m_collision = 0;
     std::array<std::vector<File>, 2> m_files;

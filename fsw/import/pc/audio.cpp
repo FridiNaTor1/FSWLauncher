@@ -7,6 +7,8 @@
 #include "platform/sha256.h"
 #include <algorithm>
 #include <cstring>
+#include <list>
+#include <mutex>
 
 namespace fsw::pc {
 namespace {
@@ -111,6 +113,22 @@ void waveKey(Bytes b, uint32_t f, uint8_t key[32]) {
     h.digest(key);
 }
 
+// The prepared level leaves its wave banks on the memory card. An
+// ImageFile reads a 64 KiB block even for a small effect. Retain
+// recently used encoded bytes within a fixed budget. This directory
+// ends at the last in-pak wave, before loadFolder adds music.
+struct Audio::BankCache {
+    struct Entry {
+        std::list<size_t>::iterator position;
+        std::vector<uint8_t> bytes;
+    };
+    std::mutex mutex;
+    size_t remaining = 1024 * 1024;
+    std::vector<Entry> entries;
+    std::list<size_t> recent;
+    explicit BankCache(size_t count) : entries(count) {}
+};
+
 bool Audio::encoded(size_t index, std::vector<uint8_t>& bytes, uint32_t& format) const {
     if (index >= waves.size()) return false;
     const auto& wave = waves[index];
@@ -119,20 +137,42 @@ bool Audio::encoded(size_t index, std::vector<uint8_t>& bytes, uint32_t& format)
         bytes = wave.data;
         return true;
     }
-    iso::ImageFile file;
-    bytes.resize(wave.size);
-    return file.open(wave.path) && file.read(wave.offset,bytes.data(),wave.size);
+    auto read = [&] {
+        iso::ImageFile file;
+        bytes.resize(wave.size);
+        return file.open(wave.path) && file.read(wave.offset, bytes.data(), wave.size, false);
+    };
+    if (!cache || index >= cache->entries.size() || wave.size >= kStreamBytes) return read();
+    std::lock_guard lock(cache->mutex);
+    auto& entry = cache->entries[index];
+    auto& recent = cache->recent;
+    if (!entry.bytes.empty()) {
+        recent.splice(recent.begin(), recent, entry.position);
+        bytes = entry.bytes;
+        return true;
+    }
+    if (!read()) return false;
+    while (cache->remaining < wave.size && !recent.empty()) {
+        auto& victim = cache->entries[recent.back()];
+        cache->remaining += victim.bytes.size();
+        std::vector<uint8_t>().swap(victim.bytes);
+        recent.pop_back();
+    }
+    if (wave.size <= cache->remaining) {
+        recent.push_front(index);
+        entry.position = recent.begin();
+        entry.bytes = bytes;
+        cache->remaining -= wave.size;
+    }
+    return true;
 }
 
 std::shared_ptr<const audio::SoundData> Audio::wave(uint32_t id, unsigned repeats) const {
     if (id-First >= waves.size()) return {};
     const auto& wave = waves[id-First];
     std::vector<uint8_t> data;
-    if (!wave.path.empty()) {
-        iso::ImageFile file;
-        data.resize(wave.size);
-        if (!file.open(wave.path) || !file.read(wave.offset,data.data(),wave.size)) return {};
-    }
+    uint32_t format;
+    if (!wave.path.empty() && !encoded(id - First, data, format)) return {};
     const Bytes bytes = data.empty() ? Bytes(wave.data) : Bytes(data);
     auto result = std::make_shared<audio::SoundData>();
     size_t loopStart = wave.loopStart;
@@ -435,6 +475,7 @@ bool Audio::load(const Pak& pak, const std::filesystem::path& source) {
         const uint64_t at = from.empty() ? 0 : uint64_t(b.data() - pak.file().data());
         if (b.size() >= 4 && word(b,0) == 0x444e4257 && !bank(b,from,b.size(),at)) return false;
     }
+    if (!from.empty()) cache = std::make_shared<BankCache>(waves.size());
     if (!loadFolder()) return false;
     for (unsigned i = 0; i < pak.count(Pak::SoundBank); ++i) {
         auto rec = pak.record(Pak::SoundBank,i);

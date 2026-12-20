@@ -20,6 +20,8 @@
 #include "ui/vita_touch.h"
 #ifdef __vita__
 #include "platform/vita_pack.h"
+#include "platform/vita_formats.h"
+#include "import/pc/handheld.h"
 #include "render/workers.h"
 #include "render/mesh_batch.h"
 #include "platform/vita_storage.h"
@@ -28,6 +30,7 @@
 #include "platform/prompt_atlas.h"
 #include "import/ps2/gs_memory.h"
 #include "platform/gxm_renderer.h"
+#include "platform/gxm_dual.h"
 #include "scene/scene.h"
 #include "platform/gxm_resources.h"
 #include "zero/input.h"
@@ -200,14 +203,17 @@ bool checkPack(const std::filesystem::path& root) {
 // A pack this build cannot use: say so on screen (a silent exit looked
 // like a crash) and return to LiveArea when the player closes the box.
 // A pack from a PC / Xbox install made before the PC levels had their GXM caches (vita/pc, launcher/core/vita_pc.cpp):
-// those levels would decode their textures on the handheld and run out of memory.
+// those levels would decode their textures on the handheld and run out of memory. Older packs also lack
+// the shared reel and in-game movie tracks. Keep existing PS2 packs compatible.
 bool pcCachesMissing(const std::filesystem::path& root) {
     std::error_code ec;
     for (const char* shell : {"Chapters/Shell.pak", "Chapters/shell.pak", "Chapters/SHELL.PAK"})
-        if (std::filesystem::is_regular_file(root / shell, ec))
+        if (std::filesystem::is_regular_file(root / shell, ec)) {
+            if (!std::filesystem::is_regular_file(root / fsw::vita::panelInfo, ec)) return true;
             return !std::filesystem::is_regular_file(root / "vita/pc/Shell.gxm", ec) &&
                    !std::filesystem::is_regular_file(root / "vita/pc/shell.gxm", ec) &&
                    !std::filesystem::is_regular_file(root / "vita/pc/SHELL.gxm", ec);
+        }
     return false;
 }
 
@@ -1138,6 +1144,7 @@ int main(int argc, char** argv) {
 #endif
     fsw::ini::readFile(root / "fsw.ini", ini);
     const auto settings = fsw::ini::parse(ini);
+    ui::AudioOptions().load(settings);
 #ifdef __vita__
     if (const auto* value = settings.find("vita", "log_sync"); value && *value == "1") {
         logSync = true;
@@ -1315,6 +1322,7 @@ int main(int argc, char** argv) {
     if (const auto* v = settings.find("controls", "rear_facing")) fsw::vita::touchOptions.rearFacing = *v != "0";
     video.apply = [settings, root]() {
         auto doc = settings;
+        ui::AudioOptions().save(doc);
         const auto& v = ui::DisplayOptions();
         doc.set("display", "internal_height", std::to_string(v.internalHeight));
         doc.set("display", "fps", std::to_string(v.fps));
@@ -1352,6 +1360,25 @@ int main(int argc, char** argv) {
         auto parsed = std::from_chars(value->data(), end, presentFrom);
         if (parsed.ec != std::errc{} || parsed.ptr != end || presentFrom > limit) return 2;
     }
+    if (const auto* value = settings.find("vita", "pc_palette"))
+        fsw::gxm::compactPalette = *value != "0";
+    if (const auto* value = settings.find("vita", "pc_sky"))
+        fsw::gxm::shortPcSky = *value != "0";
+    if (const auto* value = settings.find("vita", "pc_direct_uv"))
+        fsw::gxm::directPcUv = *value != "0";
+    if (const auto* value = settings.find("vita", "pc_lightmaps"))
+        fsw::gxm::mergePcLightmaps = *value != "0";
+    const auto* look = settings.find("vita", "pc_look");
+    fsw::pc::handheld::enabled = !look || *look != "pc";
+    fsw::gxm::gsClouds = fsw::pc::handheld::enabled && fsw::gxm::shortPcSky && fsw::gxm::directPcUv;
+    // The largest PC mip chains can exhaust CDRAM during Chapter 1.
+    // Keep all levels on the card and leave room for scene buffers.
+    fsw::vita::pcTextureLimit = 1024;
+    if (const auto* value = settings.find("vita", "pc_texture_limit")) {
+        if (*value == "256") fsw::vita::pcTextureLimit = 256;
+        if (*value == "512") fsw::vita::pcTextureLimit = 512;
+        if (*value == "0") fsw::vita::pcTextureLimit = 0;
+    }
     // [vita] parameter_buffer_mb: GXM's parameter buffer (16 = the SDK default, for an A/B on the console)
     if (const auto* value = settings.find("vita", "parameter_buffer_mb")) {
         unsigned mb = 0;
@@ -1367,7 +1394,8 @@ int main(int argc, char** argv) {
     }
     int halfVertical = 1;
     if (const auto* value = settings.find("vita", "half_bloom_vertical")) halfVertical = *value != "0";
-    graphics.setSeparableEffects(separable != 0, halfBloom != 0, halfVertical != 0);
+    const auto* compact = settings.find("vita", "compact_bloom");
+    graphics.setSeparableEffects(separable != 0, halfBloom != 0, halfVertical != 0, !compact || *compact != "0");
     if (const auto* swizzle = settings.find("vita", "swizzle_textures")) fsw::gxm::swizzleTextures = *swizzle != "0";
     int generalProgram = 0;
     readVideo("general_program", generalProgram, 0, 1);
@@ -1386,9 +1414,20 @@ int main(int argc, char** argv) {
     graphics.setFastPrograms(fastPrograms != 0);
     if (const auto* value = settings.find("vita", "stage_freeze")) fsw::scene::stageFreeze = *value != "0";
     if (const auto* value = settings.find("vita", "freeze_ahead")) fsw::vita::aheadWorld = *value != "0";
+    if (const auto* value = settings.find("vita", "clip_heat")) fsw::gxm::clipHeat = *value != "0";
+    if (const auto* value = settings.find("vita", "cull_faint_particles")) fsw::gxm::cullFaintParticles = *value != "0";
+    const auto* tiles = settings.find("vita", "clip_cinematic_tiles");
+    fsw::render::clipCinematicTiles = !tiles || *tiles != "0";
+    const auto* clip = settings.find("vita", "clip_rigid_meshes");
+    fsw::render::clipRigidMeshes = !clip || *clip != "0";
+    const auto* occlude = settings.find("vita", "occlude_rigid_meshes");
+    fsw::scene::occludeRigidMeshes = fsw::render::clipRigidMeshes && (!occlude || *occlude != "0");
     if (const auto* value = settings.find("vita", "repeat_meshes")) fsw::render::repeatMeshes = *value != "0";
     if (const auto* value = settings.find("vita", "two_sided_volumes"))
         graphics.setTwoSidedVolumes(*value == "0" ? 0 : *value == "2" ? 2 : 1);
+    if (const auto* value = settings.find("vita", "clip_fog_depth")) fsw::gxm::clipFogDepth = *value != "0";
+    const auto* parallelOcclusion = settings.find("vita", "parallel_draw_occlusion");
+    fsw::scene::parallelDrawOcclusion = !parallelOcclusion || *parallelOcclusion != "0";
     int indexedShadows = 1;
     readVideo("indexed_shadows", indexedShadows, 0, 1);
     fsw::scene::indexedShadowVolumes = indexedShadows != 0;

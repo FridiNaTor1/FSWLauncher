@@ -13,6 +13,10 @@
 #include "bolt/mmifile.h"
 #include "game/rules_manager.h"
 #include "game/input_map.h"
+#include "game/players.h"
+#include "ui/profile.h"
+#include "ui/shell.h"
+#include "ui/touch_ui.h"
 #include "ui/ui_menu.h"
 #include "main/boot.h"
 #include "main/controller_reconnect.h"
@@ -746,6 +750,117 @@ static void testLocation() {
     CHECK(LanguageFromCode("XYZ") == kLanguageError);
 }
 
+static void testCameraProfiles() {
+    using namespace fsw;
+    using namespace fsw::game;
+    const auto root = fs::temp_directory_path() /
+        ("fsw-look-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    auto previous = CProfileManager::SaveRoot();
+    CProfileManager::SetSaveRoot(root);
+    MMI::SetVSyncHook([] { return false; });
+    MMI::ResetControllers();
+    Input::ResetState();
+    CHECK(MMI::InitInput());
+    ShellHandler::Init(true, false);
+    CProfileManager* profiles = CProfileManager::Get();
+    CHECK(profiles->AddProfile("ONE", 0, 0));
+    CHECK(profiles->AddProfile("TWO", 0, 0));
+    CHECK(profiles->SetCurrentProfileIdx(0));
+    auto* map = CInputMapManager::Get();
+    auto sample = [&](input::PadState pad) {
+        pad.connected = true;
+        attachPad(0, pad);
+        attachPad(1, pad);
+        vblank();
+        Input::Update();
+        map->Update(.02f);
+    };
+    auto check = [](int v, int h) {
+        auto* m = CInputMapManager::Get();
+        const auto gps = CInputMapManager::CameraSettings();
+        CHECK(m->GetAnalog(5, 2) * (gps.horizontal ? -1 : 1) > .4f);
+        CHECK(m->GetAnalog(5, 3) * (gps.vertical ? -1 : 1) < -.4f);
+        CHECK(m->GetAnalog(5, 2) * (h ? -1 : 1) > .4f);
+        CHECK(m->GetAnalog(5, 3) * (v ? 1 : -1) > .4f);
+    };
+    // SDL (desktop and Android) and Vita supply the same byte directions.
+    input::PadState pad;
+    pad.rx = 255;
+    pad.ry = 0;
+    ui::touch::Controls touchPad;
+    ui::touch::Context ctx;
+    ctx.screen = ui::touch::Screen::Hud;
+    ctx.outW = 640;
+    ctx.outH = 480;
+    ctx.hudRight = 640;
+    const auto drag = touchPad.Update(ctx, {{touch::Phase::Down, 7, 320, 240},
+                                             {touch::Phase::Move, 7, 420, 140}}, .02f);
+    CHECK(drag.rx > 128 && drag.ry >= 0 && drag.ry < 128);
+    auto finger = pad;
+    finger.rx = uint8_t(drag.rx);
+    finger.ry = uint8_t(drag.ry);
+    for (int v : {0, 1}) for (int h : {0, 1}) {
+        auto select = [](const char* name, int value) {
+            CUISelectorControl row(0);
+            row.itemCount = 2;
+            row.dataRef = CalcStrCRC(name);
+            row.Initialise();
+            if (row.selected != value) row.ProcessMessage({1, kMsgRight});
+            CHECK(row.selected == value);
+        };
+        select("CameraVData", v);
+        select("CameraHData", h);
+        select("RumbleData", 0);
+        sample(pad);
+        check(v, h);
+        auto recorded = map->RecordingSnapshot({});
+        CBitStream stream(128);
+        CHECK(CInputMapManager::Write(stream, recorded, {}, h, v));
+        CHECK(recorded.axes[3] == (h ? -26880 : 26880));
+        CHECK(recorded.axes[4] == (v ? 27776 : -27776));
+        map->UpdateFrom(recorded.axes.data(), recorded.buttons.data(), .02f);
+        check(v, h);
+        WriteFlag = 0;  // answer the save prompt by writing directly
+        profiles->SetCurrentGameOptions(SettingsGameOptions());
+        CHECK(profiles->WriteProfileInfo(false));
+        CProfileManager::Reset();
+        SetGameOptions({});
+        profiles = CProfileManager::Get();
+        CHECK(profiles->ReadProfileInfo(false));
+        CHECK(profiles->SetCurrentProfileIdx(profiles->FindProfile("ONE")));
+        CHECK(!CSettings::Get()->rumble);
+        CHECK(GameState{}.RestoreReboot("chapter1.save", 1));
+        sample(finger);
+        check(v, h);
+        std::printf("camera profile V=%d H=%d pad=(%d,%d) touch=(%.3f,%.3f)\n", v, h,
+                    recorded.axes[3], recorded.axes[4], map->GetAnalog(5, 2), map->GetAnalog(5, 3));
+    }
+    coop::splitProfile = profiles->FindProfile("TWO");
+    CHECK(coop::splitProfile >= 0);
+    coop::Configure(coop::Mode::Split);
+    CInputCaptor capture;
+    map->SetCapture(5, &capture);
+    sample(pad);
+    check(1, 1);
+    {
+        coop::PlayerScope second(coop::Player::Two);
+        check(0, 0);
+    }
+    map->SetCapture(5, nullptr);
+    coop::Configure(coop::Mode::Solo);
+    CHECK(profiles->SetCurrentProfileIdx(coop::splitProfile));
+    coop::splitProfile = -1;
+    sample(pad);
+    check(0, 0);
+    CHECK(CSettings::Get()->rumble);
+    map->Reset();
+    MMI::ResetControllers();
+    MMI::SetVSyncHook(nullptr);
+    CProfileManager::Reset();
+    CProfileManager::SetSaveRoot(previous);
+    fs::remove_all(root);
+}
+
 static void testLevels() {
     char buf[64];
     CHECK(std::strcmp(GetDLLToLoad(-1, buf), "chapdlls/shell.rel") == 0);
@@ -927,6 +1042,7 @@ int main(int argc, char** argv) {
     testInputFrameLayout();
     testControllerReconnect();
     testLoadedDifficulty();
+    testCameraProfiles();
     std::printf("boot_tests: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures;
 }

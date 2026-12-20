@@ -79,6 +79,11 @@ struct XBSurfaceRef {
 
 class LoadedLevel {
 public:
+#ifdef __vita__
+    // Cached user memory backing the PC / Xbox memory files and the import view.
+    std::shared_ptr<void> pcHead;
+    bool LoadHandheldPak(const char* path, bool withTextures);
+#endif
     fsw::PakView pak;
     std::vector<std::vector<uint8_t>> memoryFiles;
     void ReleaseImportData();
@@ -92,6 +97,7 @@ public:
     // to read texels again after the texture went to GPU memory.
     std::filesystem::path pcCache;
     std::vector<uint64_t> pcRecords;
+    std::vector<uint8_t> pcMipCounts;  // TextureStore drops the levels after upload
 #endif
     struct FontEntry {
         uint32_t crc = 0;

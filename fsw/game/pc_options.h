@@ -148,9 +148,10 @@ std::optional<SessionGameplay> DecodeGameplay(unsigned bits);
 void TakeHostGameplay(const SessionGameplay& host);
 void RestoreOwnGameplay();
 bool HostGameplayActive();
-// What fsw.ini keeps: Options() with the player's own gameplay values while a session uses the host's (a change of
-// those three on the options page during the session is not kept)
+// Both peers edit and save their own preferences. Keep the agreed
+// simulation values until the session ends, including on a reset.
 PcOptions SavedOptions();
+void SetPreferredOptions(PcOptions options, bool online);
 
 // fsw.ini [graphics]: level_fog = 1 | 0, draw_distance = ps2 | pc, shadows = high | low | off, character_detail =
 // high | low | highest, bloom = 1 | 0, hud_aspect = 4:3 | 16:9 | 16:10 | screen, original_menu_art = 0 | 1,

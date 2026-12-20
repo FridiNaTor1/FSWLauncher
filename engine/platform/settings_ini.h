@@ -95,6 +95,12 @@ struct Document {
     }
 };
 
+inline size_t trailingComment(std::string_view value) {
+    for (size_t i = 1; i < value.size(); ++i)
+        if ((value[i] == ';' || value[i] == '#') && std::isspace(static_cast<unsigned char>(value[i - 1]))) return i;
+    return std::string_view::npos;
+}
+
 // Parses INI text. A value keeps everything after the first "=", trimmed; a trailing comment needs whitespace before
 // its ";" or "#" ("Jump = Space ; the default"). Quotes around a value are removed.
 inline Document parse(std::string_view text) {
@@ -134,12 +140,8 @@ inline Document parse(std::string_view text) {
             if (close != std::string::npos &&
                 (close + 1 == value.size() || std::isspace(static_cast<unsigned char>(value[close + 1]))))
                 value = value.substr(0, close + 1);
-            else
-                for (size_t i = 1; i < value.size(); ++i)
-                    if ((value[i] == ';' || value[i] == '#') && std::isspace(static_cast<unsigned char>(value[i - 1]))) {
-                        value = trim(std::string_view(value).substr(0, i));
-                        break;
-                    }
+            else if (const auto comment = trailingComment(value); comment != std::string_view::npos)
+                value = trim(std::string_view(value).substr(0, comment));
             if (value.size() >= 2 && value.front() == '"' && value.back() == '"') value = value.substr(1, value.size() - 2);
             if (!key.empty()) doc.sections[current].entries.push_back({ std::move(key), std::move(value) });
         }
@@ -185,7 +187,13 @@ inline std::string serialize(const Document& doc, std::string_view header) {
     for (const Section& s : doc.sections) {
         if (s.name.empty() && s.entries.empty()) continue;
         if (!s.name.empty()) w.section(s.name);
-        for (const Entry& e : s.entries) w.value(e.key, e.value);
+        for (const Entry& e : s.entries) {
+            // parse removes quotes. Protect a literal comment marker on
+            // every rewrite, including when the launcher edits another key.
+            if (trailingComment(e.value) != std::string_view::npos && e.value.find('"') == std::string::npos)
+                w.value(e.key, "\"" + e.value + "\"");
+            else w.value(e.key, e.value);
+        }
     }
     return w.str();
 }

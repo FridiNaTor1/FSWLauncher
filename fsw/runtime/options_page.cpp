@@ -1,5 +1,7 @@
 #include "mmi/controller.h"
 #include "ui/display_menu.h"
+#include "ui/ui_kbm.h"
+#include "interface/location_table.h"
 #include "ui/audio_menu.h"
 #include "ui/shell.h"
 #include "platform/window.h"
@@ -117,7 +119,14 @@ void FinishCapture(int key) {
 void Activate() {
     if (gTab == Graphics) {
         if (gRow == kGraphicsRows) {
-            game::Options() = game::PcOptions{};
+            const game::PcOptions defaults;
+            auto& o = game::Options();
+            o.levelFog = defaults.levelFog;
+            o.drawDistance = defaults.drawDistance;
+            o.shadows = defaults.shadows;
+            o.characterDetail = defaults.characterDetail;
+            o.bloom = defaults.bloom;
+            o.hudAspect = defaults.hudAspect;
             gMessage = "Graphics defaults restored";
         } else {
             StepGraphics(gRow, 1);
@@ -290,30 +299,20 @@ void DrawBindings(const Canvas& c) {
     c.fill(kListX + kListWidth + 5, kListY + gFirstRow * trackRow, 2, trackRow * kVisibleRows - 3, kAccent);
 }
 
-const char* FaceName(bool south) {
-    switch (gPadFamily) {
-    case Family::PlayStation: case Family::Vita: return south ? "Cross" : "Circle";
-    case Family::Nintendo: return south ? "B" : "A";
-    default: return south ? "A" : "B";
-    }
+std::string PadLabel(int row) {
+    return LocationToUtf8(ui::kbm::PadButtonLabel(gPadFamily, kbm::PlayerButtonMap().source[row]).c_str());
 }
 
 void DrawController(const Canvas& c) {
-    const bool ps = gPadFamily == Family::PlayStation || gPadFamily == Family::Vita;
-    const bool nintendo = gPadFamily == Family::Nintendo;
-    const bool numberedShoulders = ps || gPadFamily == Family::SteamDeck || gPadFamily == Family::SteamController2026;
-    const char* const controls[][2] = {{"Action", FaceName(true)}, {"Cancel", FaceName(false)},
-        {"Switch teams", ps ? "Triangle" : nintendo ? "X" : "Y"},
-        {"Target cursor", ps ? "Square" : nintendo ? "Y" : "X"},
-        {"Select soldier", "D-pad"}, {"Move cursor", "Left stick"}, {"Camera", "Right stick"},
-        {"GPS", numberedShoulders ? "R2" : nintendo ? "ZR" : "RT"},
-        {"Report", numberedShoulders ? "L2" : nintendo ? "ZL" : "LT"},
-        {"Zoom", numberedShoulders ? "L1" : nintendo ? "L" : "LB"}};
+    const std::string controls[][2] = {{"Action", PadLabel(0)}, {"Cancel", PadLabel(1)},
+        {"Switch teams", PadLabel(3)}, {"Target cursor", PadLabel(2)}, {"Select soldier", "D-pad"},
+        {"Move cursor", "Left stick"}, {"Camera", "Right stick"},
+        {"GPS", PadLabel(7)}, {"Report", PadLabel(6)}, {"Zoom", PadLabel(4)}};
     for (int i = 0; i < int(std::size(controls)); ++i) {
         const float x = kListX + (i / 5) * 277, y = kListY + (i % 5) * kRowHeight;
         c.fill(x, y, 268, kRowHeight - 3, kRow);
-        c.text(x + 12, y + 7, 18, kText, controls[i][0]);
-        c.text(x + 161, y + 7, 17, kAccent, controls[i][1]);
+        c.text(x + 12, y + 7, 18, kText, controls[i][0].c_str());
+        c.text(x + 161, y + 7, 17, kAccent, controls[i][1].c_str(), 102);
     }
 }
 
@@ -386,20 +385,7 @@ bool Save() {
     doc.set("display", "anti_aliasing", std::to_string(video.aa));
     doc.set("display", "anisotropy", std::to_string(video.anisotropy));
     doc.set("display", "texture_filter", std::to_string(video.filter));
-    const auto& audio = ui::AudioOptions();
-    auto saveAudio = [&](const char* name, int value) {
-        if (value >= 0) doc.set("audio", name, std::to_string(value));
-    };
-    saveAudio("sound", audio.sound);
-    saveAudio("music", audio.music);
-    saveAudio("speech", audio.speech);
-    saveAudio("sound_type", audio.soundType);
-    saveAudio("subtitles", audio.subtitles);
-    saveAudio("quality", audio.quality);
-    saveAudio("mute", audio.mute);
-    saveAudio("voice", audio.voice);
-    doc.set("audio", "voice_key", audio.voiceKey);
-    if (*ChosenLanguageCode()) doc.set("game", "language", ChosenLanguageCode());  // the Audio menu's Language
+    ui::AudioOptions().save(doc);
     game::WriteOptions(game::SavedOptions(), doc);
     kbm::WriteBindings(kbm::PlayerBindings(0), doc);
     for (int player = 0; player < 2; ++player) kbm::WriteButtonMap(kbm::PlayerButtonMap(player), doc, player);
@@ -503,19 +489,18 @@ void Draw(int targetW, int targetH) {
     else DrawController(c);
     DrawHelp(c);
     c.fill(28, 451, 844, 1, kRule);
-    c.text(28, 465, 17, kMuted, gFamily == Family::Keyboard ? "Tab   Switch page" :
-             (gFamily == Family::PlayStation || gFamily == Family::SteamDeck || gFamily == Family::SteamController2026) ?
-                 "L1 / R1   Switch page" :
-             gFamily == Family::Nintendo ? "L / R   Switch page" : "LB / RB   Switch page");
-    const std::string confirm = gFamily == Family::Keyboard ? "Enter   Select" : std::string(FaceName(true)) + "   Select";
-    if (gTab != Controller) c.text(212, 465, 17, kMuted, confirm.c_str());
+    const std::string tabs = gFamily == Family::Keyboard ? "Tab   Switch page" :
+                             PadLabel(4) + " / " + PadLabel(5) + "   Switch page";
+    c.text(28, 465, 17, kMuted, tabs.c_str(), 180);
+    const std::string confirm = gFamily == Family::Keyboard ? "Enter   Select" : PadLabel(0) + "   Select";
+    if (gTab != Controller) c.text(212, 465, 17, kMuted, confirm.c_str(), 170);
     if (!gMessage.empty()) c.text(390, 461, 16, kAccent, gMessage.c_str(), 338);
     const bool clicked = c.button("close", 758, 458, 114, 35);
     c.fill(758, 458, 114, 35, ImGui::IsItemHovered() ? kFocus : kPlate);
     c.outline(758, 458, 114, 35, kRule);
     c.text(772, 467, 16, kText, "Back");
-    const char* back = gFamily == Family::Keyboard ? "Esc" : FaceName(false);
-    c.text(815, 467, 16, kAccent, back);
+    const std::string back = gFamily == Family::Keyboard ? "Esc" : PadLabel(1);
+    c.text(815, 467, 16, kAccent, back.c_str(), 54);
     if (clicked) Back();
     ImGui::End();
     ImGui::PopStyleVar();

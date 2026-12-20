@@ -11,6 +11,7 @@
 // (screenshots work), without one the display is null and every call is a no-op.
 #include <SDL.h>
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -41,7 +42,8 @@ std::vector<uint32_t> convertPSMCT16(const uint16_t* pixels, int count);
 void displayRect(int targetW, int targetH, int* x, int* y, int* w, int* h);
 
 // Renders and presents one frame; `overlay` may be null. Returns false when the device was lost.
-bool frame(ImDrawData* overlay, double workMs = 0);
+// For a timed present, record and submit early and wait just before handing the image to the swapchain.
+bool frame(ImDrawData* overlay, double workMs = 0, std::chrono::steady_clock::time_point presentAt = {});
 struct FrameTiming {
     double fps = 0, frameMs = 0, recordMs = 0, waitMs = 0, gpuMs = -1, cpuMs = 0;
 };

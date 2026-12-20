@@ -1,4 +1,5 @@
 #include "platform/frame_profile.h"
+#include "platform/frame_pacer.h"
 #include "platform/vk_display.h"
 #include "platform/vk_gs.h"
 #include "render/display_list.h"
@@ -694,6 +695,7 @@ bool init(const Options& o) {
     VkPhysicalDeviceFeatures available{}, enabled{};
     vkGetPhysicalDeviceFeatures(s.physical, &available);
     enabled.samplerAnisotropy = available.samplerAnisotropy;
+    enabled.independentBlend = available.independentBlend;  // separate write mask and blend for the frame's alpha copy
     di.pEnabledFeatures = &enabled;
     if (vkCreateDevice(s.physical, &di, nullptr, &s.device) != VK_SUCCESS) {
         log::print("vulkan: cannot create the device");
@@ -926,7 +928,7 @@ static bool needsNewSwapchain(VkResult result) {
 
 FrameTiming timing() { return s.timing; }
 
-bool frame(ImDrawData* overlay, double workMs) {
+bool frame(ImDrawData* overlay, double workMs, Clock::time_point presentAt) {
     if (s.null) {
         // No upload pass will consume the retired handles on a null display.
         render::Textures().takeDestroyed();
@@ -1072,6 +1074,13 @@ bool frame(ImDrawData* overlay, double workMs) {
     }
     s.rendered_once = true;
     s.slot = (s.slot + 1) % s.inFlight;
+    Clock::duration pacing{};
+    if (presentAt != Clock::time_point{}) {
+        static FramePacer timer;
+        const auto start = Clock::now();
+        timer.WaitUntil(presentAt);
+        pacing = Clock::now() - start;
+    }
     if (imageIndex != UINT32_MAX) {
         VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
         pi.waitSemaphoreCount = 1;
@@ -1093,7 +1102,7 @@ bool frame(ImDrawData* overlay, double workMs) {
                    Milliseconds(end - (s.previous == Clock::time_point{} ? begin : s.previous)).count(),
                    ms[Tick], ms[Script], ms[Decisions], ms[Soldier], ms[List], ms[Poses], ms[Cull], ms[Lighting],
                    ms[Shadows], ms[Particles], ms[Audio], ms[Video], Milliseconds(submitted - recording).count(),
-                   Milliseconds(queued - submitted).count(), Milliseconds(recording - begin + (end - queued)).count(),
+                   Milliseconds(queued - submitted).count(), Milliseconds(recording - begin + (end - queued - pacing)).count(),
                    gpu[0], gpu[1], gpu[2], gpu[3], gpu[4], stats.draws, stats.textureSets, stats.lanes,
                    stats.discardDraws, stats.pipelines);
         s.previous = end;
@@ -1101,7 +1110,7 @@ bool frame(ImDrawData* overlay, double workMs) {
     }
     if (s.frames || s.timing.fps > 0) s.workMs += workMs;
     s.recordMs += Milliseconds(queued - recording).count();
-    s.waitMs += Milliseconds(recording - begin + (end - queued)).count();
+    s.waitMs += Milliseconds(recording - begin + (end - queued - pacing)).count();
     const double elapsed = Milliseconds(end - s.start).count();
     if (++s.frames >= 2 && elapsed >= 2000) {
         const double n = s.frames;

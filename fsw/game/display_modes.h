@@ -9,6 +9,7 @@
 namespace fsw::display {
 using Size = std::pair<int, int>;
 using Modes = std::vector<Size>;
+inline constexpr int frameCaps[] = {0, 30, 50, 60, 120, 144, 165, 240};
 inline constexpr double ratios[] = {0, 4.0/3, 16.0/9, 16.0/10, 21.0/9, 32.0/9};
 inline const std::vector<std::string> aspects{"Screen", "4:3", "16:9", "16:10", "21:9", "32:9"};
 

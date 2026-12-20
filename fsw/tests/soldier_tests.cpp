@@ -517,6 +517,7 @@ static void testTrainingFireHit() {
     const scene::Animation hit = Anim("hit", 0.5f, {});
     const scene::Animation fall = Anim("fall", 1.1f, {});
     SoldierTables tables{};
+    tables.transitions[IDLE_KNL][IDLE_KNL][0] = {&idle, 0};
     tables.transitions[IDLE_STD][IDLE_STD][0] = {&idle, 0};
     tables.transitions[IDLE_STD_SIGHT][IDLE_STD_SIGHT][0] = {&idle, 0};
     tables.transitions[IDLE_STD][IDLE_STD_TAGGED][0] = {&fall, 0};
@@ -619,7 +620,18 @@ static void testTrainingFireHit() {
     random.GetProjectileRand()->SetSeed(0x9ec356ff);
     weapon.UseCharacterRound({}, opponent.headCache, 0, false, false, false, opponentAI);
     opponentAI.Idle(.023f);
-    CHECK(opponent.bodyState == 4 && opponent.queue.empty());
+    CHECK(opponent.bodyState == 4 && opponent.IsIdle(IDLE_KNL));
+    // Campaign death during a move: KillActions finishes the move just after
+    // SetDamageState. StopMoving needs the new idle even on a dead soldier.
+    opponent.bodyState = 0;
+    opponent.moving = true;
+    opponent.path.emplace_back();
+    opponent.stopIdleReq = IDLE_KNL;
+    opponent.ApplyDamageState(6);
+    CHECK(opponent.bodyState == 6 && opponent.IsIdle(IDLE_KNL));
+    CHECK(opponent.queue.size() == 1 && opponent.queue.front().anim.anim == &idle);
+    if (!opponent.queue.empty()) opponent.StopMoving();
+    CHECK(opponent.path.empty() && !opponent.moving && opponent.IsIdle(IDLE_KNL));
     // FireBulletLogic 0x137e28 without a target (FireGun with none, not blind): the aim draw on the projectile
     // stream, nothing for a blind round or a shooter whose +0x208 is off
     ZeroRandom expected;

@@ -3,6 +3,17 @@
 #include "render/display_list.h"
 
 namespace fsw::gxm {
+
+inline bool mergePcLightmaps = true;
+inline bool directPcUv = true;
+inline bool shortPcSky = true;
+// Select the PS2 source-over equation for the imported cloud grid
+// before loading fragment programs. A native PS2 sky has two draws.
+inline bool gsClouds = false;
+
+inline bool clipHeat = true;
+inline bool cullFaintParticles = true;
+
 struct Output {
     int brightness = 100;
     int tone = 0;  // 0 the frame as drawn, 1 PS2 (PCSX2 midtone fit), 2 PC (display ramp, render/display_remap.h)
@@ -31,7 +42,7 @@ public:
     // or pass by pass like the desktop renderer.
     // halfVertical (with halfBloom): the bloom's vertical axis also at half size, then one
     // bilinear tap per frame pixel ([vita] half_bloom_vertical, default on).
-    void setSeparableEffects(bool on, bool halfBloom = false, bool halfVertical = true);
+    void setSeparableEffects(bool on, bool halfBloom = false, bool halfVertical = true, bool compactBloom = true);
     // Diagnostic per-scene GPU timing (Display::setTiming).
     void setGpuTiming(bool on);
     // Every draw with the general draw.fp (the build before the

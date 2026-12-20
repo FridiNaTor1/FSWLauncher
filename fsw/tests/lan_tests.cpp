@@ -93,13 +93,15 @@ static void Session(uint16_t port) {
     guest.broadcast = false;
     guest.searchAlso.push_back({0x7f000001u, port});
     guest.login("Alpha", {});  // the same name as the host: renamed on join
+    const auto searchStart = lan::Clock::now();
     auto games = guest.list();
+    const auto searchTime = lan::Clock::now() - searchStart;
     CHECK(games.size() == 1);
     if (games.size() != 1) { step = 9; hostThread.join(); return; }
     CHECK(games[0].name == "Alpha" && games[0].map == "-123,0,1,0,Alpha,cv=9" && games[0].players == 1);
-    // The join list's Connection column: the search's round trip (loopback: well under 25 ms, "Excellent").
+    // The round trip includes the time until the host thread runs and answers.
     std::printf("search round trip %d ms\n", games[0].pingMs);
-    CHECK(games[0].pingMs >= 1 && games[0].pingMs <= 25);
+    CHECK(games[0].pingMs >= 1 && games[0].pingMs <= lan::RoundTripMs(searchTime));
     guest.join(games[0]);
     CHECK(guest.inRoom() && guest.nickname() == "Alpha 2");
     CHECK(guest.players().size() == 2 && guest.players()[0] == "Alpha");
@@ -122,18 +124,27 @@ static void Session(uint16_t port) {
     }
 
     std::vector<std::string> guestChat;
-    CHECK(Until([&] {
+    auto pollGuest = [&] {
         for (auto& m : guest.poll()) guestChat.push_back(m.text);
+    };
+    // The first poll sends the keep-alive ping. Delay reading the answer to check
+    // that the measured time includes the gap between polls, even on loopback.
+    CHECK(guest.partnerPingMs() == 0);
+    const auto pingStart = lan::Clock::now();
+    pollGuest();
+    constexpr auto gap = 40ms;
+    std::this_thread::sleep_for(gap);
+    CHECK(Until([&] { pollGuest(); return guest.partnerPingMs() > 0; }));
+    const auto pingTime = lan::Clock::now() - pingStart;
+    std::printf("room round trip %d ms\n", guest.partnerPingMs());
+    CHECK(guest.partnerPingMs() >= gap.count() && guest.partnerPingMs() <= lan::RoundTripMs(pingTime));
+    CHECK(Until([&] {
+        pollGuest();
         return step >= 4 && guest.ready("Alpha") && !guestChat.empty();
     }));
     CHECK(!guestChat.empty() && guestChat[0] == "hello bravo");
-    // The lobby's Connection line: pings on the keep-alive, answered at once.
-    CHECK(Until([&] { guest.poll(); return guest.partnerPingMs() > 0; }));
-    std::printf("room round trip %d ms\n", guest.partnerPingMs());
-    CHECK(guest.partnerPingMs() >= 1 && guest.partnerPingMs() <= 25);
     guest.say("hello alpha");
     guest.setReady(true);
-    CHECK(Until([&] { guest.poll(); return host.allReady(); }));
     CHECK(guest.allReady());
     step = 5;
     auto link = guest.negotiate();

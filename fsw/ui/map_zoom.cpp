@@ -116,13 +116,57 @@ void Loading(float intensity, float clock, float opacity, float offset = 0) {
 // 0x16ef40. Keep these presentation sounds outside the mission cue
 // selector. The loose releases supply the samples in the mapZoom bank.
 void MapZoom::Play(unsigned index) {
-    auto* sample = &looseSamples[index];
-    if (samples)
-        sample = static_cast<MMI::AudioSample*>(MMI::GetBOLTMember(MMI::mmivideo_Ptr, 0x20003 + index));
+    if (!samples) return;
+    auto* sample = static_cast<MMI::AudioSample*>(MMI::GetBOLTMember(MMI::mmivideo_Ptr, 0x20003 + index));
     if (!sample || !sample->sound) return;
     const float gain = gfMMIAVolumeEffects * (index == 2 ? 1.f : .8f);
     if (sound[index] >= 0) MMI::StopSample(sound[index]);
     sound[index] = MMI::PlaySampleWithFlagsVolumeRatePriChain(sample, index == 1 ? 8 : 0, 0, gain, gain, 0, nullptr);
+}
+
+namespace {
+// These cues belong to the loading display. Select their tracks locally,
+// without consuming a mission sound roll or changing a shared selector.
+std::unique_ptr<xact::Playback> MapCue(const char* name) {
+    const auto* cue = pc::levelAudio().program(CalcLowerCRC(name));
+    if (!cue || cue->sounds.empty()) return {};
+    auto player = std::make_unique<xact::Playback>();
+    player->startLocal(cue->sounds.front());
+    return player;
+}
+}
+
+// PC MapZoom::Init 0x101bf670. The shared sound bank becomes available
+// after texture loading, which can already have advanced the display.
+void MapZoom::StartBankAudio() {
+    if (quick != Quick::No || !textures.front() || DoneZooming()) return;
+    sequence = MapCue("mapZoom::zoomin_sequence");
+    interference = MapCue("mapZoom::staticLoop");
+    UpdateBankAudio(0);
+}
+
+void MapZoom::UpdateBankAudio(float seconds) {
+    // 0x101beff0 requests one loop during guide closure and another
+    // during zoom. 0x101bd690 stops the old controller on each change.
+    if (stage && (fraction == 0 || seconds == 0)) {
+        motor.reset();
+        if (stage < 20 && stage % 4 == 1) motor = MapCue("mapZoom::zoomin_telemetry_loop");
+        if (stage < 20 && stage % 4 == 3) motor = MapCue("mapZoom::zoomin_servo_loop");
+    }
+    auto update = [seconds](auto& player, float gain) {
+        if (!player) return;
+        gain *= gfMMIAVolumeEffects;
+        for (auto& track : player->tracks)
+            track.update(unsigned(std::lround(seconds * 1000)), {gain, gain});
+    };
+    update(sequence, 1);
+    update(motor, 1);
+    update(interference, staticIntensity);
+    // MapZoom::Display 0x101c0000 feeds the two screen noise levels
+    // back into the static loop for the next display update.
+    const auto [line, grain] = NoiseLevels(stage ? 1.f : fraction);
+    const float noiseLevel = .8f * (line + grain);
+    staticIntensity = .5f * (staticIntensity + std::min(1.f, noiseLevel * noiseLevel));
 }
 
 MapZoom::~MapZoom() {
@@ -151,7 +195,9 @@ void MapZoom::StopSound() {
         if (handle >= 0) MMI::StopSample(handle);
         handle = -1;
     }
-    looseSamples = {};
+    sequence.reset();
+    interference.reset();
+    motor.reset();
     if (samples) {
         for (int i = 2; i >= 0; --i) MMI::FreeBOLTMember(MMI::mmivideo_Ptr, 0x20003 + i);
     }
@@ -241,6 +287,7 @@ void MapZoom::Advance(float seconds) {
     frequency = 3 + 12 * random();
     scroll -= (1 + 7 * random()) * seconds;
     jitter = .12f + .05f * (std::sin(elapsed*7.324f) + std::sin(elapsed*12.21f*5.23f)) + .02f * random();
+    if (sequence || interference) UpdateBankAudio(seconds);
     fraction += step;
     elapsed += step;
     if (fraction > 1) {
@@ -290,6 +337,17 @@ void MapZoom::Display(bool hideLoading) const {
     d.EndFrame();
 }
 
+std::array<float,2> MapZoom::NoiseLevels(float fade) const {
+    // Shortened loads brighten the interference during the final hold
+    // and remove the extra intensity in the first third of the fade.
+    float boost = 0;
+    if (shortened && doneLoading)
+        boost = stage == 20 ? fraction : std::max(0.f, 1 - 3 * fraction);
+    const float lineAlpha = std::min(1.f, (.1f + .89f * jitter) * fade + boost + peak);
+    const float noiseAlpha = std::min(1.f, (.15f + .35f * jitter) * fade + .5f * (boost + peak));
+    return {lineAlpha, noiseAlpha};
+}
+
 void MapZoom::DrawNoise(float fade) const {
     using namespace render;
     auto& d = GetDisplay();
@@ -298,17 +356,11 @@ void MapZoom::DrawNoise(float fade) const {
     grain.texture = lines;
     grain.texWidth = 1;
     grain.texHeight = 8;
-    // Shortened loads brighten the interference during the final hold
-    // and remove the extra intensity in the first third of the fade.
-    float boost = 0;
-    if (shortened && doneLoading)
-        boost = stage == 20 ? fraction : std::max(0.f, 1 - 3 * fraction);
-    const float lineAlpha = std::min(1.f, (.1f + .89f * jitter) * fade + boost + peak);
+    const auto [lineAlpha, noiseAlpha] = NoiseLevels(fade);
     DrawQuad2D(d.list(), grain, 0, 0, 640, 480, 0, scroll, 1, scroll + frequency,
                0xffffff | (uint32_t(lineAlpha * 255) << 24));
     grain.texture = noise;
     grain.texWidth = grain.texHeight = 256;
-    const float noiseAlpha = std::min(1.f, (.15f + .35f * jitter) * fade + .5f * (boost + peak));
     DrawQuad2D(d.list(), grain, 0, 0, 640, 480, shift, 0, shift + 2.5f, 1.875f,
                0xffffff | (uint32_t(noiseAlpha * 255) << 24));
 }
@@ -333,22 +385,6 @@ bool MapZoom::Poll() {
 
 bool MapZoom::Finish(bool waitForPeer) {
     if (quick == Quick::No && !textures.front()) return true;
-    if (quick == Quick::No && !samples) {
-        constexpr const char* names[] = {"mapZoom::zoomin_sequence", "mapZoom::zoomin_telemetry_loop",
-                                         "mapZoom::zoomin_servo_loop"};
-        auto& audio = pc::levelAudio();
-        for (int i = 0; i < 3; ++i) {
-            const auto* cue = audio.find(CalcLowerCRC(names[i]));
-            if (!cue || cue->variants.empty() || cue->variants.front().samples.empty()) continue;
-            auto& sample = looseSamples[i];
-            sample.sound = audio.sample(cue->variants.front().samples.front().member, i == 1);
-            if (!sample.sound) continue;
-            sample.info.rate = uint16_t(sample.sound->rate);
-            if (sample.sound->channels.size() == 2) sample.info.flags = MMI::kAudioStereo;
-        }
-        Play(0);
-        Play(1);
-    }
     // FUN_0016cb80 / FUN_0016ccd0. No additional hold after a zoom.
     while (!DoneZooming() || WaitingForFeedback())
         if (!ProgressUpdate()) return false;

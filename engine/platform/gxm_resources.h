@@ -12,7 +12,7 @@ struct Texture {
     // The smallest texel alpha any level holds, as draw.fp sees it
     // (0..255; 1555 texels 0 or 128): lets an alpha test that cannot
     // fail run without discard.
-    unsigned minAlpha = 0;
+    unsigned minAlpha = 0, maxAlpha = 255;
     // Texel alpha 0..255 stands for 0..1 (a PC / Xbox level's UBC blocks): draw.fp scales it to the GS's 0..128.
     bool fullAlpha = false;
 };

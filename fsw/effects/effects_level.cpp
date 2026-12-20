@@ -22,6 +22,7 @@
 #include "interface/crc.h"
 #include "mmi/controller.h"
 #include "managers/random_manager.h"
+#include "import/pc/handheld.h"
 #include "mmi/system.h"
 #include "mmi/trig.h"
 
@@ -107,7 +108,10 @@ bool SetupLevel(const PakView& pak, scene::Scene* scene, bool withTextures, std:
     // Xbox also uses the PC pak reader. Keep its heat texture hidden, and the PS2's transparent one ordinary.
     using Heat = ParticleRenderer::Heat;
     const auto* pc = pak.Pc();
-    sRenderer.Setup(scene, *lib, !pc ? Heat::Texture : pc->xbox() ? Heat::Hidden : Heat::Refraction);
+    // Only the PC renderer refracts a copy of the frame. The console
+    // levels draw the fire and smoke without that extra emitter.
+    const bool refract = pc && !pc->xbox() && !fsw::pc::handheld::enabled;
+    sRenderer.Setup(scene, *lib, !pc ? Heat::Texture : refract ? Heat::Refraction : Heat::Hidden);
     if (scene) {
         fx->visible = [scene](const scene::Vec3& c, float r) { return scene->SphereVisible(c, r); };
         scene->drawEffects = [scene](render::DisplayList& l, scene::RenderStats* st) {

@@ -114,7 +114,7 @@ IPUSTREAM::IPUSTREAM(int flags) {
 IPUSTREAM::~IPUSTREAM() { Close(); }
 
 bool IPUSTREAM::Open(BOLTLib* lib, uint32_t id) {
-    if (m_lib) Close();
+    if (IsOpen()) Close();
     // ResetVars
     m_cur = -1;
     m_played = 0;
@@ -136,6 +136,26 @@ bool IPUSTREAM::Open(BOLTLib* lib, uint32_t id) {
     m_lib = lib;
     m_id = id;
     m_memberOffset = mem->entry.offset;
+    SetupFrames();
+    return true;
+}
+
+bool IPUSTREAM::OpenFrames(int width, int height, int frames, float fps, FrameDecoder decoder) {
+    if (!decoder || width < 1 || height < 1 || width > 2048 || height > 2048 ||
+        frames <= 0 || !(fps > 0 && fps <= 60)) return false;
+    Close();
+    m_header = {};
+    m_header.width = int16_t(width);
+    m_header.height = int16_t(height);
+    m_header.numFrames = frames;
+    m_header.fps = fps;
+    m_failed = false;
+    m_decoder = std::move(decoder);
+    SetupFrames();
+    return true;
+}
+
+void IPUSTREAM::SetupFrames() {
     m_status |= kOpen | kHeaderRead;
     m_rangeStart = 0;
     m_rangeEnd = m_rangeLen = m_header.numFrames;
@@ -147,7 +167,6 @@ bool IPUSTREAM::Open(BOLTLib* lib, uint32_t id) {
     m_status |= kTexture;
     // IsReady: every frame is readable at once here.
     m_status |= kReady;
-    return true;
 }
 
 bool IPUSTREAM::Close() {

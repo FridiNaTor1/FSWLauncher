@@ -5,7 +5,11 @@
 #include "game/cinematic.h"
 #include "game/pc_art.h"
 #include "import/pc/scene.h"
+#include "import/pc/handheld.h"
 #include "import/pc/files.h"
+#ifdef __vita__
+#include "platform/gxm_renderer.h"
+#endif
 
 #include <algorithm>
 #include <cstring>
@@ -283,17 +287,30 @@ static bool LoadCampaign(const PakView& pak, const char* levelName, game::LevelD
     return true;
 }
 
-std::optional<uint64_t> MissionContentVersion(const char* name, const game::SessionGameplay* gameplay) {
+std::optional<uint64_t> MissionContentVersion(const char* name, const game::SessionGameplay* gameplay) try {
     const auto path = GetPakFilePath(name);
+#ifdef __vita__
+    // The shell is still resident. Borrow the world from a temporary
+    // level block just as LoadLevel does, without loading any graphics.
+    LoadedLevel probe;
+    auto& pak = probe.pak;
+    if (pc::pcLevel(name)) {
+        if (!probe.LoadHandheldPak(path.c_str(), false)) return std::nullopt;
+    } else if (!pak.Load(ReadFSWFile(DirectStreamPath(path.c_str()).c_str()))) return std::nullopt;
+#else
     PakView pak;
     if (!pak.Load(pc::pcLevel(name) ? pc::readFile(path) : ReadFSWFile(DirectStreamPath(path.c_str()).c_str())))
         return std::nullopt;
+#endif
     game::LevelData level;
     std::string error;
     game::CCinematicManager cinema;
     if (!LoadCampaign(pak, name, level, error) || !cinema.CacheCinFiles(true, name) ||
         !cinema.CacheCinFiles(false, name)) return std::nullopt;
     return ContentVersion(level, &cinema, gameplay);
+} catch (const std::bad_alloc&) {
+    // Never enter a room without a verified campaign.
+    return std::nullopt;
 }
 
 namespace {
@@ -440,7 +457,13 @@ bool LoadMission(const PakView& pak, const char* levelName, bool withTextures, g
     // ZeroVideo::s_pVideo for the sky (Load_Sky / Build_Sky run in LoadAll): the scene, the level's surfaces and the
     // importer's CLUT change; the load-time hooks are dropped again after the load (they refer to `pak`)
     sky::SkyVideo video;
-    video.layeredSky = pak.Pc() != nullptr;
+    video.layeredDome = pak.Pc() && !pc::handheld::enabled;
+    video.layeredClouds = video.layeredDome;
+#ifdef __vita__
+    // The converted sky keeps the PS2 dome. Only the two RGB cloud
+    // passes share a draw, with their original pair of UV transforms.
+    if (pak.Pc() && gxm::gsClouds) video.layeredClouds = true;
+#endif
     video.scene = &out->world.Scene();
     if (withTextures) {
         video.findSurface = [&pak, out](const char* name) {  // XBVideo::UseSurface
@@ -459,7 +482,8 @@ bool LoadMission(const PakView& pak, const char* levelName, bool withTextures, g
                 render::TextureImage decoded;
                 if (!top || top->empty()) {
                     if (!CachedPcTexels(out->world.Scene().textures[surface].id, decoded)) return false;
-                    top = &decoded.levels.front();
+                    image = &decoded;
+                    top = &image->levels.front();
                 }
 #endif
                 if (!top || top->empty()) return false;
@@ -467,6 +491,29 @@ bool LoadMission(const PakView& pak, const char* levelName, bool withTextures, g
                 for (auto c : *top)
                     best = std::max(best, (c & 255) + ((c >> 8) & 255) + ((c >> 16) & 255));
                 *brightness = best / (3.f * 255.f);
+                if (pc::handheld::enabled) {
+                    // SkyDome::Build writes 0xff over every CLUT alpha.
+                    // Even an opaque DXT1 texel decodes to 0x80, and
+                    // some DXT5 domes use the alpha for unrelated data.
+                    // Only the dome's scene surface gets the bloom mask.
+                    int w = image->width, h = image->height;
+                    size_t mip = 0;
+                    while ((w > 512 || h > 256) && mip + 1 < image->levels.size()) {
+                        w = std::max(1, w / 2);
+                        h = std::max(1, h / 2);
+                        ++mip;
+                    }
+                    std::vector<std::vector<uint32_t>> pixels{image->levels[mip]};
+                    for (auto& c : pixels.front()) c |= 0xff000000;
+                    auto& t = out->world.Scene().textures[surface];
+                    const auto id = render::Textures().create(w, h, std::move(pixels));
+                    if (!id) return false;
+                    render::Textures().destroy(t.id);
+                    t.id = id;
+                    t.width = w;
+                    t.height = h;
+                    t.sampling.levels = 1;
+                }
                 return true;
             }
             return MakeSurfaceClutOpaque(pak, surface, &out->world.Scene(), brightness, &err);

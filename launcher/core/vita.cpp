@@ -2,6 +2,7 @@
 #include "vita_encoder.h"
 #include "assets/languages.h"
 #include "platform/sha256.h"
+#include "platform/fs_util.h"
 #include "main/collision_patch.h"
 #include "main/motion_patch.h"
 #include <fstream>
@@ -16,6 +17,7 @@
 #include <algorithm>
 #include <cstring>
 #include <mutex>
+#include <set>
 
 namespace fsw::vita {
 namespace fs = std::filesystem;
@@ -25,7 +27,50 @@ static bool isMovie(std::string_view name) {
     return name.ends_with(".PSS") || name.ends_with(".bik") || name.ends_with(".stream");
 }
 
-bool overrides(const fs::path& install, const fs::path& root, std::string* error) {
+static bool packageSource(const assets::Library& library, uint32_t i, assets::Source& s) {
+    const auto& info = library.info(i);
+    s.path = info.path;
+    s.flags = info.flags;
+    s.size = info.size;
+    // (one open file per source, read by one writer thread at a time)
+    auto file = std::shared_ptr<assets::File>(library.open(i));
+    auto lock = std::make_shared<std::mutex>();
+    if (!file) return false;
+    s.read = [file, lock](uint64_t offset, void* data, size_t size) {
+        std::lock_guard guard(*lock);
+        return file->read(offset, data, size);
+    };
+    return true;
+}
+
+// The decoder needs seekable files. Copy the winning language movie to the
+// private stage, even when the desktop reads it from an override package.
+static bool copyMovie(const fs::path& root, const assets::Source& source,
+                      std::vector<std::string>& movies, std::string* error) {
+    const auto relative = pathFromUtf8(source.path);
+    if (relative.has_root_path() || relative.lexically_normal() != relative ||
+        !assets::NormalizePath(source.path).starts_with("LANGUAGES/")) return false;
+    const auto out = root / relative;
+    std::error_code ec;
+    fs::create_directories(out.parent_path(), ec);
+    std::ofstream copy(out, std::ios::binary);
+    std::vector<char> buffer(1 << 20);
+    uint64_t at = 0;
+    while (copy && at < source.size) {
+        const auto n = size_t(std::min<uint64_t>(source.size - at, buffer.size()));
+        if (!source.read(at, buffer.data(), n) || !copy.write(buffer.data(), std::streamsize(n))) break;
+        at += n;
+    }
+    copy.close();
+    if (!copy || at != source.size) {
+        if (error) *error = "cannot copy " + source.path;
+        return false;
+    }
+    if (std::find(movies.begin(), movies.end(), source.path) == movies.end()) movies.push_back(source.path);
+    return true;
+}
+
+bool overrides(const fs::path& install, const fs::path& root, std::string* error, std::vector<std::string>* movies) {
     std::error_code ec;
     const auto dir = install / assets::kFolder;
     if (!fs::is_regular_file(dir / assets::kOverrideIndexName, ec)) return true;
@@ -33,20 +78,11 @@ bool overrides(const fs::path& install, const fs::path& root, std::string* error
     if (!library) return false;
     std::vector<assets::Source> sources;
     for (uint32_t i = 0; i < library->fileCount(); ++i) {
-        const auto& info = library->info(i);
-        assets::Source s;
-        s.path = info.path;
-        s.flags = info.flags;
-        s.size = info.size;
-        // (one open file per source, read by one writer thread at a time)
-        auto file = std::shared_ptr<assets::File>(library->open(i));
-        auto lock = std::make_shared<std::mutex>();
-        if (!file) return false;
-        s.read = [file, lock](uint64_t offset, void* data, size_t size) {
-            std::lock_guard guard(*lock);
-            return file->read(offset, data, size);
-        };
-        sources.push_back(std::move(s));
+        auto& source = sources.emplace_back();
+        if (!packageSource(*library, i, source)) return false;
+        const auto key = assets::NormalizePath(source.path);
+        if (movies && key.starts_with("LANGUAGES/") && key.find("/MOVIES/") != std::string::npos &&
+            !copyMovie(root, source, *movies, error)) return false;
     }
     for (const auto& a : library->assetEntries()) {
         if (a.file >= sources.size()) return false;
@@ -68,53 +104,42 @@ bool languages(const fs::path& install, const fs::path& root, std::string* error
         if (!library) return false;
     }
     std::vector<assets::Source> sources;
-    for (uint32_t i = 0; library && i < library->fileCount(); ++i) {
-        const auto& info = library->info(i);
-        std::string lower = info.path;
-        for (char& c : lower) c = char(std::tolower(static_cast<unsigned char>(c)));
-        if (!lower.starts_with("languages/")) continue;
-        if (lower == "languages/russian/text.lng" || lower == "languages/russian/language.ini") continue;
-        const size_t a = info.path.find('/'), b = info.path.find('/', a + 1);
-        if (b == std::string::npos) continue;
-        if (lower.find("/movies/") != std::string::npos) {
-            // a plain file for the movie conversion (the Vita's movies are files of their own, converted in place)
-            auto file = library->open(i);
-            const auto out = root / info.path;
-            fs::create_directories(out.parent_path(), ec);
-            std::ofstream copy(out, std::ios::binary);
-            std::vector<char> buffer(1 << 20);
-            for (uint64_t at = 0; file && copy && at < info.size;) {
-                const auto n = std::min<uint64_t>(info.size - at, buffer.size());
-                if (!file->read(at, buffer.data(), n)) break;
-                copy.write(buffer.data(), std::streamsize(n));
-                at += n;
+    // Use the same case-insensitive precedence as the upgrade planner.
+    const auto have = installLanguages(install, library.get());
+    std::set<std::string> copied;
+    std::vector<std::string> local;
+    for (const auto* paths : {&have.loose, &have.packaged}) {
+        for (const auto& path : *paths) {
+            const auto key = assets::NormalizePath(path);
+            if (!key.starts_with("LANGUAGES/") || key == "LANGUAGES/RUSSIAN/TEXT.LNG" ||
+                key == "LANGUAGES/RUSSIAN/LANGUAGE.INI") continue;
+            const size_t a = path.find('/'), b = path.find('/', a + 1);
+            if (b == std::string::npos) continue;
+            const auto group = assets::LanguagePackGroup(path.substr(a + 1, b - a - 1));
+            assets::Source source;
+            if (paths == &have.loose) {
+                const auto relative = pathFromUtf8(path);
+                if (relative.has_root_path() || relative.lexically_normal() != relative) return false;
+                source = assets::FileSource(install / relative, path, group);
+            } else {
+                const auto index = library->find(path);
+                if (!index || !packageSource(*library, *index, source)) return false;
+                source.group = group;
             }
-            copy.close();
-            if (!file || !copy || fs::file_size(out, ec) != info.size) {
-                if (error) *error = "cannot copy " + info.path;
-                return false;
+            if (key.find("/MOVIES/") != std::string::npos) {
+                if (!copyMovie(root, source, movies ? *movies : local, error)) return false;
+            } else {
+                copied.insert(key);
+                sources.push_back(std::move(source));
             }
-            if (movies) movies->push_back(info.path);
-            continue;
         }
-        assets::Source s;
-        s.path = info.path;
-        s.group = assets::LanguagePackGroup(info.path.substr(a + 1, b - a - 1));
-        s.flags = info.flags;
-        s.size = info.size;
-        auto file = std::shared_ptr<assets::File>(library->open(i));
-        auto lock = std::make_shared<std::mutex>();
-        if (!file) return false;
-        s.read = [file, lock](uint64_t offset, void* data, size_t size) {
-            std::lock_guard guard(*lock);
-            return file->read(offset, data, size);
-        };
-        sources.push_back(std::move(s));
     }
-    // Plain and pre-language installs need the release descriptors too. Keep existing
-    // descriptors (including mods) and refresh the project's own package on every export.
-    for (const auto& pack : currentLanguages(install)) {
-        if (pack.text != kRussianTable && library && library->find(assets::LanguageInfoPath(pack.folder))) continue;
+    // Keep existing descriptors, including mods. Generate missing ones
+    // and refresh the project's Russian translation on each export.
+    const auto& manifest = installedManifest(install);
+    const auto* release = releaseOf(manifest);
+    for (const auto& pack : mergeLanguagePacks(manifest, release ? release->id : "", have.packs)) {
+        if (copied.contains(assets::NormalizePath(assets::LanguageInfoPath(pack.folder)))) continue;
         for (auto& source : languageSources(pack)) sources.push_back(std::move(source));
     }
     if (sources.empty()) return true;
@@ -124,6 +149,24 @@ bool languages(const fs::path& install, const fs::path& root, std::string* error
     return assets::Write(root / assets::kFolder, assets::kIndexName, "", sources, options, nullptr, error);
 }
 
+// Only rotate a recognised older export. Keep the entire original until
+// after conversion, including files outside the launcher's inventory.
+static bool olderPack(const fs::path& dir) {
+    if (fs::is_symlink(dir) || fs::is_symlink(dir / inventory)) return false;
+    std::ifstream input(dir / inventory, std::ios::binary);
+    std::string header;
+    if (!std::getline(input, header) || !header.starts_with("FSW-VITA-") ||
+        header.size() != sizeof(version) + 64 || header[9] < '1' || header[9] >= version[9] ||
+        header[10] != '-' || header[sizeof(version) - 1] != ' ') return false;
+    const std::string_view patch(header.data() + 11, sizeof(version) - 12);
+    if (patch.find_first_not_of("0123456789abcdef") != std::string_view::npos) return false;
+    bool install = false;
+    return verifyRecords(input, header.substr(sizeof(version)), [&](const std::string& path, const std::string&) {
+        if (path == "fsw_install.ini") install = true;
+        return true;
+    }) && install;
+}
+
 Result prepare(const fs::path& source, const fs::path& output, const ProgressFn& report) try {
     const auto& manifest = installedManifest(source);
     if (quickCheckAll(source).kind != VerifyReport::Kind::Ok)
@@ -131,8 +174,14 @@ Result prepare(const fs::path& source, const fs::path& output, const ProgressFn&
     if (output.empty() || !fs::is_directory(output))
         return {Status::IoError, "Choose an existing output folder."};
     auto root = output / "data";
-    if (fs::is_symlink(root) || fs::exists(root / "FSW"))
+    const auto dest = root / "FSW", backup = root / "FSW.previous";
+    if (fs::is_symlink(root) || fs::is_symlink(dest))
+        return {Status::Busy, "Choose an output folder without links to another installation."};
+    const bool upgrade = fs::exists(dest);
+    if (upgrade && (!olderPack(dest) || fs::equivalent(source, dest)))
         return {Status::Busy, "Choose another folder or move the existing data/FSW first."};
+    if (upgrade && (fs::exists(backup) || fs::is_symlink(backup)))
+        return {Status::Busy, "Move the previous backup data/FSW.previous before preparing again."};
     fs::create_directories(root);
     // An upgraded install (upgrade.h): the PS2 levels it was upgraded with (<install>/PS2, epilogue3.h) go along.
     const auto imported = epilogue3Files(source);
@@ -141,7 +190,9 @@ Result prepare(const fs::path& source, const fs::path& output, const ProgressFn&
     Progress p{Progress::Phase::Copying, 0, totalBytes(manifest) + importBytes, 0, manifest.files.size() + imported.size(), {}};
     // Raw data, texture cache and converted movie tracks. Check actual
     // writes as well, as encoded size depends on the source material.
-    constexpr auto videoArchive = "BOLT/MMIVIDEF.BLT";
+    const auto videoArchive = std::any_of(manifest.files.begin(), manifest.files.end(), [](const auto& file) {
+        return std::string_view(file.path) == "BOLT/MMIVIDUS.BLT";
+    }) ? "BOLT/MMIVIDUS.BLT" : "BOLT/MMIVIDEF.BLT";
     uint64_t reserve = 64ull << 20;
     for (const auto& file : manifest.files) {
         std::string_view path = file.path;
@@ -283,16 +334,16 @@ Result prepare(const fs::path& source, const fs::path& output, const ProgressFn&
     };
     for (auto level : levels)
         if (!writePatch(std::string(level) + ".fsc", CollisionPatch(level))) return failed();
-    // the owner's edits and mods: on the Vita too, and in its texture cache (textures() mounts them)
-    if (std::string error; !progress("assets/overrides.fswi") || !overrides(source, stage, &error)) {
-        if (cancelled) return failed();
-        return {Status::IoError, "Cannot write the mods for the Vita: " + error};
-    }
     // the language packages (stored chunks), before the texture cache mounts the stage
     std::vector<std::string> languageMovies;
     if (std::string error; !progress("assets/index.fswi") || !languages(source, stage, &error, &languageMovies)) {
         if (cancelled) return failed();
         return {Status::IoError, "Cannot write the languages for the Vita: " + error};
+    }
+    // the owner's edits and mods: on the Vita too, and in its texture cache (textures() mounts them)
+    if (std::string error; !progress("assets/overrides.fswi") || !overrides(source, stage, &error, &languageMovies)) {
+        if (cancelled) return failed();
+        return {Status::IoError, "Cannot write the mods for the Vita: " + error};
     }
     if (!textures(stage, progress)) return failed();
     // textures() rewrote the PC / Xbox level paks without the texels their vita/pc cache holds: hashed again below
@@ -312,19 +363,46 @@ Result prepare(const fs::path& source, const fs::path& output, const ProgressFn&
             return failed();
         p.bytesDone = sourceSize + sourceSize * ++p.fileIndex / p.fileCount;
     }
+    std::vector<std::string> clips;
     for (const auto& file : manifest.files) {
         std::string name = file.path;
-        bool pss = name.ends_with(".PSS");
         if (!isMovie(name)) continue;
-        if (!movie(stage / name, pss, [&] { return progress(name); })) return failed();
+        if (!name.ends_with(".PSS")) {
+            clips.push_back(name);
+            continue;
+        }
+        if (!progress(name) || !movie(stage / name, true, [&] { return progress(name); })) return failed();
         p.bytesDone = sourceSize + sourceSize * ++p.fileIndex / p.fileCount;
+    }
+    if (!clips.empty()) {
+        const auto start = p.fileIndex;
+        // Report each new input once, including the shell's embedded clips.
+        size_t inputs = 0;
+        std::string last;
+        if (!pcMovies(stage, clips, [&](const std::string& name) {
+            if (name != last) {
+                last = name;
+                p.fileIndex = start + std::min(inputs++, clips.size() - 1);
+                p.bytesDone = sourceSize + sourceSize * p.fileIndex / p.fileCount;
+            }
+            return progress(name);
+        })) return failed();
+        // Only the converted tracks are read on Vita. Leave the source install untouched.
+        for (const auto& name : clips) {
+            fs::remove(stage / name);
+            hashes.erase(name);
+        }
+        p.fileIndex = start + clips.size();
+        p.bytesDone = sourceSize + sourceSize * p.fileIndex / p.fileCount;
     }
     // the language packages' own movies (an upgrade's kept attract loops, a mod's): converted the same way
     for (const auto& name : languageMovies) {
         std::string lower = name;
         for (char& c : lower) c = char(std::tolower(static_cast<unsigned char>(c)));
-        if (!lower.ends_with(".pss") && !lower.ends_with(".bik")) continue;
-        if (!movie(stage / name, lower.ends_with(".pss"), [&] { return progress(name); })) return failed();
+        if (!lower.ends_with(".pss") && !lower.ends_with(".bik") && !lower.ends_with(".stream")) continue;
+        const auto path = stage / pathFromUtf8(name);
+        if (!progress(name) || !movie(path, lower.ends_with(".pss"), [&] { return progress(name); })) return failed();
+        fs::remove(path);  // the language descriptor resolves to the three prepared tracks
     }
 #endif
     for (auto& entry : fs::recursive_directory_iterator(stage)) {
@@ -342,8 +420,23 @@ Result prepare(const fs::path& source, const fs::path& output, const ProgressFn&
     index.close();
     if (!index) return {Status::IoError, "Cannot write the Vita manifest."};
     if (report && !report(p)) return {Status::Cancelled, "Preparation cancelled."};
-    fs::rename(stage, root / "FSW");
+    if (upgrade) {
+        // A mounted card can also hold profiles and settings. Leave the
+        // backup intact and carry them into the replacement off to the side.
+        for (const char* item : {"fsw.ini", "fsw.ini.fsw-prev", "saves"}) {
+            if (fs::exists(dest / item))
+                fs::copy(dest / item, stage / item, fs::copy_options::recursive | fs::copy_options::skip_symlinks);
+        }
+        fs::rename(dest, backup);
+    }
+    std::error_code ec;
+    fs::rename(stage, dest, ec);
+    if (ec) {
+        if (upgrade) fs::rename(backup, dest);
+        return {Status::IoError, "Cannot publish the prepared folder: " + ec.message()};
+    }
     cleanup.dir.clear();
+    if (upgrade) return {Status::Ok, "Prepared data/FSW. The previous folder is in data/FSW.previous."};
     return {Status::Ok, "Prepared data/FSW. Copy the data folder to ux0:."};
 } catch (const std::exception& e) {
     return {Status::IoError, e.what()};

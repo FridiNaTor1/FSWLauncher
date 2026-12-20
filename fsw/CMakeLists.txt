@@ -31,6 +31,7 @@ add_library(fsw_game_core STATIC
   sound/xact.cpp
   import/pc/texture.cpp
   import/pc/mesh.cpp
+  import/pc/handheld.cpp
   import/pc/scene.cpp
   main/level.cpp
   main/sharp_fonts.cpp
@@ -378,7 +379,9 @@ if(FSW_BUILD_TESTS)
   add_test(NAME pc_pak_tests COMMAND pc_pak_tests)
   add_test(NAME pc_pak_data COMMAND pc_pak_tests --data)
   add_test(NAME pc_audio_data COMMAND pc_pak_tests --audio)
-  set_tests_properties(pc_audio_data PROPERTIES SKIP_RETURN_CODE 77)
+  add_test(NAME pc_map_audio COMMAND pc_pak_tests --map-audio)
+  add_test(NAME xbox_map_audio COMMAND pc_pak_tests --map-audio --xbox)
+  set_tests_properties(pc_audio_data pc_map_audio xbox_map_audio PROPERTIES SKIP_RETURN_CODE 77)
   add_test(NAME xbox_pak_data COMMAND pc_pak_tests --xbox)
   set_tests_properties(xbox_pak_data PROPERTIES SKIP_RETURN_CODE 77)
   set_tests_properties(pc_pak_data PROPERTIES SKIP_RETURN_CODE 77)
@@ -545,6 +548,12 @@ elseif(FSW_BUILD_GAME)
   endif()
   # The recorded-input routes (tools/routes, a development-only folder: without it these tests are not registered).
   if(FSW_BUILD_TESTS AND EXISTS "${PROJECT_SOURCE_DIR}/tools/routes")
+    add_executable(menu_msaa_compare tests/menu_msaa.cpp)
+    target_include_directories(menu_msaa_compare SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/third_party/stb)
+    add_test(NAME fsw_menu_msaa COMMAND ${CMAKE_COMMAND} -DFSW=$<TARGET_FILE:fsw> -DCOMPARE=$<TARGET_FILE:menu_msaa_compare>
+             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/menu_msaa -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/menu_msaa.cmake)
+    set_tests_properties(fsw_menu_msaa PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED:" TIMEOUT 180)
+
     add_test(NAME fsw_60hz_route COMMAND ${CMAKE_COMMAND} -DFSW=$<TARGET_FILE:fsw> -DROUTES=${PROJECT_SOURCE_DIR}/tools/routes
              -DOUT=${CMAKE_CURRENT_BINARY_DIR}/fsw_60hz_route -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/route60.cmake)
     set_tests_properties(fsw_60hz_route PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED:" TIMEOUT 600)

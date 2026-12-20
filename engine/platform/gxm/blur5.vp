@@ -1,0 +1,14 @@
+// Half-resolution bloom. The nine original bilinear taps cover just
+// nine source texels at this scale, or five bilinear reads.
+void main(float4 vertex : POSITION, uniform float4 offsets[5],
+          out float4 position : POSITION,
+          out float2 t0 : TEXCOORD0, out float2 t1 : TEXCOORD1, out float2 t2 : TEXCOORD2,
+          out float2 t3 : TEXCOORD3, out float2 t4 : TEXCOORD4) {
+    position = float4(vertex.xy, 0, 1);
+    float2 uv = vertex.zw;
+    t0 = uv;
+    t1 = uv + offsets[1].xy;
+    t2 = uv + offsets[2].xy;
+    t3 = uv + offsets[3].xy;
+    t4 = uv + offsets[4].xy;
+}

@@ -18,8 +18,9 @@ Bytes Pak::resolve(uint32_t pointer, size_t bytes) const {
 }
 
 // LoadLevel 0x101b9030, WldHeader::operator= 0x101baf40. No .ptr sidecar.
-bool Pak::load(Bytes file) { return load(file, nullptr); }
-bool Pak::load(Bytes head, Bytes textures) { return load(head, &textures); }
+bool Pak::load(Bytes file) { return loadBlocks(file, {}, 0, false); }
+bool Pak::load(Bytes head, Bytes textures) { return loadBlocks(head, textures, textures.size(), true); }
+bool Pak::loadMain(Bytes head, size_t remaining) { return loadBlocks(head, {}, remaining, true); }
 
 uint64_t Pak::headSize(Bytes file) {
     if (file.size() < 0x800 || word(file, 0) != 3 || (word(file, 4) != 0x1d4 && word(file, 4) != 0x1e0)) return 0;
@@ -29,7 +30,7 @@ uint64_t Pak::headSize(Bytes file) {
     return zoom + word(tail, 0x54) + word(tail, 0x4);
 }
 
-bool Pak::load(Bytes file, const Bytes* textures) {
+bool Pak::loadBlocks(Bytes file, Bytes textures, size_t remaining, bool split) {
     *this = {};
     m_file = file;
     if (file.size() < 0x800 || word(file, 0) != 3) return false;
@@ -41,10 +42,16 @@ bool Pak::load(Bytes file, const Bytes* textures) {
     const uint64_t zoom = word(file, 8) ? word(file, 8) : 0x800;
     const uint64_t start = zoom + word(tail, 0x54);
     const uint32_t mainSize = word(tail, 0x4), texSize = word(tail, 0x0);
-    if (zoom < 0x800 || start + mainSize + (textures ? 0 : texSize) > file.size()) return false;
-    if (textures && (start + mainSize != file.size() || textures->size() < texSize)) return false;
+    const uint64_t end = start + mainSize;
+    if (zoom < 0x800 || end > file.size()) return false;
+    if (split) {
+        if (end != file.size() || remaining < texSize) return false;
+        if (!textures.empty()) m_textures = textures.first(texSize);
+    } else {
+        if (end + texSize > file.size()) return false;
+        m_textures = file.subspan(end, texSize);
+    }
     m_main = file.subspan(start, mainSize);
-    m_textures = textures ? textures->first(texSize) : file.subspan(start + mainSize, texSize);
     m_collision = mainOffset(word(tail, 0x1c));
     std::memcpy(lighting.data(), tail.data() + 0x28, sizeof lighting);
     for (size_t i = 0; i < types; ++i) {

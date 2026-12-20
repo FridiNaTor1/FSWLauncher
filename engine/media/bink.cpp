@@ -1,5 +1,6 @@
 #include "platform/frame_profile.h"
 #include "media/bink.h"
+#include "media/mpeg2video.h"
 #include "mmi/controller.h"
 #include <algorithm>
 #include <cstring>
@@ -20,6 +21,7 @@ struct Bink::Decoder {
     AVCodecContext* codec = nullptr;
     AVPacket* packet = av_packet_alloc();
     AVFrame* image = av_frame_alloc();
+    AVFrame* held = av_frame_alloc();
     SwsContext* scale = nullptr;
     SwrContext* resample = nullptr;
     int stream = -1;
@@ -51,6 +53,7 @@ struct Bink::Decoder {
         sws_freeContext(scale);
         swr_free(&resample);
         av_frame_free(&image);
+        av_frame_free(&held);
         av_packet_free(&packet);
         avcodec_free_context(&codec);
         avformat_close_input(&file);
@@ -77,7 +80,7 @@ struct Bink::Decoder {
         const bool xmv = member || path.extension() == ".stream";
         if (xmv) xmvPath = path;
         auto* input = av_find_input_format(xmv ? "xmv" : "bink");
-        if (!packet || !image || !input ||
+        if (!packet || !image || !held || !input ||
             avformat_open_input(&file,path.string().c_str(),input,nullptr) < 0) return false;
         if (xmv && avformat_find_stream_info(file, nullptr) < 0) return false;
         stream = av_find_best_stream(file,type,-1,-1,nullptr,0);
@@ -98,6 +101,13 @@ struct Bink::Decoder {
             const int result = avcodec_receive_frame(codec,image);
             if (result != AVERROR(EAGAIN)) return result;
             int rc = av_read_frame(file,packet);
+            // FFmpeg 7.1 xmv_fetch_new_packet seeks to the end of the last packet,
+            // then reports EIO for its zero next-packet size. Drain only at the
+            // exact end of an XMV with no underlying I/O error (also Shell.pak).
+            if (rc == AVERROR(EIO) && !xmvPath.empty() && file->pb && !file->pb->error) {
+                const auto end = avio_tell(file->pb);
+                if (end > 0 && end == avio_size(file->pb)) rc = AVERROR_EOF;
+            }
             if (rc == AVERROR_EOF) rc = avcodec_send_packet(codec,nullptr);
             else if (rc >= 0) {
                 if (packet->stream_index == stream) rc = avcodec_send_packet(codec,packet);
@@ -132,7 +142,7 @@ struct Bink::Decoder {
 };
 
 bool Bink::available() { return true; }
-bool Bink::open(const std::filesystem::path& path, std::span<const uint8_t> embedded) {
+bool Bink::open(const std::filesystem::path& path, std::span<const uint8_t> embedded, int xmvRate) {
     Decoder::Member member;
     if (!embedded.empty()) member = std::make_shared<std::vector<uint8_t>>(embedded.begin(), embedded.end());
     auto d = std::make_unique<Decoder>();
@@ -142,8 +152,8 @@ bool Bink::open(const std::filesystem::path& path, std::span<const uint8_t> embe
     height = d->codec->height;
     const bool xmv = !d->xmvPath.empty();
     // XMV timestamps are milliseconds, with long holds and no reliable constant fps.
-    // Sample at the VBlank rate (50 or 60 Hz) of the movie player and UI updates.
-    const auto rate = xmv ? AVRational{MMI::VBlankRate(), 1} : av_inv_q(video->time_base);
+    // Sample at playback VBlank rate, or the requested export cadence.
+    const auto rate = xmv ? AVRational{xmvRate > 0 ? xmvRate : MMI::VBlankRate(), 1} : av_inv_q(video->time_base);
     d->rate = rate;
     fps = av_q2d(rate);
     if (width <= 0 || width > 2048 || height <= 0 || height > 2048 ||
@@ -178,7 +188,7 @@ bool Bink::rewind() {
     return true;
 }
 
-bool Bink::next() {
+bool Bink::nextYuv(MMI::YuvFrame& out) {
     if (!decoder || frame+1 >= frames) return false;
     auto& d = *decoder;
     if (d.xmvPath.empty()) {
@@ -197,28 +207,37 @@ bool Bink::next() {
                 d.pending = int(at);
             }
         }
-        if (d.ended || d.pending > frame+1) {
-            if (frame < 0) return false;
-            ++frame;
-            return true;
+        if (d.pending >= 0 && d.pending <= frame + 1) {
+            av_frame_unref(d.held);
+            av_frame_move_ref(d.held, d.image);
+            d.pending = -1;
         }
-        d.pending = -1;
     }
-    auto* f = d.image;
-    if (f->width != width || f->height != height || f->format != AV_PIX_FMT_YUV420P) return false;
+    auto* f = d.xmvPath.empty() ? d.image : d.held;
+    if (f->width != width || f->height != height || f->format != AV_PIX_FMT_YUV420P ||
+        f->linesize[1] != f->linesize[2]) return false;
+    out = {width,height,f->data[0],f->data[1],f->data[2],f->linesize[0],f->linesize[1],++frame};
+    return true;
+}
+
+bool Bink::next() {
+    MMI::YuvFrame picture;
+    if (!nextYuv(picture)) return false;
+    auto& d = *decoder;
+    auto* f = d.xmvPath.empty() ? d.image : d.held;
     if (!d.scale) d.scale = sws_getContext(width,height,AV_PIX_FMT_YUV420P,width,height,AV_PIX_FMT_RGBA,
                                           SWS_BILINEAR,nullptr,nullptr,nullptr);
     uint8_t* dest[] = {reinterpret_cast<uint8_t*>(pixels.data()),nullptr,nullptr,nullptr};
     int stride[] = {width*4,0,0,0};
     if (!d.scale || sws_scale(d.scale,f->data,f->linesize,0,height,dest,stride) != height) return false;
     for (auto& p : pixels) p = (p & 0xffffffu) | 0x80000000u;
-    ++frame;
     return true;
 }
 #else
 struct Bink::Decoder {};
 bool Bink::available() { return false; }
-bool Bink::open(const std::filesystem::path&, std::span<const uint8_t>) { return false; }
+bool Bink::open(const std::filesystem::path&, std::span<const uint8_t>, int) { return false; }
+bool Bink::nextYuv(MMI::YuvFrame&) { return false; }
 bool Bink::next() { return false; }
 bool Bink::rewind() { return false; }
 #endif

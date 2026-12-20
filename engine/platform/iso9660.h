@@ -38,7 +38,9 @@ public:
     bool isOpen() const { return m_file != nullptr || m_virtual != nullptr; }
 #endif
     uint64_t size() const { return m_size; }
-    bool read(uint64_t offset, void* data, size_t size);
+    // One-off reads from a freshly opened bank do not need the Vita
+    // memory card's streaming read-ahead buffer.
+    bool read(uint64_t offset, void* data, size_t size, bool readAhead = true);
     Reader reader() {
         return [this](uint64_t offset, void* data, size_t size) { return read(offset, data, size); };
     }

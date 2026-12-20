@@ -2,6 +2,8 @@
 #include "ui/our_art.h"
 #include "network/voice.h"
 #include "platform/vita_controls.h"
+#include "platform/settings_ini.h"
+#include <charconv>
 #ifdef __vita__
 #include "platform/vita_video.h"
 #endif
@@ -20,6 +22,7 @@
 #include <string>
 
 #include "game/pc_options.h"
+#include "game/players.h"
 #include "interface/crc.h"
 #include "main/level.h"
 #include "render/display_list.h"
@@ -28,6 +31,47 @@
 #include "game/kbm_bindings.h"
 
 namespace ui {
+// The audio page owns the same device settings on desktop, Android and
+// Vita. Omitted gains, subtitles and sound type still follow the profile.
+void AudioSettings::load(const fsw::ini::Document& doc) {
+    auto read = [&](const char* key, int fallback, int high) {
+        const auto* text = doc.find("audio", key);
+        if (!text) return fallback;
+        int number;
+        const auto end = text->data() + text->size();
+        auto result = std::from_chars(text->data(), end, number);
+        if (result.ec != std::errc{} || result.ptr != end) return fallback;
+        return std::clamp(number, 0, high);
+    };
+    sound = read("sound", -1, 100);
+    music = read("music", -1, 100);
+    speech = read("speech", -1, 100);
+    soundType = read("sound_type", -1, 2);
+    subtitles = read("subtitles", -1, 1);
+    quality = read("quality", 3, 3);
+    mute = read("mute", 0, 1) != 0;
+    voice = read("voice", 0, 2);
+    const auto* key = doc.find("audio", "voice_key");
+    voiceKey = key ? *key : "V";
+    publish(soundType);
+}
+
+void AudioSettings::save(fsw::ini::Document& doc) const {
+    auto write = [&](const char* key, int value) {
+        if (value >= 0) doc.set("audio", key, std::to_string(value));
+    };
+    write("sound", sound);
+    write("music", music);
+    write("speech", speech);
+    write("sound_type", soundType);
+    write("subtitles", subtitles);
+    write("quality", quality);
+    write("mute", mute);
+    write("voice", voice);
+    doc.set("audio", "voice_key", voiceKey);
+    if (*ChosenLanguageCode()) doc.set("game", "language", ChosenLanguageCode());
+}
+
 DisplaySettings& DisplayOptions() {
     static DisplaySettings settings;
     return settings;
@@ -311,24 +355,36 @@ void touchMenu() {
 void extras() {
     auto& o = Options();
     Page p("ExtrasMenu", u"PC EXTRAS", .16f, .62f);
-    p.toggle("Stressed voices", .21f, o.stressedVoices, .76f);
+    auto gameplay = [&p](const char* name, float y, bool PcOptions::*field) {
+        p.choice(name, y, [field](int d) {
+            auto preferred = SavedOptions();
+            if (d) {
+                preferred.*field = !(preferred.*field);
+                SetPreferredOptions(preferred, fsw::coop::Lockstep());
+            }
+            return preferred.*field ? "On" : "Off";
+        }, true, .76f);
+    };
+    gameplay("Stressed voices", .21f, &PcOptions::stressedVoices);
     p.toggle("Lasting bullet holes", .27f, o.lastingBulletHoles, .76f);
     p.toggle("Visible flies", .33f, o.visibleFlies, .76f);
     p.toggle("Burning buildings", .39f, o.burningBuildings, .76f);
-    p.toggle("Faster AI awareness", .45f, o.fasterAiAwareness, .76f);
-    p.toggle("Body limit", .51f, o.bodyLimit, .76f);
+    gameplay("Faster AI awareness", .45f, &PcOptions::fasterAiAwareness);
+    gameplay("Body limit", .51f, &PcOptions::bodyLimit);
     // the PC version's window reflections and scenery props on a PS2 install upgraded with the PC data
     // (Auto: on when the PC data is installed; notes/ASSETS.md section 10)
     p.choice("PC art", .57f, labels(o.pcArt, {"Auto", "On", "Off"}));
     p.finish(.65f, [] {
         PcOptions defaults;
-        Options().stressedVoices = defaults.stressedVoices;
-        Options().lastingBulletHoles = defaults.lastingBulletHoles;
-        Options().visibleFlies = defaults.visibleFlies;
-        Options().burningBuildings = defaults.burningBuildings;
-        Options().fasterAiAwareness = defaults.fasterAiAwareness;
-        Options().bodyLimit = defaults.bodyLimit;
-        Options().pcArt = defaults.pcArt;
+        auto preferred = SavedOptions();
+        preferred.stressedVoices = defaults.stressedVoices;
+        preferred.lastingBulletHoles = defaults.lastingBulletHoles;
+        preferred.visibleFlies = defaults.visibleFlies;
+        preferred.burningBuildings = defaults.burningBuildings;
+        preferred.fasterAiAwareness = defaults.fasterAiAwareness;
+        preferred.bodyLimit = defaults.bodyLimit;
+        preferred.pcArt = defaults.pcArt;
+        SetPreferredOptions(preferred, fsw::coop::Lockstep());
     });
 }
 
@@ -374,7 +430,16 @@ void scaling() {
     auto& s = DisplayOptions();
     Page p("ScalingMenu", u"RENDERING", .15f, .7f);
     constexpr float y0 = .16f, step = .0575f;
-    p.toggle("Dynamic resolution", y0, s.dynamic);
+    auto scalingMode = [&p](const char* name, float y, int& value) {
+        p.choice(name, y, [&value](int d) {
+            if (d) {
+                value = !value;
+                MenuManager()->RefreshCurrMenu();  // the Render scale label follows the active mode
+            }
+            return value ? "On" : "Off";
+        }, true);
+    };
+    scalingMode("Dynamic resolution", y0, s.dynamic);
     p.choice("Target FPS", y0 + step, [&s](int d) {
         constexpr int values[] = {25, 30, 40, 50, 60, 90, 120};
         cycle(s.target, values, d);
@@ -389,11 +454,11 @@ void scaling() {
     // resolution set their own
     p.choice("Render scale", y0 + 3 * step, [&s](int d) -> std::string {
         constexpr int values[] = {50, 60, 67, 75, 80, 90, 100};
-        cycle(s.renderScale, values, d);
         if (s.dynamic || s.fsr) return s.dynamic ? "Dynamic" : "FSR 1";
+        cycle(s.renderScale, values, d);
         return std::to_string(s.renderScale) + "%";
     });
-    p.toggle("FSR 1 upscaling", y0 + 4 * step, s.fsr);
+    scalingMode("FSR 1 upscaling", y0 + 4 * step, s.fsr);
     p.choice("Anisotropy", y0 + 5 * step, [&s](int d) {
         constexpr int values[] = {1, 2, 4, 8, 16};
         cycle(s.anisotropy, values, d);
@@ -462,8 +527,7 @@ void display() {
     p.toggle("V-sync", first + 3 * step, s.vsync);
     // (the game's speed never follows it: above the 60 Hz tick, smooth motion fills the frames between ticks)
     p.choice("Frame cap", first + 4 * step, [&s](int d) {
-        constexpr int limits[] = {0, 30, 50, 60, 120, 144, 165, 240};
-        cycle(s.fps, limits, d);
+        cycle(s.fps, fsw::display::frameCaps, d);
         return s.fps ? std::to_string(s.fps) : "Unlocked";
     });
     p.choice("Colours", first + 5 * step, labels(s.tone, {"Port", "PS2", "PC"}));
@@ -756,10 +820,11 @@ void OpenDisplayMenu() {
     p.button("ExtrasButton", u"PC extras", .665f, extras, .19f);
     p.finish(.665f, [&s] {
         DisplaySettings defaults;
+        defaults.internalHeight = defaults.defaultHeight(s.screen.native.second);
         defaults.screen = std::move(s.screen);
         defaults.apply = std::move(s.apply);
         s = std::move(defaults);
-        Options() = {};
+        SetPreferredOptions({}, fsw::coop::Lockstep());
     });
 #endif
 }
@@ -907,6 +972,7 @@ void LayoutAudioMenu(CUIMenu& menu) {
         a.subtitles = DefaultSubtitles();  // DefaultAudioMenu: HUDSubtitleManager on in the retail build
         a.soundType = 1;
         a.mute = false;
+        a.voice = 0;
         a.quality = 3;
         SetGameOptions(SettingsGameOptions());
     });

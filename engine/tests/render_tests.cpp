@@ -10,6 +10,7 @@
 
 #include "interface/font.h"
 #include "import/ps2/layer.h"
+#include "render/blur_kernel.h"
 #include "render/compact_texture.h"
 #include "platform/gxm_texture.h"
 #include "platform/gxm_alpha.h"
@@ -146,7 +147,59 @@ static void Tests() {
     CHECK(fromRegs.blend.src == BlendFactor::SrcAlpha && fromRegs.blend.dst == BlendFactor::One);
 }
 
+static void SceneReadVisibility() {
+    DisplayList list;
+    DrawState heat;
+    heat.texture = kSceneColour;
+    heat.wide = true;
+    const uint16_t tri[] = {0, 1, 2};
+    auto skip = [&] { return gxm::OutsideSceneReads(list, list.sceneCopyAt(), 960, 544); };
+    CHECK(!skip());
+    Vertex outside[] = {{-200, 100}, {-200, 110}, {-300, 100}};
+    outside[2].w = 2;
+    list.addIndexed(heat, outside, 3, tri, 3);
+    CHECK(skip());
+    list.split = true;
+    CHECK(!skip());
+    list.split = false;
+    // A second hidden emitter across the screen is still invisible.
+    Vertex right[] = {{900, 100}, {900, 110}, {950, 120}};
+    list.addIndexed(heat, right, 3, tri, 3);
+    CHECK(skip());
+    // All three vertices outside, but the triangle crosses the view.
+    right[2].x = -200;
+    list.addIndexed(heat, right, 3, tri, 3);
+    CHECK(!skip());
+    list.clear();
+    // Perspective and the widened projection both matter at the edge.
+    outside[2].x = -100;
+    list.addIndexed(heat, outside, 3, tri, 3);
+    CHECK(!skip());
+}
+
 static void DrawViewMapping() {
+    CHECK(gxm::WorldTileInset(0, 12, true) == 0);
+    CHECK(gxm::WorldTileInset(1, 12, true) == 32);
+    CHECK(gxm::WorldTileInset(11, 12, true) == 32);
+    CHECK(gxm::WorldTileInset(11, 12, false) == 0);
+    CHECK(gxm::WorldTileInset(12, 12, true) == 0);
+    CHECK(gxm::WorldTileInset(1, 0, true) == 0);
+    CHECK(gxm::HalfBloomRows(272, true) == 256);
+    CHECK(gxm::HalfBloomRows(272, false) == 272);
+    CHECK(gxm::HalfBloomRows(544, true) == 544);
+    CHECK(gxm::HalfBloomRows(204, true) == 204);
+    DisplayList borders;
+    borders.addEffect(PcBloomPasses({}));
+    CHECK(!gxm::CoveredTiles(borders, 960, 544, 1));
+    borders.cinematicBorders = true;
+    CHECK(gxm::CoveredTiles(borders, 960, 544, 1));
+    CHECK(!gxm::CoveredTiles(borders, 960, 544, 0));
+    CHECK(!gxm::CoveredTiles(borders, 720, 408, 1));
+    borders.split = true;
+    CHECK(!gxm::CoveredTiles(borders, 960, 544, 1));
+    borders.split = false;
+    borders.addEffect(PcFowPasses({}));
+    CHECK(!gxm::CoveredTiles(borders, 960, 544, 2));
     gxm::DrawView cached;
     DrawState s;
     Viewport screen{0, 0, 960, 544};
@@ -578,7 +631,12 @@ static void List() {
     CHECK(out[0].modelView[3][0] == 14 && palette[0] == 2);
     old.addMeshUniforms(oldPose, pose);
     now.writePose(out, palette, &old, .5f);
-    CHECK(out[0].modelView[3][0] == 14);
+    CHECK(out[0].modelView[3][0] == 12 && palette[0] == 1.5f);  // another run of the same palette
+    oldPose.mode[3] = old.addBones(bones + 1, 1);
+    old.addMeshUniforms(oldPose, pose);
+    now.writePose(out, palette, &old, .5f);
+    CHECK(out[0].modelView[3][0] == 14 && palette[0] == 2);  // ambiguous palettes
+    oldPose.mode[3] = 0;
     // Interpolation can be the first reader of both views.
     old.clear();
     now.clear();
@@ -1105,6 +1163,29 @@ static void Lod() {
 
 // Full-screen effects: the translated FSBLOOM / FSBLUR passes, the GS-arithmetic CPU reference on synthetic frames,
 // and the display list's effect draws
+// Evaluate both bilinear kernels on unit impulses, including clamped
+// edges. An upsample to full resolution does not have this equivalence.
+static void HalfSizeBlur() {
+    for (int blurs = 1; blurs <= 8; ++blurs) {
+        const auto original = fsw::render::BlurKernel::make(blurs, 1.04f);
+        const auto compact = original.halfSize();
+        CHECK(compact.taps <= 5 && compact.gain == original.gain);
+        for (int at = 0; at < 11; ++at) {
+            for (int impulse = 0; impulse < 11; ++impulse) {
+                auto sample = [&](const fsw::render::BlurKernel& k) {
+                    float sum = 0;
+                    for (unsigned i = 0; i < k.taps; ++i) {
+                        const float x = std::clamp(at + k.offset[i] * .5f, 0.f, 10.f);
+                        sum += k.weight[i] * std::max(0.f, 1.f - std::fabs(x - impulse));
+                    }
+                    return sum;
+                };
+                CHECK(std::fabs(sample(original) - sample(compact)) < 1.e-6f);
+            }
+        }
+    }
+}
+
 static void Effects() {
     // Render_Xbox's FIX values with the m1_500 sky (g_Intensity, g_Brightness, g_IntensityScale from PCSX2)
     BloomParams bp;
@@ -1285,6 +1366,55 @@ static void FogBounds() {
     CHECK(!gxm::FullyFogged(u, extent));
 }
 
+static void FaintParticles() {
+    PreparedTexture data;
+    data.bits = 4;
+    data.offset = 64;
+    data.bytes.resize(64 + 128);
+    data.bytes[1] = data.bytes[64] = 255;
+    data.bytes[63] = 75;
+    CHECK(gxm::MaxTextureAlpha(data) == 75);
+    data.bits = 8;
+    CHECK(gxm::MaxTextureAlpha(data) == 255);
+    data.offset = 1024;
+    data.bytes.resize(1024);
+    data.bytes[1023] = 127;
+    CHECK(gxm::MaxTextureAlpha(data) == 127);
+    data.bits = 16;
+    CHECK(gxm::MaxTextureAlpha(data) == 128);
+    data.bits = 32;
+    CHECK(gxm::MaxTextureAlpha(data) == 255);
+
+    DrawState s;
+    s.texAlpha = true;
+    s.alphaTest = CompareOp::Greater;
+    s.alphaRef = 4;
+    Vertex v[12]{}, out[12]{};
+    for (int i = 0; i < 12; ++i) {
+        v[i].x = float(i);
+        v[i].a = 6;
+    }
+    v[2].a = v[7].a = 7;
+    CHECK(gxm::CullFaintTriangles(s, 75, v, out) == 6);
+    for (int i = 0; i < 6; ++i) CHECK(out[i].x == float(i < 3 ? i : i + 3));
+    CHECK(gxm::CullFaintTriangles(s, 75, v, {out, 9}) == 12);
+    CHECK(gxm::CullFaintTriangles(s, 75, {v, 11}, out) == 11);
+    CHECK(gxm::CullFaintTriangles(s, 128, v, out) == 12);
+    CHECK(gxm::CullFaintTriangles(s, 70, v, out) == 0);
+    CHECK(gxm::CullFaintTriangles(s, 71, v, out) == 6);  // exactly on the guard
+    auto keep = [&](auto change) {
+        auto other = s;
+        change(other);
+        CHECK(gxm::CullFaintTriangles(other, 75, v, out) == 12);
+    };
+    keep([](auto& d) { d.alphaTest = CompareOp::GreaterOrEqual; });
+    keep([](auto& d) { d.alphaFail = AlphaFail::RgbOnly; });
+    keep([](auto& d) { d.texAlpha = false; });
+    keep([](auto& d) { d.texFunc = TexFunc::Decal; });
+    keep([](auto& d) { d.combine = TextureCombine::Clouds; });
+    keep([](auto& d) { d.stencil = StencilMode::Increment; });
+}
+
 static void CutoutAlpha() {
     // cutout.fp uses the same rounded bytes as fv_1m10, including
     // intermediate vertex alpha during fades. PC and 1555 textures
@@ -1349,6 +1479,31 @@ static void MeshAlphaBounds() {
     s.colourMask = 7;
     s.blend = {true, BlendFactor::SrcAlpha, BlendFactor::OneMinusSrcAlpha};
     CHECK(gxm::ZeroAlphaPreservesTarget(s));
+    {
+        auto sky = s;
+        sky.lod.gradients = true;
+        CHECK(!gxm::ShortSky(sky, true));
+        sky.combine = TextureCombine::Clouds;
+        CHECK(gxm::ShortSky(sky, true) && !gxm::ShortSky(sky, false));
+        sky.colourMask = 15;
+        CHECK(!gxm::ShortSky(sky, true));
+        sky.colourMask = 7;
+        sky.depthWrite = true;
+        CHECK(!gxm::ShortSky(sky, true));
+        sky.depthWrite = false;
+        sky.combine = TextureCombine::Dome;
+        CHECK(!gxm::ShortSky(sky, false));
+        sky.alphaTest = CompareOp::GreaterOrEqual;
+        CHECK(gxm::ShortSky(sky, false));
+        sky.alphaRef = 1;
+        CHECK(!gxm::ShortSky(sky, false));
+        sky.alphaRef = 0;
+        sky.fog = true;
+        CHECK(!gxm::ShortSky(sky, false));
+        sky.fog = false;
+        sky.lod.gradients = false;
+        CHECK(!gxm::ShortSky(sky, false));
+    }
     for (unsigned dst = 0; dst <= 255; ++dst)
         CHECK(evalNative(s.blend, 255, float(dst), 0, 1) == dst);
     auto reject = [&](auto change) {
@@ -1489,6 +1644,21 @@ static void DualInstances() {
     CHECK(!gxm::ShadeDualBatch(parts, keys, result));
 }
 
+static void FogDepth() {
+    fsw::render::MeshUniforms u{};
+    u.proj[2][3] = 1;
+    for (int r = 0; r < 4; ++r) u.modelView[r][2] = r * .125f - .25f;
+    CHECK(fsw::gxm::PerspectiveDepth(u));
+    float clip[4][4];
+    fsw::render::ModelClip(u, clip);
+    for (int r = 0; r < 4; ++r) {
+        CHECK(clip[r][3] == u.modelView[r][2]);
+        u.proj[r][3] += .5f;
+        CHECK(!fsw::gxm::PerspectiveDepth(u));
+        u.proj[r][3] -= .5f;
+    }
+}
+
 static void SimpleDual() {
     MeshUniforms u{};
     u.mode[0] = kMeshDual;
@@ -1506,6 +1676,13 @@ static void SimpleDual() {
     b.mode[2] |= kMeshAdditive;
     b.lights[0] = 1;
     CHECK(gxm::SimpleDual(b));
+    CHECK(!gxm::SimpleDual(b, true));
+    b.mode[2] |= kMeshSkinned;
+    CHECK(gxm::SimpleDual(b, true));
+    b.lights[1] = 1;
+    CHECK(!gxm::SimpleDual(b, true));
+    b.lights[1] = 0;
+    b.mode[2] &= ~kMeshSkinned;
     for (int flag : {kMeshLightOnly, kMeshUnlit, kMeshSkinned, kMeshEnv, kMeshFog}) {
         b.mode[2] ^= flag;
         CHECK(!gxm::SimpleDual(b));
@@ -1555,6 +1732,25 @@ static void LightmapMerge() {
     for (int i = 0; i < 3; ++i) bindings[i].set(u[i]);
     CHECK(LightmapPassesWhy(d, 3, bindings, 3) == 0);
     CHECK(LightmapPassesWhy(shared, 3, bindings, 1) == 0);
+    Draw pc[] = {d[0], d[2]}, inputs[3];
+    pc[0].state.combine = TextureCombine::Lightmap;
+    pc[0].state.secondTexture = 9;
+    for (auto& draw : pc) draw.state.lod.gradients = draw.state.depthWrite = true;
+    CHECK(PcLightmapPair(pc, 2, bindings, 3, inputs));
+    CHECK(inputs[0].state.texture == 7 && inputs[1].state.texture == 9 && inputs[2].state.fog);
+    CHECK(!PcLightmapPair(pc, 1, bindings, 3, inputs));
+    CHECK(!PcLightmapPair(pc, 2, bindings, 2, inputs));
+    auto rejectsPair = [&](auto change) {
+        Draw pair[] = {pc[0], pc[1]};
+        change(pair);
+        return !PcLightmapPair(pair, 2, bindings, 3, inputs);
+    };
+    CHECK(rejectsPair([](Draw* p) { p[1].mesh.geometry++; }));
+    CHECK(rejectsPair([](Draw* p) { p[1].state.depthWrite = false; }));
+    CHECK(rejectsPair([](Draw* p) { p[0].state.secondTexture = 0; }));
+    CHECK(rejectsPair([](Draw* p) { p[0].state.combine = TextureCombine::Clouds; }));
+    CHECK(rejectsPair([](Draw* p) { p[0].state.alphaTest = CompareOp::Greater; }));
+    CHECK(rejectsPair([](Draw* p) { p[1].state.blend.dst = BlendFactor::Zero; }));
     shared[2].mesh.layer = 1;
     CHECK(LightmapPassesWhy(shared, 3, bindings, 1) == LightmapPassesWhy(shared, 3, u, 1));
     CHECK(!LightmapPasses(shared, 3, u, 1));
@@ -1670,10 +1866,9 @@ static void HighRefresh() {
     viewAt(0.1f, 0.05f, v1);  // 10 cm and 2.9 degrees in a tick
     const float world[4][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {2, 0, 8, 1}};
     const float t = 0.25f;
-    // the expected model-view: the world matrix through the linearly blended view
+    // The camera translates in world space and turns without scaling the world.
     float vt[4][4], expect[4][4];
-    for (int r = 0; r < 4; ++r)
-        for (int k = 0; k < 4; ++k) vt[r][k] = v0[r][k] + (v1[r][k] - v0[r][k]) * t;
+    viewAt(.1f * t, 2 * std::atan2(t * std::sin(.025f), 1 - t + t * std::cos(.025f)), vt);
     modelView(world, vt, expect);
     auto near = [](const float (&a)[4][4], const float (&b)[4][4], float eps) {
         for (int r = 0; r < 4; ++r)
@@ -1714,7 +1909,14 @@ static void HighRefresh() {
     now.writePose(out, bones, &old, t, verts.data());
     CHECK(near(out[0].modelView, expect, 1e-4f));  // blended by its own two poses
     CHECK(near(out[1].modelView, expect, 1e-4f));  // held in the world, seen through the blended camera
-    CHECK(near(out[2].modelView, expect, 1e-4f));  // (no camera: the pose blend alone)
+    // Without a camera the two model-views still interpolate directly.
+    float linear[4][4];
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j)
+            linear[i][j] = v0[i][j] + (v1[i][j] - v0[i][j]) * t;
+    float direct[4][4];
+    modelView(world, linear, direct);
+    CHECK(near(out[2].modelView, direct, 1e-4f));
     // the CPU-projected vertex lands where the blended camera projects the point
     {
         float vv[3], clip[4];
@@ -1737,6 +1939,58 @@ static void HighRefresh() {
     now.writePose(out, bones, &old, 1, verts.data());
     CHECK(!std::memcmp(out[0].modelView, now.meshUniforms()[0].modelView, sizeof out[0].modelView));
     CHECK(!std::memcmp(verts.data(), now.vertices().data(), verts.size() * sizeof(Vertex)));
+
+    // The skin palette is bind * joint world. The point (1,0,0)
+    // must follow the joint's translation while its axes turn by 90 degrees.
+    {
+        const float bind[1][16] = {{1,0,0,0, 0,1,0,0, 0,0,1,0, -1,0,0,1}};
+        const float before[1][16] = {{1,0,0,0, 0,1,0,0, 0,0,1,0, 9,0,0,1}};
+        const float after[1][16] = {{0,0,-1,0, 0,1,0,0, 1,0,0,0, 11,0,1,1}};
+        const PoseId id{&scene, 1, 0, 3, 1};
+        DisplayList a, b;
+        a.addBones(before, 1, bind);
+        b.addBones(after, 1, bind);
+        a.addMeshUniforms({}, id);
+        b.addMeshUniforms({}, id);
+        for (float alpha : {.25f, .5f, .75f}) {
+            b.writePose(out, bones, &a, alpha);
+            CHECK(std::abs(bones[0]*bones[0] + bones[2]*bones[2] - 1) < 1e-5f);
+            CHECK(std::abs(bones[12] + bones[0] - (10 + alpha)) < 1e-5f);
+            CHECK(std::abs(bones[14] + bones[2]) < 1e-5f);
+        }
+        b.writePose(out, bones, &a, 1);
+        CHECK(!std::memcmp(bones, after, sizeof bones));
+        // PC palette visibility changes snap even when the part is near the origin.
+        const fsw::scene::Mat4 visible;
+        fsw::scene::Mat4 hidden;
+        for (auto& row : hidden.m) for (float& x : row) x = 0;
+        CHECK(pb::Pose(hidden, visible, .5f).m[0][0] == 1 && pb::Pose(visible, hidden, .5f).m[0][0] == 0);
+    }
+    // A rigid attachment and a CPU-projected particle translate by a metre
+    // while the view turns. Reusing a particle slot starts at the new pose.
+    {
+        DisplayList a, b;
+        float moved[4][4];
+        std::memcpy(moved, world, sizeof world);
+        moved[3][0] += 1;
+        build(a, v0, 5, world);
+        build(b, v1, 5, moved);
+        a.recordParticle(0, 3, 7, 8, .2f);
+        b.recordParticle(0, 3, 7, 8, .3f);
+        auto vb = b.vertices();
+        b.writePose(out, bones, &a, t, vb.data());
+        moved[3][0] = world[3][0] + t;
+        float attachment[4][4];
+        modelView(moved, vt, attachment);
+        CHECK(near(out[0].modelView, attachment, 1e-4f));
+        const float x = attachment[3][0] * 600 + (kFrameWidth / 2) * attachment[3][2];
+        CHECK(std::abs(vb[0].x - x) < .01f && std::abs(vb[0].w - attachment[3][2]) < 1e-4f);
+        a.clear();
+        build(a, v0, 5, world);
+        a.recordParticle(0, 3, 7, 7, .2f);
+        b.writePose(out, bones, &a, t, vb.data());
+        CHECK(std::abs(vb[0].x - x) > 1);
+    }
 
     // a jump: the object 10 m further in one tick shows where it is now (through the blended camera)
     {
@@ -1810,6 +2064,7 @@ int main() {
     Remap();
     Blend();
     Tests();
+    SceneReadVisibility();
     DrawViewMapping();
     Layout();
     Submission();
@@ -1823,13 +2078,16 @@ int main() {
     Vif();
     Vu1();
     Lod();
+    HalfSizeBlur();
     Effects();
     FogOfWar();
     FogBounds();
+    FaintParticles();
     CutoutAlpha();
     MeshAlphaBounds();
     DualColours();
     DualInstances();
+    FogDepth();
     SimpleDual();
     LightmapMerge();
     if (g_failures == 0) std::puts("render_tests: ok");

@@ -45,8 +45,18 @@ void OverrideBody(const char* key, const std::u16string& a, const std::u16string
     if (!LocationStringExists(Crc(key)) ||
         !LocationFormatStringArray(text, 400, LocationGetString(Crc(key)), args, b.empty() ? 1 : 2))
         return;
-    if (auto* box = MenuManager()->GetCurrMenu())
-        if (auto* line = box->FindControl(Crc("TheText"))) line->SetPropertyW(Crc("Text"), text);
+    // UIMessageBoxOverrideBodyText 0x1e7060. A box opened with a zero
+    // body key hides the label until the formatted text is installed.
+    auto* box = MenuManager()->GetCurrMenu();
+    auto* line = box ? box->FindControl(Crc("TheText")) : nullptr;
+    if (!line) return;
+    SetInt(line, "Text", 0);
+    line->SetPropertyW(Crc("Text"), text);
+    SetInt(line, "Hidden", 0);
+    if (std::char_traits<char16_t>::length(text) > 120) {
+        line->SetProperty(Crc("YPos"), .3f);
+        if (auto* header = box->FindControl(Crc("TheHeader"))) header->SetProperty(Crc("YPos"), .25f);
+    }
 }
 
 // CUIFriendsManager: entries +8 (0x38 bytes: XUID, name, state), +0 the selection, +4 the count, +0x15e8 /

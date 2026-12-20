@@ -330,6 +330,7 @@ struct Resources::State {
         retire(e.range);
         const unsigned w = image->width, h = image->height;
         const size_t levels = image->levels.size();
+        e.value.maxAlpha = MaxTextureAlpha(data);
         if (data.format) {
             // UBC1 / UBC3 blocks the launcher stored in the swizzled order (vita_formats.h)
             if (!pool.allocate(data.bytes.size(), e.range)) return false;
@@ -401,6 +402,7 @@ struct Resources::State {
         e.value.bits = 32;
         e.value.fullAlpha = false;
         e.value.minAlpha = lowest;
+        e.value.maxAlpha = 255;
         e.value.version = image.version;
         store.uploaded(id);
         return true;
@@ -449,7 +451,10 @@ struct Resources::State {
         const bool narrow = std::all_of(src->indices.begin(), src->indices.end(),
                                         [](uint32_t v) { return v < render::shortMeshLimit; });
         const unsigned count = src->vertices.size() / src->stride;
-        const unsigned stride = !rigid ? src->stride : RigidStream::compact(src->vertices.data(), count) ?
+        const bool palette = !rigid && compactPalette && src->stride == sizeof(MeshVertex) &&
+                             PaletteStream::accepts(src->vertices.data(), count);
+        const unsigned stride = palette ? PaletteStream::stride : !rigid ? src->stride :
+            RigidStream::compact(src->vertices.data(), count) ?
             RigidStream::compactStride : RigidStream::stride;
         const unsigned offset = (count * stride + 3) & ~3u;
         if (!pool.allocate(offset + src->indices.size() * (narrow ? 2 : 4), e.range)) return false;
@@ -457,6 +462,8 @@ struct Resources::State {
         RigidStream stream(dst, stride);
         if (rigid) {
             stream.append(src->vertices.data(), count, 0);
+        } else if (palette) {
+            PaletteStream::write(dst, src->vertices.data(), count);
         } else std::memcpy(dst, src->vertices.data(), src->vertices.size());
         if (narrow) std::copy(src->indices.begin(), src->indices.end(), reinterpret_cast<uint16_t*>(dst + offset));
         else std::memcpy(dst + offset, src->indices.data(), src->indices.size() * 4);

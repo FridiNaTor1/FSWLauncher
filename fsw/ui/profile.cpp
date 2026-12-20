@@ -183,6 +183,9 @@ void SetSettingsGameOptions(const CGameOptions& profile) {
 // GameState::SetGameOptions 0x168f68
 void SetGameOptions(const CGameOptions& profile) {
     const auto o = withAudioSettings(profile);
+    // ConfirmedLaunchMainMenu copies the profile block before applying it. Do
+    // the same on a direct load, profile change or cancelled options edit.
+    SetSettingsGameOptions(profile);
     AdjustSoundLevel(o.sound);
     AdjustMusicLevel(o.music);
     AdjustSpeechLevel(o.speech);

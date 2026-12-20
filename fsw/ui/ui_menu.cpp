@@ -651,7 +651,10 @@ bool CUIMenu::ProcessMessage(const CUIMessage& m) {
             CallHelperFunction(startFunction);
             return true;
         }
-        // (Square in a multiplayer pause menu boots a player: no network game here)
+        if (m.msg == kMsgX && updateFunction == CalcStrCRC("UPDATE_OPTIONS_MENU")) {
+            CallHelperFunction(CalcStrCRC("APPLY_OPTIONS_MENU"));
+            return true;
+        }
         if (!m_focus) return false;
         m_focus->ProcessMessage({m.cls, m.msg, 0});
         return true;

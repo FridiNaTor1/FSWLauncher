@@ -28,5 +28,6 @@ public:
     static bool Needed(const GameSimWorld& sim);
     void Build(const scene::Scene& sc, const LevelData& data, const scene::Vec3& eye, bool parallel);
     void Apply(GameSimWorld& sim, ZeroWorld& world) const;
+    void CollectDrawOccluders(scene::Scene& sc, const scene::Vec3& eye) const;
 };
 }  // namespace fsw::game

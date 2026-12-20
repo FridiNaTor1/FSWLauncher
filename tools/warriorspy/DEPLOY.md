@@ -255,7 +255,7 @@ the new server upgrades the database from schema 2 to 3 (two new tables,
 Back up `/var/lib/warriorspy/` first anyway (as above). `--rollback` works
 after the upgrade: the previous release ignores the two new tables (it marks
 the database schema 2 again; the next upgrade keeps the friends rows). Two new `[limits]` keys have defaults and need no config change:
-`friend_ops` (friends commands per second per connection, burst 10) and
+`friend_ops` (friends commands per second per account, burst 10) and
 `invite_seconds` (how long a game invite stays valid, 600). Older game
 builds keep working (they never send the friends commands); players need
 a build with the friends list to see it. No new ports.
@@ -416,7 +416,7 @@ channel handshakes (2 per second per address, burst 10), website requests
 (16 per address), UDP packets per address (100/s), NAT sessions, relay
 sessions (1024, 8 per address), relay bandwidth (128 KiB/s and 400
 datagrams/s per player, 32 MiB/s in total), relay idle time (60 s) and
-lifetime (12 h), friends commands (`friend_ops`, 1 per second per connection,
+lifetime (12 h), friends commands (`friend_ops`, 1 per second per account,
 burst 10), game invite lifetime (`invite_seconds`, 600), cross-save (`cloud_*`, above) and admin
 actions (`admin_ops`, 2 per second per admin, burst 20). Restart the service after editing.
 

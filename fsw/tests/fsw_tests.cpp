@@ -501,7 +501,8 @@ static void testReplayFiles(const fs::path& root) {
     for (const auto* name : {"Replay-E", "Replay-B", "Replay-A", "Replay-C", "Replay-D", "Replay-0.tmp",
                              "Replay-0Solo", "Replay-0Coop", "Training-Replay-0", "Kilo.sav", "replay-0"})
         CHECK(bolttest::writeFile(dir / name, {1}));
-    fs::create_directory(dir / "Replay-0");
+    // Keep the directory distinct from replay-0 even on case-insensitive volumes.
+    CHECK(fs::create_directory(dir / "Replay-Dir"));
     saves.UpdateUserSavedFileList("Second");
     CHECK(saves.UserReplays().empty());
     saves.UpdateUserSavedFileList("First");
@@ -617,7 +618,7 @@ static void testReplayFiles(const fs::path& root) {
     // PC CheckReplayName: only the same name asks (one file on every system: case-insensitive)
     CHECK(saves.SaveUserReplay("First", "Replay-A", recording) == Result::ConfirmOverwrite);
     CHECK(saves.SaveUserReplay("First", "Replay-a", recording) == Result::ConfirmOverwrite);
-    for (auto name : {"Kilo.sav", "Replay-../x", "Replay-Invalid.tmp", "Replay-Solo", "Replay-0"})
+    for (auto name : {"Kilo.sav", "Replay-../x", "Replay-Invalid.tmp", "Replay-Solo", "Replay-0", "Replay-Dir"})
         CHECK(saves.SaveUserReplay("First", name, recording, true) == Result::Failed);
     CHECK(saves.SaveUserReplay("First", "Replay-New", parsed, true) == Result::Failed);
     CHECK(fs::exists(dir / "Replay-A") && !fs::exists(dir / "Replay-New"));

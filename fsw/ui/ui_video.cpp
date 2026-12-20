@@ -20,6 +20,7 @@
 #include "media/pss.h"
 #ifdef __vita__
 #include "platform/vita_movie.h"
+#include "platform/vita_pcm.h"
 #include "platform/vita_panels.h"
 #endif
 #include "mmi/audio.h"
@@ -99,12 +100,14 @@ bool AnyButton() {
 
 }  // namespace
 
+#ifndef __vita__
 static bool OpenMovie(fsw::media::Bink& movie, const std::filesystem::path& name) {
     // The two Xbox logos and six looping menu panels live in Shell.pak.
     if (auto* entry = ZeroFile::FindMemFile(name.filename().string().c_str()))
         return movie.open(name, {entry->data, entry->size});
     return movie.open(fsw::pc::filePath(name.string()));
 }
+#endif
 
 bool PlayMovie(const char* gamePath) {
     // QoL (Android touch): a tap skips the movie (ui/touch_ui.h), no buttons over it
@@ -118,7 +121,12 @@ bool PlayMovie(const char* gamePath) {
     for (char& c : ext) c = char(std::tolower(static_cast<unsigned char>(c)));
     const bool pc = languageCopy ? ext == ".bik" : fsw::pc::installed();
     const auto file = languageCopy ? MMI::GetBOLTPath() / (gamePath + 5)
-                      : pc ? fsw::pc::filePath(gamePath) : MMI::MakePlatformFilePath(gamePath);
+#ifdef __vita__
+                      : pc ? MMI::GetBOLTPath() / fsw::vita::ipuMoviePath(gamePath)
+#else
+                      : pc ? fsw::pc::filePath(gamePath)
+#endif
+                      : MMI::MakePlatformFilePath(gamePath);
     auto* mixer = MMI::AudioMixer();
 #ifdef __vita__
     fsw::vita::AvcMovie movie;
@@ -357,6 +365,56 @@ void CVideoPlayer::Load(uint32_t video, bool once) {
         }
     }
     if (fsw::pc::installed()) {
+#ifdef __vita__
+        if (v.type == 0) {
+            PlayMovie(v.name);
+            return;
+        }
+        if (v.member < 0) {
+            m_panel = true;
+            m_v0 = fsw::VideoPanelV0(v);
+            m_ended = false;
+            return;
+        }
+        const auto& root = MMI::GetBOLTPath();
+        const auto base = root / fsw::vita::ipuMoviePath(v.name);
+        const auto index = v.panelReel() ? root / fsw::vita::panelInfo : std::filesystem::path(base.string() + ".avc");
+        fsw::vita::Movie info;
+        if (!std::ifstream(index, std::ios::binary).read(reinterpret_cast<char*>(&info), sizeof info) ||
+            !info.valid() || info.frames > 72000) {
+            MMI::BootLog("CVideoObject::Load: no prepared movie %s", v.name);
+            return;
+        }
+        MMI::IPUSTREAM::FrameDecoder decoder;
+        if (v.panelReel()) {
+            auto reel = std::make_shared<fsw::vita::PanelReel>();
+            if (!reel->open(root / fsw::vita::panelPath, info.width, info.height, info.frames)) return;
+            decoder = [reel](int i, uint8_t* out) { return reel->decode(i, out); };
+        } else {
+            auto frames = std::make_shared<fsw::vita::AvcFrames>();
+            frames->name = v.name;
+            if (!frames->open(base, info.width, info.height, info.frames, 4)) return;
+            decoder = [frames](int i, uint8_t* out) { return frames->decode(i, out); };
+            m_audio = std::make_unique<MMI::AudioSample>();
+            m_audio->info.rate = fsw::audio::Mixer::kOutputRate;
+            m_audio->info.flags = MMI::kAudioStream | MMI::kAudioStereo;
+            m_audio->streamData = std::make_shared<std::filesystem::path>(base.string() + ".pcm");
+            m_audio->openStream = [](const MMI::AudioSample& sample) -> std::unique_ptr<fsw::audio::StreamSource> {
+                auto source = std::make_unique<fsw::vita::MoviePcm>(*static_cast<const std::filesystem::path*>(sample.streamData.get()));
+                if (!source->valid()) return {};
+                return source;
+            };
+        }
+        auto stream = std::make_shared<MMI::IPUSTREAM>();
+        if (!stream->OpenFrames(info.width, info.height, info.frames, float(info.rate) / info.scale, std::move(decoder)))
+            return;
+        stream->SetLoop(!once);
+        m_stream = stream;
+        gIPU = stream;
+        m_ended = false;
+        MMI::BootLog("CVideoObject::Load: %s prepared %ux%u, %u pictures", v.name,
+                     unsigned(info.width), unsigned(info.height), unsigned(info.frames));
+#else
         std::string file = fsw::SeparateMovieName(v);
         if (fsw::pc::filePath("Movies/" + file + ".bik").empty()) {
             // The embedded Xbox streams already follow PAL panel order.
@@ -386,6 +444,7 @@ void CVideoPlayer::Load(uint32_t video, bool once) {
         m_movie = std::move(bink);
         m_once = once;
         m_ended = false;
+#endif
         return;
     }
     if (v.type == 0) {
@@ -461,9 +520,19 @@ void CVideoPlayer::Update(uint32_t) {
         if (!m_stream) return;
         // CVideoObject::Update: Play(0.02) per update in SLES-531.14 (0x1ecbe8), Play(1 / 60) in SLUS-211.45
         // (0x1eb8d8): one VBlank of the release's rate.
-        f = m_stream->Play(1.0f / float(MMI::VBlankRate()));
+        float seconds = 1.0f / float(MMI::VBlankRate());
+#ifdef __vita__
+        // Match the desktop Bink clock. Start on picture zero and trigger its
+        // sound only once when picture one spans several VBlanks.
+        const bool preparedPc = fsw::pc::installed();
+        if (preparedPc && !m_ticks++) seconds = 0;
+#endif
+        f = m_stream->Play(seconds);
         auto& shown = m_shown;
         ++shown.updates;
+#ifdef __vita__
+        if (preparedPc && f == 1 && f == shown.last) return;
+#endif
         if (f >= 0 && f != shown.last && f < m_stream->NumFrames()) {
             const int64_t now = std::chrono::duration_cast<std::chrono::microseconds>(
                 std::chrono::steady_clock::now().time_since_epoch()).count();

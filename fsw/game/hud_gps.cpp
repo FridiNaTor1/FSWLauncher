@@ -1,5 +1,6 @@
 #include "game/hud_gps.h"
 #include "game/players.h"
+#include "game/input_map.h"
 
 #include <cmath>
 #include <cstring>
@@ -136,10 +137,11 @@ void CHUDGPS::HandleAxes(CHUDCmd&, int axes, float x, float y, float dt) {
     const HUDGPSLook& look = HUDConfig().gps;
     if (axes == 2) {
         float cx = centre[0], cz = centre[1];
-        const CSettings* st = CSettings::Get();
-        float sx = st->cameraH ? -x : x;
+        // Undo the same player's camera inversion for map scrolling.
+        const auto inversion = CInputMapManager::CameraSettings();
+        float sx = inversion.horizontal ? -x : x;
         if (DeadzoneHelper(&sx)) cx += look.scroll[0] * dims[0] * sx * dt;
-        float sy = st->cameraV ? -y : y;
+        float sy = inversion.vertical ? -y : y;
         if (DeadzoneHelper(&sy)) cz += look.scroll[1] * dims[1] * sy * dt;
         View({cx, 0.0f, cz});
     } else if (axes == 4) {

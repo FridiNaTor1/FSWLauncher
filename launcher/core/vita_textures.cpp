@@ -5,6 +5,7 @@
 #include "render/display_list.h"
 #include "platform/gxm_texture.h"
 #include "import/pc/pak.h"
+#include "import/pc/handheld.h"
 #include <fstream>
 
 namespace fsw::vita {
@@ -38,6 +39,18 @@ static bool pcTextures(const std::filesystem::path& root, const std::string& nam
         if (!writePcTextures(pak, plan, out, [&] { return progress(name); })) return false;
         out.close();
         if (!out) return false;
+    }
+    // The shell has no scene and always uses the original UI cache.
+    if (pak.count(pc::Pak::Descriptor)) {
+        const auto folder = root / pc::handheld::folder;
+        fs::create_directories(folder);
+        auto base = folder / path.filename();
+        std::ofstream graphics(base.replace_extension(".mesh"), std::ios::binary);
+        std::ofstream images(base.replace_extension(".gxm"), std::ios::binary);
+        if (!writeHandheldScene(pak, graphics, images, [&] { return progress(name); })) return false;
+        graphics.close();
+        images.close();
+        if (!graphics || !images) return false;
     }
     std::vector<uint8_t> file;
     {

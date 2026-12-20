@@ -9,9 +9,11 @@
 #include <cstring>
 #ifdef FSW_VITA_MOVIES
 #include "vita_encoder.h"
-extern "C" {
-#include <libswscale/swscale.h>
-}
+#include "import/pc/pak.h"
+#include "interface/crc.h"
+#include <array>
+#include <cctype>
+#include <map>
 #endif
 
 namespace fsw::vita {
@@ -123,9 +125,10 @@ bool ipuMovies(const std::filesystem::path& root, const std::filesystem::path& a
     return true;
 }
 
-bool movie(const std::filesystem::path& path, bool pss, const std::function<bool()>& progress) {
-    Encoder encoder(path);
-    std::ofstream sound(std::filesystem::path(path) += ".pcm", std::ios::binary);
+static bool convert(const std::filesystem::path& path, pc::Bytes embedded, const std::filesystem::path& base,
+                    bool pss, const std::function<bool()>& progress) {
+    Encoder encoder(base);
+    std::ofstream sound(std::filesystem::path(base) += ".pcm", std::ios::binary);
     auto audio = [&](const std::vector<int16_t>& pcm) {
         sound.write(reinterpret_cast<const char*>(pcm.data()), pcm.size() * 2);
         sound.close();
@@ -145,27 +148,108 @@ bool movie(const std::filesystem::path& path, bool pss, const std::function<bool
         if (!input.DecodeYuv([&](const auto& f) { return progress() && encoder.frame(f); })) return false;
     } else {
         media::Bink input;
-        if (!input.open(path) || !audio(input.pcm)) return false;
+        // XMV picture timestamps advance in 1/30 s steps with holds. The export clock
+        // is independent of the launcher's default VBlank rate.
+        if (!input.open(path, embedded, 30) || !audio(input.pcm)) return false;
         info.scale = 100000;
         info.rate = uint32_t(std::lround(input.fps * info.scale));
-        const int w = input.width, h = input.height;
-        if ((w | h) & 1) return false;
-        std::unique_ptr<SwsContext, decltype(&sws_freeContext)> scale(
-            sws_getContext(w,h,AV_PIX_FMT_RGBA,w,h,AV_PIX_FMT_YUV420P,SWS_BILINEAR,nullptr,nullptr,nullptr),
-            sws_freeContext);
-        if (!scale) return false;
-        std::vector<uint8_t> pixels(w*h*3/2);
-        uint8_t* dst[] = {pixels.data(), pixels.data()+w*h, pixels.data()+w*h*5/4, nullptr};
-        int stride[] = {w,w/2,w/2,0};
-        for (int i = 0; i < input.frames; ++i) {
-            if (!progress() || !input.next()) return false;
-            const uint8_t* src[] = {reinterpret_cast<const uint8_t*>(input.pixels.data()),nullptr,nullptr,nullptr};
-            int pitch[] = {w*4,0,0,0};
-            if (sws_scale(scale.get(),src,pitch,0,h,dst,stride) != h ||
-                !encoder.frame({w,h,dst[0],dst[1],dst[2],w,w/2,i})) return false;
-        }
+        MMI::YuvFrame picture;
+        for (int i = 0; i < input.frames; ++i)
+            if (!progress() || !input.nextYuv(picture) || !encoder.frame(picture)) return false;
     }
     return encoder.finish();
+}
+
+bool movie(const std::filesystem::path& path, bool pss, const std::function<bool()>& progress) {
+    return convert(path, {}, path, pss, progress);
+}
+
+// The six 180x130 clips play together. Use one lossless reel in the same strip order
+// as the menu's six UV ranges, avoiding six simultaneous hardware decoders.
+static bool writeReel(const std::filesystem::path& root, std::array<media::Bink, 6>& panels,
+                      const std::function<bool(const std::string&)>& progress) {
+    const auto& first = panels.front();
+    Movie info;
+    info.width = first.width;
+    info.height = first.height * panels.size();
+    info.frames = first.frames;
+    info.scale = 100000;
+    info.rate = uint32_t(std::lround(first.fps * info.scale));
+    if (!info.valid() || ((first.width | first.height) & 1)) return false;
+    for (const auto& panel : panels)
+        if (panel.width != first.width || panel.height != first.height || panel.fps != first.fps ||
+            panel.frames != first.frames || !panel.pcm.empty()) return false;
+    std::ofstream reel(root / panelPath, std::ios::binary);
+    for (int i = 0; i < first.frames; ++i) {
+        if (!progress(panelPath)) return false;
+        std::array<MMI::YuvFrame, 6> pictures;
+        for (size_t j = 0; j < panels.size(); ++j)
+            if (!panels[j].nextYuv(pictures[j])) return false;
+        for (int plane = 0; plane < 3; ++plane) {
+            for (const auto& f : pictures) {
+                const auto* src = plane == 0 ? f.y : plane == 1 ? f.cb : f.cr;
+                const int step = plane ? 2 : 1;
+                for (int y = 0; y < f.height / step; ++y, src += plane ? f.cStride : f.yStride)
+                    if (!reel.write(reinterpret_cast<const char*>(src), f.width / step)) return false;
+            }
+        }
+    }
+    reel.close();
+    std::ofstream index(root / panelInfo, std::ios::binary);
+    index.write(reinterpret_cast<const char*>(&info), sizeof info);
+    index.close();
+    return reel && index;
+}
+
+bool pcMovies(const std::filesystem::path& root, const std::vector<std::string>& names,
+              const std::function<bool(const std::string&)>& progress) {
+    namespace fs = std::filesystem;
+    fs::create_directories(root / "vita/video");
+    std::map<std::string, fs::path> files;
+    for (const auto& name : names) {
+        auto stem = fs::path(name).stem().string();
+        for (char& c : stem) c = char(std::toupper(static_cast<unsigned char>(c)));
+        files.emplace(stem, root / name);
+    }
+    pc::Pak pak;
+    std::vector<uint8_t> shell;
+    if (!progress("Chapters/Shell.pak")) return false;
+    const auto path = root / "Chapters/Shell.pak";
+    shell.resize(fs::file_size(path));
+    if (!std::ifstream(path, std::ios::binary).read(reinterpret_cast<char*>(shell.data()), shell.size()) ||
+        !pak.load(shell)) return false;
+    std::array<media::Bink, 6> panels;
+    size_t count = 0;
+    for (const auto& v : kVideoTable) {
+        const bool panel = v.panelReel() || (v.type == 1 && v.member < 0);
+        pc::Bytes embedded;
+        if (pak.xbox()) {
+            const auto crc = CalcLowerCRC(v.name);
+            for (const auto& system : pak.fileSystems())
+                for (const auto& member : system)
+                    if (member.crc == crc) embedded = member.data;
+        }
+        if (panel) {
+            if (count == panels.size() || !progress(v.name)) return false;
+            auto& input = panels[count++];
+            if (pak.xbox()) {
+                if (embedded.empty() || !input.open(v.name, embedded, 30)) return false;
+            } else {
+                const auto it = files.find(SeparateMovieName(v));
+                if (it == files.end() || !input.open(it->second)) return false;
+                files.erase(it);
+            }
+        } else if (!embedded.empty()) {
+            auto next = [&] { return progress(v.name); };
+            if (!next() || !convert(v.name, embedded, root / ipuMoviePath(v.name), false, next)) return false;
+        }
+    }
+    if (count != panels.size() || !writeReel(root, panels, progress)) return false;
+    for (const auto& [stem, file] : files) {
+        auto next = [&] { return progress(file.filename().string()); };
+        if (!next() || !convert(file, {}, root / ipuMoviePath(stem), false, next)) return false;
+    }
+    return true;
 }
 #endif
 }

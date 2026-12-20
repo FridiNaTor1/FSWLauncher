@@ -3,6 +3,7 @@
 #include "assets/vfs.h"
 #include "game/players.h"
 #include "ui/online_menu.h"
+#include "ui/profile.h"
 
 #include "import/pc/files.h"
 #include "interface/crc.h"
@@ -202,12 +203,19 @@ void OpenSplit(const CUIFunctionalButton& source) {
             for (auto c : chapter.shortName) if (c) missions.back().push_back(c);
     }
     if (missions.empty()) missions.emplace_back(u"No missions installed");
-    const char* names[] = {"SplitMission", "SplitPads", "SplitLayout", "SplitStart", "SplitBack"};
+    auto* profiles = CProfileManager::Get();
+    std::vector<std::u16string> controls{u"P2 controls   /   Same as P1"};
+    for (int i = 0; i < profiles->GetProfileCount(); ++i) {
+        if (i == profiles->GetCurrentProfileIdx()) continue;
+        controls.emplace_back(u"P2 controls   /   ");
+        for (unsigned char c : profiles->Profile(i).name) if (c) controls.back().push_back(c);
+    }
+    const char* names[] = {"SplitMission", "SplitPads", "SplitLayout", "SplitProfile", "SplitStart", "SplitBack"};
     std::vector<std::u16string> rows[] = {
         std::move(missions),
         {u"P1 Pad 1   /   P2 Pad 2", u"P1 Keyboard + Mouse   /   P2 Pad 1", u"P1 Pad 2   /   P2 Pad 1"},
         {u"Layout   /   Auto", u"Layout   /   Side by side", u"Layout   /   Top and bottom"},
-        {u"Deploy"}, {u"Back"}};
+        std::move(controls), {u"Deploy"}, {u"Back"}};
     // (QoL: the captions in the current language, main/menu_text.h; measured below as drawn)
     for (auto& row : rows)
         for (auto& label : row) label = fsw::menutext::Tr(label);
@@ -217,7 +225,8 @@ void OpenSplit(const CUIFunctionalButton& source) {
         for (const auto& row : rows)
             for (const auto& label : row)
                 width = std::max(width, ConvertPixelWidth(TextWidth(*font.font, label.c_str())) + source.height);
-    for (int i = 0; i < 5; ++i) {
+    constexpr int count = int(std::size(names));
+    for (int i = 0; i < count; ++i) {
         auto button = std::make_unique<SplitChoice>(source);
         button->menu = menu.get();
         button->crc = CalcStrCRC(names[i]);
@@ -225,14 +234,14 @@ void OpenSplit(const CUIFunctionalButton& source) {
         button->image.Load("SHELL_Launch_Button.tga");
         button->highlightImage.Load("SHELL_Launch_Button_Selected.tga");
         button->font = type;
-        button->enabled = !choices.empty() || (i != 0 && i != 3);
-        button->function = i == 3 ? CalcStrCRC("SPLIT_DEPLOY") : i == 4 ? CalcStrCRC("GO_BACK") : 0;
+        button->enabled = i == 3 ? button->labels.size() > 1 : !choices.empty() || (i != 0 && i != 4);
+        button->function = i == 4 ? CalcStrCRC("SPLIT_DEPLOY") : i == 5 ? CalcStrCRC("GO_BACK") : 0;
         button->focused = button->pressed = button->posAnimation = false;
-        button->upControl = CalcStrCRC(names[(i + 4) % 5]);
-        button->downControl = CalcStrCRC(names[(i + 1) % 5]);
+        button->upControl = CalcStrCRC(names[(i + count - 1) % count]);
+        button->downControl = CalcStrCRC(names[(i + 1) % count]);
         button->width = width;
         button->xPos = (1 - width / kScreenW) / 2;
-        button->yPos = .5f + (float(i) - 2.5f) * button->height / kScreenH;
+        button->yPos = .5f + (float(i) - count * .5f) * button->height / kScreenH;
         button->SetPos(button->xPos, button->yPos);
         menu->controls.emplace_back(button->crc, std::move(button));
     }
@@ -253,6 +262,9 @@ uint32_t SelectSplitMission() {
     if (index >= missions.size()) return 0;
     fsw::coop::controllers = fsw::coop::Controllers(selected("SplitPads"));
     fsw::coop::layout = fsw::render::SplitLayout(selected("SplitLayout"));
+    int profile = int(selected("SplitProfile")) - 1;
+    if (profile >= CProfileManager::Get()->GetCurrentProfileIdx()) ++profile;
+    fsw::coop::splitProfile = profile;
     return missions[index];
 }
 

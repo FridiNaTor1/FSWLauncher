@@ -69,7 +69,9 @@ public:
     // False releases the decoder and retries that frame from the archive.
     using FrameDecoder = std::function<bool(int, uint8_t*)>;
     bool SetFrameDecoder(FrameDecoder decoder, int bytesPerPixel = 4);
-    bool IsOpen() const { return m_lib != nullptr; }
+    // A prepared movie without a BOLT member uses the same playback clock and ranges.
+    bool OpenFrames(int width, int height, int frames, float fps, FrameDecoder decoder);
+    bool IsOpen() const { return m_status & kOpen; }
     // IsReady: true once the header is read and the next frame is buffered (always, once open, here); like the
     // original it sets the ready status again after a movie ended, so the following Play reports the end.
     bool IsReady() {
@@ -113,6 +115,7 @@ public:
     };
 
 private:
+    void SetupFrames();
     void DecodeFrame(int frame);  // DecodeFrame + the IPU work it queues
     void DoneWithCurFrame();
     void DumpFramesUntil(int frame);

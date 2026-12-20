@@ -1208,10 +1208,7 @@ void CAnimProp::SetupClips() {
 // three facing planes and six silhouette edges. Classify faces relative to
 // the eye and store the resulting planes in world space.
 struct PropOcclusion::Hull {
-    struct Plane {
-        scene::Vec3 normal;
-        float distance;
-    };
+    using Plane = scene::DrawOccluder::Plane;
     Plane planes[9]{};
     int count = 0;
 
@@ -1361,6 +1358,29 @@ void PropOcclusion::Build(const scene::Scene& sc, const LevelData& data, const s
                 return (*it)->Contains(other->source->transform, other->source->halfExtent);
             }), hulls.end());
         }
+    }
+}
+
+// SoftwareOcclusionCulling (0x1a51f8) also covers the interior of
+// its boxes. Keep walls and fixtures that overlap a box by requiring
+// the entire draw to lie past its far support plane along the eye ray.
+void PropOcclusion::CollectDrawOccluders(scene::Scene& sc, const scene::Vec3& eye) const {
+    auto& out = sc.drawOccluders;
+    out.clear();
+    out.reserve(hulls.size());
+    for (const auto* hull : hulls) {
+        const auto& box = *hull->source;
+        auto centre = box.transform.Translation();
+        centre.y = 0;  // same vertical extension as BuildOccluderVolume
+        const auto axis = Normalize(eye - centre);
+        const auto& h = box.halfExtent;
+        const float r = h.x * std::fabs(Dot(axis, box.transform.Row(0))) +
+                        h.y * 2 * std::fabs(Dot(axis, box.transform.Row(1))) +
+                        h.z * std::fabs(Dot(axis, box.transform.Row(2)));
+        auto& volume = out.emplace_back();
+        volume.planes[0] = {axis, Dot(axis, centre) - r};
+        std::copy_n(hull->planes, hull->count, volume.planes + 1);
+        volume.count = hull->count + 1;
     }
 }
 
@@ -1820,8 +1840,7 @@ void CSoldier::ActivateRagdoll() {
     CWeapon* weapon = weapons[0];
     scene::Mat4 weaponBefore;
     if (weapon && world && weapon->node >= 0) weaponBefore = world->World(weapon->node);
-    // ActivateRagdoll 0x11b4d8, ResetRagdoll 0x11b600. Sample before
-    // retiring the current clip so the fall inherits its motion.
+    // ResetRagdoll 0x11b600 samples the bones on either side of a 30 ms tick.
     if (world && !ragdoll.parts.empty()) {
         ragdoll.SetRBToBones(*world);
         ragdoll.Track(this);  // (CRagdoll::Setup's _ragdollList: the body limit)
@@ -1861,10 +1880,15 @@ void CSoldier::ActivateRagdoll() {
 void CSoldier::Down() {
     if (aiSoldier) aiSoldier->outTime = 0;
     lodPos = curPos;
+    // SetDamageState 0x119568 queues the kneeling idle (0079d6b0) before
+    // ActivateRagdoll ticks the body. KillActions can still finish a live
+    // move afterwards, and StopMoving reads the head posture for its transition.
+    ClearQueue();
+    QueueAnim(HumanAnim::IDLE, IDLE_KNL, 0, 0, tables ? tables->transitions[IDLE_KNL][IDLE_KNL][0] : AnimRef{},
+              {}, 0, 1, 1);
     ActivateRagdoll();
     visualPose.clear();
     bodyState = 4;
-    ClearQueue();
 }
 
 // CFSWHavokObj::CalcVelocities 0x13c870: the linear velocity from the translations; the rotation from -> to as the

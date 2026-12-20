@@ -171,6 +171,9 @@ void ParticleRenderer::RenderSetup(scene::Scene& scene, const ParticleEffect& e,
         int n = 0;
         for (int i = 0; i < g.count && at + size_t(i) < rl.size(); ++i) n += rl[at + size_t(i)]->alive;
         const int material = Material(g.renderer);
+#ifndef __vita__
+        const size_t first = list.vertices().size();
+#endif
         // BeginRender: nothing for no particles or no material
         if (n && m_heat == Heat::Refraction && g.renderer.geometry == kHeatTexture && scene.pcProps) {
             quads.clear();
@@ -183,6 +186,21 @@ void ParticleRenderer::RenderSetup(scene::Scene& scene, const ParticleEffect& e,
                 BuildQuads(g.renderer, *rl[at + size_t(i)], world, cam, &quads);
             scene.RenderQuadList(material, quads.data(), quads.size(), list, st, 0xffffffffu);
         }
+#ifndef __vita__
+        // The projected quad is six vertices, a refraction fan five indexed
+        // vertices. A material can merge with the preceding draw.
+        const size_t added = list.vertices().size() - first;
+        if (n && (added == size_t(n) * 6 || added == size_t(n) * 5)) {
+            const uint32_t stride = uint32_t(added / n);
+            uint32_t vertex = uint32_t(first);
+            const auto& pool = ParticlePool::Get();
+            for (int i = 0; i < g.count && at + size_t(i) < rl.size(); ++i)
+                rl[at + size_t(i)]->ForEach([&](const Particle& p) {
+                    list.recordParticle(vertex, stride, uint32_t(&p - &pool[0]), p.index & 0x7fffffff, p.time);
+                    vertex += stride;
+                });
+        }
+#endif
         at += size_t(g.count);
     }
 }

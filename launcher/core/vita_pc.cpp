@@ -131,8 +131,10 @@ bool writePcTextures(const pc::Pak& pak, const PcTexturePlan& plan, std::ostream
         const auto& e = plan.entries[i];
         if (e.kind == PcTexturePlan::None) continue;
         render::TextureImage image;
-        if (e.kind == PcTexturePlan::Linear) {
-            if (!pak.decodeTexture(i, image) || !writeTexture(out, i, image)) return false;
+        if (e.kind == PcTexturePlan::Linear || e.kind == PcTexturePlan::SunMask) {
+            if (!pak.decodeTexture(i, image)) return false;
+            if (e.kind == PcTexturePlan::SunMask && !sunMask(image, pak.lighting.data() + 4)) return false;
+            if (!writeTexture(out, i, image)) return false;
             continue;
         }
         pc::Bytes data;
@@ -143,7 +145,8 @@ bool writePcTextures(const pc::Pak& pak, const PcTexturePlan& plan, std::ostream
         size_t skip = 0;
         for (unsigned l = 0; l < e.dropped; ++l, w = std::max(1u, w / 2), h = std::max(1u, h / 2))
             skip += levelBytes(type, w, h);
-        const uint32_t stored = dropLevels(packed, e.dropped);
+        uint32_t stored = dropLevels(packed, e.dropped);
+        if (e.topOnly) stored = (stored & ~0xf0000u) | 0x10000u;
         const auto levels = data.subspan(skip, textureBytes(stored));
         // the lowest alpha in GS units, from the same decode the desktop runs
         if (!pc::decodeImage(levels, stored, image, false)) return false;

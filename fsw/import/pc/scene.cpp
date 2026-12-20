@@ -1,13 +1,17 @@
 #include "import/pc/scene.h"
 #include "import/pc/mesh.h"
+#include "import/pc/handheld.h"
 #include "scene/shadow_volume.h"
 #ifdef __vita__
 #include "main/level.h"
+#include "mmi/system.h"
 #include "render/mesh_indices.h"
+#include <fstream>
 #endif
 #include <algorithm>
 #include <bit>
 #include <cstring>
+#include <map>
 #include <unordered_set>
 
 #include "interface/crc.h"
@@ -49,6 +53,9 @@ std::shared_ptr<scene::ShadowVolumeGeometry> shadow(const Draw& draw) {
             tri.face[k] = indices[i + k];
         }
     }
+#ifdef __vita__
+    compactShadow(*result);
+#endif
     return result;
 }
 
@@ -90,11 +97,91 @@ bool bindSkeletons(scene::Scene& sc, const std::vector<std::vector<int>>& bones)
     }
     return true;
 }
+// InitInstance 0x1068f0 binds the three body slots. The PS2 export
+// has the middle PC skin in the near slot and no separate middle
+// skin. Keep the actual nodes, radii, visibility and distance choices.
+// A skin's bone order is local to that mesh, even between siblings.
+unsigned bodySkins(scene::Scene& sc) {
+    const auto first = CalcLowerCRC("us01_body_lod1"), second = CalcLowerCRC("us01_body_lod2");
+    const auto third = CalcLowerCRC("us01_body_lod3");
+    unsigned count = 0;
+    for (auto& near : sc.nodes) {
+        if (near.nameCrc != first || near.parent < 0 || near.mesh < 0) continue;
+        const scene::Node* middle = nullptr;
+        bool distant = false;
+        for (int j = sc.nodes[near.parent].child; j >= 0; j = sc.nodes[j].sibling) {
+            const auto& n = sc.nodes[j];
+            if (n.parent != near.parent || n.mesh < 0) continue;
+            if (n.nameCrc == second) middle = &n;
+            if (n.nameCrc == third) distant = true;
+        }
+        if (!middle || !distant || middle->bones.empty() ||
+            std::memcmp(&near.local, &middle->local, sizeof near.local)) continue;
+        const auto& a = sc.meshes[near.mesh];
+        const auto& b = sc.meshes[middle->mesh];
+        if (!a.skin || !b.skin || a.palette || b.palette || a.prims.size() != b.prims.size()) continue;
+        size_t high = 0, mid = 0;
+        for (size_t j = 0; j < a.prims.size(); ++j) {
+            const auto& x = a.prims[j];
+            const auto& y = b.prims[j];
+            if (x.material != y.material || !x.geometry || !y.geometry) { high = 0; break; }
+            high += x.geometry->indices.size();
+            mid += y.geometry->indices.size();
+        }
+        if (!mid || mid >= high) continue;
+        near.mesh = middle->mesh;
+        near.bones = middle->bones;
+        ++count;
+    }
+    return count;
+}
 }  // namespace
 
-ScenePakResult buildScene(const Pak& pak, scene::Scene& sc, bool withTextures, bool addRoots) {
+// PC shadow records (0x104648f0) repeat the two other face points for
+// each corner. The indexed projector skins and projects two endpoints per
+// point. Share only exact copies, including bone order and signed zero.
+void compactShadow(scene::ShadowVolumeGeometry& volume) {
+    using Key = std::array<uint32_t, 6>;
+    static_assert(sizeof(Key) == sizeof(scene::ShadowVertex));
+    std::map<Key, uint32_t> unique;
+    std::vector<uint32_t> remap(volume.vertices.size());
+    uint32_t count = 0;
+    for (size_t i = 0; i < volume.vertices.size(); ++i) {
+        const auto& v = volume.vertices[i];
+        auto [it, inserted] = unique.emplace(std::bit_cast<Key>(v), count);
+        remap[i] = it->second;
+        if (inserted) volume.vertices[count++] = v;
+    }
+    for (auto& f : volume.faces) {
+        f.p = remap[f.p];
+        f.q = remap[f.q];
+        f.r = remap[f.r];
+    }
+    for (auto& t : volume.triangles)
+        for (auto& v : t.v) v = remap[v];
+    volume.vertices.resize(count);
+    volume.vertices.shrink_to_fit();
+}
+
+ScenePakResult buildScene(const Pak& pak, scene::Scene& sc, bool withTextures, bool addRoots,
+                          handheld::Reader* prepared) {
     ScenePakResult res;
     auto fail = [&](const char* why) { res.error = why; return res; };
+#ifdef __vita__
+    std::vector<char> buffer;
+    std::ifstream file;
+    handheld::Reader cache(file);
+    if (!prepared && handheld::enabled && pak.count(Pak::Descriptor)) {
+        auto* level = CurrentLevel();
+        if (!level || level->pak.Pc() != &pak) return fail("no active handheld level");
+        buffer.resize(64 * 1024);
+        file.rdbuf()->pubsetbuf(buffer.data(), buffer.size());
+        file.open(std::filesystem::path(level->pcCache).replace_extension(".mesh"), std::ios::binary);
+        if (!file) return fail("missing handheld geometry: prepare the data again in the launcher");
+        prepared = &cache;
+    }
+#endif
+    if (prepared && !prepared->begin(pak)) return fail("invalid handheld scene header");
     sc.textures.clear();
     sc.textures.resize(pak.count(Pak::Surface));
     sc.surfaceNames.resize(sc.textures.size());
@@ -113,8 +200,12 @@ ScenePakResult buildScene(const Pak& pak, scene::Scene& sc, bool withTextures, b
             if (!image) continue;
             auto& tex = sc.textures[i];
             if (!pak.textureSize(uint32_t(ti), &tex.width, &tex.height)) tex.width = image->width, tex.height = image->height;
-            tex.sampling.levels = int(image->levels.size());
-            tex.sampling.gradients = true;
+            tex.sampling.levels = prepared && unsigned(ti) < level->pcMipCounts.size() ?
+                level->pcMipCounts[ti] : int(image->levels.size());
+            // Single-mip mesh maps use the GS path. Keep native gradients for
+            // multi-level images such as the two moving sky layers. They use
+            // plain mesh UVs, so the sampler can select a mip directly.
+            tex.sampling.gradients = !prepared || tex.sampling.levels > 1;
             tex.id = render::Textures().retain(level->textures[ti]);
             continue;
         }
@@ -131,9 +222,11 @@ ScenePakResult buildScene(const Pak& pak, scene::Scene& sc, bool withTextures, b
     }
     // XBVideo::ConstructMaterial: the "evm_" materials (XBEnvMaterial; base, environment map[, lightmap]), by name
     std::unordered_set<uint32_t> envNames;
-    for (auto name : pak.names())
-        if (name.find("evm_") != std::string_view::npos) envNames.insert(CalcLowerCRC(static_cast<const void*>(name.data()), name.size()));
-    sc.materials.resize(pak.count(Pak::Material));
+    if (!prepared) {
+        for (auto name : pak.names())
+            if (name.find("evm_") != std::string_view::npos) envNames.insert(CalcLowerCRC(static_cast<const void*>(name.data()), name.size()));
+    }
+    sc.materials.assign(pak.count(Pak::Material), {});
     for (unsigned i = 0; i < sc.materials.size(); ++i) {
         auto mat = pak.record(Pak::Material, i);
         if (mat.size() != 0xd8) return fail("bad PC material");
@@ -151,6 +244,19 @@ ScenePakResult buildScene(const Pak& pak, scene::Scene& sc, bool withTextures, b
         for (int j = 0; j < m.surfaceCount; ++j) {
             m.surfaces[j] = pak.indexOf(Pak::Surface, word(mat, 0x48 + j * 4));
             d.textured |= m.surfaces[j] >= 0;
+        }
+        if (prepared) {
+            // ConstructMaterial 0x403cc0 and XBEnvMaterial::Create 0x40ba50.
+            // Keep the native surface group. DecalTL consumes its last
+            // surface as a sun mask, including on the three-surface windows.
+            if (prepared->materials[i] & handheld::Environment) {
+                d.type = 0x11;
+                if ((d.b5c & 3) == 1 && m.surfaceCount < 4) ++m.surfaceCount;
+            }
+            m.m = scene::CreateMaterial(d);
+            if (bool(prepared->materials[i] & handheld::Lightmap) !=
+                (m.m.lightingMode() == 3 && d.surfaceCount >= 2)) return fail("invalid handheld material");
+            continue;
         }
         m.m = scene::CreateMaterial(d);
         // the environment map the PC build draws (FSW.dll PSH_T1_*_Env t1; scene.h SceneMaterial::envSurface)
@@ -226,6 +332,14 @@ ScenePakResult buildScene(const Pak& pak, scene::Scene& sc, bool withTextures, b
                 int di = pak.indexOf(Pak::Descriptor, addr);
                 if (di < 0) return fail("bad PC render descriptor");
                 res.descriptors[addr] = {int(sc.meshes.size() - 1), int(j)};
+                if (prepared) {
+                    if (!prepared->next(mesh.palette, bones.back().size(), prim.geometry, prim.colours))
+                        return fail("invalid handheld geometry");
+                    if (prim.geometry) {
+                        prim.kind = prim.geometry->skinned ? scene::PrimitiveKind::Skinned : scene::PrimitiveKind::Static;
+                        continue;
+                    }
+                }
                 auto draw = std::make_shared<Draw>();
                 const bool lightmapped = prim.material >= 0 &&
                     sc.materials[prim.material].combine == render::TextureCombine::Lightmap;
@@ -255,11 +369,21 @@ ScenePakResult buildScene(const Pak& pak, scene::Scene& sc, bool withTextures, b
             }
         }
     }
+    if (prepared && (prepared->file.peek() != EOF || prepared->file.bad())) return fail("invalid handheld scene end");
     if (!bindSkeletons(sc, bones)) return fail("invalid PC object hierarchy or skin");
+    [[maybe_unused]] const auto bodies = prepared ? bodySkins(sc) : 0;
     if (addRoots) {
         for (size_t i = 0; i < sc.nodes.size(); ++i)
             if (sc.nodes[i].parent < 0) { sc.AddObject(int(i)); ++res.roots; }
     }
+#ifdef __vita__
+    if (prepared) {
+        const auto mipmapped = std::count_if(sc.textures.begin(), sc.textures.end(),
+            [](const auto& t) { return t.sampling.gradients && t.sampling.levels > 1; });
+        MMI::BootLog("Vita PS2 look: %zu materials, %zu geometry streams for %zu descriptors, %u body skins, %u mip chains",
+                     sc.materials.size(), prepared->known.size(), res.descriptors.size(), bodies, unsigned(mipmapped));
+    }
+#endif
     res.ok = true;
     return res;
 }

@@ -21,6 +21,13 @@ struct Row {
     const char* ru;
 };
 constexpr Row kRows[] = {
+    {"GRAPHICS", "IMAGE", "GRAFIK", "GRAFICA", "GRÁFICOS", "ГРАФИКА"},
+    {"AUDIO", "SON", "TON", "AUDIO", "SONIDO", "ЗВУК"},
+    {"MOVIES", "VIDÉOS", "VIDEOS", "FILMATI", "VÍDEOS", "ВИДЕО"},
+    {"LANGUAGES", "LANGUES", "SPRACHEN", "LINGUE", "IDIOMAS", "ЯЗЫКИ"},
+    {"Original models and textures per level", "Modèles et textures d’origine par niveau", "Originalmodelle und Texturen je Level", "Modelli e texture originali per livello", "Modelos y texturas originales por nivel", "Исходные модели и текстуры каждого уровня"},
+    {"Original rates and channels", "Fréquences et canaux d’origine", "Original-Abtastraten und Kanäle", "Frequenze e canali originali", "Frecuencias y canales originales", "Исходные частоты и каналы"},
+    {"stereo", "stéréo", "Stereo", "stereo", "estéreo", "стерео"},
     {"Switch", "Changer", "Wechseln", "Cambia", "Cambiar", "Переключить"},
     {"BUILD", "VERSION", "BUILD", "VERSIONE", "VERSIÓN", "СБОРКА"},
     {"OPS", "OPS", "OPS", "OPS", "OPS", "СТАТУС"},

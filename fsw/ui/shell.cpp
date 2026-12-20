@@ -571,11 +571,7 @@ void BootupMemcardCheck() {
 void ConfirmedLaunchMainMenu() {
     MenuManager()->LaunchMenu(Crc("MainMenu"), 0, 0, 1);
     // (CRulesManager +0x34 = the difficulty: the mission rules)
-    CGameOptions o;
-    COnlineOptions on;
     CProfileManager* pm = CProfileManager::Get();
-    pm->GetCurrentGameOptions(&o, &on);
-    SetSettingsGameOptions(o);
     pm->SetCurrentProfileIdx(pm->GetCurrentProfileIdx());
     if (CUIControl* c = Ctl("ProfileText")) c->SetProperty(Crc("Text"), pm->Profile(pm->GetCurrentProfileIdx()).name);
     ::RefreshMainMenu();
@@ -939,11 +935,8 @@ void RestoreOptionsAndBack() {
         s->cameraH = gOptionsWork.cameraH;
         s->cameraV = gOptionsWork.cameraV;
         s->rumble = gOptionsWork.rumble;
-        const int keep = WriteFlag;
+        // Back discards this page. Only Save on the parent commits a profile.
         gOptionsSubMenu = 0;
-        WriteFlag = 0;
-        CProfileManager::Get()->SetCurrentGameOptions(SettingsGameOptions());
-        WriteFlag = keep;
         MenuManager()->GoBackAMenu(true);
         return;
     } else if (gOptionsSubMenu == 0) {
@@ -972,24 +965,24 @@ void UpdateOptionsMenu() {
             gOptionsMusicPaused = true;
         }
     }
-    if (!(MMI::gController[0].pressed & MMI::kButtonSquare)) return;  // the X legend: Apply / Save
-    if (MenuManager()->GetCurrentMenuCRC() == Crc("AudioMenu")) {
-        // Audio edits already reached the mixer and fsw.ini.
-        MenuManager()->GoBackAMenu(true);
-        return;
-    } else if (gOptionsSubMenu == 2) {
+}
+
+// UpdateOptionsMenu 0x1c7210 takes Square. Use its menu message so the
+// touch and mouse legend buttons and both local pads take the same path.
+void ApplyOptionsMenu() {
+    const auto page = MenuManager()->GetCurrentMenuCRC();
+    if (page == Crc("ControlsMenu")) {
+        const auto* s = CSettings::Get();
         gOptionsWork.cameraH = s->cameraH;
         gOptionsWork.cameraV = s->cameraV;
         gOptionsWork.rumble = s->rumble;
         gOptionsSubMenu = 0;
-        MenuManager()->GoBackAMenu(true);
-        return;
-    } else if (gOptionsSubMenu == 0) {
-        SaveOptions();  // (IsMultiplayerGame: never)
-        if (!s->inShell) return;
-    } else {
+    } else if (page == Crc("OptionsMenu")) {
+        return SaveOptions();
+    } else if (page != Crc("AudioMenu")) {
         return;
     }
+    // Audio edits already reached the mixer and fsw.ini.
     MenuManager()->GoBackAMenu(true);
 }
 
@@ -2129,6 +2122,7 @@ bool CallMenuHelper(uint32_t crc) {
         add("BACK_TO_MAIN", LaunchMainMenu);
         m[0xb334204bu] = LaunchMainMenu;
         add("UPDATE_OPTIONS_MENU", UpdateOptionsMenu);
+        add("APPLY_OPTIONS_MENU", ApplyOptionsMenu);
         add("SAVE_OPTIONS", SaveOptions);
         add("CREDITS_UPDATE", UpdateCreditsMenu);
         add("GO_BACK", [] { MenuManager()->GoBackAMenu(true); });

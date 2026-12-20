@@ -356,24 +356,7 @@ void loadIni(const fs::path& file) {
     video.aa = video.aa >= 8 ? 8 : video.aa >= 4 ? 4 : video.aa >= 2 ? 2 : 0;
     str("input", "button_prompts", gIni.prompts);
     auto& a = ui::AudioOptions();
-    auto audio = [&](const char* key, int& field, int max) {
-        if (doc.find("audio", key)) {
-            num("audio", key, field);
-            field = std::clamp(field, 0, max);
-        }
-    };
-    audio("sound", a.sound, 100);
-    audio("music", a.music, 100);
-    audio("speech", a.speech, 100);
-    audio("sound_type", a.soundType, 2);
-    audio("subtitles", a.subtitles, 1);
-    audio("quality", a.quality, 3);
-    int mute = 0;
-    audio("mute", mute, 1);
-    a.mute = mute != 0;
-    audio("voice", a.voice, 2);
-    str("audio", "voice_key", a.voiceKey);
-    a.publish(a.soundType);
+    a.load(doc);
     // QoL: the PC options and the keyboard / mouse bindings ([graphics], [controls])
     fsw::game::Options() = fsw::game::ReadOptions(doc);
     fsw::game::kbm::PlayerBindings(0) = fsw::game::kbm::ReadBindings(doc, 0);
@@ -707,8 +690,7 @@ void parseDevShots() {
     std::sort(gDevShots.ticks.begin(), gDevShots.ticks.end());
 }
 
-// High refresh presentation (frame_pacer.h TickWindow): the frames between two simulation ticks.
-fsw::FramePacer gPresentPacer;
+// High refresh presentation (frame_pacer.h): the frames between two simulation ticks.
 std::chrono::steady_clock::time_point gTickStart = std::chrono::steady_clock::now();
 struct PresentCount {
     std::chrono::steady_clock::time_point since = std::chrono::steady_clock::now();
@@ -759,7 +741,7 @@ bool betweenTicks(int simRate) {
     return fsw::PresentsBetweenTicks(ui::DisplayOptions().smooth != 0, gIni.fpsLimit, gIni.vsync, displayRefresh(),
                                      simRate, gOwnRate);
 }
-void presentBetweenTicks(ImDrawData* overlay, bool fresh, int simRate, double& pendingMs) {
+void presentBetweenTicks(ImDrawData* overlay, bool fresh, bool skip, int simRate, double& pendingMs) {
     using Clock = std::chrono::steady_clock;
     if (gArgs.headless) {
         const int n = devSubframes();
@@ -782,29 +764,34 @@ void presentBetweenTicks(ImDrawData* overlay, bool fresh, int simRate, double& p
     auto seconds = [](Clock::time_point t) { return std::chrono::duration<double>(t.time_since_epoch()).count(); };
     const int refresh = displayRefresh();
     const int rate = fsw::PresentRate(gIni.fpsLimit, gIni.vsync, refresh);
-    // VSync at the display's own rate: the swap gates the presents (the timer runs 1 % fast, frame_pacer.h)
-    const bool swapPaces = gIni.vsync && rate == (refresh > 0 ? refresh : 60);
+    static fsw::PresentationSlots slots;
+    if (rate > 0) slots.begin(rate, simRate);
+    if (skip) {
+        ++gPresentCount.ticks;
+        return;
+    }
+    const auto due = gPacer.Upcoming(simRate);
+    const auto tick = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / simRate));
     static fsw::TickWindow window;
-    // Presents on a fixed grid of the rate (a slot that did not fit before the tick is presented as the tick's
-    // first, the grid goes on: the rate on average); VSync at the display's rate instead lets the swap gate them.
-    static Clock::time_point grid{};
-    const auto step = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / std::max(rate, 1)));
-    window.begin(seconds(gTickStart), seconds(gPacer.Upcoming(simRate)), 1.0 / simRate);
+    window.begin(seconds(gTickStart), seconds(due), 1.0 / simRate);
     for (;;) {
-        const auto now = Clock::now();
-        if (rate > 0 && !swapPaces && grid + step < now) grid = now;  // (more than a slot behind: a new grid)
-        const auto slot = rate <= 0 ? now : swapPaces ? std::max(now, gPresentPacer.Upcoming(rate, true))
-                                                       : std::max(now, grid);
-        if (!window.more(seconds(slot))) break;
-        if (rate > 0 && swapPaces && (window.presents() > 0 || seconds(slot) < window.due()))
-            gPresentPacer.Wait(rate, true);
-        else if (rate > 0) gPresentPacer.WaitUntil(slot);
-        if (rate > 0) grid = std::max(grid, slot - step) + step;
         const auto start = Clock::now();
-        fsw::vkgs::setPoseFraction(fresh ? float(window.fraction(seconds(start))) : 1.0f);
-        if (!fsw::vk::frame(overlay, pendingMs)) { gQuit = true; break; }
+        double alpha;
+        Clock::time_point deadline{};
+        if (rate > 0) {
+            // Anchor to the simulation schedule. A slow update or a blocking FIFO acquire
+            // uses up some of this frame's budget, without changing its sample time.
+            alpha = slots.take(std::chrono::duration<double>(start - (due - tick)).count() * simRate);
+            if (!alpha) break;
+            deadline = due - std::chrono::duration_cast<Clock::duration>(tick * (1 - alpha));
+        } else {
+            if (!window.more(seconds(start))) break;
+            alpha = window.fraction(seconds(start));
+        }
+        fsw::vkgs::setPoseFraction(fresh ? float(alpha) : 1.0f);
+        if (!fsw::vk::frame(overlay, pendingMs, deadline)) { gQuit = true; break; }
         pendingMs = 0;
-        window.presented(std::chrono::duration<double>(Clock::now() - start).count());
+        if (!rate) window.presented(std::chrono::duration<double>(Clock::now() - start).count());
         ++gPresentCount.presents;
     }
     ++gPresentCount.ticks;
@@ -1033,8 +1020,7 @@ bool platformFrame() {
     // (a new picture this tick: its presents blend from the one before; else the newest stays)
     const bool fresh = serial == lastSerial + 1;
     if (between) {
-        if (!skip) presentBetweenTicks(overlay, fresh, simRate, pendingMs);
-        else ++gPresentCount.ticks;
+        presentBetweenTicks(overlay, fresh, skip, simRate, pendingMs);
     } else {
         for (int i = 0; i < plan.count; ++i) {
             fsw::vkgs::setPoseFraction(i == 0 && fresh ? plan.fraction : 1);
@@ -1059,10 +1045,13 @@ bool platformFrame() {
 #endif
     if (!gArgs.headless && !gUnpaced) {
         using namespace std::chrono_literals;
-        gPacer.Wait(between ? simRate : plan.rate, false, 0, gIni.catchUp ? std::chrono::duration_cast<fsw::FramePacer::Clock::duration>(250ms)
-                                                      : fsw::FramePacer::Clock::duration::zero());
-        const auto halfTick = std::chrono::duration<double>(0.5 / std::max(1, MMI::VBlankRate()));
-        gSkipNext = gPacer.Lateness() > halfTick && gSkipped < std::max(1, MMI::VBlankRate() / 10);
+        // The last present may coincide with the tick deadline. Absorb the time
+        // spent inside the present call without moving every subsequent deadline.
+        const auto halfTick = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(0.5 / simRate));
+        gPacer.Wait(between ? simRate : plan.rate, false, 0,
+                    gIni.catchUp ? std::chrono::duration_cast<Clock::duration>(250ms)
+                                 : between ? halfTick : Clock::duration::zero());
+        gSkipNext = gIni.catchUp && gPacer.Lateness() > halfTick && gSkipped < std::max(1, simRate / 10);
         static long logFrom = gFrames;
         if (gFrames - logFrom >= 600) {
             if (gSkippedLog) fsw::log::print("pacing: %d of the last %ld VBlanks presented no picture (behind schedule)",

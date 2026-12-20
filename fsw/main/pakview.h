@@ -26,9 +26,11 @@ class PakView {
 public:
     // Takes the whole .pak file. False (and Error()) when the header's blocks do not fit.
     bool Load(std::vector<uint8_t> pak);
-    // A PC / Xbox pak read as pc::Pak::load(head, textures) takes it; ReleaseTextureBlock then frees the texture
-    // block before the rest (the Vita's load: fsw/main/level.cpp)
-    bool LoadPc(std::vector<uint8_t> head, std::vector<uint8_t> textures);
+    // The level owns the PC / Xbox header and main block until FreeLevel.
+    // The view owns the shorter-lived texture block until ReleaseTextureBlock.
+    bool LoadPcBorrowedHead(std::span<const uint8_t> head, std::vector<uint8_t> textures);
+    // Borrow just the header and main block, with the remaining file length for validation.
+    bool LoadPcMain(std::span<const uint8_t> head, size_t remaining);
     void ReleaseTextureBlock();
     // After mission import only the UI surface lookup remains available.
     // Invalidates all borrowed file, texture, main-block and platform views.
@@ -42,7 +44,8 @@ public:
     size_t TextureBlockSize() const { return m_texSize; }
 
     std::span<const uint8_t> MapZoomBlock() const {
-        return m_pak.size() < 0x800 ? std::span<const uint8_t>{} : std::span(m_pak).subspan(0x800);
+        const auto bytes = m_pc ? m_pc->file() : std::span(m_pak);
+        return bytes.size() < 0x800 ? std::span<const uint8_t>{} : bytes.subspan(0x800);
     }
     const pc::Pak* Pc() const { return m_pc ? &*m_pc : nullptr; }
     int TextureCount() const;

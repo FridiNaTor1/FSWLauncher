@@ -118,6 +118,8 @@ struct Node {
     uint8_t objectTable = 0;
     int16_t health = 0, maxHealth = 0;
     Mat4 world;
+    // Zero until a frozen view first observes this resolved transform.
+    uint64_t worldRevision = 0;
     bool dirty = true;
     // a ZeroSkinMesh instance: its bone objects (node indices; Scene::BindSkin from the mesh's boneIndex) and, when
     // given (a capture of ZeroSkinMesh+0x2c), the skin matrices themselves
@@ -202,6 +204,20 @@ inline bool indexedShadowVolumes = [] {
 // (Scene::Snapshot::stage) instead of after joining it ([vita] stage_freeze, default on; the same copies).
 inline bool stageFreeze = true;
 
+// Reuse a mission view's projected prop volumes for rigid draws on Vita.
+inline bool occludeRigidMeshes = false;
+// Split the bounds tests even when one-use lights require ordered submission.
+inline bool parallelDrawOcclusion = false;
+struct DrawOccluder {
+    struct Plane {
+        Vec3 normal;
+        float distance;
+    };
+    Plane planes[10];  // beyond the box, then up to nine facing and silhouette planes
+    int count = 0;
+    bool hides(const Vec3& centre, const Vec3& half, const Mat4& world) const;
+};
+
 class Scene {
 public:
     Scene();
@@ -248,6 +264,7 @@ public:
         bool enable = false, viewportFog = false;
         float linear[2] = {0, 0};
     } fog;
+    std::vector<DrawOccluder> drawOccluders;  // this view's submission only, never gameplay visibility
     bool cull = true;               // false: every active object counts as visible (comparisons with a capture)
     float cameraFov = 1.3962634f;   // ZeroCamera+0xa0 (horizontal)
     float cameraAspect = 4.0f / 3.0f;

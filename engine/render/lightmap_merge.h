@@ -63,6 +63,32 @@ inline int LightmapPassesWhy(const Draw* d, size_t available, const Uniform* uni
     return a.texture == c.texture && a.sampler == c.sampler && a.lod == c.lod ? 0 : 10;
 }
 
+// PC and Xbox have a baked RGB lightmap in the first draw's second
+// sampler, then the same additive layer as the three-pass disc path.
+// Describe those inputs as a triple to reuse its state and range checks.
+// Only the helper draw is virtual. Both real draws must pass unchanged.
+template<class Uniform>
+inline bool PcLightmapPair(const Draw* d, size_t available, const Uniform* uniforms,
+                           size_t uniformCount, Draw (&layers)[3]) {
+    if (available < 2 || d[0].state.combine != TextureCombine::Lightmap ||
+        !d[0].state.secondTexture || !d[0].state.lod.gradients ||
+        d[0].state.depthWrite != d[1].state.depthWrite || !d[0].state.depthWrite ||
+        d[0].mesh.layer || d[1].state.secondTexture) return false;
+    layers[0] = d[0];
+    auto& base = layers[0].state;
+    base.combine = TextureCombine::Standard;
+    base.secondTexture = 0;
+    layers[1] = layers[0];
+    layers[1].mesh.layer = 1;
+    auto& light = layers[1].state;
+    light.texture = d[0].state.secondTexture;
+    light.blend.enable = true;
+    light.blend.src = BlendFactor::Zero;
+    light.blend.dst = BlendFactor::SrcAlpha;
+    layers[2] = d[1];
+    return LightmapPassesWhy(layers, 3, uniforms, uniformCount) == 0;
+}
+
 inline float LightmapAddScale(const BlendDesc& b) { return b.src == BlendFactor::Constant ? b.constant : 1.f; }
 
 inline bool LightmapPasses(const Draw* d, size_t available, const MeshUniforms* uniforms, size_t uniformCount) {

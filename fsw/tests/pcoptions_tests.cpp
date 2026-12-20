@@ -19,6 +19,7 @@
 #include "platform/settings_ini.h"
 #include "render/frame_layout.h"
 #include "ui/ui_kbm.h"
+#include "ui/profile.h"
 
 namespace kbm = fsw::game::kbm;
 using fsw::game::PcOptions;
@@ -119,10 +120,14 @@ static void testIni() {
     b.cameraSensitivity = 128;
     b.cursorSensitivity = 256;
     b.mouseInvertY = 1;
-    b.Bind(kbm::kCancel, 0, kbm::KeyFromName(";"));  // a key the INI parser would take for a comment
+    b.Clear(kbm::kActionButton, 0);
+    b.Clear(kbm::kCancel, 0);
+    b.Bind(kbm::kCancel, 1, kbm::KeyFromName(";"));  // a key the INI parser would take for a comment
+    b.Bind(kbm::kGps, 2, kbm::KeyFromName("N"));
     b.Clear(kbm::kChat, 0), b.Clear(kbm::kChat, 1), b.Clear(kbm::kChat, 2);
     fsw::ini::Document doc = fsw::ini::parse("[game]\nlanguage = ENG\n[other]\nkept = 1\n");
     kbm::WriteBindings(b, doc);
+    CHECK(kbm::ReadBindings(doc) == b);
     using namespace fsw::game;
     PcOptions o;
     CHECK(o.quality() == Quality::High);
@@ -149,6 +154,13 @@ static void testIni() {
     const std::string text = fsw::ini::serialize(doc, "test");
     const fsw::ini::Document back = fsw::ini::parse(text);
     CHECK(kbm::ReadBindings(back) == b);
+    for (int slot = 0; slot < kbm::kSlots; ++slot) {
+        kbm::Bindings sparse;
+        for (int c = 0; c < kbm::kCommandCount; ++c)
+            sparse.keys[c][slot] = 4 + c;
+        kbm::WriteBindings(sparse, doc);
+        CHECK(kbm::ReadBindings(fsw::ini::parse(fsw::ini::serialize(doc, {}))) == sparse);
+    }
     CHECK(fsw::game::ReadOptions(back) == o);
     CHECK(back.find("other", "kept") && *back.find("other", "kept") == "1");
     CHECK(back.find("game", "language") && *back.find("game", "language") == "ENG");
@@ -423,6 +435,21 @@ static void testEdgeScroll() {
     mainCamera->PostUpdate();
     mainCamera->azimuth = .5f;
     mainCamera->inclination = 0;
+    const auto savedOptions = SettingsGameOptions();
+    auto inverted = savedOptions;
+    inverted.cameraH = inverted.cameraV = 1;
+    SetGameOptions(inverted);
+    for (int overrideY : {-1, 0, 1}) {
+        kbm::PlayerBindings().mouseInvertY = overrideY;
+        kbm::Player(0).lookX = 100;
+        kbm::Player(0).lookY = -40;
+        mainCamera->inclination = 0;
+        kbm::HudTick(.02f);
+        CHECK(mainCamera->stick < 0);
+        CHECK(overrideY == 0 ? mainCamera->inclination > 0 : mainCamera->inclination < 0);
+    }
+    SetGameOptions(savedOptions);
+    mainCamera->inclination = 0;
     kbm::PlayerBindings().mouseInvertY = 1;
     fsw::input::KbmState mouse;
     fsw::input::PadState lookPad;
@@ -481,10 +508,47 @@ static void testEdgeScroll() {
     kbm::Player().lookY = 120;
     kbm::HudTick(1.f / 60);
     CHECK(std::abs(hud->grenade.yaw - 0.5604246f) < .00001f);
-    CHECK(std::abs(hud->grenade.power - 0.4769041f) < .00001f);
-    hud->grenade.HandleMouse(0, -2000);
+    CHECK(std::abs(hud->grenade.power - 0.3230959f) < .00001f);
+    hud->grenade.HandleMouse(0, 2000);
     CHECK(hud->grenade.power == 0.f);
     auto* tc = fsw::game::CTargetCursor::Get();
+    // An upward mouse delta raises both the camera and throw power.
+    // Check both directions, including overrides of the saved profile.
+    mainCamera->state = 1;
+    for (int profile : {0, 1}) {
+        auto options = savedOptions;
+        options.cameraV = profile;
+        SetGameOptions(options);
+        for (int overrideY : {-1, 0, 1}) {
+            kbm::PlayerBindings().mouseInvertY = overrideY;
+            for (int dy : {-40, 40}) {
+                const bool flip = overrideY < 0 ? profile != 0 : overrideY != 0;
+                const int rise = flip ? dy : -dy;
+                for (int item : {1, 2}) { // frag and smoke
+                    hud->grenade.item = item;
+                    hud->grenade.power = .5f;
+                    kbm::Player().lookY = dy;
+                    kbm::HudTick(.02f);
+                    CHECK(near(hud->grenade.power, .5f + .07f * rise * .0091552455f, 1e-6f));
+                    CHECK(kbm::Player().lookY == 0);
+                }
+                // M203 and team targeting (point / suppression) take their aim from the camera.
+                tc->active = true;
+                for (int kind : {7, 0}) {
+                    tc->kind = kind;
+                    if (!kind) hud->state = &fsw::game::CHUDTeamTargetingState::s_Instance;
+                    mainCamera->inclination = 0;
+                    kbm::Player().lookY = dy;
+                    kbm::HudTick(.02f);
+                    CHECK(mainCamera->inclination * rise > 0);
+                }
+                tc->active = false;
+                hud->state = &fsw::game::CHUDGrenadeState::s_Instance;
+            }
+        }
+    }
+    SetGameOptions(savedOptions);
+    kbm::PlayerBindings().Reset();
     tc->active = true;
     tc->kind = 7;
     CHECK(kbm::MouseLooks());

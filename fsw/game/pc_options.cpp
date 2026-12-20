@@ -45,6 +45,14 @@ void RestoreOwnGameplay() {
 
 bool HostGameplayActive() { return ownGameplay.has_value(); }
 
+void SetPreferredOptions(PcOptions options, bool online) {
+    if (online || ownGameplay) {
+        ownGameplay = Gameplay(options);
+        Apply(options, Gameplay(Options()));
+    }
+    Options() = options;
+}
+
 PcOptions SavedOptions() {
     PcOptions o = Options();
     if (ownGameplay) Apply(o, *ownGameplay);

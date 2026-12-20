@@ -76,7 +76,7 @@ LIMITS = {
     'relay_total': 33554432,     # bytes per second for all relay sessions
     'relay_idle': 60,            # seconds without traffic before a session closes
     'relay_lifetime': 43200,     # seconds a session may last
-    'friend_ops': 1,             # friend / invite commands per connection (burst 10)
+    'friend_ops': 1,             # friend / invite commands per account (burst 10)
     'invite_seconds': 600,       # a game invite's lifetime
     'cloud_bytes': 16777216,     # cross-save: uncompressed profile bundle per account (DEPLOY.md: measured 7.9 MB)
     'cloud_total': 8589934592,   # cross-save: compressed bytes for all accounts together (8 GiB)
@@ -697,6 +697,8 @@ class Service:
         self.tickets = {}
         self.present = {}
         self.handshakes = {}
+        # Reconnecting retains the account's burst. Players sharing an IP have separate limits.
+        self.friend_ops = collections.defaultdict(lambda: Bucket(limits.friend_ops, limits.friend_ops * 10))
         self.failures = Window(600)
         self.account_failures = Window(600)
         self.created_hour = Window(3600)
@@ -998,7 +1000,7 @@ class Service:
     def friend_entries(self, game, me):
         invites = self.accounts.invites_for(me)
         sent = {other: answer for inviter, other, room, answer, _ in invites if inviter == me}
-        received = {inviter: room for inviter, other, room, answer, _ in invites if other == me}
+        received = {inviter: room for inviter, other, room, answer, _ in invites if other == me and not answer}
         for other, name, kind in self.accounts.friend_list(me):
             flags, activity, crc = 0, 0, 0
             if kind == 'sent':
@@ -1117,7 +1119,6 @@ class Service:
         lobby = '#GSP!' + game.decode()
         joined = set()
         lines = Bucket(self.limits.chat_lines, self.limits.chat_lines * 2)
-        friend_ops = Bucket(self.limits.friend_ops, self.limits.friend_ops * 10)
 
         def send(line):
             if writer.transport.get_write_buffer_size() > 65536:
@@ -1126,9 +1127,12 @@ class Service:
             writer.write(tx.apply((line + '\r\n').encode()))
 
         def staging_changed(room):
-            # A room's members are joinable (or not) for their friends.
-            if room != lobby and presence is not None:
-                self.friends_changed(game, *self.room_accounts(game, room), account_id)
+            # A guest joining or leaving also changes host availability.
+            if room != lobby:
+                members = self.room_accounts(game, room)
+                if account_id and account_id not in members:
+                    members.append(account_id)
+                self.friends_changed(game, *members)
 
         def part(room, kicked_by=None):
             if room in joined:
@@ -1308,7 +1312,7 @@ class Service:
                         send(f':s 822 {nick} {op} {FRIEND_DENIED} 0')  # guests have no friends list
                     elif cmd == 'FRIENDS':
                         self.push_friends(game, account_id)
-                    elif not friend_ops.take():
+                    elif not self.friend_ops[account_id].take():
                         send(f':s 822 {nick} {op} {FRIEND_LIMITED} 0')
                     else:
                         reply = self.friend_command(game, account_id, presence, cmd, args)
@@ -1404,7 +1408,12 @@ class Service:
     async def report(self, period):
         while True:
             await asyncio.sleep(period)
-            self.negotiator.expire(time.monotonic())
+            now = time.monotonic()
+            self.negotiator.expire(now)
+            # After ten idle seconds a friend command bucket is full again.
+            for account, bucket in list(self.friend_ops.items()):
+                if now - bucket.stamp >= 10:
+                    del self.friend_ops[account]
             nat, relays = self.negotiator.stats()
             self.accounts.expire_sessions(self.web_lifetime, self.web_idle)
             log.info('status: %d connections, %d online, %d rooms, %d listings, %d NAT sessions, %d relays, '

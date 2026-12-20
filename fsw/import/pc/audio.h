@@ -4,6 +4,7 @@
 #include "sound/mma.h"
 #include "sound/xact.h"
 #include <filesystem>
+#include <memory>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -54,6 +55,8 @@ private:
         size_t loopStart = 0;
     };
     std::vector<Wave> waves;
+    struct BankCache;
+    std::shared_ptr<BankCache> cache;
     std::unordered_set<uint32_t> soundBanks;
     std::unordered_map<std::string, std::vector<uint32_t>> banks;
     std::unordered_map<uint32_t, mma::Cue> cues;

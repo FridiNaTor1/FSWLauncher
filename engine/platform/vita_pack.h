@@ -10,7 +10,8 @@
 #include <vector>
 
 namespace fsw::vita {
-inline constexpr char version[] = "FSW-VITA-6-" FSW_VITA_PATCH_ID;
+inline constexpr char version[] = "FSW-VITA-7-" FSW_VITA_PATCH_ID;
+inline constexpr char discVersion[] = "FSW-VITA-6-" FSW_VITA_PATCH_ID;
 inline constexpr char inventory[] = "vita.manifest";
 
 // Records are SHA-256, space, relative path, newline in bytewise path order.
@@ -30,9 +31,8 @@ bool matches(Hash& hash, const std::string& name, const std::string& expected) {
 // Supply a streaming file hash function on either platform. Reject traversal,
 // duplicate entries, truncated inventories and incompatible packs before use.
 template<class Hash>
-bool verify(std::istream& file, Hash hash) {
-    std::string header, line, previous;
-    if (!std::getline(file, header) || !header.starts_with(std::string(version) + " ")) return false;
+bool verifyRecords(std::istream& file, std::string_view expected, Hash hash) {
+    std::string line, previous;
     Sha256 digest;
     while (std::getline(file, line)) {
         if (file.eof() || line.size() < 66 || line[64] != ' ') return false;
@@ -44,6 +44,24 @@ bool verify(std::istream& file, Hash hash) {
         line += '\n';
         digest.update(line.data(), line.size());
     }
-    return !previous.empty() && file.eof() && !file.bad() && header == std::string(version) + " " + digest.hex();
+    return !previous.empty() && file.eof() && !file.bad() && expected == digest.hex();
+}
+
+template<class Hash>
+bool verify(std::istream& file, Hash hash) {
+    std::string header;
+    if (!std::getline(file, header)) return false;
+    // Version 7 adds a second graphics cache for PC and Xbox. The PS2-only
+    // layout did not change. Require the same motion and collision patches.
+    const bool disc = header.starts_with(std::string(discVersion) + " ");
+    if (!disc && !header.starts_with(std::string(version) + " ")) return false;
+    bool archive = false;
+    const bool ok = verifyRecords(file, header.substr(header.find(' ') + 1),
+        [&](const std::string& name, const std::string& expected) {
+            if (disc && (name.starts_with("Chapters/") || name.starts_with("vita/pc/"))) return false;
+            if (name == "FSW.BLT") archive = true;
+            return matches(hash, name, expected);
+        });
+    return ok && (!disc || archive);
 }
 }

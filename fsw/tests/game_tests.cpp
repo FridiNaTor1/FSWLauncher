@@ -1454,6 +1454,26 @@ static void testPropOcclusion() {
     CHECK(PropOcclusion::Needed(sim));
     CHECK(!hidden(5, 0, 0));
     volumes.Build(world.Scene(), data, {}, false);
+    // Draw rejection is stricter than prop occlusion. A rigid piece
+    // inside the wall, on its far face or grazing its edge stays.
+    auto& draws = world.Scene().drawOccluders;
+    volumes.CollectDrawOccluders(world.Scene(), {});
+    CHECK(draws.size() == 1);
+    if (!draws.empty()) {
+        const auto& box = draws[0];
+        const scene::Vec3 half{1, 1, 1};
+        CHECK(box.hides({10, 0, 0}, half, {}));
+        CHECK(!box.hides({5, 0, 0}, half, {}));
+        CHECK(!box.hides({7, 0, 0}, half, {}));
+        CHECK(!box.hides({7.25f, 0, 0}, half, {}));
+        CHECK(!box.hides({10, 0, 3.5f}, half, {}));
+        scene::Mat4 rotated;
+        rotated.m[0][0] = rotated.m[2][2] = 0;
+        rotated.m[0][2] = -1;
+        rotated.m[2][0] = 1;
+        CHECK(box.hides({8, 0, 0}, {1, 1, 2}, {}));
+        CHECK(!box.hides({8, 0, 0}, {1, 1, 2}, rotated));
+    }
     CHECK(!p.occluded);
     scene::Mat4 moved;
     moved.m[3][0] = 10;
@@ -1469,6 +1489,8 @@ static void testPropOcclusion() {
     p.pauseOffscreen = true;
     world.Scene().cull = false;
     volumes.Build(world.Scene(), data, {}, false);
+    volumes.CollectDrawOccluders(world.Scene(), {});
+    CHECK(draws.empty());
     moved.m[3][0] = 10;
     world.SetLocal(p.node, moved);
     p.occluded = true;
@@ -1691,6 +1713,32 @@ static void testWorldRayBounds() {
     planes.planes.push_back({0, 0, -1, 0});
     const int mixed = level.AddKeyframedBody(-1, {}, {box, planes}, 0);
     CHECK(ray(-80) && hit.body == mixed && hit.fraction == .5f);
+}
+
+// Linux x86-64 reference with -ffp-contract=off. Project onto a navigation
+// edge, then cast down at that exact point. A one-bit difference can put
+// peers on opposite sides of a clearance or collision threshold.
+static void testPathAndTerrainDeterminism() {
+    CAICellEdge edge;
+    edge.v1 = {-2.3f, 0, 1.2f};
+    edge.v2 = {3.6f, 0, -1.7f};
+    scene::Vec3 p;
+    const float distance = edge.Distance({1.4f, 0, 1.9f}, &p);
+    CHECK(std::bit_cast<uint32_t>(p.x) == 0x3ece4ae8u);
+    CHECK(std::bit_cast<uint32_t>(p.z) == 0xbe03a308u);
+    CHECK(std::bit_cast<uint32_t>(distance) == 0x4010a9a3u);
+
+    LevelCollision slope;
+    slope.vertices = {{-4.3f, .2f, -3.1f}, {0, 2.7f, 5.2f}, {5.6f, -.4f, -3}};
+    slope.triangles = {{{0, 1, 2}, 0x1000}};
+    CHavokManager physics;
+    physics.Setup(slope);
+    CHavokManager::RayHit hit;
+    CHECK(physics.CastStatic({p.x, 4, p.z}, {p.x, -2, p.z}, &hit));
+    CHECK(std::bit_cast<uint32_t>(hit.fraction) == 0x3f04950eu);
+    CHECK(std::bit_cast<uint32_t>(hit.normal.x) == 0x40a75c28u);
+    CHECK(std::bit_cast<uint32_t>(hit.normal.y) == 0x42a37ae0u);
+    CHECK(std::bit_cast<uint32_t>(hit.normal.z) == 0xc1daa3d7u);
 }
 
 static void testRepeatedTerrainCasts() {
@@ -7299,6 +7347,7 @@ int main(int argc, char** argv) {
     testBodyPairs();
     testVehicleBody();
     testVehicleRayHit();
+    testPathAndTerrainDeterminism();
     testRepeatedTerrainCasts();
     testWorldRayBounds();
     testTerrainRaySlabs();

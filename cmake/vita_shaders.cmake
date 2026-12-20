@@ -1,5 +1,5 @@
 set(catalog "${CMAKE_CURRENT_LIST_DIR}/../engine/platform/gxm")
-set(stages blur.fp blur.vp const.fp cutout.fp draw.fp draw.vp dual.vp effect.fp fogdual.vp gamma.fp mesh.vp position.vp prelit.vp remap.fp remap.vp solidplain.fp strip.fp strip.vp)
+set(stages blur.fp blur.vp blur5.fp blur5.vp const.fp cutout.fp draw.fp draw.vp dual.vp effect.fp fogdual.vp gamma.fp gsclouds.fp mesh.vp palette.vp pcclouds.fp pcdome.fp pcmap.fp position.vp prelit.vp prelit_w.vp remap.fp remap.vp solidplain.fp strip.fp strip.vp)
 # The specialised draw programs (tools/vita/draw-variants.py; same order).
 foreach(d 0 1)
   foreach(t n m d h c)

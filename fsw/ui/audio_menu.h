@@ -2,6 +2,7 @@
 #include <atomic>
 #include <string>
 
+namespace fsw::ini { struct Document; }
 class CUIMenu;
 namespace ui {
 // A negative field leaves that item under the active profile's control.
@@ -13,6 +14,9 @@ struct AudioSettings {
     // while voiceKey (an SDL key name) is held. Off until the player turns it on.
     int voice = 0;
     std::string voiceKey = "V";
+
+    void load(const fsw::ini::Document& doc);
+    void save(fsw::ini::Document& doc) const;
 
     // Only the device callback reads this packed copy off the UI thread.
     std::atomic<int> output{3};

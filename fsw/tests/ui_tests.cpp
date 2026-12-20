@@ -1,6 +1,7 @@
 // Tests for the front end's pure pieces: the UI camera (ProjectUi / UnprojectUi), CRC constants computed during static
 // initialisation, and the keyboard / mouse QoL's helpers (ui_kbm.h: the window -> UI mapping, the last used device).
 #include "ui/audio_menu.h"
+#include "platform/settings_ini.h"
 #include "ui/profile.h"
 #include <algorithm>
 #include <cmath>
@@ -767,6 +768,9 @@ static void testVideoOptions() {
     send("Aspect ratio", kMsgRight);
     auto* resolution = dynamic_cast<CUIMultipleFunctionalButton*>(mm->FindControl(CalcStrCRC("Resolution")));
     UCHECK(resolution && resolution->label == u"640 x 480");
+    send("Frame cap", kMsgRight);
+    send("Frame cap", kMsgRight);
+    UCHECK(settings.fps == 50);
     send("Window size", kMsgRight);
     UCHECK(settings.width == 640 && settings.height == 480);
     send("Aspect ratio", kMsgRight);
@@ -804,8 +808,16 @@ static void testVideoOptions() {
     send("ScalingButton", kMsgA);
     send("DefaultButton", kMsgA);
     UCHECK(!settings.aa && !settings.ps2Picture && settings.tone == 1);
+    const auto* scale = dynamic_cast<CUIMultipleFunctionalButton*>(mm->FindControl(CalcStrCRC("Render scale")));
+    send("Dynamic resolution", kMsgA);
+    UCHECK(scale && scale->label == u"Dynamic");
+    send("Render scale", kMsgLeft);
+    send("Dynamic resolution", kMsgA);
+    UCHECK(scale && scale->label == u"100%" && settings.renderScale == 100);
     send("FSR 1 upscaling", kMsgA);
-    UCHECK(settings.fsr);
+    UCHECK(settings.fsr && scale && scale->label == u"FSR 1");
+    send("Render scale", kMsgLeft);
+    UCHECK(settings.renderScale == 100);
     send("ApplyButton", kMsgA);
     send("DefaultButton", kMsgA);
     UCHECK(settings.tone == 2 && !settings.ps2Picture && !settings.fsr && !settings.width);
@@ -817,7 +829,36 @@ static void testVideoOptions() {
     UCHECK(std::string(ui::ToneName(0)) == port && std::string(ui::ToneName(1)) == ps2 && std::string(ui::ToneName(2)) == pc);
     UCHECK(settings.screen.modes.size() == 2 && Options() == PcOptions{});
     send("ApplyButton", kMsgA);
-    UCHECK(mm->GetCurrMenu() == parent.get() && applied == 19);
+    UCHECK(mm->GetCurrMenu() == parent.get() && applied == 25);
+    for (bool guest : {false, true}) {
+        fsw::coop::Configure(fsw::coop::Mode::Online);
+        const auto defaults = Gameplay(PcOptions{});
+        const auto other = *DecodeGameplay(EncodeGameplay(defaults) ^ 7);
+        if (guest) TakeHostGameplay(other);
+        const auto agreed = Gameplay(Options());
+        ui::OpenDisplayMenu();
+        send("ExtrasButton", kMsgA);
+        for (auto row : {"Stressed voices", "Faster AI awareness", "Body limit"}) send(row, kMsgA);
+        UCHECK(Gameplay(Options()) == agreed && Gameplay(SavedOptions()) == other);
+        fsw::ini::Document doc;
+        WriteOptions(SavedOptions(), doc);
+        UCHECK(Gameplay(ReadOptions(fsw::ini::parse(fsw::ini::serialize(doc, {})))) == other);
+        send("DefaultButton", kMsgA);
+        UCHECK(Gameplay(Options()) == agreed && Gameplay(SavedOptions()) == defaults);
+        send("Body limit", kMsgA);
+        send("BackButton", kMsgA);
+        send("DefaultButton", kMsgA);
+        UCHECK(Gameplay(Options()) == agreed && Gameplay(SavedOptions()) == defaults);
+        send("ExtrasButton", kMsgA);
+        send("Faster AI awareness", kMsgA);
+        send("ApplyButton", kMsgA);
+        send("ApplyButton", kMsgA);
+        UCHECK(Gameplay(Options()) == agreed);
+        RestoreOwnGameplay();
+        UCHECK(Options().fasterAiAwareness && !HostGameplayActive());
+        Options() = {};
+        fsw::coop::Configure(fsw::coop::Mode::Solo);
+    }
     settings = {};
     mm->ClearMenuStack();
 }
@@ -893,10 +934,26 @@ static void testAudioOptions() {
     SetGameOptions({});
     const auto saved = SettingsGameOptions();
     UCHECK(saved.sound == .9f && saved.subtitles && saved.soundType == 0);
+    a.voice = 1;
+    fsw::ini::Document doc;
+    a.save(doc);
+    ui::AudioSettings restart;
+    restart.load(fsw::ini::parse(fsw::ini::serialize(doc, {})));
+    UCHECK(restart.output.load() == 14 && restart.sound == 90 && restart.music == 90 && restart.speech == 90);
+    UCHECK(restart.subtitles == 1 && restart.voice == 1 && restart.soundType == 0);
+    restart.load(fsw::ini::parse("[audio]\nquality = invalid\n"));
+    UCHECK(restart.sound == -1 && restart.subtitles == -1 && restart.output.load() == 3);
     send("DefaultButton", kMsgA);
+    UCHECK(a.voice == 0);
     UCHECK(a.quality == 3 && !a.mute && a.soundType == 1 && a.output.load() == 3);
     UCHECK(a.music == 100 && a.speech == 100 && a.sound == 100 && a.subtitles == 0);
-    send("ApplyButton", kMsgA);
+    // Mouse and touch on the Apply legend send X without a physical pad.
+    UCHECK(audio->ProcessMessage({1, kMsgX}));
+    UCHECK(mm->GetCurrMenu() == parent.get());
+    auto controls = std::make_shared<CUIMenu>(CalcStrCRC("ControlsMenu"));
+    controls->updateFunction = CalcStrCRC("UPDATE_OPTIONS_MENU");
+    mm->LaunchMenu(controls->Crc(), 0, 0, 1, controls);
+    UCHECK(controls->ProcessMessage({1, kMsgX}));
     UCHECK(mm->GetCurrMenu() == parent.get());
     a.music = a.speech = a.sound = a.subtitles = a.soundType = -1;
     mm->ClearMenuStack();

@@ -321,7 +321,8 @@ void CGrenadeCursor::HandleMouse(int dx, int dy) {
     const float zoom = CCameraManager::Get()->Main()->flags & 8 ? 0.25f : 1.0f;
     yaw += 2.0f * zoom * (float(dx) * 0.0091552455f) * 0.033f;
     AngleNormalize(&yaw);
-    power = std::clamp(power + 0.07f * zoom * (float(dy) * 0.0091552455f), 0.0f, 1.0f);
+    // 0x10309ac5 negates Y before the multiply and add at 0x10309c0e.
+    power = std::clamp(power - 0.07f * zoom * (float(dy) * 0.0091552455f), 0.0f, 1.0f);
 }
 
 // 0x203888. Camera nudge follows the projected endpoint even when the stick rests.
