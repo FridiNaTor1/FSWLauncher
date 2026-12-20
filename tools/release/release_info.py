@@ -27,10 +27,11 @@ DOWNLOADS = """
 |---|---|
 | Linux and Steam Deck (make it executable and run it) | `FSWLauncher-Linux-x86_64.AppImage` |
 | Windows (unzip anywhere and open `fsw-launcher.exe`) | `FSWLauncher-Windows-x64-Portable.zip` |
+| macOS 15+ (Apple Silicon, extract and move the app to Applications) | `FSWLauncher-macOS-arm64.zip` |
 | PlayStation Vita (install with VitaShell; prepare the game data in the launcher) | `FSWPORT01.vpk` |
 | Android | `FSWLauncher-Android.apk` |
 
-The Linux and Windows launchers update themselves (Settings > Updates). The Vita and Android packages are updated by
+The desktop launchers update themselves (Settings > Updates). The Vita and Android packages are updated by
 downloading them again from this page. SHA-256 checksums are in `SHA256SUMS` and in a `.sha256` file beside each
 package. The packages contain no game data: the launcher installs the game from your own copy.
 """

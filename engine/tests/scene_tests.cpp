@@ -1945,6 +1945,48 @@ static void MeshBatches() {
     checkSorted();
     CHECK(nextView.uniformCount() == list.uniformCount() &&
           !std::memcmp(nextView.meshUniforms().data(), list.meshUniforms().data(), list.uniformCount() * sizeof(MeshUniforms)));
+    // Keep the prior view unread as the next one freezes. Both views
+    // must notice each change independently, even a replacement at the
+    // same index. Unchanged worlds keep their revisions.
+    {
+        DisplayList views[2];
+        const Node saved = sc.nodes[0];
+        const uint64_t unchanged = sc.nodes[2].worldRevision;
+        CHECK(unchanged != 0);
+        uint64_t version = 0;
+        const float positions[] = {-10, -10, -10, -20, -20, -30, -30, -30};
+        auto consume = [&](int frame) {
+            auto& view = views[frame % 2];
+            view.finishWorld();
+            const auto& rows = view.meshUniforms();
+            CHECK(std::count_if(rows.begin(), rows.end(), [&](const auto& u) {
+                return u.modelView[3][0] == positions[frame];
+            }) == 1);
+        };
+        for (int i = 0; i < 8; ++i) {
+            const bool moved = !i || positions[i] != positions[i - 1];
+            if (i == 5) {
+                Node replacement;
+                replacement.mesh = saved.mesh;
+                replacement.local.m[3][0] = positions[i];
+                sc.nodes[0] = std::move(replacement);
+            } else if (moved) {
+                Mat4 m = saved.local;
+                m.m[3][0] = positions[i];
+                sc.SetLocal(0, m);
+            }
+            auto& view = views[i % 2];
+            view.clear();
+            sc.Render(view, {}, nullptr);
+            CHECK(view.hasWorld());
+            CHECK(sc.nodes[2].worldRevision == unchanged);
+            CHECK((sc.nodes[0].worldRevision != version) == moved);
+            version = sc.nodes[0].worldRevision;
+            if (i) consume(i - 1);
+        }
+        consume(7);
+        sc.nodes[0] = saved;
+    }
     sc.deferWorldFrom = -1;
     // A non-depth-writing multipass mesh takes no batch slot. Changing its state
     // shifts the suffix while every other input can still match. Compare

@@ -118,6 +118,8 @@ struct Node {
     uint8_t objectTable = 0;
     int16_t health = 0, maxHealth = 0;
     Mat4 world;
+    // Zero until a frozen view first observes this resolved transform.
+    uint64_t worldRevision = 0;
     bool dirty = true;
     // a ZeroSkinMesh instance: its bone objects (node indices; Scene::BindSkin from the mesh's boneIndex) and, when
     // given (a capture of ZeroSkinMesh+0x2c), the skin matrices themselves

@@ -4,12 +4,13 @@ name: Release
 # publishes them as that tag's GitHub release, with CHANGELOG.md's section for the version as the text:
 #   FSWLauncher-Linux-x86_64.AppImage      Ubuntu 22.04 (glibc baseline), tools/release/build_linux.sh
 #   FSWLauncher-Windows-x64-Portable.zip   cross-built with LLVM/MinGW, tools/windows/package.py --release
+#   FSWLauncher-macOS-arm64.zip           Apple Silicon, macos.yml
 #   FSWPORT01.vpk                          the Vita package (vita.yml)
 #   FSWLauncher-Android.apk                android/build.py, signed with the release key (repository secrets)
 #   warriorspy-server-<version>.tar.gz (+ .sha256, .sig)  the signed WarriorSpy server (server-release.yml)
 #   FSWLauncher-update.json, SHA256SUMS, <file>.sha256    tools/release/release_manifest.py
 # The launcher's update check (launcher/core/update.h) reads FSWLauncher-update.json of the latest release; the
-# AppImage and the portable zip update themselves, the Vita and Android packages are plain downloads.
+# desktop packages update themselves, the Vita and Android packages are plain downloads.
 # A push to main publishes too when CMakeLists.txt's version has no tag yet (the release creates the tag on that
 # commit); a push whose version is already released only builds and checks. Run by hand (workflow_dispatch) it builds and checks everything and keeps the packages as workflow artifacts; it
 # publishes nothing.
@@ -168,6 +169,12 @@ jobs:
           path: dist/FSWLauncher-Windows-x64-Portable.zip
           if-no-files-found: error
 
+  macos:
+    needs: version
+    uses: ./.github/workflows/macos.yml
+    with:
+      date: ${{ needs.version.outputs.date }}
+
   vita:
     needs: version
     uses: ./.github/workflows/vita.yml
@@ -237,7 +244,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [version, linux, windows, vita, android, server]
+    needs: [version, linux, windows, macos, vita, android, server]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -258,7 +265,7 @@ jobs:
           set -euo pipefail
           mkdir release
           cp work/linux/FSWLauncher-Linux-x86_64.AppImage work/windows/FSWLauncher-Windows-x64-Portable.zip \
-             work/FSWPORT01/FSWPORT01.vpk work/android/FSWLauncher-Android.apk release/
+             work/macos/FSWLauncher-macOS-arm64.zip work/FSWPORT01/FSWPORT01.vpk work/android/FSWLauncher-Android.apk release/
           # the server archive with its own .sha256 and Ed25519 .sig (tools/warriorspy/release.py)
           cp work/warriorspy-server/warriorspy-server-"$VERSION".tar.gz* release/
           test -f release/warriorspy-server-"$VERSION".tar.gz.sig
@@ -267,7 +274,7 @@ jobs:
           python3 tools/release/release_info.py notes --changes-only --version "$VERSION" > CHANGES.md
           python3 tools/release/release_info.py notes --version "$VERSION" --commit "$COMMIT" --date "$DATE" > NOTES.md
           python3 tools/release/release_manifest.py release --version "$VERSION" --commit "$COMMIT" --notes-file CHANGES.md \
-            --require linux-appimage --require windows-portable --require vita-vpk --require android-apk
+            --require linux-appimage --require windows-portable --require macos-arm64 --require vita-vpk --require android-apk
           ls -l release
           cat release/SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

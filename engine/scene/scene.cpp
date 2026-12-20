@@ -1316,12 +1316,24 @@ struct Scene::Snapshot {
     void copyPoses(Scene& src, const Buckets& buckets, std::vector<Node>& nodes) {
         nodes.resize(src.nodes.size());
         seenNodes.assign(src.nodes.size(), 0);
+        // Assign new identities only to resolved worlds we actually
+        // submit. One allocation covers the walk, including bones.
+        // A node replacement at the same index must never match an
+        // older snapshot, even if both were resolved just once.
+        static std::atomic<uint64_t> next{};
+        const uint64_t first = next.fetch_add(src.nodes.size(), std::memory_order_relaxed) + 1;
         constexpr uint8_t transform = 1, instance = 2;
         auto copyWorld = [&](int node) {
             if (seenNodes[node] & transform) return;
             seenNodes[node] |= transform;
-            nodes[node].world = src.World(node);
-            nodes[node].dirty = false;
+            auto& live = src.nodes[node];
+            auto& dst = nodes[node];
+            if (!live.dirty && live.worldRevision && dst.worldRevision == live.worldRevision) return;
+            const Mat4& world = src.World(node);
+            if (!live.worldRevision) live.worldRevision = first + node;
+            dst.world = world;
+            dst.worldRevision = live.worldRevision;
+            dst.dirty = false;
         };
         for (const auto& bucket : buckets) {
             for (const auto& it : bucket) {
@@ -1329,10 +1341,11 @@ struct Scene::Snapshot {
                 seenNodes[it.node] |= instance;
                 const Node& n = src.nodes[it.node];
                 Node& dst = nodes[it.node];
-                dst.mesh = n.mesh;
+                if (dst.mesh != n.mesh) dst.mesh = n.mesh;
                 copyWorld(it.node);
-                dst.bones = n.bones;
-                dst.skinMatrices = n.skinMatrices;
+                // The palette can change without moving the mesh.
+                if (!n.bones.empty() || !dst.bones.empty()) dst.bones = n.bones;
+                if (!n.skinMatrices.empty() || !dst.skinMatrices.empty()) dst.skinMatrices = n.skinMatrices;
                 for (int bone : n.bones)
                     if (bone >= 0 && size_t(bone) < src.nodes.size()) copyWorld(bone);
             }
@@ -1361,8 +1374,21 @@ struct Scene::Snapshot {
                 for (auto& p : mesh.prims)
                     if (p.geometry && p.geometry->dynamic && p.geometry->gpu && p.geometry.use_count() == 1)
                         retired.push_back(std::exchange(p.geometry->gpu, 0));
-                mesh.prims = src.meshes[index].prims;
-                for (auto& p : mesh.prims) {
+                const auto& from = src.meshes[index].prims;
+                mesh.prims.resize(from.size());
+                for (size_t i = 0; i < from.size(); ++i) {
+                    auto& p = mesh.prims[i];
+                    const auto& live = from[i];
+                    // Descriptor and lighting edits need no new buffer.
+                    if (p.geometry != live.geometry) p.geometry = live.geometry;
+                    if (p.colours != live.colours) p.colours = live.colours;
+                    if (p.shadow != live.shadow) p.shadow = live.shadow;
+                    if (p.xbox != live.xbox) p.xbox = live.xbox;
+                    p.material = live.material;
+                    p.kind = live.kind;
+                    p.descFlags = live.descFlags;
+                    p.lighting = live.lighting;
+                    if (p.error != live.error) p.error = live.error;
                     if (size_t(p.material) < seenMaterials.size()) seenMaterials[p.material] = 1;
                     // Flags rewrite their vertices and drop the upload on
                     // the next simulation step. Never share that handle.
@@ -1627,6 +1653,7 @@ const Mat4& Scene::World(int node) {
     if (n.dirty) {
         if (n.parent >= 0 && size_t(n.parent) < nodes.size()) n.world = Mul(n.local, World(n.parent));
         else n.world = n.local;
+        n.worldRevision = 0;
         n.dirty = false;
     }
     return n.world;

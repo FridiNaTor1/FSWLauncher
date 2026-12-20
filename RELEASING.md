@@ -44,6 +44,7 @@ look for updates by themselves.
 |---|---|---|
 | `FSWLauncher-Linux-x86_64.AppImage` | Linux and Steam Deck; Ubuntu 22.04 glibc baseline | yes: the file is replaced |
 | `FSWLauncher-Windows-x64-Portable.zip` | Windows 10/11 x64; one folder `FSWLauncher-Windows-x64/`, no installer | yes: the folder's files are replaced |
+| `FSWLauncher-macOS-arm64.zip` | Apple Silicon, macOS 15 or later | yes, the whole app is exchanged |
 | `FSWPORT01.vpk` | PlayStation Vita (VitaShell) | no (plain download; the launcher's Vita page fetches it) |
 | `FSWLauncher-Android.apk` | Android 9+, arm64-v8a and x86_64, release key | no (plain download) |
 | `FSWLauncher-update.json` | the update manifest: version, tag, commit, date, notes, every package's file, size and SHA-256 | |
@@ -120,7 +121,7 @@ podman run --rm -v "$PWD:/src:Z" -w /src ubuntu:22.04 \
 
 ## macOS arm64
 
-The `macos.yml` workflow builds `FSWLauncher-macOS-arm64.zip` on Apple Silicon for `ci-macos`.
+The `macos.yml` workflow builds `FSWLauncher-macOS-arm64.zip` on Apple Silicon for `ci-macos` and the release workflow.
 To reproduce it on macOS 15 with Xcode 26 selected and Python 3.10 or later on PATH, run these from the repository root.
 
 ```sh
