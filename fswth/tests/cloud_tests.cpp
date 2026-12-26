@@ -11,6 +11,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <random>
 #include <string>
 #include <string_view>
@@ -18,6 +19,7 @@
 #include <vector>
 
 #include "engine/platform/sha256.h"
+#include "engine/tests/unread_file.h"
 #include "fswth/libraries/menu/controls/CUIFont.h"
 #include "fswth/loadsave/CProfileManager.h"
 #include "fswth/loadsave/profile_bundle.h"
@@ -30,6 +32,7 @@
 
 using namespace fswth;
 using namespace fswth::driver;
+using namespace fsw::tests;
 using profile_bundle::Result;
 namespace fs = std::filesystem;
 
@@ -180,12 +183,53 @@ int TestBundles(const fs::path &user) {
     const Files own = ReadFolder(home);
 
     profile_bundle::Source source;
-    if (!expect("found", profile_bundle::Find(u"ALPHA", source), true) || !expect("packed", profile_bundle::Pack(source, file), true))
+    if (!expect("found", profile_bundle::Find(u"ALPHA", source), true) || !expect("packed", profile_bundle::Pack(source, file), Result::Done))
         return expect.count;
     profile_bundle::Source nobody;
     expect("not there", profile_bundle::Find(u"NOBODY", nobody), false);
     const std::string good = ReadBytes(file);
     std::printf("a bundle of %zu bytes\n", good.size());
+    // A file that is missing or damaged is left out of a bundle. With one that can't be read now none is made: the save on the
+    // server would lose what is still there.
+    for (const auto &[name, bytes] : own) {
+        if (name == "Leaderboards" || name == "Profile.before")
+            continue;
+        const auto pack = [&] {
+            fs::remove(file);
+            return profile_bundle::Find(u"ALPHA", source) ? profile_bundle::Pack(source, file) : Result::Damaged;
+        };
+        const bool bProfile = name == "Profile";  // then the one before it is taken
+        WriteBytes(home / name, bytes.substr(0, bytes.size() / 2));
+        expect(name + ", a damaged file", pack() == Result::Done && (bProfile || ReadBytes(file).size() + bytes.size() < good.size()), true);
+        fs::remove(home / name);
+        expect(name + ", a missing file", pack() == Result::Done && (bProfile || ReadBytes(file).size() + bytes.size() < good.size()), true);
+        WriteBytes(home / name, bytes);
+#ifndef _WIN32
+        for (const Unread how : {Unread::LOOK, Unread::READ}) {
+            const UnreadFile unread(home / name, how);
+            expect(name + ", a file that can't be read now", pack(), bProfile ? Result::Damaged : Result::Unreadable);
+            expect("no bundle", fs::exists(file), false);
+            expect("it stays", unread.IsUntouched(), true);
+        }
+#endif
+        expect(name + ", the file again", pack() == Result::Done && ReadBytes(file) == good, true);
+    }
+#ifndef _WIN32
+    {
+        fs::remove(home / "Profile");
+        const UnreadFile before(home / "Profile.before", Unread::LOOK);
+        expect("no profile, and the one before it can't be read", profile_bundle::Find(u"ALPHA", source), false);
+    }
+    {
+        WriteBytes(file, good);
+        const UnreadFile unread(file, Unread::LOOK);
+        CProfile profile;
+        expect("a bundle that can't be read isn't called damaged", profile_bundle::Unpack(file, folder, profile), Result::Failed);
+    }
+#endif
+    for (const auto &[name, bytes] : own)
+        WriteBytes(home / name, bytes);
+    expect("all of it again", ReadFolder(home) == own && profile_bundle::Find(u"ALPHA", source), true);
     const auto unpack = [&](const std::string &bytes) {
         WriteBytes(file, bytes);
         CProfile profile;
@@ -358,7 +402,7 @@ int Fuzz(const fs::path &user, int seconds) {
     MakeProfile("ALPHA", 101, 600);
     const fs::path file = user / "bundle", folder = user / "unpacked";
     profile_bundle::Source source;
-    if (!profile_bundle::Find(u"ALPHA", source) || !profile_bundle::Pack(source, file))
+    if (!profile_bundle::Find(u"ALPHA", source) || profile_bundle::Pack(source, file) != Result::Done)
         return 1;
     const std::string good = ReadBytes(file);
     const unsigned seed = std::random_device()();
@@ -526,6 +570,9 @@ int Device(const fs::path &user, int count, char **steps) {
     live_service::Begin(user / "warriorspy-accounts.txt");
     if (!Start(user, s_Pictures == "-" ? fs::path() : fs::path(s_Pictures) / "page"))
         Give("no main menu");
+#ifndef _WIN32
+    std::optional<UnreadFile> unread;
+#endif
     for (int i = 0; i < count; i++) {
         std::vector<std::string> words{""};
         for (const char *c = steps[i]; *c; c++)
@@ -567,6 +614,14 @@ int Device(const fs::path &user, int count, char **steps) {
             WaitFor(NETSTATE_PROFILESELECTION);
             const int selected = Selected();
             std::printf("CURSOR %s\n", selected > 0 ? Narrow(CProfileManager::Get().GetProfileName(static_cast<unsigned>(selected - 1))).c_str() : "-");
+#ifndef _WIN32
+        } else if (step == "unread" || step == "breaks") {
+            unread.emplace(saves::Path(Wide(words[1]).c_str()) / words[2], step == "unread" ? Unread::LOOK : Unread::READ);
+        } else if (step == "readable") {
+            if (!unread->IsUntouched())
+                Give("somebody touched it");
+            unread.reset();
+#endif
         } else if (step == "back") {
             Press(gamepad::B);
         } else if (step == "wait") {

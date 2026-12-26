@@ -102,9 +102,7 @@ void CAutoSave::OnActivate(bool Activated) {
     // The original only pretends as soon as there is another player. All machines go through it, one writes.
     const bool bTogether = CNetState::Get().IsSession();
     const bool bFake = bNoSpace || (bTogether && !coop_save::IsWriter()) || CReplayManager::Get()._pPlaybackData;
-    if (bTogether || CProfileManager::_pProfileManager->_saveDefault ||
-            str::CompareNoCase(CProfileManager::_pProfileManager->_currentProfile._name.GetString(),
-                    g_DefaultProfile.GetString()))
+    if (bTogether || CProfileManager::_pProfileManager->SavesProfile())
         CSettings::_pSettings->Save(false, bFake);
 }
 

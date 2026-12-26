@@ -374,6 +374,7 @@
     {"Game started.", "ゲームを起動しました。", "게임을 시작했습니다."},
     {"Settings saved.", "設定を保存しました。", "설정을 저장했습니다."},
     {"Game settings saved.", "ゲームの設定を保存しました。", "게임 설정을 저장했습니다."},
+    {"Cannot save the settings. This change won't be kept.", "設定を保存できません。この変更は保持されません。", "설정을 저장할 수 없습니다. 이 변경 사항은 유지되지 않습니다."},
     {"Game files removed.", "ゲームファイルを削除しました。", "게임 파일을 삭제했습니다."},
     {"Cannot open the folder.", "フォルダーを開けません。", "폴더를 열 수 없습니다."},
     {"Every file was already in place and correct.", "すべてのファイルはすでに正しく揃っていました。", "모든 파일이 이미 올바르게 있었습니다."},

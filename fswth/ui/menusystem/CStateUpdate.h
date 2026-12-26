@@ -48,6 +48,7 @@ public:
     void GlobalSettingsCorruptUpdate();
     void ProfileCorruptUpdate();
     void ProfileSelectionUpdate();
+    void ProfileUnreadUpdate();
     void ProfileCreateUpdate();
     void ProfileConfirmDeleteUpdate();
     void ProfileChangeWarningUpdate();

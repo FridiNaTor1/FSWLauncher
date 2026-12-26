@@ -20,6 +20,7 @@
 #include "game/pc_art.h"
 #include "game/pc_options.h"
 #include "platform/settings_ini.h"
+#include "../../engine/tests/unread_file.h"
 #include "render/frame_layout.h"
 #include "script/script_manager.h"
 #include "ui/display_menu.h"
@@ -172,11 +173,49 @@ static void testSettingsFile() {
     CHECK(ui::SaveSettings(file, "borderless"));  // written again: the same file
     std::string again;
     CHECK(fsw::ini::readFile(file, again) && again == text);
+    std::ofstream(file) << "[extra]\nkept = a b\n[display]\nvsync = 0\ninternal_hei";  // damaged: whole again, with what it still said
+    CHECK(ui::SaveSettings(file, "borderless") && fsw::ini::readFile(file, again));
+    CHECK(again.find("kept = a b\n") != std::string::npos && again.find("internal_height = ") != std::string::npos && again.find("internal_hei\n") == std::string::npos);
     std::filesystem::remove(file);
     kbm::PlayerBindings(0).Reset();
     kbm::PlayerButtonMap(1) = {};
     fsw::game::Options() = options;
 }
+
+#ifndef _WIN32
+// The same file when it was there at the start and couldn't be read: it stays as it is, and once it can be read again only
+// what the player has changed goes in.
+static void testUnreadSettingsFile(fsw::tests::Unread how) {
+    namespace fs = std::filesystem;
+    const fs::path top = fs::temp_directory_path() / ("fsw-unread-" + std::to_string(std::random_device{}())), file = top / "cfg" / "fsw.ini";
+    fs::create_directories(file.parent_path());
+    const auto options = fsw::game::Options();
+    const auto save = [&] { return ui::SaveSettings(file, "borderless"); };
+    const std::string before = "[display]\nvsync = 0\n\n[graphics]\nlevel_fog = 0\n\n[controls]\nCANCEL = X\nGPS = G\n\n[extra]\nkept = a b\n";
+    std::ofstream(file) << before;
+    kbm::PlayerBindings(0).Reset();
+    fsw::game::Options() = {};
+    std::string text;
+    {
+        const fsw::tests::UnreadFile unread(file, how);
+        ui::SettingsUnread("borderless");
+        CHECK(!save());
+        fsw::game::Options().bloom = false;
+        kbm::PlayerBindings(0).Bind(kbm::kGps, 2, 66);
+        CHECK(!save() && unread.IsUntouched());
+    }
+    CHECK(fsw::ini::readFile(file, text) && text == before);
+    CHECK(save() && fsw::ini::readFile(file, text));
+    CHECK(text == "; Full Spectrum Warrior settings.\n\n[display]\nvsync = 0\n\n[graphics]\nlevel_fog = 0\nbloom = 0\n\n[controls]\nCANCEL = X\n"
+                  "GPS = E none F9\n\n[extra]\nkept = a b\n");
+    CHECK(!ui::SaveSettings(top, "borderless"));  // (a folder)
+    fs::remove(file);  // gone in the meantime: all of it again
+    CHECK(save() && fsw::ini::readFile(file, text) && text.find("level_fog = 1") != std::string::npos && text.find("[audio]") != std::string::npos);
+    fs::remove_all(top);
+    kbm::PlayerBindings(0).Reset();
+    fsw::game::Options() = options;
+}
+#endif
 
 static void testIni() {
     kbm::Bindings b = kbm::Bindings::Defaults();
@@ -832,6 +871,10 @@ int main(int argc, char** argv) {
         testIni();
     testPortKeys();
     testSettingsFile();
+#ifndef _WIN32
+    testUnreadSettingsFile(fsw::tests::Unread::LOOK);
+    testUnreadSettingsFile(fsw::tests::Unread::READ);
+#endif
         testPad();
         testPointerDirection();
         testEdgeScroll();

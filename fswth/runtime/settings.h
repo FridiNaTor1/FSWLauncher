@@ -35,13 +35,14 @@ struct Display {
 
 // Of a new install. A phone starts like the first game there: 60 pictures a second, at most 900 lines of the world
 Display Standard();
-// Reads the file, the mouse's part into mission_mouse::g_Settings; writes one with the values in force if there is none
+// Reads the file, the mouse's part into mission_mouse::g_Settings; writes one with the values in force if there is none.
+// One that can't be read now stays as it is: the values are those of a new install, and Save looks again.
 Display Load(const std::filesystem::path &file);
 // What is in force, for the DISPLAY page; Save writes it into the file that was read (none: nothing is written) and keeps
-// what else stands there
+// what else stands there. False: it couldn't be written (port_menus::SaveSettings tells the player)
 const Display &Current();
 void Change(const Display &display);
-void Save();
+bool Save();
 
 std::filesystem::path DefaultFile();        // $XDG_CONFIG_HOME/FSWLauncher/fswth.ini
 std::filesystem::path DefaultUserFolder();  // $XDG_DATA_HOME/FSWLauncher/saves_th

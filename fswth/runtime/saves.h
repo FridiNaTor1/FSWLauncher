@@ -11,7 +11,8 @@ namespace fswth::saves {
 
 // "U:\...\" with the end mark; the folder comes with the first file written
 std::string Folder(const wchar *name);
-std::vector<std::u16string> List();
+// `pWhole`: false if the folder couldn't be read to its end, so that there may be more
+std::vector<std::u16string> List(bool *pWhole = nullptr);
 bool Delete(const wchar *name);
 // Gives it a name that List() doesn't know: NAME.damaged, NAME.damaged2 and so on. The folder it is now; empty: nothing was moved
 std::filesystem::path SetAside(const wchar *name, const char *why);

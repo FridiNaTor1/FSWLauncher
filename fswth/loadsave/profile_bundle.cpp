@@ -42,14 +42,12 @@ File OpenFile(const fs::path &path, bool bWrite) {
 #endif
 }
 
-bool ReadWhole(const fs::path &path, Bytes &data) {
-    std::error_code ec;
-    const uintmax_t size = fs::file_size(path, ec);
-    if (ec || size > LARGEST)
-        return false;
-    data.resize(static_cast<size_t>(size));
-    const File file = OpenFile(path, false);
-    return file && std::fread(data.data(), 1, data.size(), file.get()) == data.size();
+// Missing also for one that isn't whole: it is left out, as when the profile is loaded
+fsw::FileRead ReadPart(const fs::path &path, Bytes &data) {
+    std::string bytes;
+    const fsw::FileRead read = fsw::readWholeFile(path, bytes);
+    data.assign(bytes.begin(), bytes.end());
+    return read == fsw::FileRead::Whole && (data.size() > LARGEST || !CProfileManager::IsSigned(data)) ? fsw::FileRead::Missing : read;
 }
 
 class Writer {
@@ -93,6 +91,7 @@ public:
         _hash.update(data, size);
         return true;
     }
+    bool IsBroken() const { return !_file || std::ferror(_file.get()); }  // the disk doesn't give what is in it
     bool Get32(uint32_t &value) {
         unsigned char bytes[4];
         if (!Get(bytes, sizeof bytes))
@@ -211,18 +210,26 @@ int64_t GetSaved(const wchar *name) {
 bool Find(const wchar *name, Source &source) {
     source.folder = saves::Path(name);
     source.saved = GetSaved(name);
-    return CProfileManager::ReadProfile(name, PROFILE_FILE, source.profile) || CProfileManager::ReadProfile(name, BEFORE_FILE, source.profile);
+    const fsw::FileRead read = CProfileManager::ReadProfile(name, PROFILE_FILE, source.profile);
+    if (read == fsw::FileRead::Missing)  // one that can't be read now is newer than the one before it
+        return CProfileManager::ReadProfile(name, BEFORE_FILE, source.profile) == fsw::FileRead::Whole;
+    return read == fsw::FileRead::Whole;
 }
 
-bool Pack(const Source &source, const fs::path &bundle, const Stop &bStop) {
-    // First what there is: a file that isn't whole is left out, as when the profile is loaded.
+Result Pack(const Source &source, const fs::path &bundle, const Stop &bStop) {
+    // First what there is
     std::vector<std::string> names;
     std::set<std::string> known;
     Bytes data;
     for (const std::string &name : CProfileManager::GetFiles(source.profile)) {
         if (bStop && bStop())
-            return false;
-        if (IsFileName(name) && known.insert(Small(name)).second && ReadWhole(source.folder / name, data) && CProfileManager::IsSigned(data))
+            return Result::Failed;
+        if (!IsFileName(name) || !known.insert(Small(name)).second)
+            continue;
+        const fsw::FileRead read = ReadPart(source.folder / name, data);
+        if (read == fsw::FileRead::Failed)
+            return Result::Unreadable;  // the server's save would lose it
+        if (read == fsw::FileRead::Whole)
             names.push_back(name);
     }
     Writer out(bundle);
@@ -237,15 +244,15 @@ bool Pack(const Source &source, const fs::path &bundle, const Stop &bStop) {
     CProfileManager::Sign(*reinterpret_cast<CProfile *>(data.data()));
     out.Put(PROFILE_FILE, data.data(), data.size());
     for (const std::string &name : names) {
-        if ((bStop && bStop()) || !ReadWhole(source.folder / name, data) || !CProfileManager::IsSigned(data))
-            return false;  // written to meanwhile
+        const fsw::FileRead read = bStop && bStop() ? fsw::FileRead::Missing : ReadPart(source.folder / name, data);
+        if (read != fsw::FileRead::Whole)
+            return read == fsw::FileRead::Failed ? Result::Unreadable : Result::Failed;  // written to meanwhile
         out.Put(name, data.data(), data.size());
     }
-    return out.Finish();
+    return out.Finish() ? Result::Done : Result::Failed;
 }
 
-static Result UnpackInto(const fs::path &bundle, const fs::path &folder, CProfile &profile, const Stop &bStop) {
-    Reader in(bundle);
+static Result UnpackInto(Reader &in, const fs::path &folder, CProfile &profile, const Stop &bStop) {
     char magic[sizeof MAGIC];
     uint32_t version, profileVersion, profileSize, count;
     if (!in.Get(magic, sizeof magic) || std::memcmp(magic, MAGIC, sizeof magic) || !in.Get32(version) || !in.Get32(profileVersion))
@@ -280,7 +287,10 @@ Result Unpack(const fs::path &bundle, const fs::path &folder, CProfile &profile,
     fs::remove_all(folder, ec);
     if (!fs::create_directories(folder, ec))
         return Result::Failed;
-    const Result result = UnpackInto(bundle, folder, profile, bStop);
+    Reader in(bundle);
+    Result result = UnpackInto(in, folder, profile, bStop);
+    if (result != Result::Done && in.IsBroken())
+        result = Result::Failed;
     if (result != Result::Done)
         fs::remove_all(folder, ec);
     return result;
@@ -300,9 +310,10 @@ Result Install(const fs::path &folder, CProfile profile) {
     if (same == end && profiles._profileCount >= std::size(profiles._profiles))
         return giveUp(Result::NoRoom, "no place");
     CProfile here;
-    if (same == end || !CProfileManager::ReadProfile(same->_buf, PROFILE_FILE, here))
+    if (same == end || CProfileManager::ReadProfile(same->_buf, PROFILE_FILE, here) != fsw::FileRead::Whole)
         here = profiles._currentProfile;
     KeepOfDevice(profile._options, here._options);
+    CProfileManager::ForgetSave();
     CProfileManager::Sign(profile);
     if (!fsw::writeWholeFile(folder / PROFILE_FILE, &profile, sizeof profile))
         return giveUp(Result::Failed, "profile");
@@ -311,7 +322,7 @@ Result Install(const fs::path &folder, CProfile profile) {
     if (same != end) {
         // The results that still wait for the leaderboards are this device's
         const fs::path results = saves::Path(same->_buf) / RESULTS_FILE;
-        if (fs::exists(results, ec) && !fs::copy_file(results, folder / RESULTS_FILE, ec))
+        if (files::Look((saves::Folder(same->_buf) + RESULTS_FILE).c_str()) != files::Found::No && !fs::copy_file(results, folder / RESULTS_FILE, ec))
             return giveUp(Result::Failed, "results");
         aside = saves::SetAside(same->_buf, "replaced");
         if (aside.empty())

@@ -51,6 +51,7 @@ public:
     CLevelReplacementData _levelData;
     ZeroList<CCore *> _failedReplacements;
     bool _bLevelFound;
+    bool _bUnread = false;  // ours: when the mission began, the file couldn't be read, and _bLevelFound tells nothing
     CExpression *_savedTriggers[8];
 };
 

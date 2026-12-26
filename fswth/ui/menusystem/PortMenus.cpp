@@ -4,6 +4,7 @@
 #include <initializer_list>
 #include <iterator>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "fswth/libraries/menu/controls/CUIImageControl.h"
@@ -35,6 +36,7 @@
 #include "fswth/ui/menusystem/MissionShells.h"
 #include "fswth/ui/menusystem/SplitScreenMenu.h"
 #include "fswth/ui/menusystem/UIGlobals.h"
+#include "fswth/ui/menusystem/UpdateFunctionRepository.h"
 #include "fswth/utility/LocationStrings.h"
 
 namespace fswth {
@@ -208,6 +210,43 @@ CUIStaticTextControl *MakeText(CRC key) {
 
 }  // namespace port_menus
 
+static std::u16string WithValue(CRC text, const std::u16string &value) {
+    std::u16string sentence = LocationGetString(text);
+    if (const size_t at = sentence.find(u"%1"); at != std::u16string::npos)
+        sentence.replace(at, 2, value);
+    return sentence;
+}
+
+// A profile that is there and can't be read now: once more, another one, or on without saving
+static const wchar *UnreadText(CRC) {
+    static std::u16string text;
+    text = WithValue("ui.port.unread.profile", CProfileManager::Get()._unreadProfile.GetString());
+    return text.c_str();
+}
+
+static void AddUnread() {
+    using namespace port_menus;
+    CUIMenu *pMenu = MakePage(CRC("ProfileUnreadUI"), CRC("ui.shell.mainmenu.profiles"));
+    if (!pMenu)
+        return;
+    CUIStaticTextControl *pText = MakeText(CRC("text"));
+    pText->SetTextCallback(UnreadText);
+    pText->SetTextWrapFlag(true);
+    pText->SetMaxPixelsOnALine(400);
+    pText->SetHorizJustification(0);
+    Place(pText, 320.0f, 130.0f);
+    pMenu->AddChild(pText);
+    CUIMenuItemList *pList = pMenu->GetMenuItemList();
+    Place(pList, 320.0f, 222.0f);
+    for (CUIControl *pEntry : {MakeEntry(CRC("Retry"), CRC("ui.globals.commands.retry")), MakeEntry(CRC("Play"), CRC("ui.port.unread.play"))}) {
+        AsText(pEntry->GetChild(0))->SetHorizJustification(0);
+        Place(pEntry->GetChild(0), 0.0f, 0.0f);
+        pList->AddChild(pEntry);
+    }
+    pList->SetUpdateCallback(DestructiveActionUpdate);  // the first entry whenever it opens
+    CUIMenuManager::Get().AddMenu(pMenu);
+}
+
 // Several players: whose the menu is that stops the game for all
 static bool HasOwner(unsigned int, CUIControl *) {
     return local_players::Count() > 1;
@@ -215,13 +254,6 @@ static bool HasOwner(unsigned int, CUIControl *) {
 
 static const wchar *OwnerText(CRC) {
     return split_screen_menu::GetName(static_cast<size_t>(mission_shells::GetOwner()));
-}
-
-static std::u16string WithValue(CRC text, const std::u16string &value) {
-    std::u16string sentence = LocationGetString(text);
-    if (const size_t at = sentence.find(u"%1"); at != std::u16string::npos)
-        sentence.replace(at, 2, value);
-    return sentence;
 }
 
 // The page of a profile that can't be read is also the one that names the files of a good profile that were left out.
@@ -285,7 +317,7 @@ static const wchar *VoiceValue(CRC) {
 
 static void SetVoice(voice_chat::Mode mode) {
     voice_chat::SetMode(mode);
-    settings::Save();
+    SaveSettings();
 }
 
 void SwitchVoice() {
@@ -375,12 +407,18 @@ CRC GetRefusal() {
     switch (CLoadSaveManager::s_Last) {
     case CLoadSaveManager::OLDER: return CRC("ui.port.save.older");
     case CLoadSaveManager::NEWER: return CRC("ui.port.save.newer");
+    case CLoadSaveManager::UNREADABLE: return CRC("ui.port.unread.file");
     default: return CRC("ui.shell.savecorrupt.heading");
     }
 }
 
 static const wchar *RefusalText(CRC) {
     return LocationGetString(GetRefusal());
+}
+
+static const wchar *ReplayRefusalText(CRC) {
+    const bool bUnread = CLoadSaveManager::s_Last == CLoadSaveManager::UNREADABLE;
+    return LocationGetString(bUnread ? CRC("ui.port.unread.file") : CRC("ui.shell.replaycorrupt.heading"));
 }
 
 // Also the page for a level that can't be loaded, by its damaged data or for want of memory
@@ -401,6 +439,8 @@ static void SetText(CUIControl *pControl, CRC key, port_menus::Text text) {
 static void AddRefusal() {
     if (CUIMenu *pMenu = FindMenu(CRC("SaveCorruptMsgUI")))
         SetText(pMenu, CRC("ui.shell.savecorrupt.heading"), RefusalText);
+    if (CUIMenu *pMenu = FindMenu(CRC("ReplayCorruptMsgUI")))
+        SetText(pMenu, CRC("ui.shell.replaycorrupt.heading"), ReplayRefusalText);
     if (CUIMenu *pMenu = FindMenu(CRC("DownloadedLevelCorruptUI")))
         SetText(pMenu, CRC("ui.shell.downloadablemenus.levelcorrupt"), LevelFailureText);
 }
@@ -455,25 +495,39 @@ static void SetGamesHeading(CUIControl *pControl) {
         SetGamesHeading(*it);
 }
 
+// A page that only says something
+static void AddMessage(CRC name, CRC heading, CRC text) {
+    CUIMenu *pMenu = port_menus::MakePage(name, heading);
+    if (!pMenu)
+        return;
+    CUIStaticTextControl *pText = port_menus::MakeText(text);
+    pText->SetTextWrapFlag(true);
+    pText->SetMaxPixelsOnALine(420);
+    pText->SetHorizJustification(0);
+    port_menus::Place(pText, 320.0f, 200.0f);
+    pMenu->AddChild(pText);
+    CUIMenuManager::Get().AddMenu(pMenu);
+}
+
 static void AddAdHoc() {
     if (!ad_hoc::IsAvailable())
         return;
     if (CUIMenu *pMenu = FindMenu(CRC("MPLANGameUI")))
         SetGamesHeading(pMenu);
-    const auto add = [](CRC name, CRC text) {
-        CUIMenu *pMenu = port_menus::MakePage(name, CRC("ui.port.adhoc.heading"));
-        if (!pMenu)
-            return;
-        CUIStaticTextControl *pText = port_menus::MakeText(text);
-        pText->SetTextWrapFlag(true);
-        pText->SetMaxPixelsOnALine(420);
-        pText->SetHorizJustification(0);
-        port_menus::Place(pText, 320.0f, 200.0f);
-        pMenu->AddChild(pText);
-        CUIMenuManager::Get().AddMenu(pMenu);
-    };
-    add(CRC("AdHocUI"), CRC("ui.port.adhoc.connecting"));
-    add(CRC("AdHocFailedUI"), CRC("ui.port.adhoc.failed"));
+    AddMessage(CRC("AdHocUI"), CRC("ui.port.adhoc.heading"), CRC("ui.port.adhoc.connecting"));
+    AddMessage(CRC("AdHocFailedUI"), CRC("ui.port.adhoc.heading"), CRC("ui.port.adhoc.failed"));
+}
+
+static bool g_bUnsaved, g_bUnsavedNews;
+
+void SaveSettings() {
+    const bool bSaved = settings::Save();
+    g_bUnsavedNews = !bSaved && (g_bUnsavedNews || !g_bUnsaved);
+    g_bUnsaved = !bSaved;
+}
+
+bool IsUnsavedNews() {
+    return std::exchange(g_bUnsavedNews, false);
 }
 
 // The last entry of the online menu, below the others of its second column
@@ -497,6 +551,7 @@ void AddPortMenus() {
     AddFilmLines();
     if (CUIMenu *pCorrupt = FindMenu(CRC("ProfileCorruptUI")))
         AddCorruptText(pCorrupt);
+    AddUnread();
     AddRefusal();
     AddJoinDenied();
     AddOwner(CRC("PauseMenuUI"));
@@ -504,6 +559,7 @@ void AddPortMenus() {
     AddThirdWay();
     AddSplitScreenMenu();
     AddAdHoc();
+    AddMessage(CRC("OptionsUnsavedUI"), CRC("ui.shell.options.heading"), CRC("ui.port.unread.options"));
     AddHostGameMenu();
     AddLeaderboardMenu();
     AddDisplayMenu();

@@ -9,6 +9,7 @@ code.info.pressAndHoldY	Denken Sie daran, {Y} gedrückt zu halten.
 menu.Error.Adapter	Keine Netzwerkverbindung gefunden. Bitte überprüfen Sie Ihre Netzwerkverbindung und versuchen Sie es erneut. Oder kehren Sie zum Hauptmenü zurück, um offline zu spielen.
 menu.Error.DeleteFailB	Die Speicherdaten konnten nicht gelöscht werden. Prüfen Sie, ob in den Speicherordner geschrieben werden kann. Wählen Sie Ja, um es erneut zu versuchen, oder Nein, um ohne Speichern fortzufahren.
 menu.Error.SaveFailB	Speichern nicht möglich. Prüfen Sie, ob in den Speicherordner geschrieben werden kann. Wählen Sie Ja, um es erneut zu versuchen, oder Nein, um ohne Speichern fortzufahren.
+menu.port.options.Unsaved	Die Optionen können gerade nicht gespeichert werden. Änderungen gelten nur, bis das Spiel beendet wird.
 menu.Error.LoadFailB	Die Daten sind möglicherweise beschädigt. Prüfen Sie, ob der Speicherordner gelesen werden kann. Wählen Sie Ja, um es erneut zu versuchen, oder Nein, um ohne Speichern fortzufahren.
 Menu.Error.Disconnected	Keine Verbindung möglich. Überprüfen Sie Ihre Netzwerkverbindung und versuchen Sie es erneut.
 Menu.Error.ObtainingUserAccounts	Keine Verbindung möglich. Überprüfen Sie Ihre Netzwerkverbindung und versuchen Sie es erneut.

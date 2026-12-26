@@ -265,6 +265,20 @@ void UIMessageBoxClose() {
 void UIMessageBoxReduceCountBy(int n) { gBoxCount -= std::min(n, gBoxCount); }
 void UIMessageBoxSysReset() { gBoxCount = 0; }
 
+static bool gUnsaved = false, gUnsavedNews = false;
+
+void UIOptionsSaved(bool saved) {
+    gUnsavedNews = !saved && (gUnsavedNews || !gUnsaved);
+    gUnsaved = !saved;
+}
+
+void UIOptionsUpdate() {
+    if (!gUnsavedNews || !MenuManager()->GetCurrMenu() || MenuManager()->GetCurrentMenuCRC() == Crc("MessageBoxMenu"))
+        return;
+    gUnsavedNews = false;
+    UIMessageBox(Crc("menu.Error.SaveFail"), Crc("menu.port.options.Unsaved"), 1);
+}
+
 // 0x1e7410 (the popup animation runs only with the GameSpy popup flag: not here; flag 0x200 waits for a memory
 // card, which is always there)
 void UIMB_SysUpdate(float dt) {

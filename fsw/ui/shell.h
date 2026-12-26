@@ -24,6 +24,10 @@ bool UIMessageBoxIsSuppressing();  // 0x1e7a10
 void UIMessageBoxClose();
 void UIMessageBoxReduceCountBy(int n);
 void UIMessageBoxSysReset();
+// The port's: what became of the options the player has just changed. A box says so when they couldn't be saved, once until
+// they can be again; it waits for the next picture, since the page that saves may close right after it.
+void UIOptionsSaved(bool saved);
+void UIOptionsUpdate();
 void UIMB_SysUpdate(float seconds);
 void UIMB_Back();
 void UIMB_Button1Pressed();

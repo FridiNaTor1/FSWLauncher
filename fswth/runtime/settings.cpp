@@ -31,6 +31,7 @@
 namespace fswth::settings {
 
 static std::filesystem::path g_File;
+static fsw::ini::Unread g_Unread;
 // (without a file, for tests and routes: the original's logos, whose frames they count)
 static Display g_Display = {.startFilm = fsw::StartFilm::Original};
 
@@ -129,32 +130,24 @@ Display Standard() {
     return display;
 }
 
-static Display Read(const std::filesystem::path &file) {
+// The file of a new install
+static fsw::ini::Document First(const Display &standard) {
+    fsw::ini::Document doc;
+    doc.set("display", "width", "0");
+    doc.set("display", "height", "0");
+    doc.set("display", "window_mode", fsw::window::modeName(standard.mode));
+    doc.set("display", "monitor", "0");
+    doc.set("display", "vsync", "1");
+    doc.set("display", "fps_limit", std::to_string(standard.fps));
+    doc.set("display", "smooth_motion", "1");
+    doc.set("display", "sharp_fonts", "1");
+    doc.set("controls", "camera_sensitivity", "192");
+    doc.set("controls", "mouse_invert_y", "-1");
+    return doc;
+}
+
+static Display Read(const fsw::ini::Document &doc) {
     Display display = Standard();
-    std::error_code ec;
-    if (!std::filesystem::exists(file, ec)) {
-        fsw::ini::Document doc;
-        doc.set("display", "width", "0");
-        doc.set("display", "height", "0");
-        doc.set("display", "window_mode", fsw::window::modeName(display.mode));
-        doc.set("display", "monitor", "0");
-        doc.set("display", "vsync", "1");
-        doc.set("display", "fps_limit", std::to_string(display.fps));
-        doc.set("display", "smooth_motion", "1");
-        doc.set("display", "sharp_fonts", "1");
-        doc.set("controls", "camera_sensitivity", "192");
-        doc.set("controls", "mouse_invert_y", "-1");
-        std::filesystem::create_directories(file.parent_path(), ec);
-        if (!fsw::ini::writeFileAtomic(file, fsw::ini::serialize(doc, HEADER)))
-            std::fprintf(stderr, "can't write %s\n", fsw::pathToUtf8(file).c_str());
-        return display;
-    }
-    std::string text;
-    if (!fsw::ini::readFile(file, text)) {
-        std::fprintf(stderr, "can't read %s\n", fsw::pathToUtf8(file).c_str());
-        return display;
-    }
-    const fsw::ini::Document doc = fsw::ini::parse(text);
     display.width = Number(doc, "width", 0, 0, 16384);
     display.height = Number(doc, "height", 0, 0, 16384);
     if (!display.width || !display.height)
@@ -225,13 +218,6 @@ static void UsePicture() {
     CSceneManager::_Details = g_Display.details;
 }
 
-Display Load(const std::filesystem::path &file) {
-    g_File = file;
-    g_Display = Read(file);
-    UsePicture();
-    return g_Display;
-}
-
 const Display &Current() {
     return g_Display;
 }
@@ -241,13 +227,7 @@ void Change(const Display &display) {
     UsePicture();
 }
 
-void Save() {
-    if (g_File.empty())
-        return;
-    std::string text;
-    fsw::ini::Document doc;
-    if (fsw::ini::readFile(g_File, text))
-        doc = fsw::ini::parse(text);
+static void Fill(fsw::ini::Document &doc) {
     doc.set("display", "width", std::to_string(g_Display.width));
     doc.set("display", "height", std::to_string(g_Display.height));
     doc.set("display", "window_mode", fsw::window::modeName(g_Display.mode));
@@ -286,8 +266,29 @@ void Save() {
     for (const auto &row : LANGUAGES)
         if (g_Display.language == row.language)
             doc.set("game", "language", row.code);
-    if (!fsw::ini::writeFileAtomic(g_File, fsw::ini::serialize(doc, HEADER)))
-        std::fprintf(stderr, "can't write %s\n", fsw::pathToUtf8(g_File).c_str());
+}
+
+Display Load(const std::filesystem::path &file) {
+    g_File = file;
+    g_Unread.reset();
+    std::string text;
+    const fsw::FileRead read = fsw::readWholeFile(file, text);
+    g_Display = read == fsw::FileRead::Whole ? Read(fsw::ini::parse(text)) : Standard();
+    UsePicture();
+    if (read == fsw::FileRead::Missing && !fsw::ini::writeFileAtomic(file, fsw::ini::serialize(First(g_Display), HEADER)))
+        std::fprintf(stderr, "can't write %s\n", fsw::pathToUtf8(file).c_str());
+    if (read == fsw::FileRead::Failed) {
+        std::fprintf(stderr, "can't read %s: the standard settings\n", fsw::pathToUtf8(file).c_str());
+        Fill(g_Unread.emplace());
+    }
+    return g_Display;
+}
+
+bool Save() {
+    if (g_File.empty() || fsw::ini::save(g_File, g_Unread, Fill, HEADER))
+        return true;
+    std::fprintf(stderr, "can't write %s\n", fsw::pathToUtf8(g_File).c_str());
+    return false;
 }
 
 std::filesystem::path DefaultFile() {

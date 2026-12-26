@@ -5,19 +5,26 @@
 //   th_menu_tests --port-pages DIR  only the pages of the port's below, a picture of each in every language
 //   th_menu_tests --walk DIR prints what is found and writes a picture of every page into DIR
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <map>
+#include <optional>
 #include <span>
 #include <random>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "engine/tests/unread_file.h"
+#include "fswth/libraries/graphic/graphicxb/XBVideo.h"
+#include "fswth/libraries/menu/controls/CUIControl.h"
 #include "fswth/libraries/menu/controls/CUIFont.h"
 #include "fswth/libraries/menu/controls/CUIStaticTextControl.h"
 #include "fswth/libraries/menu/controls/CUIVariableTextControl.h"
@@ -26,11 +33,13 @@
 #include "fswth/libraries/menu/menu/CUIMenuItemList.h"
 #include "fswth/libraries/menu/menu/CUIMenuManager.h"
 #include "fswth/loadsave/CProfileManager.h"
+#include "fswth/managers/CLoadSaveManager.h"
 #include "fswth/network/CLiveManager.h"
 #include "fswth/network/CNetManager.h"
 #include "fswth/network/leaderboards.h"
 #include "fswth/network/live_service.h"
 #include "fswth/runtime/display.h"
+#include "fswth/runtime/saves.h"
 #include "fswth/runtime/settings.h"
 #include "fswth/tests/driver.h"
 #include "fswth/ui/manager/CBattleDrillsManager.h"
@@ -38,14 +47,17 @@
 #include "fswth/ui/manager/CPlayerManager.h"
 #include "fswth/ui/manager/CUILeaderBoardManager.h"
 #include "fswth/ui/manager/CUIRecentPlayerManager.h"
+#include "fswth/ui/menueffects/CBackGroundUI.h"
 #include "fswth/ui/menusystem/CloudMenu.h"
 #include "fswth/ui/menusystem/PortMenus.h"
 #include "fswth/ui/menusystem/UIGlobals.h"
 #include "fswth/utility/LocationStrings.h"
 #include "platform/discord_link.h"
+#include "platform/settings_ini.h"
 
 using namespace fswth;
 using namespace fswth::driver;
+using namespace fsw::tests;
 
 static const char *g_Pictures;
 static std::filesystem::path g_Install;
@@ -1394,6 +1406,47 @@ static void TakePictures(const std::string &name) {
     Frames(4);
 }
 
+// The account line runs through the picture and comes in again only once all of it is out, also where the picture shows more
+// beside the menus (needs a device)
+static int TestAccountLine(const char *key) {
+    Failures expect;
+    int width = 0, height = 0;
+    display::TargetSize(width, height);
+    CUIControl &line = *g_BackGround->LiveStatus;
+    const auto speak = [](TLanguage language) {
+        LocationSetLanguage(language);
+        CBackGroundUI::RegisterStrings();
+    };
+    for (const auto &[across, down] : {std::pair(640, 480), std::pair(960, 544)}) {
+        display::SetHiddenSize(across, down);
+        Frames(2);
+        const float side = 320.0f * (XBVideo::GetVideo()->GetWide() - 1.0f);
+        if (across == 960 && side == 0.0f)
+            break;
+        for (const TLanguage language : s_Languages) {
+            speak(language);
+            ZeroVector3 place(40.0f, 0.0f, 0.0f);
+            line.SetPosition(place);
+            const std::vector<Text> drawn = Drawn();
+            const auto text = std::ranges::find_if(drawn, [&](const Text &t) { return t.y >= 300.0f && t.text == Shown(LocationGetString(key)); });
+            expect("the account line", text != drawn.end(), true);
+            if (text == drawn.end())
+                continue;
+            if (g_Pictures)
+                display::TakePicture(std::filesystem::path(g_Pictures) / ("line-" + std::to_string(across) + "-" + std::to_string(language) + ".png"));
+            float x = 0.0f, end = 0.0f;
+            for (int i = 0; i < 1000 && (x = line._mat.posit___.x) <= 40.0f; i++, Frame())
+                end = x + static_cast<float>(text->width);
+            expect("it leaves the picture as a whole", end <= -side && end > -side - 3.0f, true);
+            expect("it comes in at the other side", x > 637.0f + side, true);
+        }
+    }
+    display::SetHiddenSize(width, height);
+    speak(LANGUAGE_ENGLISH);
+    Frames(4);
+    return expect.count;
+}
+
 // The page with the card: from the online menu and from the account page, with a browser that opens, one that doesn't, none
 static int TestDiscord() {
     Failures expect;
@@ -1471,6 +1524,7 @@ static int TestDiscord() {
     }
     LocationSetLanguage(LANGUAGE_ENGLISH);
     TakePictures("accounts-unreachable");
+    expect.count += TestAccountLine("ui.port.account.unreachable");
     std::filesystem::remove(folder);
     live_service::Hurry();
     expect("they can be read again", answers(), 0);
@@ -1553,6 +1607,140 @@ static int TestCloudPages() {
     return expect.count;
 }
 
+// A text of the page that is up in its place, above `lowest`; all that is drawn
+static std::vector<Text> Look(Failures &expect, const std::string &name, const wchar *beginning, float lowest) {
+    Frames(8);
+    const std::vector<Text> drawn = Drawn();
+    const std::string wanted = Shown(beginning).substr(0, 8);
+    const auto text = std::ranges::find_if(drawn, [&](const Text &t) { return t.text.starts_with(wanted); });
+    const float bottom = text == drawn.end() ? 999.0f : text->y + static_cast<float>(text->height);
+    if (bottom > lowest || text->x < 60.0f || text->x + static_cast<float>(text->width) > 580.0f) {
+        std::printf("%s: down to %g\n", name.c_str(), bottom);
+        expect("a text in its place", false, true);
+    }
+    if (g_Pictures) {
+        display::TakePicture(std::filesystem::path(g_Pictures) / ("unread-" + name + ".png"));
+        Frames(2);
+    }
+    return drawn;
+}
+
+// What is there and can't be read now: a profile, whose page has two entries; a part of one; a saved game; a replay. Each
+// text in every language in its place, above the entries or the buttons
+static int TestUnreadPages() {
+    Failures expect;
+    CProfileManager &profiles = CProfileManager::Get();
+    CNetState::Get().SetState(NETSTATE_PROFILEUNREAD, 0);
+    CNetState::Get()._Flow->_CurrentAddress = 0x163;
+    for (const wchar *profile : {u"Default", u"WWWWWWWWWWWWWWW"})
+        for (const TLanguage language : s_Languages) {
+            LocationSetLanguage(language);
+            profiles._unreadProfile.Set(profile);
+            const std::vector<Text> drawn = Look(expect, Narrow(profile).substr(0, 1) + std::to_string(language), LocationGetString("ui.port.unread.profile"), 215.0f);
+            for (const char *key : {"ui.globals.commands.retry", "ui.port.unread.play"})
+                expect(key, std::ranges::any_of(drawn, [&](const Text &t) { return t.text == Shown(LocationGetString(key)); }), true);
+        }
+    LocationSetLanguage(LANGUAGE_ENGLISH);
+    expect("at first", Selected(), 0);
+    Key(SDL_SCANCODE_DOWN);
+    expect("Down", Selected(), 1);
+    Key(SDL_SCANCODE_ESCAPE);
+    expect("Back", State(), NETSTATE_PROFILESELECTION);
+    const auto everywhere = [&](const char *name, enetstate page, uint16_t address, const char *key, enetstate after) {
+        CNetState::Get().SetState(page, 0);
+        CNetState::Get()._Flow->_CurrentAddress = address;
+        for (const TLanguage language : s_Languages) {
+            LocationSetLanguage(language);
+            Look(expect, name + std::to_string(language), LocationGetString(key), 410.0f);
+        }
+        LocationSetLanguage(LANGUAGE_ENGLISH);
+        Key(SDL_SCANCODE_RETURN);
+        expect(name, State(), after);
+    };
+    CLoadSaveManager::s_Last = CLoadSaveManager::UNREADABLE;
+    everywhere("save", NETSTATE_SAVECORRUPTMSG, 0x02b, "ui.port.unread.file", NETSTATE_PLAYMENU);
+    everywhere("replay", NETSTATE_REPLAYCORRUPTMSG, 0x031, "ui.port.unread.file", NETSTATE_REPLAYSELECTION);
+    CLoadSaveManager::s_Last = CLoadSaveManager::READABLE;
+#ifndef _WIN32
+    {
+        const UnreadFile priority(saves::Path(profiles._currentProfile._name.GetString()) / "Priority", Unread::LOOK);
+        profiles.SetSelectedProfile(std::u16string(profiles._currentProfile._name.GetString()).c_str());
+        everywhere("part", NETSTATE_PROFILECORRUPT, 0x018, "ui.port.unread.part", NETSTATE_MAINMENU);
+    }
+    profiles.SetSelectedProfile(std::u16string(profiles._currentProfile._name.GetString()).c_str());
+#endif
+    Home();
+    return expect.count;
+}
+
+// The options' file while it can't be read. The game has the standard ones and says once that a change won't be kept;
+// nobody writes the file; and once it can be read again, what the player has changed goes into it and nothing else
+static int TestUnreadOptions([[maybe_unused]] const std::filesystem::path &file) {
+    Failures expect;
+#ifndef _WIN32
+    const settings::Display &now = settings::Current();
+    const auto read = [&] {
+        std::ifstream in(file, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    const auto change = [&](int entry) {  // (-1: only there and back)
+        if (Go({{NETSTATE_MAINMENU, 1}, {NETSTATE_OPTIONS, 3}}) && entry >= 0 && Select(entry))
+            Key(SDL_SCANCODE_RETURN);
+        Key(SDL_SCANCODE_ESCAPE);
+        Frames(4);
+    };
+    const std::string before = read();
+    const std::string own = "[display]\nvsync = 0\nfps_limit = 60\nsmooth_motion = 1\n\n[controls]\ncamera_sensitivity = 77\n\n[own]\nkept = a b\n";
+    for (const Unread how : {Unread::LOOK, Unread::READ}) {
+        std::ofstream(file, std::ios::binary) << own;
+        auto unread = std::make_optional<UnreadFile>(file, how);
+        settings::Load(file);
+        expect("the standard rate", now.vsync && !now.fps, true);
+        change(3);
+        expect("smooth motion", now.smooth, false);
+        expect("it says so", State(), NETSTATE_OPTIONSUNSAVED);
+        for (const TLanguage language : s_Languages) {
+            LocationSetLanguage(language);
+            Look(expect, "options" + std::to_string(language), LocationGetString("ui.port.unread.options"), 410.0f);
+        }
+        LocationSetLanguage(LANGUAGE_ENGLISH);
+        Key(SDL_SCANCODE_RETURN);
+        expect("on", State(), NETSTATE_OPTIONS);
+        change(3);
+        change(3);
+        expect("only once", State(), NETSTATE_OPTIONS);
+        expect("nobody has written it", unread->IsUntouched(), true);
+        unread.reset();
+        expect("as it was", read() == own, true);
+        change(-1);
+        const std::string is = read();
+        const size_t at = is.find("[display]"), changed = own.find("smooth_motion = 1");
+        expect("only the player's change", at != std::string::npos && is.substr(at) == std::string(own).replace(changed, 17, "smooth_motion = 0"), true);
+        unread.emplace(file, how);
+        change(3);
+        expect("it says so again", State(), NETSTATE_OPTIONSUNSAVED);
+        Key(SDL_SCANCODE_RETURN);
+        expect("on again", State(), NETSTATE_OPTIONS);
+        unread.reset();
+        change(-1);
+    }
+    // A damaged one: what it still says counts, the rest is standard, and the next save makes it whole
+    std::ofstream(file, std::ios::binary) << "[own]\nkept = a b\n\n[controls]\ncamera_sensitivity = 77\n\n[display]\nvsync = 0\nfps_li";
+    settings::Load(file);
+    expect("what a damaged one says", !now.vsync && !now.fps, true);
+    change(3);
+    expect("no word about it", State(), NETSTATE_OPTIONS);
+    const fsw::ini::Document whole = fsw::ini::parse(read());
+    for (const auto &[section, key, value] : {std::array{"own", "kept", "a b"}, {"controls", "camera_sensitivity", "77"}, {"display", "vsync", "0"},
+                 {"display", "fps_limit", "0"}, {"display", "smooth_motion", "0"}})
+        expect(key, whole.find(section, key) ? *whole.find(section, key) : "nothing", value);
+    std::ofstream(file, std::ios::binary) << before;
+    settings::Load(file);
+    Home();
+#endif
+    return expect.count;
+}
+
 // The next start of the game: what is still there
 static int TestNextStart() {
     Failures expect;
@@ -1593,13 +1781,13 @@ int main(int argc, char **argv) {
     } else if (bNextStart) {
         failures += TestNextStart();
     } else if (mode == "--port-pages") {
-        failures += TestDiscord() + TestCloudPages();
+        failures += TestDiscord() + TestCloudPages() + TestUnreadPages() + TestUnreadOptions(user / "fswth.ini");
     } else {
         failures += TestKeyboardAndMouse();
         failures += TestProfile();
         failures += TestDisplay(user / "fswth.ini");
         failures += TestExamples();
-        failures += TestQuality() + TestLists() + TestLobby() + TestDiscord() + TestCloudPages();
+        failures += TestQuality() + TestLists() + TestLobby() + TestDiscord() + TestCloudPages() + TestUnreadPages() + TestUnreadOptions(user / "fswth.ini");
         std::string next = "\"" + std::string(argv[0]) + "\" --next-start \"" + user.string() + "\"";
 #ifdef _WIN32
         next = "\"" + next + "\"";  // cmd takes the outer pair away

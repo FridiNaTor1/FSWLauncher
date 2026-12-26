@@ -21,7 +21,6 @@
 #include "fswth/runtime/display.h"
 #include "fswth/runtime/frame.h"
 #include "fswth/runtime/gamepad.h"
-#include "fswth/runtime/settings.h"
 #include "fswth/runtime/split_screen.h"
 #include "fswth/ui/menusystem/MenuKeyboard.h"
 #include "fswth/ui/menusystem/PortMenus.h"
@@ -360,7 +359,7 @@ void ChangeLayout(int step) {
     const std::vector<Layout> layouts = GetLayouts();
     const size_t count = layouts.size();
     split_screen::SetOptions(layouts[(FindLayout(layouts) + count + static_cast<size_t>(step + static_cast<int>(count))) % count].options);
-    settings::Save();
+    SaveSettings();
 }
 
 // Left and right for the first player; what A does is up to the page (CStateUpdate::SplitScreenUpdate)

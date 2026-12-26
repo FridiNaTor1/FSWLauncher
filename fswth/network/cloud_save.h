@@ -16,6 +16,7 @@ struct Answer {
     fsw::warriorspy::AccountStatus status = fsw::warriorspy::AccountStatus::BadRequest;
     bool bPresent = false;
     fsw::warriorspy::CloudInfo info;
+    bool bUnreadable = false;   // the profile here can't be read now: nothing was sent
     // A download: what is in it, unpacked and checked, for profile_bundle::Install
     profile_bundle::Result unpacked = profile_bundle::Result::Failed;
     CProfile profile;

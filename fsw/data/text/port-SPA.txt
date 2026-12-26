@@ -9,6 +9,7 @@ code.info.pressAndHoldY	Recuerda mantener pulsado {Y}.
 menu.Error.Adapter	No se ha encontrado ninguna conexión de red. Comprueba la conexión de red y vuelve a intentarlo, o vuelve al menú principal para jugar sin conexión.
 menu.Error.DeleteFailB	No se han podido borrar los datos guardados. Comprueba que se puede escribir en la carpeta de partidas guardadas. Selecciona Sí para reintentar o No para continuar sin guardar.
 menu.Error.SaveFailB	No se ha podido guardar. Comprueba que se puede escribir en la carpeta de partidas guardadas. Selecciona Sí para reintentar o No para continuar sin guardar.
+menu.port.options.Unsaved	Ahora no se pueden guardar las opciones. Los cambios solo durarán hasta que salgas del juego.
 menu.Error.LoadFailB	Es posible que los datos estén dañados. Comprueba que se puede leer la carpeta de partidas guardadas. Selecciona Sí para reintentar o No para continuar sin guardar.
 Menu.Error.Disconnected	No se puede conectar. Comprueba la conexión de red y vuelve a intentarlo.
 Menu.Error.ObtainingUserAccounts	No se puede conectar. Comprueba la conexión de red y vuelve a intentarlo.

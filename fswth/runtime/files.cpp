@@ -1,5 +1,6 @@
 #include "fswth/runtime/files.h"
 
+#include <cerrno>
 #include <cstring>
 #include <fstream>
 #include <map>
@@ -180,7 +181,8 @@ static const char *DiscName(const char *name) {
     return name[0] && name[1] == ':' ? name + 2 : name;
 }
 
-static fs::path Find(const char *name) {
+// `pSure`: becomes false if a folder on the way couldn't be read, where the name may stand in other letters
+static fs::path Find(const char *name, bool *pSure = nullptr) {
     if (const char *onDisc = DiscName(name))
         if (fs::path path = disc.path(onDisc); !path.empty())
             return path;
@@ -200,12 +202,16 @@ static fs::path Find(const char *name) {
         if (!part.empty()) {
             std::error_code ec;
             fs::path next = path / fsw::pathFromUtf8(part);
-            if (!fs::exists(next, ec))
-                for (const auto &entry : fs::directory_iterator(path, ec))
-                    if (SameName(fsw::pathToUtf8(entry.path().filename()), part)) {
-                        next = entry.path();
+            if (!fs::exists(next, ec)) {
+                fs::directory_iterator entry(path, ec);
+                for (; !ec && entry != fs::directory_iterator(); entry.increment(ec))
+                    if (SameName(fsw::pathToUtf8(entry->path().filename()), part)) {
+                        next = entry->path();
                         break;
                     }
+                if (pSure && ec && ec != std::errc::no_such_file_or_directory && ec != std::errc::not_a_directory)
+                    *pSure = false;
+            }
             path = next;
             part.clear();
         }
@@ -298,41 +304,86 @@ static fsw::FileWriter::Will Ask(const char *name, const fs::path &path, std::ve
     return fsw::FileWriter::Will::Unknown;
 }
 
-bool Exists(const char *name) {
-    if (const char *onDisc = DiscName(name); onDisc && disc.exists(onDisc))
-        return true;
-    const fs::path path = Find(name);
-    if (const auto will = Ask(name, path, nullptr); will != fsw::FileWriter::Will::Unknown)
-        return will == fsw::FileWriter::Will::BeThere;
-    if (const Known *known = GetKnown(name))
-        return known->there;
+static Found LookOnDisk(const char *name, const fs::path &path, bool bSure) {
     std::error_code ec;
-    const bool there = fs::is_regular_file(path, ec);
-    Remember(name, path, there);
-    return there;
+    fs::file_type type = fs::status(path, ec).type();
+#ifdef __vita__
+    // One whose replacing broke off lies beside its place
+    if (type == fs::file_type::not_found && IsUserFile(name) && !IsTemporary(name)) {
+        const bool bBeside = fs::exists(fsw::vita::previous(path), ec);
+        if (ec || (bBeside && !fsw::vita::recover(path)))
+            return Found::Unknown;
+        if (bBeside)
+            type = fs::status(path, ec).type();
+    }
+#endif
+    switch (type) {
+    case fs::file_type::regular: return Found::Yes;
+    case fs::file_type::none:
+    case fs::file_type::unknown: return Found::Unknown;
+    case fs::file_type::not_found: return bSure ? Found::No : Found::Unknown;
+    default: return Found::No;  // a folder
+    }
 }
 
-bool Read(const char *name, std::vector<unsigned char> &data) {
+Found Look(const char *name) {
     if (const char *onDisc = DiscName(name); onDisc && disc.exists(onDisc))
-        return disc.read(onDisc, data);
-    const fs::path path = Find(name);
+        return Found::Yes;
+    bool bSure = true;
+    const fs::path path = Find(name, &bSure);
+    if (const auto will = Ask(name, path, nullptr); will != fsw::FileWriter::Will::Unknown)
+        return will == fsw::FileWriter::Will::BeThere ? Found::Yes : Found::No;
+    if (const Known *known = GetKnown(name))
+        return known->there ? Found::Yes : Found::No;
+    const Found found = LookOnDisk(name, path, bSure);
+    if (found != Found::Unknown)
+        Remember(name, path, found == Found::Yes);
+    return found;
+}
+
+bool Exists(const char *name) {
+    return Look(name) == Found::Yes;
+}
+
+fsw::FileRead Load(const char *name, std::vector<unsigned char> &data) {
+    using enum fsw::FileRead;
+    if (const char *onDisc = DiscName(name); onDisc && disc.exists(onDisc))
+        return disc.read(onDisc, data) ? Whole : Failed;
+    bool bSure = true;
+    const fs::path path = Find(name, &bSure);
     if (const auto will = Ask(name, path, &data); will != fsw::FileWriter::Will::Unknown)
-        return will == fsw::FileWriter::Will::BeThere;
-    if (const Known *known = GetKnown(name); known && (known->data || !known->there)) {
+        return will == fsw::FileWriter::Will::BeThere ? Whole : Missing;
+    const Known *known = GetKnown(name);
+    if (known && (known->data || !known->there)) {
         if (known->data)
             data = *known->data;
-        return known->there;
+        return known->there ? Whole : Missing;
     }
+    // The name of a user's file can be damaged and a folder's, and a folder can be opened too
+    if (!known && IsUserFile(name) && !IsTemporary(name)) {
+        const Found found = LookOnDisk(name, path, bSure);
+        if (found == Found::No)
+            Remember(name, path, false);
+        if (found != Found::Yes)
+            return found == Found::No ? Missing : Failed;
+    }
+    errno = 0;
     std::ifstream in(path, std::ios::binary | std::ios::ate);
     if (!in)
-        return false;
+        return errno == ENOENT || errno == ENOTDIR ? Missing : Failed;
     data.resize(static_cast<size_t>(in.tellg()));
     in.seekg(0);
     in.read(reinterpret_cast<char *>(data.data()), static_cast<std::streamsize>(data.size()));
-    if (!in)
-        return false;
+    if (!in) {  // it broke off in the middle
+        data.clear();
+        return Failed;
+    }
     Remember(name, path, true, &data);
-    return true;
+    return Whole;
+}
+
+bool Read(const char *name, std::vector<unsigned char> &data) {
+    return Load(name, data) == fsw::FileRead::Whole;
 }
 
 bool ReadStart(const char *name, size_t bytes, std::vector<unsigned char> &data, uint64_t &size) {

@@ -225,6 +225,11 @@ ui.port.leftout.replacements	I rimpiazzi salvati erano danneggiati e vengono esc
 ui.port.leftout.replay	Il replay %1 era danneggiato e viene escluso.
 ui.port.leftout.more	Altri file danneggiati ed esclusi: %1.
 ui.port.leftout.rest	Il resto del profilo funziona. Premi {A} per continuare.
+ui.port.unread.profile	Al momento il profilo %1 non può essere letto. Non è stato modificato nulla.
+ui.port.unread.part	Al momento una parte di questo profilo non può essere letta. Resta com'è.
+ui.port.unread.file	Al momento questo file non può essere letto. Non è stato modificato nulla. Riprova più tardi.
+ui.port.unread.play	GIOCA SENZA SALVARE
+ui.port.unread.options	Al momento è impossibile salvare le opzioni. Le modifiche valgono solo fino alla chiusura del gioco.
 ui.port.mp.connectionlost	Connessione interrotta. Ora guidi entrambe le squadre.
 ui.port.mp.partnerleft	Il tuo compagno ha lasciato la partita. Ora guidi entrambe le squadre.
 ui.port.discord.join	UNISCITI SU DISCORD!

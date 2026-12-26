@@ -1,6 +1,7 @@
 #include "fswth/loadsave/CProfileManager.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <ctime>
 #include <filesystem>
@@ -10,6 +11,7 @@
 
 #include "engine/platform/fs_util.h"
 #include "engine/platform/log.h"
+#include "engine/platform/whole_file.h"
 #include "fswth/input/InputSysRumble.h"
 #include "fswth/libraries/zero/ZeroCRC.h"
 #include "fswth/libraries/zero/ZeroWideStr.h"
@@ -21,6 +23,7 @@
 #include "fswth/loadsave/coop_save.h"
 #include "fswth/main/Constants.h"
 #include "fswth/main/Settings.h"
+#include "fswth/managers/CLoadSaveManager.h"
 #include "fswth/managers/CRulesManager.h"
 #include "fswth/managers/CScoreManager.h"
 #include "fswth/network/CNetManager.h"
@@ -37,6 +40,8 @@
 
 namespace fswth {
 
+using fsw::FileRead;
+
 static const wchar g_szGlobalProfileSettings[17] = u"Profile-Settings";
 static const char g_szProfile[8] = "Profile";
 static const char g_szPriority[9] = "Priority";
@@ -50,9 +55,8 @@ static_assert(sizeof(CGlobalOptions) == 0x3c);
 static constexpr char SETTINGS_FILE[] = "Profile-Settings";
 static constexpr uint32_t PROFILE_BLOCKS = 0x185, SAVE_SIZE = 320000;
 
-static bool ReadFile(const wchar *saveGame, const char *name, std::vector<unsigned char> &data) {
-    const std::string file = saves::Folder(saveGame) + name;
-    return files::Exists(file.c_str()) && files::Read(file.c_str(), data);  // a damaged name can be a folder's
+static FileRead ReadFile(const wchar *saveGame, const char *name, std::vector<unsigned char> &data) {
+    return files::Load((saves::Folder(saveGame) + name).c_str(), data);
 }
 
 static bool WriteFile(const wchar *saveGame, const char *name, const void *data, size_t size) {
@@ -72,7 +76,16 @@ static ZeroWideStrT<64> ReplaySaveName(const wchar *replay) {
     return name;
 }
 
+// Ours: a saved game as it was last read or written in this run. A mission reads it on the page, at the end of its loading
+// and after a defeat: when the disk doesn't give it again it is taken from here, else the mission would begin at its start
+// and its first checkpoint would take the place of the save.
+static struct {
+    std::string file;
+    std::vector<unsigned char> data;
+} g_KnownSave;
+
 static constexpr char PROFILE_BEFORE[] = "Profile.before";  // as it was before it was last written
+static constexpr CRC UNREAD_PART("ui.port.unread.part");
 static std::vector<LeftOutFile> g_LeftOut;
 
 // A file that isn't whole gets another name: it stays for whoever can still use it, and the game writes a new one. One that
@@ -99,8 +112,8 @@ static std::string SaveName() {
     return SaveName(CSettings::Get()._currentCampaign);
 }
 
-static bool SavesProfile(CProfileManager &profiles) {
-    return profiles._saveDefault || !profiles.IsProfileDefault();
+bool CProfileManager::SavesProfile() {
+    return !_bUnsaved && (_saveDefault || !IsProfileDefault());
 }
 
 static int LevelIndex(CRC level) {
@@ -122,10 +135,10 @@ static CFactionPriority *FindPriority(CProfileManager &profiles, CRC faction) {
     return nullptr;
 }
 
-static std::vector<CScore> ReadScores(CProfileManager &profiles) {
+static FileRead ReadScores(CProfileManager &profiles, std::vector<CScore> &scores) {
     CBitStream stream(SAVE_SIZE);
-    std::vector<CScore> scores;
-    if (profiles.GetStream(&stream, g_szScore, profiles._currentProfile)) {
+    const FileRead read = profiles.ReadStream(&stream, g_szScore, profiles._currentProfile);
+    if (read == FileRead::Whole) {
         const uint32_t count = stream.ReadI32();
         for (uint32_t i = 0; i < count && stream.TellByte() + sizeof(CScore) <= stream.GetByteSize(); i++) {
             CScore score;
@@ -133,7 +146,29 @@ static std::vector<CScore> ReadScores(CProfileManager &profiles) {
             scores.push_back(score);
         }
     }
-    return scores;
+    return read;
+}
+
+static void AddRibbon(CScore &score, CRC ribbon) {
+    CRC *const end = score._ribbons + score._ribbonCount;
+    if (ribbon != 0 && score._ribbonCount < 8 && std::find(score._ribbons, end, ribbon) == end)
+        score._ribbons[score._ribbonCount++] = ribbon;
+}
+
+// Ours: to a mission's line of the scores comes what was played while they couldn't be read
+static void Join(CScore &score, const CScore &since) {
+    if (!since._noofPlays)
+        return;
+    const float before = static_cast<float>(score._noofPlays), after = static_cast<float>(since._noofPlays);
+    score._avgPerformance = (before * score._avgPerformance + after * since._avgPerformance) / (before + after);
+    score._noofPlays += since._noofPlays;
+    score._difficulty = since._difficulty;
+    score._time = since._time;
+    for (int i = 0; i < 32; i++)
+        score._feats[i] = static_cast<short>(score._feats[i] + since._feats[i]);
+    score._ribbonCount = std::min<uint32_t>(score._ribbonCount, 8);
+    for (uint32_t i = 0; i < std::min<uint32_t>(since._ribbonCount, 8); i++)
+        AddRibbon(score, since._ribbons[i]);
 }
 
 static _SYSTEMTIME LocalTime() {
@@ -178,7 +213,7 @@ bool CProfileManager::SetUp(bool bJustCreated) {
         CreateGlobalSettings();
         _bJustCreated = true;
     }
-    if (DefaultProfileExists()) {
+    if (DefaultProfileExists() || _bUnsaved) {  // (a new one would take the place of the one that is played without saving)
         _bJustCreated = bJustCreated;
         return true;
     }
@@ -212,6 +247,11 @@ void CProfileManager::CreateGlobalSettings() {
 }
 
 void CProfileManager::SaveGlobalSettings() {
+    // Ours: settings that couldn't be read say which profile was the last; only another one that was chosen since goes there
+    std::vector<unsigned char> data;
+    if (_bGlobalSettingsUnread && (IsProfileDefault() || ReadFile(g_szGlobalProfileSettings, SETTINGS_FILE, data) == FileRead::Failed))
+        return;
+    _bGlobalSettingsUnread = false;
     // the original puts the picture of the dashboard's save list next to it
     CGlobalOptions &options = _globalOptions;
     options._signature = CalcSignature(&options._profileVersion, sizeof options - sizeof options._signature);
@@ -249,7 +289,10 @@ bool CProfileManager::CreateNewProfile() {
 
 bool CProfileManager::ProfileExists() {
     _newProfile._name.Set(_newProfileName);
-    return ProfileExists(_newProfile._name);
+    // Ours: the list lacks one whose folder couldn't be found
+    const std::string folder = saves::Folder(_newProfile._name._buf);
+    return ProfileExists(_newProfile._name) || files::Look((folder + g_szProfile).c_str()) != files::Found::No ||
+           files::Look((folder + PROFILE_BEFORE).c_str()) != files::Found::No;
 }
 
 bool CProfileManager::ProfileExists(const ZeroWideStrT<17> &name) {
@@ -259,10 +302,32 @@ bool CProfileManager::ProfileExists(const ZeroWideStrT<17> &name) {
     return false;
 }
 
+static void ApplyOptions(const CProfile &profile) {
+    const COptions options = profile._options;
+    CUIAudioSettings::Get().SetAudioOptions(options._audiooptions);
+    CUIVideoSettings::Get().SetVideoOptions(options._videoptions);
+    local_players::ForEach([&] {
+        CUIControllerSettings &controller = CUIControllerSettings::Get();
+        if (!local_players::Current())
+            controller._controllerOptions = options._controllerOptions;
+        g_InputSysRumbleManager->_bRumbleEnabled = controller._controllerOptions._bRumble;
+    });
+    CUIGameSettings::Get()._gameSettings = profile._gameSettings;
+}
+
 void CProfileManager::AddNewProfile(bool force) {
     if (!force && ProfileExists())
         return;
     _profiles[_profileCount++] = _newProfile._name;
+    TakeNewProfile();
+    _globalOptions._selectedProfileName = _newProfile._name;
+    SaveSelectedProfile();
+    SaveGlobalSettings();
+}
+
+void CProfileManager::TakeNewProfile() {
+    ForgetSave();
+    _bUnsaved = _bPrioritiesUnread = _bScoreUnread = false;
     _currentProfile = _newProfile;
     CSettings &settings = CSettings::Get();
     settings.SetCurrentCampaign(_currentProfile._gameSettings._lastSPCampaign);
@@ -272,10 +337,16 @@ void CProfileManager::AddNewProfile(bool force) {
     _currentScore._campaignName = _currentProfile._gameSettings._lastSPCampaign;
     _currentScore._levelName = _currentProfile._gameSettings._lastSPLevel;
     _campaignScore = CScore();
-    _globalOptions._selectedProfileName = _newProfile._name;
     _slotpriorityCount = 0;
-    SaveSelectedProfile();
-    SaveGlobalSettings();
+}
+
+void CProfileManager::PlayWithoutSaving() {
+    _newProfile = CProfile();
+    _newProfile._name = g_DefaultProfile;
+    TakeNewProfile();
+    _bUnsaved = true;
+    _bCurrentProfileCorrupt = _bCurrentProfileUnread = false;
+    ApplyOptions(_currentProfile);
 }
 
 void CProfileManager::DeleteSelectedProfile() {
@@ -302,14 +373,14 @@ void CProfileManager::CleanProfileDirectory() {
 }
 
 bool CProfileManager::SaveSelectedProfile() {
-    if (!SavesProfile(*this))
+    if (!SavesProfile())
         return true;
     const files::Together together;
     Sign(_currentProfile);
     const wchar *const name = _currentProfile._name._buf;
     std::vector<unsigned char> data;
     CProfile before;
-    if (ReadFile(name, g_szProfile, data) && Decode(data, before) &&
+    if (ReadFile(name, g_szProfile, data) == FileRead::Whole && Decode(data, before) &&
             std::memcmp(&before._signature, &_currentProfile._signature, sizeof before._signature))
         WriteFile(name, PROFILE_BEFORE, data.data(), data.size());  // not the copy: the signature is over the bytes between its members too
     const bool saved = WriteFile(name, g_szProfile, &_currentProfile, sizeof _currentProfile);
@@ -333,16 +404,7 @@ void CProfileManager::SetSelectedProfile(unsigned int index) {
         SaveSelectedProfile();
         SaveGlobalSettings();
     }
-    const COptions options = _currentProfile._options;
-    CUIAudioSettings::Get().SetAudioOptions(options._audiooptions);
-    CUIVideoSettings::Get().SetVideoOptions(options._videoptions);
-    local_players::ForEach([&] {
-        CUIControllerSettings &controller = CUIControllerSettings::Get();
-        if (!local_players::Current())
-            controller._controllerOptions = options._controllerOptions;
-        g_InputSysRumbleManager->_bRumbleEnabled = controller._controllerOptions._bRumble;
-    });
-    CUIGameSettings::Get()._gameSettings = _currentProfile._gameSettings;
+    ApplyOptions(_currentProfile);
 }
 
 void CProfileManager::SetSelectedProfile(const wchar *name) {
@@ -437,9 +499,13 @@ bool CProfileManager::HasSave(CRC campaignName, bool &bCoop) {
     if (coop_save::HasKept())
         return bCoop = true;
     const std::string name = SaveName(campaignName);
-    const bool exists = files::Exists((saves::Folder(_currentProfile._name._buf) + name).c_str());
+    const bool exists = Look(name.c_str()) != files::Found::No;  // one that can't be read now is not to be written over
     bCoop = exists && _currentProfile.IsSaveMultiplayer(name.c_str());
     return exists;
+}
+
+files::Found CProfileManager::Look(const char *szSaveName) {
+    return _bUnsaved ? files::Found::No : files::Look((saves::Folder(_currentProfile._name._buf) + szSaveName).c_str());
 }
 
 bool CProfileManager::HasCoopSave() {
@@ -488,14 +554,11 @@ void CProfileManager::UnlockAllBonus() {
     UnlockBonus(0xffffffff);
 }
 
-void CProfileManager::LoadCurrentPriorities() {
-    CBitStream stream(SAVE_SIZE);
-    _slotpriorityCount = 0;
-    if (!GetStream(&stream, g_szPriority, _currentProfile) || _bCurrentProfileCorrupt)
-        return;
-    _slotpriorityCount = std::min<uint32_t>(stream.ReadI32(), 40);
-    for (uint32_t i = 0; i < _slotpriorityCount; i++) {
-        CSlotPriority &level = _slotpriorities[i];
+// How many they are, at most 40
+static uint32_t ReadPriorities(CBitStream &stream, CSlotPriority *pLevels) {
+    const uint32_t count = std::min<uint32_t>(stream.ReadI32(), 40);
+    for (uint32_t i = 0; i < count; i++) {
+        CSlotPriority &level = pLevels[i];
         level._levelNameCRC = stream.ReadCRC();
         level._factionCount = std::min<uint32_t>(stream.ReadI32(), 8);
         for (uint32_t j = 0; j < level._factionCount; j++) {
@@ -506,9 +569,38 @@ void CProfileManager::LoadCurrentPriorities() {
                 faction._slotCRC[k] = stream.ReadCRC();
         }
     }
+    return count;
+}
+
+void CProfileManager::LoadCurrentPriorities() {
+    CBitStream stream(SAVE_SIZE);
+    _slotpriorityCount = 0;
+    const FileRead read = ReadStream(&stream, g_szPriority, _currentProfile);
+    _bPrioritiesUnread = read == FileRead::Failed;
+    if (read == FileRead::Whole && !_bCurrentProfileCorrupt)
+        _slotpriorityCount = ReadPriorities(stream, _slotpriorities);
+}
+
+// Ours: of the levels that aren't here the file knows more, once it can be read
+bool CProfileManager::JoinPriorities() {
+    CBitStream stream(SAVE_SIZE);
+    const FileRead read = ReadStream(&stream, g_szPriority, _currentProfile);
+    if (read == FileRead::Failed)
+        return false;
+    _bPrioritiesUnread = false;
+    std::vector<CSlotPriority> levels(40);
+    levels.resize(read == FileRead::Whole ? ReadPriorities(stream, levels.data()) : 0);
+    const auto end = _slotpriorities + _slotpriorityCount;
+    for (const CSlotPriority &level : levels)
+        if (_slotpriorityCount < 40 &&
+                std::none_of(_slotpriorities, end, [&](const CSlotPriority &here) { return here._levelNameCRC == level._levelNameCRC; }))
+            _slotpriorities[_slotpriorityCount++] = level;
+    return true;
 }
 
 bool CProfileManager::SaveCurrentPriorities() {
+    if (_bPrioritiesUnread && !JoinPriorities())
+        return false;
     CBitStream stream(SAVE_SIZE);
     stream.WriteI32(_slotpriorityCount);
     for (uint32_t i = 0; i < _slotpriorityCount; i++) {
@@ -566,7 +658,9 @@ void CProfileManager::CleanLevelInfo() {
 
 void CProfileManager::UpdateLevelInfoList() {
     CleanLevelInfo();
-    for (const CScore &score : ReadScores(*this))
+    std::vector<CScore> scores;
+    ReadScores(*this, scores);
+    for (const CScore &score : scores)
         _levelInfo.Append(new CLevelInfo{score._levelName, score._time, static_cast<int>(score._avgPerformance),
                 score._difficulty});
 }
@@ -578,12 +672,19 @@ CLevelInfo *CProfileManager::GetLevelInfo(CRC levelCRC) {
     return nullptr;
 }
 
-void CProfileManager::LoadScores(CRC levelName) {
+void CProfileManager::LoadScores(CRC levelName, bool bOther) {
     const CRC campaign = CCampaignManager::_pCampaignManager->GetCampaignFromLevel(levelName);
     _campaignScore = CScore();
-    for (CScore &score : ReadScores(*this)) {
-        if (score._levelName == levelName)
+    std::vector<CScore> scores;
+    const bool bUnread = ReadScores(*this, scores) == FileRead::Failed;
+    if (bUnread && bOther)
+        _currentScore = CScore();
+    for (CScore &score : scores) {
+        if (score._levelName == levelName) {
+            if (_bScoreUnread && _currentScore._levelName == levelName && !bOther)
+                Join(score, _currentScore);
             _currentScore = score;
+        }
         if (score._campaignName == campaign)
             UpdateCampaignScore(score);
     }
@@ -592,7 +693,9 @@ void CProfileManager::LoadScores(CRC levelName) {
         _currentScore._levelName = levelName;
         _currentScore._campaignName = campaign;
         UpdateCampaignScore(_currentScore);
+        _bScoreUnread = bUnread;
     }
+    _bScoreUnread = _bScoreUnread && bUnread;
 }
 
 bool CProfileManager::UpdateCurrentScores() {
@@ -616,22 +719,25 @@ bool CProfileManager::UpdateCurrentScores() {
     for (int i = 0; i < 32; i++)
         _currentScore._feats[i] = static_cast<short>(_currentScore._feats[i] + target->_featList[i]);
     _currentScore._ribbonCount = std::min<uint32_t>(_currentScore._ribbonCount, 8);
-    for (const CRC ribbon : scores._cRibbonTable) {
-        CRC *end = _currentScore._ribbons + _currentScore._ribbonCount;
-        if (ribbon != 0 && _currentScore._ribbonCount < 8 && std::find(_currentScore._ribbons, end, ribbon) == end)
-            _currentScore._ribbons[_currentScore._ribbonCount++] = ribbon;
-    }
+    for (const CRC ribbon : scores._cRibbonTable)
+        AddRibbon(_currentScore, ribbon);
     return true;
 }
 
 bool CProfileManager::SaveCurrentScores() {
-    std::vector<CScore> scores = ReadScores(*this);
+    std::vector<CScore> scores;
+    if (ReadScores(*this, scores) == FileRead::Failed)
+        return false;  // ours: the other missions' lines are there
     const auto same = std::find_if(scores.begin(), scores.end(),
             [&](const CScore &score) { return score._levelName == _currentScore._levelName; });
-    if (same != scores.end())
+    if (same != scores.end() && _bScoreUnread) {
+        Join(*same, _currentScore);
+        _currentScore = *same;
+    } else if (same != scores.end())
         *same = _currentScore;
     else
         scores.push_back(_currentScore);
+    _bScoreUnread = false;
     CBitStream stream(SAVE_SIZE);
     stream.WriteI32(static_cast<uint32_t>(scores.size()));
     for (const CScore &score : scores)
@@ -713,7 +819,8 @@ CProfileManager::CProfileManager()
     : _profileCount(0), _bCurrentProfileCorrupt(false), _bGlobalSettings(false), _bGlobalSettingsCorrupt(false),
       _bAddNewProfileFlag(false), _bChangedDifficultyFlag(false), _bProfileVersionMismatch(false), _bSavingDone(false),
       _bSavedSuccessfully(false), _slotpriorities(), _slotpriorityCount(0), _saveDefault(true),
-      _bextraProfilesFound(false), _bJustCreated(false) {}
+      _bextraProfilesFound(false), _bJustCreated(false), _bGlobalSettingsUnread(false), _bPrioritiesUnread(false),
+      _bScoreUnread(false), _bCurrentProfileUnread(false), _bUnsaved(false) {}
 
 CProfileManager::~CProfileManager() {
     CleanLevelInfo();
@@ -723,16 +830,35 @@ void CProfileManager::EnumerateProfiles() {
     _profileCount = 0;
     _bextraProfilesFound = false;
     _bGlobalSettingsCorrupt = false;
+    _bGlobalSettingsUnread = false;
     bool defaultFound = false;
-    for (const std::u16string &name : saves::List()) {
+    bool bWhole;
+    std::vector<std::u16string> names = saves::List(&bWhole);
+    // Ours: a list that broke off may lack these
+    const auto ask = [&](const wchar *name) {
+        if (!bWhole && std::none_of(names.begin(), names.end(), [&](const std::u16string &there) { return !str::CompareNoCase(there.c_str(), name); }))
+            names.push_back(name);
+    };
+    ask(g_szGlobalProfileSettings);
+    ask(g_DefaultProfile._buf);
+    for (size_t i = 0; i < names.size(); i++) {
+        const std::u16string name = names[i];
         // Ours: a folder whose first file was never finished is none yet
-        const auto has = [&](const char *file) { return files::Exists((saves::Folder(name.c_str()) + file).c_str()); };
+        const auto has = [&](const char *file) { return files::Look((saves::Folder(name.c_str()) + file).c_str()) != files::Found::No; };
         if (name == g_szGlobalProfileSettings ? !has(SETTINGS_FILE) : !has(g_szProfile) && !has(PROFILE_BEFORE))
             continue;
         if (name == g_szGlobalProfileSettings) {
             std::vector<unsigned char> data;
             _bGlobalSettings = false;
-            if (!ReadFile(name.c_str(), SETTINGS_FILE, data) || data.size() != sizeof _globalOptions) {
+            const FileRead read = ReadFile(name.c_str(), SETTINGS_FILE, data);
+            if (read == FileRead::Failed) {  // ours: they are there, and what was known of them stays
+                _bGlobalSettings = _bGlobalSettingsUnread = true;
+                _bProfileVersionMismatch = false;
+                _globalOptions._profileVersion = PROFILE_VERSION;
+                ask(_globalOptions._selectedProfileName._buf);
+                continue;
+            }
+            if (read != FileRead::Whole || data.size() != sizeof _globalOptions) {
                 _bGlobalSettingsCorrupt = true;
                 return;
             }
@@ -747,6 +873,7 @@ void CProfileManager::EnumerateProfiles() {
             if (_bProfileVersionMismatch)
                 return;
             _bGlobalSettings = true;
+            ask(_globalOptions._selectedProfileName._buf);
             continue;
         }
         const bool isDefault = !str::CompareNoCase(g_DefaultProfile.GetString(), name.c_str());
@@ -767,20 +894,25 @@ void CProfileManager::LoadCurrentProfile(uint32_t index) {
     bool changed = false;
     if (!LoadProfile(_profiles[index], profile, changed) || _bCurrentProfileCorrupt)
         return;
+    const bool bOther = _bUnsaved || !_currentProfile._name.CompareCaseInsensitive(profile._name._buf);
+    if (bOther)
+        ForgetSave();
+    _bUnsaved = false;
     _currentProfile = profile;
     CSettings &settings = CSettings::Get();
     settings.SetCurrentCampaign(_currentProfile._gameSettings._lastSPCampaign);
     settings.SetCurrentLevel(_currentProfile._gameSettings._lastSPLevel);
     globals._SelectedlevelName = _currentProfile._gameSettings._lastSPLevel;
     LoadCurrentPriorities();
-    LoadScores(_currentProfile._gameSettings._lastSPLevel);
+    LoadScores(_currentProfile._gameSettings._lastSPLevel, bOther);
     if (changed)
         SaveSelectedProfile();
 }
 
-bool CProfileManager::ReadProfile(const wchar *name, const char *file, CProfile &profile) {
+FileRead CProfileManager::ReadProfile(const wchar *name, const char *file, CProfile &profile) {
     std::vector<unsigned char> data;
-    return ReadFile(name, file, data) && Decode(data, profile);
+    const FileRead read = ReadFile(name, file, data);
+    return read == FileRead::Whole && !Decode(data, profile) ? FileRead::Missing : read;
 }
 
 bool CProfileManager::Decode(const std::vector<unsigned char> &data, CProfile &profile) {
@@ -814,9 +946,15 @@ std::vector<std::string> CProfileManager::GetFiles(const CProfile &profile) {
 }
 
 bool CProfileManager::LoadProfile(const ZeroWideStr &name, CProfile &profile, bool &bChanged) {
-    if (!ReadProfile(name._buf, g_szProfile, profile)) {
-        if (!ReadProfile(name._buf, PROFILE_BEFORE, profile)) {
+    FileRead read = ReadProfile(name._buf, g_szProfile, profile);
+    _bCurrentProfileUnread = false;
+    if (read != FileRead::Whole) {
+        if (read == FileRead::Missing)  // one that can't be read now is the newer one: the one before would be written over it
+            read = ReadProfile(name._buf, PROFILE_BEFORE, profile);
+        if (read != FileRead::Whole) {
             _bCurrentProfileCorrupt = true;
+            _bCurrentProfileUnread = read == FileRead::Failed;
+            _unreadProfile.Set(name._buf);
             return false;
         }
         SetAside(profile, g_szProfile, "ui.port.leftout.profile");
@@ -848,19 +986,25 @@ void CProfileManager::ForgetLeftOut() {
 
 // Ours: a file of the profile that isn't whole is left out. In the original one of them costs the whole profile, and a
 // replay longer than a save's 320,000 bytes is one of them. It also deletes the games saved in co-op here, as its campaign
-// only goes on with one player; ours stay.
+// only goes on with one player; ours stay. So does what can't be read now: it may be whole the next time.
 void CProfileManager::ValidateSaves(CProfile &profile, bool &bChanged) {
-    const auto isWhole = [&](const std::string &file) {
+    bool bUnread = false;
+    const auto start = std::chrono::steady_clock::now();
+    const auto isLost = [&](const std::string &file) {
+        if (bUnread && std::chrono::steady_clock::now() - start > std::chrono::seconds(3))
+            return false;  // the disk doesn't answer: each question takes seconds
         std::vector<unsigned char> data;
-        return ReadFile(profile._name._buf, file.c_str(), data) && IsSigned(data);
+        const FileRead read = ReadFile(profile._name._buf, file.c_str(), data);
+        bUnread |= read == FileRead::Failed;
+        return read == FileRead::Missing || (read == FileRead::Whole && !IsSigned(data));
     };
-    if (!isWhole(g_szPriority))
+    if (isLost(g_szPriority))
         SetAside(profile, g_szPriority, "ui.port.leftout.priority");
-    if (!isWhole(g_szScore))
+    if (isLost(g_szScore))
         SetAside(profile, g_szScore, "ui.port.leftout.score");
     for (int i = 0; i < profile._SaveCount;) {
         const std::string file = profile._SaveName[i];
-        if (isWhole(file)) {
+        if (!isLost(file)) {
             i++;
             continue;
         }
@@ -870,7 +1014,7 @@ void CProfileManager::ValidateSaves(CProfile &profile, bool &bChanged) {
     }
     for (int i = 0; i < profile._ReplacementSaveCount;) {
         const std::string file = profile._ReplacementSaveName[i];
-        if (isWhole(file)) {
+        if (!isLost(file)) {
             i++;
             continue;
         }
@@ -881,31 +1025,65 @@ void CProfileManager::ValidateSaves(CProfile &profile, bool &bChanged) {
     for (uint32_t i = 0; i < profile._ReplayCount;) {
         const ZeroWideStrT<64> name(profile._replays[i]._name);
         const std::string file = NarrowName(name._buf), save = NarrowName(ReplaySaveName(name._buf)._buf);
-        const bool bWhole = isWhole(file), bSave = files::Exists((saves::Folder(profile._name._buf) + save).c_str());
-        if (bWhole && (!bSave || isWhole(save))) {
+        const bool bLost = isLost(file);
+        // (not each replay begins with a save)
+        if (!bLost && (files::Look((saves::Folder(profile._name._buf) + save).c_str()) == files::Found::No || !isLost(save))) {
             i++;
             continue;
         }
-        SetAside(profile, bWhole ? save : file, "ui.port.leftout.replay", name._buf);
+        SetAside(profile, bLost ? file : save, "ui.port.leftout.replay", name._buf);
         profile.RemoveReplay(name._buf);
         bChanged = true;
     }
+    std::erase_if(g_LeftOut, [&](const LeftOutFile &file) { return file.what == UNREAD_PART && profile._name.CompareCaseInsensitive(file.profile._buf); });
+    if (bUnread)
+        g_LeftOut.insert(g_LeftOut.begin(), LeftOutFile{profile._name, UNREAD_PART, {}});
+}
+
+// For the message when a save or a replay can't be loaded
+static bool IsWhole(FileRead read) {
+    CLoadSaveManager::s_Last = read == FileRead::Failed ? CLoadSaveManager::UNREADABLE : CLoadSaveManager::DAMAGED;
+    return read == FileRead::Whole;
 }
 
 bool CProfileManager::GetSavedGame(CBitStream *pOData) {
     if (coop_save::HasKept())
-        return Unpack(coop_save::GetKept(), pOData);
-    return GetStream(pOData, SaveName().c_str(), _currentProfile);
+        return IsWhole(FileRead::Whole) && Unpack(coop_save::GetKept(), pOData);
+    std::vector<unsigned char> data;
+    return IsWhole(ReadSave(SaveName().c_str(), data)) && Unpack(data, pOData);
+}
+
+FileRead CProfileManager::ReadSave(const char *szSaveName, std::vector<unsigned char> &data) {
+    if (_bUnsaved)
+        return FileRead::Missing;
+    const std::string file = saves::Folder(_currentProfile._name._buf) + szSaveName;
+    const FileRead read = files::Load(file.c_str(), data);
+    if (read == FileRead::Whole) {
+        g_KnownSave.file = file;
+        g_KnownSave.data = data;
+    } else if (read == FileRead::Failed && g_KnownSave.file == file) {
+        data = g_KnownSave.data;
+        return FileRead::Whole;
+    }
+    return read;
+}
+
+void CProfileManager::ForgetSave() {
+    g_KnownSave = {};
 }
 
 bool CProfileManager::SaveSavedGame(CBitStream *pData) {
     const files::Together together;
     _bSavedSuccessfully = false;
     _bSavingDone = false;
-    if (!SavesProfile(*this))
-        return true;
+    if (_bUnsaved && coop_save::IsActive() && CNetState::Get()._bNetworking)
+        coop_save::SetKept(Pack(pData));  // the others go on from it in this session
+    if (!SavesProfile())
+        return !_bUnsaved;
     _bSavedSuccessfully = SaveStream(pData, SaveName().c_str(), _currentProfile);
     if (_bSavedSuccessfully) {
+        g_KnownSave.file = saves::Folder(_currentProfile._name._buf) + SaveName();
+        g_KnownSave.data.assign(pData->_pBuffer, pData->_pBuffer + ((pData->TellBit() + 7) >> 3));
         coop_save::SetKept({});
         _currentProfile.AddSave(SaveName().c_str());
         _bSavedSuccessfully = SaveSelectedProfile();
@@ -915,7 +1093,7 @@ bool CProfileManager::SaveSavedGame(CBitStream *pData) {
 }
 
 void CProfileManager::LookAhead() {
-    if (!files::KeepsKnown() || !SavesProfile(*this))
+    if (!files::KeepsKnown() || !SavesProfile())
         return;
     const std::string folder = saves::Folder(_currentProfile._name._buf);
     std::vector<unsigned char> data;
@@ -935,7 +1113,7 @@ bool CProfileManager::HandleLateFailure() {
     const std::string name = SaveName();
     if (fsw::pathToUtf8(file.filename()) != name || data.empty())  // the profile, or a newer save is on its way
         return true;
-    if (!files::Exists((saves::Folder(_currentProfile._name._buf) + name).c_str()))
+    if (Look(name.c_str()) == files::Found::No)
         _currentProfile.RemoveSave(name.c_str());
     if (coop_save::IsActive() && CNetState::Get()._bNetworking)
         coop_save::SetKept(std::move(data));  // to go on from it in this session
@@ -951,15 +1129,19 @@ bool CProfileManager::DeleteSavedGame() {
     return true;
 }
 
+FileRead CProfileManager::ReadReplacementSave(CBitStream *pOData) {
+    return ReadStream(pOData, (SaveName() + "_R").c_str(), _currentProfile);
+}
+
 bool CProfileManager::GetReplacementSave(CBitStream *pOData) {
-    return GetStream(pOData, (SaveName() + "_R").c_str(), _currentProfile);
+    return ReadReplacementSave(pOData) == FileRead::Whole;
 }
 
 bool CProfileManager::SaveReplacementSave(CBitStream *pData) {
     const files::Together together;
     _bSavedSuccessfully = false;
     _bSavingDone = false;
-    if (!SavesProfile(*this))
+    if (!SavesProfile())
         return true;
     const std::string name = SaveName() + "_R";
     _bSavedSuccessfully = SaveStream(pData, name.c_str(), _currentProfile);
@@ -978,7 +1160,7 @@ bool CProfileManager::GetPrioritySave(CBitStream *pOData, const CProfile &profil
 bool CProfileManager::SavePrioritySave(CBitStream *pData, const CProfile &profile) {
     _bSavedSuccessfully = false;
     _bSavingDone = false;
-    if (!_saveDefault && !str::CompareNoCase(profile._name.GetString(), g_DefaultProfile.GetString()))
+    if (_bUnsaved || (!_saveDefault && !str::CompareNoCase(profile._name.GetString(), g_DefaultProfile.GetString())))
         return true;
     _bSavedSuccessfully = SaveStream(pData, g_szPriority, profile);
     _bSavingDone = true;
@@ -992,7 +1174,7 @@ bool CProfileManager::GetScoreSave(CBitStream *pOData, const CProfile &profile) 
 bool CProfileManager::SaveScoreSave(CBitStream *pData, const CProfile &profile) {
     _bSavedSuccessfully = false;
     _bSavingDone = false;
-    if (!_saveDefault && !str::CompareNoCase(profile._name.GetString(), g_DefaultProfile.GetString()))
+    if (_bUnsaved || (!_saveDefault && !str::CompareNoCase(profile._name.GetString(), g_DefaultProfile.GetString())))
         return true;
     _bSavedSuccessfully = SaveStream(pData, g_szScore, profile);
     _bSavingDone = true;
@@ -1024,8 +1206,13 @@ bool CProfileManager::GetStream(CBitStream *pOData, const wchar *szSaveName, con
 }
 
 bool CProfileManager::GetStream(CBitStream *pOData, const char *szSaveName, const CProfile &profile) {
+    return ReadStream(pOData, szSaveName, profile) == FileRead::Whole;
+}
+
+FileRead CProfileManager::ReadStream(CBitStream *pOData, const char *szSaveName, const CProfile &profile) {
     std::vector<unsigned char> data;
-    return ReadFile(profile._name._buf, szSaveName, data) && Unpack(data, pOData);
+    const FileRead read = _bUnsaved ? FileRead::Missing : ReadFile(profile._name._buf, szSaveName, data);
+    return read == FileRead::Whole && !Unpack(data, pOData) ? FileRead::Missing : read;
 }
 
 // A file's data and its signature
@@ -1050,7 +1237,10 @@ bool CProfileManager::DeleteProfileFile(const wchar *szSaveName, const CProfile 
 }
 
 bool CProfileManager::DeleteProfileFile(const char *szSaveName, const CProfile &profile) {
-    return files::Remove((saves::Folder(profile._name._buf) + szSaveName).c_str());
+    const std::string file = saves::Folder(profile._name._buf) + szSaveName;
+    if (file == g_KnownSave.file)
+        ForgetSave();
+    return files::Remove(file.c_str());
 }
 
 void CProfileManager::SetLastPlayedL(CRC cCRC, CRC lCRC, bool save) {
@@ -1209,7 +1399,7 @@ bool CProfileManager::SaveReplay(CBitStream *data, const ZeroWideStrT<64> &name)
     const files::Together together;
     _bSavedSuccessfully = false;
     _bSavingDone = false;
-    if (!SavesProfile(*this))
+    if (!SavesProfile())
         return true;
     // Ours: it is two files, so while they are written over those of an older one, the profile has none of that name.
     if (ReplayExists(name)) {
@@ -1250,11 +1440,11 @@ bool CProfileManager::DeleteReplay(const ZeroWideStrT<64> &name) {
 }
 
 bool CProfileManager::GetReplay(CBitStream *data, const ZeroWideStrT<64> &name) {
-    return GetStream(data, name._buf, _currentProfile);
+    return IsWhole(ReadStream(data, NarrowName(name._buf).c_str(), _currentProfile));
 }
 
 bool CProfileManager::GetReplaySave(CBitStream *data, const ZeroWideStrT<64> &name) {
-    return GetStream(data, ReplaySaveName(name._buf)._buf, _currentProfile);
+    return IsWhole(ReadStream(data, NarrowName(ReplaySaveName(name._buf)._buf).c_str(), _currentProfile));
 }
 
 bool CProfileManager::ReplayExists(const ZeroWideStrT<64> &name) {

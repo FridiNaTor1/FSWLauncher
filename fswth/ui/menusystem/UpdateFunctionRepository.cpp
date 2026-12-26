@@ -513,6 +513,7 @@ static void RollCredits(CCreditsManager &credits, unsigned int dt) {
 
 // "Save Replay" is the second item of the pause menus.
 static void EnableReplayItem(CUIControl *pControl, bool bCanSave) {
+    bCanSave = bCanSave && CProfileManager::Get().SavesProfile();
     CUIMenuItemList *pList = static_cast<CUIMenuItemList *>(pControl->GetChild(1));
     CUIControl *pItem = pList->GetChild(1);
     pItem->_bSelectable = bCanSave;
@@ -531,7 +532,7 @@ void InitProfileList(CUIMenuItemList *pMenuItemList) {
     const unsigned int index = profiles.GetSelectedProfileIndex();
     for (unsigned int i = 0; i < profiles._profileCount; i++)
         globals.SetProfileInfo(i, profiles.GetProfileName(i));
-    if (str::CompareNoCase(profiles.GetCurrentProfileName().GetString(), profiles.GetProfileName(index)) != 0)
+    if (!profiles._bUnsaved && str::CompareNoCase(profiles.GetCurrentProfileName().GetString(), profiles.GetProfileName(index)) != 0)
         profiles.SetSelectedProfile(index);
     pMenuItemList->SetSelectedItem(static_cast<int>(index + 1));
 }

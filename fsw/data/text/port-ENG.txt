@@ -9,6 +9,7 @@ code.info.pressAndHoldY	Remember to press and hold {Y}.
 menu.Error.Adapter	No network connection was found. Please check your network connection and try again. Alternatively, return to the main menu to play an offline game.
 menu.Error.DeleteFailB	Could not delete the save data. Check that the save folder can be written to. Select Yes to Try Again or No to Continue Without Saving.
 menu.Error.SaveFailB	Could not save. Check that the save folder can be written to. Select Yes to Try Again or No to Continue Without Saving.
+menu.port.options.Unsaved	The options can't be saved now. Your changes only last until you quit the game.
 menu.Error.LoadFailB	The data may be corrupted. Check that the save folder can be read. Select Yes to Try Again or No to Continue Without Saving.
 Menu.Error.Disconnected	Unable to connect. Check your network connection and try again.
 Menu.Error.ObtainingUserAccounts	Unable to connect. Check your network connection and try again.

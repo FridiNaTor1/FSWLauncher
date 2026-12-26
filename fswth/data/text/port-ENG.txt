@@ -225,6 +225,11 @@ ui.port.leftout.replacements	The saved replacements were damaged and are left ou
 ui.port.leftout.replay	The replay %1 was damaged and is left out.
 ui.port.leftout.more	Also damaged and left out: %1 more.
 ui.port.leftout.rest	The rest of the profile works. Press {A} to continue.
+ui.port.unread.profile	The profile %1 can't be read now. Nothing was changed.
+ui.port.unread.part	Part of this profile can't be read now. It stays as it is.
+ui.port.unread.file	This file can't be read now. Nothing was changed. Try again later.
+ui.port.unread.play	PLAY WITHOUT SAVING
+ui.port.unread.options	The options can't be saved now. Your changes only last until you quit the game.
 ui.port.mp.connectionlost	Connection lost. You now lead both squads.
 ui.port.mp.partnerleft	Your partner has left. You now lead both squads.
 ui.port.discord.join	JOIN OUR DISCORD!

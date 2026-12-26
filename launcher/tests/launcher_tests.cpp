@@ -29,6 +29,7 @@
 #include "assets/languages.h"
 #include "bolt/bolt.h"
 #include "../../engine/tests/bolt_test_util.h"
+#include "../../engine/tests/unread_file.h"
 #include "vita.h"
 #include "xbox_manifest.h"
 #include "platform/iso9660.h"
@@ -607,6 +608,56 @@ void testPackStep(const fs::path& work, const fs::path& isoPath, const install::
     fs::remove_all(work / "packstep-cancel");
 }
 
+#ifndef _WIN32
+// The three settings files while they can't be read: they stay as they are, and once they can be read again only the
+// player's changes go in
+void testUnreadSettings(const fs::path& work, fsw::tests::Unread how) {
+    using namespace fsw::launcher;
+    using fsw::tests::UnreadFile;
+    const fs::path folder = work / "unread" / "cfg", li = folder / "launcher.ini", gi = folder / "fsw.ini", th = folder / "fswth.ini";
+    fs::remove_all(work / "unread");
+    LauncherSettings s;
+    s.installDir = work / "elsewhere";
+    s.language = "GER";
+    s.checkUpdates = false;
+    GameSettings g;
+    g.language = "ITA";
+    g.fpsLimit = 50;
+    g.graphics.levelFog = false;
+    CHECK(saveLauncherSettings(s, li) && saveGameSettings(g, gi) && saveThFrameRate(1, th) && saveThStartFilm(fsw::StartFilm::Off, th));
+    for (const auto& file : {li, gi, th}) std::ofstream(file, std::ios::app) << "\n[future]\nthing = 1\n";
+    const std::string launcher = readFile(li), game = readFile(gi), tenHammers = readFile(th);
+    const auto with = [](std::string text, const std::string& line, const std::string& now) {
+        const size_t at = text.find("\n" + line + "\n");
+        CHECK(at != std::string::npos);
+        return at == std::string::npos ? text : text.replace(at + 1, line.size(), now);
+    };
+    {
+        const UnreadFile a(li, how), b(gi, how), c(th, how);
+        s = loadLauncherSettings(li);
+        g = loadGameSettings(gi);
+        CHECK(s.installDir.empty() && s.language == "system" && g.language == "system" && g.graphics.levelFog);
+        CHECK(!saveLauncherSettings(s, li) && !saveGameSettings(g, gi));
+        s.uiScalePercent = 125;
+        g.vsync = !g.vsync;
+        CHECK(!saveLauncherSettings(s, li) && !saveGameSettings(g, gi) && !saveThFrameRate(0, th) && !saveThStartFilm(fsw::StartFilm::New, th));
+        CHECK(a.IsUntouched() && b.IsUntouched() && c.IsUntouched());
+    }
+    CHECK(readFile(li) == launcher && readFile(gi) == game && readFile(th) == tenHammers);
+    CHECK(saveLauncherSettings(s, li) && readFile(li) == with(launcher, "ui_scale = 0", "ui_scale = 125"));
+    CHECK(saveGameSettings(g, gi) && readFile(gi) == with(game, g.vsync ? "vsync = 0" : "vsync = 1", g.vsync ? "vsync = 1" : "vsync = 0"));
+    CHECK(saveThStartFilm(fsw::StartFilm::Original, th) && readFile(th) == with(tenHammers, "start_film = off", "start_film = original"));
+    // read again, all as always
+    s = loadLauncherSettings(li);
+    CHECK(s.installDir == work / "elsewhere" && s.language == "GER" && !s.checkUpdates && s.uiScalePercent == 125);
+    s.language = "system";
+    CHECK(saveLauncherSettings(s, li) && loadLauncherSettings(li).language == "system");
+    g = loadGameSettings(gi);
+    CHECK(g.language == "ITA" && g.fpsLimit == 50 && !g.graphics.levelFog);
+    fs::remove_all(work / "unread");
+}
+#endif
+
 void testSettings(const fs::path& work) {
     using namespace fsw::launcher;
     const fs::path li = work / "cfg" / "launcher.ini", gi = work / "cfg" / "fsw.ini";
@@ -813,6 +864,10 @@ void testSettings(const fs::path& work) {
     CHECK(loadGameSettings(gi).colours == 1);
     gb.colours = 0;
     CHECK(saveGameSettings(gb, gi) && loadGameSettings(gi).colours == 0);
+#ifndef _WIN32
+    testUnreadSettings(work, fsw::tests::Unread::LOOK);
+    testUnreadSettings(work, fsw::tests::Unread::READ);
+#endif
     writeFile(li, "[launcher]\nlanguage = rus\n");
     CHECK(launcherLanguage(loadLauncherSettings(li)) == "RUS");
     // Japanese and Korean: launcher languages (the bundled CJK fonts), every row translated

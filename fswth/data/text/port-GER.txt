@@ -226,6 +226,11 @@ ui.port.leftout.replacements	Die gespeicherten Ersatzleute waren beschädigt und
 ui.port.leftout.replay	Die Wiederholung %1 war beschädigt und wird ausgelassen.
 ui.port.leftout.more	Ebenfalls beschädigt und ausgelassen: %1 weitere.
 ui.port.leftout.rest	Der Rest des Profils funktioniert. Drücken Sie {A}, um fortzufahren.
+ui.port.unread.profile	Das Profil %1 kann gerade nicht gelesen werden. Es wurde nichts verändert.
+ui.port.unread.part	Ein Teil dieses Profils kann gerade nicht gelesen werden. Er bleibt, wie er ist.
+ui.port.unread.file	Diese Datei kann gerade nicht gelesen werden. Es wurde nichts verändert. Versuchen Sie es später noch einmal.
+ui.port.unread.play	OHNE SPEICHERN SPIELEN
+ui.port.unread.options	Die Optionen können gerade nicht gespeichert werden. Änderungen gelten nur, bis das Spiel beendet wird.
 ui.port.mp.connectionlost	Verbindung unterbrochen. Sie führen jetzt beide Gruppen.
 ui.port.mp.partnerleft	Ihr Partner hat das Spiel verlassen. Sie führen jetzt beide Gruppen.
 ui.port.discord.join	DISCORD BEITRETEN!

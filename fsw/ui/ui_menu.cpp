@@ -4,6 +4,7 @@
 #include "ui/ui_menu.h"
 #include "ui/live_menu.h"
 #include "ui/multiplayer.h"
+#include "ui/shell.h"
 
 #include <algorithm>
 #include <cctype>
@@ -1142,6 +1143,7 @@ void CUIMenuManager::ShellProcess() {
     ui::live::RenderIndicator();
     // (CUIErrorHandler::Poll: online only)
     ui::live::Update();
+    UIOptionsUpdate();
     if (m_nestedFrames == 0) CollectGarbage();
 }
 

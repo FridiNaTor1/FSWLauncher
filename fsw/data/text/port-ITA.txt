@@ -9,6 +9,7 @@ code.info.pressAndHoldY	Ricorda di tenere premuto {Y}.
 menu.Error.Adapter	Nessuna connessione di rete trovata. Controlla la connessione di rete e riprova, oppure torna al menu principale per giocare offline.
 menu.Error.DeleteFailB	Impossibile eliminare i dati di salvataggio. Verifica che sia possibile scrivere nella cartella dei salvataggi. Seleziona Sì per riprovare o No per continuare senza salvare.
 menu.Error.SaveFailB	Impossibile salvare. Verifica che sia possibile scrivere nella cartella dei salvataggi. Seleziona Sì per riprovare o No per continuare senza salvare.
+menu.port.options.Unsaved	Al momento è impossibile salvare le opzioni. Le modifiche valgono solo fino alla chiusura del gioco.
 menu.Error.LoadFailB	I dati potrebbero essere danneggiati. Verifica che sia possibile leggere la cartella dei salvataggi. Seleziona Sì per riprovare o No per continuare senza salvare.
 Menu.Error.Disconnected	Impossibile connettersi. Controlla la connessione di rete e riprova.
 Menu.Error.ObtainingUserAccounts	Impossibile connettersi. Controlla la connessione di rete e riprova.

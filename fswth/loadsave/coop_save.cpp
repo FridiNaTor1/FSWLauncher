@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include "engine/platform/whole_file.h"
 #include "fswth/loadsave/CCampaign.h"
 #include "fswth/loadsave/CCampaignManager.h"
 #include "fswth/loadsave/CProfileManager.h"
@@ -41,16 +42,19 @@ static CRC GetLevelOf(CRC campaign, CBitStream &stream) {
     return saved == campaign && CCampaignManager::Get().CampaignExistsFromLevel(level) ? level : CRC();
 }
 
-static bool ReadFile(CRC campaign, CBitStream &stream) {
-    CProfileManager &profiles = CProfileManager::Get();
-    return Exists(campaign) && profiles.GetStream(&stream, GetFileName(campaign).c_str(), profiles._currentProfile);
+static fsw::FileRead ReadFile(CRC campaign, CBitStream &stream) {
+    std::vector<unsigned char> data;
+    const fsw::FileRead read = CProfileManager::Get().ReadSave(GetFileName(campaign).c_str(), data);
+    return read == fsw::FileRead::Whole && !CProfileManager::Unpack(data, &stream) ? fsw::FileRead::Missing : read;
 }
 
 static bool OwnIsFurther() {
     const CSettings &settings = CSettings::Get();
     CBitStream stream(320000);
-    if (!g_bGuest || !ReadFile(settings._currentCampaign, stream))
+    if (!g_bGuest)
         return false;
+    if (const fsw::FileRead read = ReadFile(settings._currentCampaign, stream); read != fsw::FileRead::Whole)
+        return read == fsw::FileRead::Failed;  // it may be
     const CRC own = GetLevelOf(settings._currentCampaign, stream);
     const CCampaign &campaign = CCampaignManager::Get().GetCampaign(settings._currentCampaign);
     return own != CRC() && campaign.GetLevelIndex(own) > campaign.GetLevelIndex(settings._currentLevel);
@@ -79,7 +83,7 @@ std::string GetFileName(CRC campaign) {
 }
 
 bool Exists(CRC campaign) {
-    return files::Exists((saves::Folder(CProfileManager::Get()._currentProfile._name._buf) + GetFileName(campaign)).c_str());
+    return CProfileManager::Get().Look(GetFileName(campaign).c_str()) != files::Found::No;
 }
 
 bool Read(CRC campaign, std::vector<unsigned char> &data) {
@@ -87,7 +91,7 @@ bool Read(CRC campaign, std::vector<unsigned char> &data) {
         data = g_Kept;
         return true;
     }
-    return files::Read((saves::Folder(CProfileManager::Get()._currentProfile._name._buf) + GetFileName(campaign)).c_str(), data);
+    return CProfileManager::Get().ReadSave(GetFileName(campaign).c_str(), data) == fsw::FileRead::Whole;
 }
 
 void SetKept(std::vector<unsigned char> data) {
@@ -104,13 +108,16 @@ const std::vector<unsigned char> &GetKept() {
 
 CRC GetLevel(CRC campaign) {
     CBitStream stream(320000);
-    return (HasKept() ? CProfileManager::Unpack(g_Kept, &stream) : ReadFile(campaign, stream)) ? GetLevelOf(campaign, stream) : CRC();
+    const bool bRead = HasKept() ? CProfileManager::Unpack(g_Kept, &stream) : ReadFile(campaign, stream) == fsw::FileRead::Whole;
+    return bRead ? GetLevelOf(campaign, stream) : CRC();
 }
 
 bool IsReadable(CRC campaign) {
-    CLoadSaveManager::s_Last = CLoadSaveManager::DAMAGED;
     CBitStream stream(320000);
-    return (HasKept() ? CProfileManager::Unpack(g_Kept, &stream) : ReadFile(campaign, stream)) && GetLevelOf(campaign, stream) != CRC() &&
+    const fsw::FileRead read = !HasKept() ? ReadFile(campaign, stream)
+            : CProfileManager::Unpack(g_Kept, &stream) ? fsw::FileRead::Whole : fsw::FileRead::Missing;
+    CLoadSaveManager::s_Last = read == fsw::FileRead::Failed ? CLoadSaveManager::UNREADABLE : CLoadSaveManager::DAMAGED;
+    return read == fsw::FileRead::Whole && GetLevelOf(campaign, stream) != CRC() &&
            CLoadSaveManager::Check(&stream) == CLoadSaveManager::READABLE;
 }
 

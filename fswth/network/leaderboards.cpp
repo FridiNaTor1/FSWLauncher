@@ -183,7 +183,7 @@ constexpr uint32_t kDaysNotCounted = 30;  // then such a result goes
 constexpr uint32_t kFileBytes = 64 * 1024, kBegin = 0x4c425131;  // "LBQ1"
 
 bool IsProfileKept(const CProfileManager &profiles) {
-    return profiles._saveDefault || !const_cast<CProfileManager &>(profiles).IsProfileDefault();
+    return const_cast<CProfileManager &>(profiles).SavesProfile();
 }
 
 // Two accounts can have played the same game.

@@ -88,6 +88,8 @@ const char *Refusal(const Answer &answer) {
         return "ui.port.cloud.failed";
     if (answer.bUnavailable)
         return "ui.port.cloud.unavailable";
+    if (answer.bUnreadable)
+        return "ui.port.cloud.unreadable";
     switch (answer.status) {
     case AccountStatus::Denied: return "ui.port.cloud.denied";
     case AccountStatus::Limited: return "ui.port.cloud.limited";
@@ -132,6 +134,7 @@ void TakeProfile(Answer &answer) {
     case Result::Older: Tell("ui.port.cloud.older"); break;
     case Result::NoRoom: Tell("ui.port.cloud.noroom"); break;
     case Result::Failed: Tell("ui.port.cloud.notwritten"); break;
+    case Result::Unreadable: break;  // an upload's
     }
 }
 
@@ -198,7 +201,7 @@ Next Update(bool bAccept, bool bBack, int entry) {
         Answer &answer = request->GetAnswer();
         if (answer.bReached && answer.status == AccountStatus::Denied && cloud_save::ForgetAccount())
             return Next::SignIn;
-        if (!answer.bReached || answer.bUnavailable || answer.status != AccountStatus::Ok)
+        if (!answer.bReached || answer.bUnavailable || answer.bUnreadable || answer.status != AccountStatus::Ok)
             Tell(Refusal(answer));
         else if (g.phase == Phase::Asking)
             TakeSlot(answer);

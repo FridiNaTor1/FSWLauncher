@@ -181,8 +181,9 @@ static void GrowBlackImage(CUIImageControl *pImage, float full, float step) {
 
 // Moves a text to the left; once it is out of the picture it comes in again on the right.
 static void Scroll(CUIControl *pControl, float left, float step) {
+    const float side = 320.0f * (XBVideo::GetVideo()->GetWide() - 1.0f);  // what a window wider than 4:3 shows beside the menus
     ZeroVector3 position(pControl->_mat.posit___);
-    position.x = position.x <= left ? static_cast<float>(ZeroVideo::GetVideo()->_Width) : position.x - step;
+    position.x = position.x <= left - side ? static_cast<float>(ZeroVideo::GetVideo()->_Width) + side : position.x - step;
     pControl->SetPosition(position);
 }
 
@@ -416,7 +417,9 @@ void CBackGroundUI::Update(unsigned int dt) {
     if (g_pShellHandler.IsShellRunning())
         for (CUIStaticTextControl *pText : g_BackGround->Text)
             Scroll(pText, -pText->GetWidth(), ms * speed);
-    Scroll(g_BackGround->LiveStatus, g_minX, ms * signinSpeed);
+    // The original's lines are gone at its own end; the port's is longer
+    Scroll(g_BackGround->LiveStatus, live_service::AreAccountsReachable() ? g_minX : -g_BackGround->AccountsUnreachable->GetWidth(),
+            ms * signinSpeed);
     if (IsBlackImageUsed()) {
         g_BackGround->BlackImage1->UpdateHeirarchy(dt, matrix, 0.0f, true);
         g_BackGround->BlackImage2->UpdateHeirarchy(dt, matrix, 0.0f, true);

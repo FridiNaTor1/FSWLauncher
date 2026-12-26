@@ -21,8 +21,9 @@ bool plain(Vec3 a, Vec3 b, Vec3* at) {
     return true;
 }
 std::mt19937 rng(1);
-float noise(float s) { return std::normal_distribution<float>(0,s)(rng); }
-float any(float a, float b) { return std::uniform_real_distribution<float>(a,b)(rng); }
+// (not the library's distributions: each compiler's draw other numbers, and every one of thousands of noisy hands has to hold)
+float any(float a, float b) { return a+(b-a)*float(rng()>>8)*0x1p-24f; }
+float noise(float s) { float sum=-6; for (int i=0;i<12;++i) sum+=any(0,1); return s*sum; }
 
 Mat4 turned(float yaw, float pitch, Vec3 at) {
     return Mul(fsw::scene::PoseMatrix({std::sin(pitch/2),0,0,std::cos(pitch/2)},{}),

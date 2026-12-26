@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <map>
+#include <mutex>
 
 #include "platform/display_modes.h"
 #include "platform/fs_util.h"
@@ -72,9 +74,32 @@ bool knownLanguage(std::string_view code) {
         if (!std::isalnum(static_cast<unsigned char>(c))) return false;
     return true;
 }
-ini::Document readDocument(const fs::path& file) {
+ini::Document readDocument(const fs::path& file, FileRead* how = nullptr) {
     std::string text;
-    return ini::readFile(file, text) ? ini::parse(text) : ini::Document{};
+    const FileRead read = readWholeFile(file, text);
+    if (how) *how = read;
+    return ini::parse(text);
+}
+
+void write(const LauncherSettings& s, ini::Document& doc);
+void write(const GameSettings& s, ini::Document& doc);
+
+// Of the files that were there and couldn't be read when they were loaded (settings_ini.h)
+std::mutex unreadMutex;
+std::map<fs::path, ini::Unread> unreadFiles;
+
+template <class Settings>
+void loaded(const Settings& s, const fs::path& file, FileRead read) {
+    std::lock_guard lock(unreadMutex);
+    auto& unread = unreadFiles[file];
+    unread.reset();
+    if (read == FileRead::Failed) write(s, unread.emplace());
+}
+
+template <class Settings>
+bool save(const Settings& s, const fs::path& file, std::string_view header) {
+    std::lock_guard lock(unreadMutex);
+    return ini::save(file, unreadFiles[file], [&](ini::Document& doc) { write(s, doc); }, header);
 }
 }  // namespace
 
@@ -133,7 +158,8 @@ fs::path gameIniPath() { return configDir() / "fsw.ini"; }
 fs::path thIniPath() { return configDir() / "fswth.ini"; }
 
 LauncherSettings loadLauncherSettings(const fs::path& file) {
-    const ini::Document doc = readDocument(file);
+    FileRead read;
+    const ini::Document doc = readDocument(file, &read);
     LauncherSettings s;
     if (auto* v = doc.find("vita", "asset_url")) s.vitaUrl = *v;
     if (auto* v = doc.find("vita", "sha256")) s.vitaSha256 = *v;
@@ -169,11 +195,12 @@ LauncherSettings loadLauncherSettings(const fs::path& file) {
     }
     if (s.uiScalePercent != 0) s.uiScalePercent = std::clamp(s.uiScalePercent, 100, 200);
     s.checkUpdates = toInt(doc.find("updates", "check"), 1, 0, 1) == 1;
+    loaded(s, file, read);
     return s;
 }
 
-bool saveLauncherSettings(const LauncherSettings& s, const fs::path& file) {
-    ini::Document doc = readDocument(file);
+namespace {
+void write(const LauncherSettings& s, ini::Document& doc) {
     doc.set("vita", "asset_url", s.vitaUrl);
     doc.set("vita", "sha256", s.vitaSha256);
     doc.set("vita", "th_asset_url", s.vitaThUrl);
@@ -197,11 +224,16 @@ bool saveLauncherSettings(const LauncherSettings& s, const fs::path& file) {
     doc.set("launcher", "ui_scale", std::to_string(s.uiScalePercent));
     doc.set("launcher", "language", s.language);
     doc.set("updates", "check", s.checkUpdates ? "1" : "0");
-    return ini::writeFileAtomic(file, ini::serialize(doc, "FSW launcher settings (fsw-launcher). Empty paths: the defaults."));
+}
+}  // namespace
+
+bool saveLauncherSettings(const LauncherSettings& s, const fs::path& file) {
+    return save(s, file, "FSW launcher settings (fsw-launcher). Empty paths: the defaults.");
 }
 
 GameSettings loadGameSettings(const fs::path& file, int displayHeight) {
-    const ini::Document doc = readDocument(file);
+    FileRead read;
+    const ini::Document doc = readDocument(file, &read);
     GameSettings s;
     if (const std::string* v = doc.find("game", "language")) {
         std::string code = *v;
@@ -227,11 +259,12 @@ GameSettings loadGameSettings(const fs::path& file, int displayHeight) {
     s.prompts = promptFrom(doc.find("input", "button_prompts"));
     s.graphics = game::ReadOptions(doc);
     s.upnp = toBool(doc.find("warriorspy", "upnp"), true);
+    loaded(s, file, read);
     return s;
 }
 
-bool saveGameSettings(const GameSettings& s, const fs::path& file) {
-    ini::Document doc = readDocument(file);
+namespace {
+void write(const GameSettings& s, ini::Document& doc) {
     doc.set("game", "language", s.language);
     doc.set("game", "prepared", s.prepared ? "1" : "0");
     doc.set("game", "sim_hz", s.simHz == 50 ? "50" : "60");
@@ -251,10 +284,14 @@ bool saveGameSettings(const GameSettings& s, const fs::path& file) {
     doc.erase("warriorspy", "host");
     doc.erase("warriorspy", "key");
     doc.set("warriorspy", "upnp", s.upnp ? "1" : "0");
-    return ini::writeFileAtomic(file, ini::serialize(doc, "Full Spectrum Warrior settings, read by the game (fsw --settings).\n"
-                                                     "language: system or ENG/FRE/GER/ITA/SPA/RUS/JPN/KOR (the game falls back to the system's language, then English); width/height 0: desktop size;\n"
-                                                     "window_mode: windowed/borderless/fullscreen. sim_hz: the game's VBlank rate, 60 (NTSC) or 50 (PAL).\n"
-                                                     "warriorspy upnp: 0/1 (the host asks its router to open the game's port)."));
+}
+}  // namespace
+
+bool saveGameSettings(const GameSettings& s, const fs::path& file) {
+    return save(s, file, "Full Spectrum Warrior settings, read by the game (fsw --settings).\n"
+                         "language: system or ENG/FRE/GER/ITA/SPA/RUS/JPN/KOR (the game falls back to the system's language, then English); width/height 0: desktop size;\n"
+                         "window_mode: windowed/borderless/fullscreen. sim_hz: the game's VBlank rate, 60 (NTSC) or 50 (PAL).\n"
+                         "warriorspy upnp: 0/1 (the host asks its router to open the game's port).");
 }
 
 int loadThFrameRate(const fs::path& file) {
@@ -262,23 +299,21 @@ int loadThFrameRate(const fs::path& file) {
     return display::rateIndex(toInt(doc.find("display", "fps_limit"), display::defaultCap, 0, 1000), toBool(doc.find("display", "vsync"), true));
 }
 
-static bool writeThSettings(const ini::Document& doc, const fs::path& file) {
-    std::error_code ec;
-    fs::create_directories(file.parent_path(), ec);
-    return ini::writeFileAtomic(file, ini::serialize(doc, "Full Spectrum Warrior: Ten Hammers settings, read by the game (fswth --settings)."));
+template <class Fill>
+static bool saveTh(const fs::path& file, const Fill& fill) {
+    ini::Unread none;  // (only what the player has just changed is written here)
+    return ini::save(file, none, fill, "Full Spectrum Warrior: Ten Hammers settings, read by the game (fswth --settings).");
 }
 
 bool saveThFrameRate(int rate, const fs::path& file) {
-    ini::Document doc = readDocument(file);
-    doc.set("display", "vsync", display::rates[rate].vsync ? "1" : "0");
-    doc.set("display", "fps_limit", std::to_string(display::rates[rate].fps));
-    return writeThSettings(doc, file);
+    return saveTh(file, [&](ini::Document& doc) {
+        doc.set("display", "vsync", display::rates[rate].vsync ? "1" : "0");
+        doc.set("display", "fps_limit", std::to_string(display::rates[rate].fps));
+    });
 }
 
 bool saveThStartFilm(StartFilm film, const fs::path& file) {
-    ini::Document doc = readDocument(file);
-    doc.set("extras", "start_film", StartFilmName(film));
-    return writeThSettings(doc, file);
+    return saveTh(file, [&](ini::Document& doc) { doc.set("extras", "start_film", StartFilmName(film)); });
 }
 
 fs::path dataDir(const LauncherSettings& settings, bool pc) {

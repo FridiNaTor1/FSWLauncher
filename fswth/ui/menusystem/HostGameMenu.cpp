@@ -11,6 +11,7 @@
 #include "fswth/loadsave/CProfileManager.h"
 #include "fswth/loadsave/coop_save.h"
 #include "fswth/main/Settings.h"
+#include "fswth/managers/CLoadSaveManager.h"
 #include "fswth/network/CNetManager.h"
 #include "fswth/network/CNetState.h"
 #include "fswth/runtime/as_original.h"
@@ -24,6 +25,7 @@ namespace host_game_menu {
 
 static CRC g_cSaved;  // the mission of the save, if there is one
 static bool g_bReadable;
+static bool g_bUnread;  // there is one, but nobody can tell now what of
 static bool g_bStart, g_bAsking;
 
 static const CCampaign &GetCampaign() {
@@ -36,16 +38,21 @@ static CRC GetSavedCampaign() {
     return GetCampaign()._bMultiplayer ? CRC_DEFAULT_SPCAMPAIGN : GetCampaign()._DisplayName;
 }
 
+static bool HasSaved(unsigned int, CUIControl *) {
+    return g_cSaved != CRC() || g_bUnread;
+}
+
 int Open(bool &bStart) {
     g_cSaved = AsOriginal() ? CRC() : coop_save::GetLevel(GetSavedCampaign());
-    g_bReadable = g_cSaved != CRC() && coop_save::IsReadable(GetSavedCampaign());
+    g_bReadable = !AsOriginal() && coop_save::IsReadable(GetSavedCampaign()) && g_cSaved != CRC();
+    g_bUnread = !AsOriginal() && g_cSaved == CRC() && CLoadSaveManager::s_Last == CLoadSaveManager::UNREADABLE;
     bStart = std::exchange(g_bStart, false);
     g_bAsking = false;
     return g_bReadable && g_cSaved == CNetState::Get()._crcLevel ? kContinue : kBegin;
 }
 
 bool IsSaveInTheWay() {
-    return g_bAsking = g_cSaved != CRC() && !GetCampaign()._bMultiplayer;
+    return g_bAsking = HasSaved(0, nullptr) && !GetCampaign()._bMultiplayer;
 }
 
 bool IsAsking() {
@@ -89,11 +96,7 @@ static const wchar *SavedText(CRC) {
 
 // "Continue" beside a saved game would not say which of the two begins anew.
 static const wchar *BeginText(CRC key) {
-    return LocationGetString(g_cSaved != CRC() ? CRC("ui.port.net.new") : key);
-}
-
-static bool HasSaved(unsigned int, CUIControl *) {
-    return g_cSaved != CRC();
+    return LocationGetString(HasSaved(0, nullptr) ? CRC("ui.port.net.new") : key);
 }
 
 static const wchar *MissionText(CRC) {

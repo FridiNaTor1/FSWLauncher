@@ -16,7 +16,7 @@ namespace fswth::profile_bundle {
 
 inline constexpr uint32_t VERSION = 1;
 
-enum class Result { Done, Failed, Damaged, Newer, Older, NoRoom };
+enum class Result { Done, Failed, Damaged, Newer, Older, NoRoom, Unreadable };
 
 // The profile and where its files are; false: there is none that can be read
 struct Source {
@@ -29,7 +29,8 @@ int64_t GetSaved(const wchar *name);
 
 // These two can work on a thread of their own: they use no part of the game. `bStop` is asked between the files.
 using Stop = std::function<bool()>;
-bool Pack(const Source &source, const std::filesystem::path &bundle, const Stop &bStop = {});
+// Unreadable: one of the profile's files is there and can't be read now. A bundle without it would replace a whole one.
+Result Pack(const Source &source, const std::filesystem::path &bundle, const Stop &bStop = {});
 // Everything is checked before the folder counts: Done only for a profile that will load. `folder` is made anew, and is
 // gone again after any other answer.
 Result Unpack(const std::filesystem::path &bundle, const std::filesystem::path &folder, CProfile &profile, const Stop &bStop = {});

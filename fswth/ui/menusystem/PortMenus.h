@@ -10,6 +10,8 @@ void AddPortMenus();
 CUIMenu *FindMenu(CRC name);
 void SwitchVoice();
 CRC GetRefusal();  // the line that says why the last save can't be loaded
+void SaveSettings();   // settings::Save. A page over the player's says so when it fails, once until it works again
+bool IsUnsavedNews();  // that page is due; true once
 
 // Pages of the port's own, made of the controls of menu.ui
 namespace port_menus {

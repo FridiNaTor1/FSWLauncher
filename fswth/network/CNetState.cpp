@@ -31,6 +31,7 @@
 #include "fswth/ui/menusystem/CloudMenu.h"
 #include "fswth/ui/menusystem/DiscordMenu.h"
 #include "fswth/ui/menusystem/CShellHandler.h"
+#include "fswth/ui/menusystem/PortMenus.h"
 #include "fswth/ui/menusystem/SplitScreenMenu.h"
 #include "fswth/ui/menusystem/UIGlobals.h"
 
@@ -148,6 +149,8 @@ static const CNetState::StateEntry s_States[] = {
     {NETSTATE_ADHOCFAILED, &CNetState::WarningInit, &CNetState::WarningUpdate, "AdHocFailedUI"},
     {NETSTATE_DISCORD, &CNetState::ChoiceInit, &CNetState::ChoiceUpdate, "DiscordUI"},
     {NETSTATE_CLOUDSAVE, &CNetState::ChoiceInit, &CNetState::ChoiceUpdate, "CloudSaveUI"},
+    {NETSTATE_PROFILEUNREAD, &CNetState::ChoiceInit, &CNetState::ChoiceUpdate, "ProfileUnreadUI"},
+    {NETSTATE_OPTIONSUNSAVED, &CNetState::WarningInit, &CNetState::WarningUpdate, "OptionsUnsavedUI"},
     {NETSTATE_LANMENU, &CNetState::LANMenuInit, &CNetState::LANMenuUpdate, "MPLANGameUI"},
     {NETSTATE_MULTIPLAYER, &CNetState::MultiplayerInit, &CNetState::MultiplayerUpdate, nullptr},
     {NETSTATE_MULTIPLAYERLOOP, &CNetState::MultiplayerLoopInit, &CNetState::MultiplayerLoopUpdate, nullptr},
@@ -1203,8 +1206,12 @@ void CNetState::Update(const enetstateevent Event, const uint32_t Branch, const 
     ProcessStates(false, 0);
     if (_Flow->_bInit && _Flow->_Status == NETSTATESTATUS_FAILED)
         ProcessStates(false, 0);
-    if (!CNetError::HasErrorOccured() || _Flow->_State == NETSTATE_NETWORKERROR)
+    if (!CNetError::HasErrorOccured() || _Flow->_State == NETSTATE_NETWORKERROR) {
+        if (CMenuSystem::Get()._bShellActive && _crcMenu[_Flow->_State].GetCRC() && !IsErrorDelayed(_Flow->_State)
+                && !IsIntermezzo() && IsUnsavedNews())
+            ProcessStates(true, 6);
         return;
+    }
     static_cast<CNetStateXbox &>(Get()).NetworkErrorPreInit();
     if (IsErrorDelayed(_Flow->_State))
         return;

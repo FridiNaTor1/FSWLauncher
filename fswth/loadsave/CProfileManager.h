@@ -7,6 +7,7 @@
 #include "fswth/libraries/zero/ZeroList.h"
 #include "fswth/libraries/zero/ZeroWideStr.h"
 #include "fswth/loadsave/CProfile.h"
+#include "fswth/runtime/files.h"
 #include "fswth/runtime/xbox_types.h"
 
 namespace fswth {
@@ -24,7 +25,7 @@ struct CGlobalOptions {
     ZeroWideStrT<17> _selectedProfileName;
 };
 
-// A file that was not whole when its profile was read, and got another name
+// A file that was not whole when its profile was read, and got another name; or `what` says that one can't be read now
 struct LeftOutFile {
     ZeroWideStrT<17> profile;
     CRC what;  // the text that names it to the player
@@ -71,6 +72,9 @@ public:
     bool ProfileExists(const ZeroWideStrT<17> &name);
     bool ProfileExists();
     void AddNewProfile(bool force);
+    // Ours, for the player whose profile can't be read now: a new one in memory alone, until another is chosen or made
+    void PlayWithoutSaving();
+    bool SavesProfile();  // what happens to the current one is written
     void DeleteSelectedProfile();
     void DeleteProfile(const ZeroWideStrT<17> &name);
     void CleanProfileDirectory();
@@ -118,7 +122,7 @@ public:
     void AddPriorityForCurrentLevel();
     CFactionPriority &GetFactionPriority(CRC);
     void SetFactionPriority(const CFactionPriority &facRef);
-    void LoadScores(CRC);
+    void LoadScores(CRC, bool bOther = false);  // bOther: the score at hand is another profile's
     bool SaveCurrentScores();
     CScore &GetCurrentScore();
     void UpdateCampaignScore(CScore &levelScore);
@@ -131,6 +135,10 @@ public:
     bool GetSavedGame(CBitStream *pOData);
     bool SaveSavedGame(CBitStream *pData);
     bool DeleteSavedGame();
+    // Ours: the bytes of a campaign's saved game; those it is known to have if it can't be read again
+    fsw::FileRead ReadSave(const char *szSaveName, std::vector<unsigned char> &data);
+    static void ForgetSave();
+    fsw::FileRead ReadReplacementSave(CBitStream *pOData);
     bool GetReplacementSave(CBitStream *pOData);
     bool SaveReplacementSave(CBitStream *pData);
     bool GetPrioritySave(CBitStream *pOData, const CProfile &profile);
@@ -141,7 +149,11 @@ public:
     bool SaveStream(CBitStream *pOData, const wchar *szSaveName, const CProfile &profile);
     bool GetStream(CBitStream *pOData, const char *szSaveName, const CProfile &profile);
     static std::vector<unsigned char> Pack(CBitStream *pData);
-    static bool ReadProfile(const wchar *name, const char *file, CProfile &profile);
+    // Ours: a file that can't be read now is something else than none or a damaged one. It keeps its name and its place in the
+    // profile, and nothing is written over it. Missing here: there is none, or a damaged one.
+    fsw::FileRead ReadStream(CBitStream *pOData, const char *szSaveName, const CProfile &profile);
+    static fsw::FileRead ReadProfile(const wchar *name, const char *file, CProfile &profile);
+    files::Found Look(const char *szSaveName);  // a file of the current profile
     static bool Decode(const std::vector<unsigned char> &data, CProfile &profile);  // false: not whole
     static void Sign(CProfile &profile);
     static std::vector<std::string> GetFiles(const CProfile &profile);  // all but the profile itself; not each has to be there
@@ -205,6 +217,8 @@ public:
     ~CProfileManager();
     void SortProfiles();
     bool SaveExists();
+    void TakeNewProfile();
+    bool JoinPriorities();
     CProfileManager &operator=(const CProfileManager &) = default;
 
     CProfile _newProfile;
@@ -230,6 +244,11 @@ public:
     ZeroWideStrT<17> _intialProfile;
     bool _bJustCreated;
     ZeroList<CLevelInfo *> _levelInfo;
+    // Ours: what couldn't be read, so that what stands here for it is not all there is
+    bool _bGlobalSettingsUnread, _bPrioritiesUnread, _bScoreUnread;
+    bool _bCurrentProfileUnread;  // the reason of _bCurrentProfileCorrupt
+    ZeroWideStrT<17> _unreadProfile;
+    bool _bUnsaved;  // PlayWithoutSaving
     static CProfileManager *_pProfileManager;
     static wchar _newProfileName[17];
 };

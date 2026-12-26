@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <system_error>
 
 #include "engine/platform/fs_util.h"
 #include "fswth/runtime/files.h"
@@ -50,17 +51,22 @@ std::string Folder(const wchar *name) {
     return "U:\\" + Encode(name) + "\\";
 }
 
-std::vector<std::u16string> List() {
+std::vector<std::u16string> List(bool *pWhole) {
     std::vector<std::u16string> names;
     files::Settle();
     std::error_code ec;
-    for (const auto &entry : fs::directory_iterator(files::UserFolder(), ec))
-        if (entry.is_directory(ec)) {
-            const std::string folder = fsw::pathToUtf8(entry.path().filename());
-            const std::u16string name = Decode(folder);
-            if (!name.empty() && Encode(name) == folder)
-                names.push_back(name);
-        }
+    fs::directory_iterator entry(files::UserFolder(), ec);
+    for (; !ec && entry != fs::directory_iterator(); entry.increment(ec)) {
+        std::error_code status;
+        if (!entry->is_directory(status) && (!status || status == std::errc::no_such_file_or_directory))
+            continue;  // what can't be told now may be one
+        const std::string folder = fsw::pathToUtf8(entry->path().filename());
+        const std::u16string name = Decode(folder);
+        if (!name.empty() && Encode(name) == folder)
+            names.push_back(name);
+    }
+    if (pWhole)
+        *pWhole = !ec || ec == std::errc::no_such_file_or_directory;
     std::sort(names.begin(), names.end());
     return names;
 }

@@ -187,7 +187,8 @@ bool CShellHandler::InitShell() {
         return CDiskSpaceManager::Get().HasSpace(0x185, shortby);
     }
     const ZeroWideStrT<17> name = profiles.GetCurrentProfileName();
-    profiles.SetSelectedProfile(name.GetString());
+    if (!profiles._bUnsaved)
+        profiles.SetSelectedProfile(name.GetString());
     g_bLiveStatusVisible = true;
     return true;
 }

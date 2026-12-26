@@ -225,6 +225,11 @@ ui.port.leftout.replacements	Les remplaçants sauvegardés étaient endommagés 
 ui.port.leftout.replay	Le ralenti %1 était endommagé et est ignoré.
 ui.port.leftout.more	Également endommagés et ignorés : %1 de plus.
 ui.port.leftout.rest	Le reste du profil fonctionne. Appuyez sur {A} pour continuer.
+ui.port.unread.profile	Le profil %1 est illisible pour l'instant. Rien n'a été modifié.
+ui.port.unread.part	Une partie de ce profil est illisible pour l'instant. Elle reste inchangée.
+ui.port.unread.file	Ce fichier est illisible pour l'instant. Rien n'a été modifié. Réessayez plus tard.
+ui.port.unread.play	JOUER SANS SAUVEGARDER
+ui.port.unread.options	Impossible de sauvegarder les options pour l'instant. Vos changements seront perdus quand vous quitterez le jeu.
 ui.port.mp.connectionlost	Connexion interrompue. Vous dirigez maintenant les deux sections.
 ui.port.mp.partnerleft	Votre partenaire a quitté la partie. Vous dirigez maintenant les deux sections.
 ui.port.discord.join	REJOINDRE LE DISCORD !

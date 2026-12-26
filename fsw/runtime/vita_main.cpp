@@ -63,6 +63,7 @@
 #include <malloc.h>
 #include <algorithm>
 #include <atomic>
+#include <fstream>
 #include <utility>
 #include <psp2/power.h>
 #include "platform/vita_perfstats.h"
@@ -93,6 +94,11 @@ static bool logSync;  // [vita] log_sync: boot.log written line by line
 // stderr still formats and buffers the lines. What it flushes goes to a thread of its own: a write to the card takes
 // about 10 ms, which a mission's tick does not have.
 static fsw::LogWriter* logWriter;
+// Until all of it is written, but a card that doesn't answer any more keeps nobody here.
+static void drainLog() {
+    std::fflush(stderr);
+    logWriter->DrainFor(std::chrono::seconds(5));
+}
 static void openLog() {
     static int file;
     file = stderr->_file;
@@ -105,10 +111,7 @@ static void openLog() {
         if (logSync) logWriter->Drain();
         return length;
     };
-    std::atexit([] {
-        std::fflush(stderr);
-        logWriter->Finish();
-    });
+    std::atexit(drainLog);
 }
 // At each tick's end, so that after a crash the file goes up to the tick before it. Loads have no ticks: there the log
 // sink flushes, but seldom, because the card is busy with the level.
@@ -175,10 +178,10 @@ static bool due(unsigned tick, bool last = false) {
 #endif
 static void closeLog() {
 #ifdef __vita__
-    std::fflush(stderr);
-    if (logWriter) logWriter->Finish();
-#endif
+    drainLog();
+#else
     std::fclose(stderr);
+#endif
 }
 #include "ui/audio_menu.h"
 #include "ui/profile.h"
@@ -1135,7 +1138,7 @@ bool frame() {
 }
 }
 
-int main(int argc, char** argv) {
+static int run(int argc, char** argv) {
 #ifdef __vita__
     (void)argc;
     (void)argv;
@@ -1205,10 +1208,8 @@ int main(int argc, char** argv) {
     };
 #endif
     std::string ini;
-#ifdef __vita__
-    if (!fsw::vita::recover(root / "fsw.ini")) return 1;
-#endif
-    fsw::ini::readFile(root / "fsw.ini", ini);
+    const bool iniRead = fsw::readWholeFile(root / "fsw.ini", ini) != fsw::FileRead::Failed;
+    if (!iniRead) std::fprintf(stderr, "fsw.ini can't be read: standard settings\n");
     const auto settings = [&] {
         auto file = fsw::ini::parse(ini);
         if (!fsw::DevSwitches())  // [trace] is this program's way to the development switches
@@ -1395,8 +1396,7 @@ int main(int argc, char** argv) {
     // Options > Touch controls (ui/vita_touch.h); the old zone order (touch_order) has no meaning any more
     if (const auto* v = settings.find("controls", "touch_icons")) fsw::vita::touchOptions.icons = *v != "0";
     if (const auto* v = settings.find("controls", "rear_facing")) fsw::vita::touchOptions.rearFacing = *v != "0";
-    video.apply = [settings, root]() {
-        auto doc = settings;
+    const auto fill = [](fsw::ini::Document& doc) {
         ui::AudioOptions().save(doc);
         const auto& v = ui::DisplayOptions();
         doc.set("display", "internal_height", std::to_string(v.internalHeight));
@@ -1405,7 +1405,6 @@ int main(int argc, char** argv) {
         doc.set("display", "colours", ui::ToneName(v.tone));
         doc.set("display", "ps2_picture", std::to_string(v.ps2Picture));
         doc.set("display", "sharp_fonts", std::to_string(v.sharpFonts));
-        fsw::sharpfonts::SetSharp(v.sharpFonts != 0);
         doc.set("graphics", "original_menu_art", fsw::game::Options().originalMenuArt ? "1" : "0");
         {
             const auto o = fsw::game::SavedOptions();  // (the player's own gameplay values during a co-op session)
@@ -1422,8 +1421,21 @@ int main(int argc, char** argv) {
         doc.erase("controls", "touch_order");
         doc.set("controls", "touch_icons", fsw::vita::touchOptions.icons ? "1" : "0");
         doc.set("controls", "rear_facing", fsw::vita::touchOptions.rearFacing ? "1" : "0");
-        if (!fsw::ini::writeFileAtomic(root / "fsw.ini", fsw::ini::serialize(doc, {})))
-            std::fprintf(stderr, "Could not save fsw.ini\n");
+    };
+    fsw::ini::Unread unread;
+    if (!iniRead) fill(unread.emplace());
+    video.apply = [settings, root, fill, unread]() mutable {
+        fsw::sharpfonts::SetSharp(ui::DisplayOptions().sharpFonts != 0);
+        bool saved;
+        if (unread) {
+            saved = fsw::ini::save(root / "fsw.ini", unread, fill, {});
+        } else {  // (as it was at the start)
+            auto doc = settings;
+            fill(doc);
+            saved = fsw::ini::writeFileAtomic(root / "fsw.ini", fsw::ini::serialize(doc, {}));
+        }
+        if (!saved) std::fprintf(stderr, "Could not save fsw.ini\n");
+        UIOptionsSaved(saved);
     };
     // (recorded routes count the VBlanks of the logo films)
     if (!limit && !fsw::cycle::shell) {
@@ -1629,9 +1641,21 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "\n");
     }
     std::fprintf(stderr, "stopped at VBlank %u\n", unsigned(MMI::BOLTVBlankCount));
+#ifndef __vita__
     closeLog();
+#endif
 #ifdef FSW_LEVEL_CYCLER
     if (fsw::cycle::shell) return fsw::cycle::Complete() ? 0 : 1;
 #endif
     return result.reachedSeam || (limit && MMI::BOLTVBlankCount != limit) ? 1 : 0;
+}
+
+int main(int argc, char** argv) {
+    const int result = run(argc, argv);
+#ifdef __vita__
+    // Without the destructors of globals: the mixer's would wait for the sound's reader as long as the card doesn't answer.
+    if (logWriter) drainLog();
+    sceKernelExitProcess(result);
+#endif
+    return result;
 }

@@ -170,11 +170,11 @@ void ZeroFile::DelMemFiles(MemFileSystem *files) {
 bool ZeroFile::SearchFile(const char *name, const char *path, char *fullPathName) {
     if (*path == 'D' || *path == 'd')
         return false;
-    std::error_code ec;
-    for (const auto &entry : std::filesystem::directory_iterator(files::Resolve(path), ec)) {
-        const std::string file = fsw::pathToUtf8(entry.path().filename());
+    std::error_code ec, status;
+    for (std::filesystem::directory_iterator entry(files::Resolve(path), ec), end; !ec && entry != end; entry.increment(ec)) {
+        const std::string file = fsw::pathToUtf8(entry->path().filename());
         const std::string full = std::string(path) + "\\" + file;
-        if (entry.is_directory(ec)) {
+        if (entry->is_directory(status)) {
             if (SearchFile(name, full.c_str(), fullPathName))
                 return true;
         } else if (!str::CompareNoCase(file.c_str(), name, str::Len(name))) {

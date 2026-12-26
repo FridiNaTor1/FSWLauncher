@@ -7,6 +7,7 @@
 #include <cstring>
 #include <map>
 
+#include "engine/tests/unread_file.h"
 #include "fswth/ai/CAIManager.h"
 #include "fswth/ai/actors/CAISoldier.h"
 #include "fswth/camera/CameraAfterEffects.h"
@@ -22,6 +23,7 @@
 #include "fswth/managers/CLoadSaveManager.h"
 #include "fswth/managers/CRandomManager.h"
 #include "fswth/managers/CReplayManager.h"
+#include "fswth/runtime/saves.h"
 #include "fswth/tests/driver.h"
 #include "fswth/tests/heap_places.h"
 #include "fswth/tests/state_parts.h"
@@ -29,6 +31,7 @@
 
 using namespace fswth;
 using namespace fswth::driver;
+using namespace fsw::tests;
 
 namespace {
 
@@ -218,6 +221,35 @@ int main(int argc, char **argv) {
     refuse("a newer save", 0, CLoadSaveManager::SAVE_VERSION + 1, CLoadSaveManager::NEWER);
     refuse("a save without a version", 0x53424f53, 0, CLoadSaveManager::OLDER);
     refuse("no save", 0x12345678, 0, CLoadSaveManager::DAMAGED);
+#ifndef _WIN32
+    // One that can't be read now says so and stays.
+    std::filesystem::copy(kept, user, copy);
+    const std::filesystem::path file = saves::Path(CProfileManager::Get()._currentProfile._name.GetString()) / "FSW2SAVE";
+    for (const Unread how : {Unread::LOOK, Unread::READ}) {
+        const UnreadFile unread(file, how);
+        CProfileManager::ForgetSave();
+        Press(gamepad::A, 60);
+        expect("a save that can't be read", State(), NETSTATE_SAVECORRUPTMSG);
+        expect("what it is", CLoadSaveManager::s_Last, CLoadSaveManager::UNREADABLE);
+        if (pictures)
+            display::TakePicture(std::filesystem::path(pictures) / "a save that can't be read.png"), Frames(2);
+        expect("the play menu after it", Reach(NETSTATE_PLAYMENU, gamepad::B, 3), true);
+        Frames(30);
+        expect("it stays", unread.IsUntouched(), true);
+    }
+    // It is read on the page and again at the end of the loading. Without the second time the mission would begin at its start,
+    // and the first save there would take the place of this one.
+    Press(gamepad::A, 0);
+    for (int i = 0; i < 200 && State() == NETSTATE_PLAYMENU; i++)
+        Frame();
+    const UnreadFile unread(file, Unread::LOOK);
+    expect("loading", State() != NETSTATE_PLAYMENU && State() != NETSTATE_SAVECORRUPTMSG && State() != NETSTATE_SINGLEPLAYERLOOP, true);
+    for (int i = 0; i < 2000 && State() != NETSTATE_SINGLEPLAYERLOOP; i++)
+        Frame(State() == NETSTATE_INTROMOVIE && i % 20 < 3 ? static_cast<int>(gamepad::A) : -1);
+    expect("the mission of a save that can't be read any more", State(), NETSTATE_SINGLEPLAYERLOOP);
+    expect("where it was saved", static_cast<int>(Now()), static_cast<int>(went));
+    expect("it stays too", unread.IsUntouched(), true);
+#endif
     std::filesystem::remove_all(kept);
     End(failures, user);
 }

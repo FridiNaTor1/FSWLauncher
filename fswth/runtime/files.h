@@ -10,6 +10,10 @@
 
 #include "engine/media/movie.h"
 
+namespace fsw {
+enum class FileRead;  // engine/platform/whole_file.h
+}
+
 namespace fswth::files {
 
 // What helps against damaged data
@@ -26,8 +30,14 @@ const std::filesystem::path &UserFolder();
 
 // Where a file is, or would be if it does not exist
 std::filesystem::path Resolve(const char *name);
-bool Exists(const char *name);
-bool Read(const char *name, std::vector<unsigned char> &data);
+// Unknown: it may be there, but can't be told now: the disk doesn't answer, or who asks may not look
+enum class Found { Yes, No, Unknown };
+Found Look(const char *name);
+bool Exists(const char *name);  // Look says Yes
+// Whole: `data` is all of it. Failed: it is or may be there, but what it holds can't be told now. Only after Missing may
+// another one be made in its place or its name be struck off a list.
+fsw::FileRead Load(const char *name, std::vector<unsigned char> &data);
+bool Read(const char *name, std::vector<unsigned char> &data);  // Load says Whole
 // Its size and its first bytes, which tell it from another version of the file
 bool ReadStart(const char *name, size_t bytes, std::vector<unsigned char> &data, uint64_t &size);
 // `size` bytes from `offset` on; nullptr: the file has fewer

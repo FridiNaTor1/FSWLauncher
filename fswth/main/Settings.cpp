@@ -159,8 +159,6 @@ bool CSettings::LoadSave(bool bDelSaveStream) {
         // The original looks into the stream also when the file isn't whole, at whatever is there.
         if (CProfileManager::Get().GetSavedGame(_pSaveStream))
             loaded = LoadSaveStream(_pSaveStream);
-        else
-            CLoadSaveManager::s_Last = CLoadSaveManager::DAMAGED;
         _bLoadingSave = loaded;
         if (level != _currentLevel) {
             _bLoadingSave = false;

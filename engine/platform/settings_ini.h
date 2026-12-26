@@ -8,7 +8,7 @@
 #include <cctype>
 #include <cstdio>
 #include <filesystem>
-#include <fstream>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -195,14 +195,8 @@ inline std::string serialize(const Document& doc, std::string_view header) {
     return w.str();
 }
 
-inline bool readFile(const fs::path& file, std::string& out) {
-    std::ifstream in(file, std::ios::binary);
-    if (!in) return false;
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    out = ss.str();
-    return !in.bad();
-}
+// (who writes the file again asks readWholeFile, or uses save below: one that can't be read now isn't an empty one)
+inline bool readFile(const fs::path& file, std::string& out) { return readWholeFile(file, out) == FileRead::Whole; }
 
 // Whole or not at all (whole_file.h). Creates the parent folder.
 inline bool writeFileAtomic(const fs::path& file, std::string_view text) {
@@ -210,5 +204,37 @@ inline bool writeFileAtomic(const fs::path& file, std::string_view text) {
     if (file.has_parent_path()) fs::create_directories(file.parent_path(), ec);
     if (ec) return false;
     return writeWholeFile(file, text.data(), text.size());
+}
+
+// For a program whose settings file was there at the start and couldn't be read, so that it runs with the standard values:
+// what it would have written of them. What differs from that later is the player's. Else empty.
+using Unread = std::optional<Document>;
+
+// Writes a program's settings file again: what `fill` puts into its document, the rest as it stands there. False: nothing
+// was written, since the file can't be read now or can't be written. After an unread start only the player's changes go in.
+template <class Fill>
+bool save(const fs::path& file, Unread& unread, const Fill& fill, std::string_view header) {
+    std::string text;
+    const FileRead read = readWholeFile(file, text);
+    if (read == FileRead::Failed) return false;
+    Document doc = parse(text);
+    if (!unread || read == FileRead::Missing) {
+        fill(doc);
+        if (!writeFileAtomic(file, serialize(doc, header))) return false;
+        unread.reset();
+        return true;
+    }
+    Document now;
+    fill(now);
+    bool changed = false;
+    for (const Section& s : now.sections)
+        for (const Entry& e : s.entries)
+            if (const std::string* before = unread->find(s.name, e.key); !before || *before != e.value) {
+                doc.set(s.name, e.key, e.value);
+                changed = true;
+            }
+    if (changed && !writeFileAtomic(file, serialize(doc, header))) return false;
+    unread = std::move(now);
+    return true;
 }
 } // namespace fsw::ini

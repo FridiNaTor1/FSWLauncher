@@ -88,6 +88,8 @@ const UpdateEntry s_Updates[] = {
     {NETSTATE_PROFILEMAXREACHED, &CStateUpdate::MoveNext, eProceed},
     {NETSTATE_PROFILEDELETECONFIRM, &CStateUpdate::ProfileConfirmDeleteUpdate, eAcceptAndBack},
     {NETSTATE_PROFILECORRUPT, &CStateUpdate::ProfileCorruptUpdate, eAccept},
+    {NETSTATE_PROFILEUNREAD, &CStateUpdate::ProfileUnreadUpdate, eAcceptAndBack},
+    {NETSTATE_OPTIONSUNSAVED, &CStateUpdate::Move, eProceed},
     {NETSTATE_PROFILEEXCESSWARNING, &CStateUpdate::MoveNext, eAccept},
     {NETSTATE_PROFILECHANGEWARNING, &CStateUpdate::ProfileChangeWarningUpdate, eAcceptAndBack},
     {NETSTATE_PROFILEDISKSPACEWARNING, &CStateUpdate::MoveNext, eAccept},
@@ -508,6 +510,8 @@ void CStateUpdate::StartUpdate() {
         ZeroWideStrT<17> name;
         name = profiles.GetProfileName(profiles.GetSelectedProfileIndex());
         profiles.SetSelectedProfile(name.GetString());
+        if (profiles._bCurrentProfileUnread)
+            profiles.PlayWithoutSaving();
         CBackGroundUI::SetBackGroundActive(true, false);
         globals._bLoadingDone = false;
         settings.SetLevel(settings._commandLevel.GetString());
@@ -538,6 +542,21 @@ void CStateUpdate::ProfileCorruptUpdate() {
     profiles._bJustCreated = false;
 }
 
+// The way on from the list, and from the page of one that can't be read now
+static int AfterChoice() {
+    CProfileManager &profiles = CProfileManager::Get();
+    if (profiles._bCurrentProfileUnread)
+        return 10;
+    if (profiles._bCurrentProfileCorrupt || !CProfileManager::GetLeftOut().empty())
+        return 4;
+    profiles._bJustCreated = false;
+    if (CNetService::Get().IsLoggedIn() && globals._bCrossGameInviteAccept) {
+        globals._bCrossGameInviteAccept = false;
+        return 5;
+    }
+    return profiles.InitialProfileSame() ? 3 : 6;
+}
+
 void CStateUpdate::ProfileSelectionUpdate() {
     CProfileManager &profiles = CProfileManager::Get();
     TLegendType &legend = _legends[NETSTATE_PROFILESELECTION];
@@ -556,16 +575,7 @@ void CStateUpdate::ProfileSelectionUpdate() {
                 _branchID = CDiskSpaceManager::Get().HasSpaceForProfile(shortby) ? 0 : 7;
         } else {
             profiles.SetSelectedProfile(static_cast<unsigned int>(selected - 1));
-            if (profiles._bCurrentProfileCorrupt || !CProfileManager::GetLeftOut().empty()) {
-                _branchID = 4;
-            } else if (CNetService::Get().IsLoggedIn() && globals._bCrossGameInviteAccept) {
-                globals._bCrossGameInviteAccept = false;
-                _branchID = 5;
-                profiles._bJustCreated = false;
-            } else {
-                _branchID = profiles.InitialProfileSame() ? 3 : 6;
-                profiles._bJustCreated = false;
-            }
+            _branchID = AfterChoice();
         }
         _event = NETSTATEEVENT_OK;
     } else if (Query(CUIInputSystem::eDelete)) {
@@ -596,6 +606,23 @@ void CStateUpdate::ProfileSelectionUpdate() {
             legend = eYXAB;
         if (legend == eYA)
             legend = eYXA;
+    }
+}
+
+// Ours: once more, or a new one in memory alone
+void CStateUpdate::ProfileUnreadUpdate() {
+    if (Back()) {
+        _event = NETSTATEEVENT_CANCEL;
+    } else if (Accept()) {
+        CProfileManager &profiles = CProfileManager::Get();
+        if (_pCurrentMenu->GetSelectedControlIndex() == 0) {
+            profiles.SetSelectedProfile(profiles._unreadProfile.GetString());
+            _branchID = AfterChoice();
+        } else {
+            profiles.PlayWithoutSaving();
+            _branchID = 3;
+        }
+        _event = NETSTATEEVENT_OK;
     }
 }
 

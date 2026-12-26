@@ -465,7 +465,7 @@ void RestoreDisplayDefaults() {
 
 void LeaveDisplayMenu() {
     UseSize();
-    settings::Save();
+    SaveSettings();
 }
 
 }  // namespace fswth

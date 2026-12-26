@@ -39,12 +39,13 @@ void WriteSettings(fsw::ini::Document& doc, const std::string& windowMode) {
     for (int player = 0; player < 2; ++player) keys::WriteButtonMap(keys::PlayerButtonMap(player), doc, player);
 }
 
+static fsw::ini::Unread sUnread;
+
+void SettingsUnread(const std::string& windowMode) { WriteSettings(sUnread.emplace(), windowMode); }
+
 bool SaveSettings(const std::filesystem::path& file, const std::string& windowMode) {
-    if (file.empty()) return false;
-    std::string text;
-    fsw::ini::Document doc = fsw::ini::readFile(file, text) ? fsw::ini::parse(text) : fsw::ini::Document{};
-    WriteSettings(doc, windowMode);
-    return fsw::ini::writeFileAtomic(file, fsw::ini::serialize(doc, "Full Spectrum Warrior settings."));
+    const auto fill = [&](fsw::ini::Document& doc) { WriteSettings(doc, windowMode); };
+    return !file.empty() && fsw::ini::save(file, sUnread, fill, "Full Spectrum Warrior settings.");
 }
 
 }  // namespace ui

@@ -199,7 +199,12 @@ std::unique_ptr<Request> Request::Upload(profile_bundle::Source source) {
     auto state = std::make_shared<State>();
     state->source = std::move(source);
     return Start(std::move(state), [](State &state, const std::string &server) {
-        if (!profile_bundle::Pack(state.source, state.file, [&] { return state.bStop.load(); }))
+        const profile_bundle::Result packed = profile_bundle::Pack(state.source, state.file, [&] { return state.bStop.load(); });
+        if (packed == profile_bundle::Result::Unreadable) {
+            state.answer.bReached = state.answer.bUnreadable = true;
+            return;
+        }
+        if (packed != profile_bundle::Result::Done)
             throw std::runtime_error("the profile can't be packed");
         const File file(OpenFile(state.file, false), std::fclose);
         fsw::Sha256 hash;
@@ -209,6 +214,8 @@ std::unique_ptr<Request> Request::Upload(profile_bundle::Source source) {
             hash.update(piece.data(), size);
             info.size += size;
         }
+        if (std::ferror(file.get()))
+            throw std::runtime_error("the bundle can't be read");
         info.sha256.resize(32);
         hash.digest(reinterpret_cast<uint8_t *>(info.sha256.data()));
         info.platform = spy::clientPlatform();

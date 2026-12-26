@@ -14,7 +14,7 @@ public:
     // Not in the original. The version rises when a save is written another way, or when the levels get or lose objects
     // that are saved (import/canonical.h). An older save is refused: to go on with it, it would be made new here.
     static constexpr uint32_t SAVE_VERSION = 1;
-    enum TReadable { READABLE, OLDER, NEWER, DAMAGED };
+    enum TReadable { READABLE, OLDER, NEWER, DAMAGED, UNREADABLE };  // the last: the file can't be read now
     static TReadable Check(CBitStream *pStream);
     static TReadable s_Last;  // what the last one was, for the message
     // It is one of this level as it is here, and its head is read

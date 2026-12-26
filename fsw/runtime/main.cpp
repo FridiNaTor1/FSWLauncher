@@ -44,7 +44,6 @@
 #include <fstream>
 #include <mutex>
 #include <optional>
-#include <sstream>
 #include <string>
 #include <vector>
 #if defined(__GLIBC__)
@@ -312,16 +311,16 @@ bool parseArgs(int argc, char** argv) {
     return !gArgs.data.empty();
 }
 
-void loadIni(const fs::path& file) {
-    if (file.empty()) return;
-    std::ifstream in(file, std::ios::binary);
-    if (!in) {
-        fsw::log::print("settings: %s not found: defaults", fsw::pathToUtf8(file).c_str());
-        return;
+// False: the file is there, but can't be read now
+bool loadIni(const fs::path& file) {
+    if (file.empty()) return true;
+    std::string text;
+    if (const auto read = fsw::readWholeFile(file, text); read != fsw::FileRead::Whole) {
+        const bool missing = read == fsw::FileRead::Missing;
+        fsw::log::print("settings: %s %s: defaults", fsw::pathToUtf8(file).c_str(), missing ? "not found" : "can't be read");
+        return missing;
     }
-    std::stringstream ss;
-    ss << in.rdbuf();
-    const fsw::ini::Document doc = fsw::ini::parse(ss.str());
+    const fsw::ini::Document doc = fsw::ini::parse(text);
     auto str = [&](const char* sec, const char* key, std::string& out) {
         if (const std::string* v = doc.find(sec, key)) out = *v;
     };
@@ -428,6 +427,7 @@ void loadIni(const fs::path& file) {
                     fsw::pathToUtf8(file).c_str(), gIni.language.c_str(), gIni.width, gIni.height,
                     fsw::window::modeName(gIni.mode), gIni.vsync ? 1 : 0, gIni.fpsLimit, gIni.prompts.c_str(), a.sound,
                     a.music, a.speech);
+    return true;
 }
 
 // The system's language among the game's (SDL's preferred locales: LANGUAGE / LC_ALL / LC_MESSAGES / LANG on Linux,
@@ -1384,7 +1384,7 @@ bool platformFrame() {
             fsw::xr::rest();
             // (what he has learnt about his own rifle is kept when nobody plays)
             if (std::exchange(fsw::xr::lesson::ownRifle.news,false) && !gArgs.settings.empty())
-                ui::SaveSettings(gArgs.settings,fsw::window::modeName(gIni.mode));
+                UIOptionsSaved(ui::SaveSettings(gArgs.settings,fsw::window::modeName(gIni.mode)));
         }
         if (missionHud) fsw::xr::look(in.pad[0], *hud, 1.f / MMI::VBlankRate());
         else fsw::xr::lookStick.rest();
@@ -1618,7 +1618,7 @@ int main(int argc, char** argv) {
     if (!fs::exists(gArgs.data / "fsw_install.ini", ec))
         fsw::log::print("fsw: %s has no install marker (fsw_install.ini): the launcher's install was not finished",
                         fsw::pathToUtf8(gArgs.data).c_str());
-    loadIni(gArgs.settings);
+    const bool settingsRead = loadIni(gArgs.settings);
     // QoL: the mouse look of the picture being made (game/late_camera.h). A replayed route keeps to its own frames;
     // with FSW_DEV_SUBFRAMES its next motion comes in evenly between them, as a mouse's would.
     fsw::render::blend::late.place = [](float t) {
@@ -1788,7 +1788,9 @@ int main(int argc, char** argv) {
         if (gArgs.settings.empty()) return;
         const bool ok = ui::SaveSettings(gArgs.settings, fsw::window::modeName(fsw::window::Mode(video.mode)));
         fsw::log::print("options: %s %s", ok ? "saved" : "cannot write", gArgs.settings.string().c_str());
+        UIOptionsSaved(ok);
     };
+    if (!settingsRead) ui::SettingsUnread(fsw::window::modeName(gIni.mode));
     fsw::overlay::init();
     fsw::overlay::setVisible(gArgs.overlay);
     ui::kbm::SetAtlasLoader(fsw::prompts::atlas);

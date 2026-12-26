@@ -533,6 +533,8 @@ private:
     void pollJob();
     void pollPlay();
     void goTo(Page page);
+    // After a change by the player: what the status line says of the save (`text`: when all is well; empty: nothing)
+    void saved(bool ok, const char* text = "");
     // frame
     void frame(float width, float height);
     void drawTopBar(ImVec2 a, ImVec2 b);
@@ -823,6 +825,11 @@ void App::pollJob() {
     m_statusColor = m_jobResultOk ? color::success : color::warning;
     refreshInstallState();
     if (m_page != Page::Settings && m_page != Page::About) m_focusPrimary = true;  // Cancel, which had the focus, is gone
+}
+
+void App::saved(bool ok, const char* text) {
+    if (!ok) m_status = "Cannot save the settings. This change won't be kept.", m_statusColor = color::danger;
+    else if (*text) m_status = text, m_statusColor = color::text2;
 }
 
 void App::pollPlay() {
@@ -1463,7 +1470,7 @@ void App::pageTenHammers() {
             ImGui::SetNextItemWidth(std::min(px(260), ImGui::GetContentRegionAvail().x));
             if (ImGui::BeginCombo("##thfps", rateText(m_thRate).c_str())) {
                 for (int i = 0; i < int(std::size(display::rates)); ++i)
-                    if (ImGui::Selectable(rateText(i).c_str(), i == m_thRate)) launcher::saveThFrameRate(m_thRate = i);
+                    if (ImGui::Selectable(rateText(i).c_str(), i == m_thRate)) saved(launcher::saveThFrameRate(m_thRate = i));
                 ImGui::EndCombo();
             }
         }
@@ -1811,7 +1818,7 @@ void App::pageInstall() {
         readout("Prepared levels", "~" + formatBytes(uint64_t(mib) << 20), color::text, px(180));
     }
     if (platform::tools) {
-        if (ImGui::Checkbox(tr("Keep plain files (advanced)"), &m_settings.keepPlainFiles)) launcher::saveLauncherSettings(m_settings);
+        if (ImGui::Checkbox(tr("Keep plain files (advanced)"), &m_settings.keepPlainFiles)) saved(launcher::saveLauncherSettings(m_settings));
         help("Off: the install ends with the pack step (less disk, faster loads; mods and Vita work either way).\n"
              "On: the files stay as they are on the source.");
     }
@@ -1906,7 +1913,7 @@ void App::pageSettings() {
     ImGui::TextUnformatted(tr("SETTINGS"));
     ImGui::PopFont();
     ImGui::Dummy({ 1, px(4) });
-    bool saveLauncher = false, saveGame = false;
+    bool saveLauncher = false, saveGame = false, kept = true;
     const auto label = [this](const char* text, const char* about = nullptr) { settingLabel(text, about); };
     auto combo = [&](const char* id, int* value, const std::vector<std::string>& items) {
         bool changed = false;
@@ -1997,7 +2004,7 @@ void App::pageSettings() {
         int film = int(m_game.graphics.startFilm);
         if (combo("##startfilm", &film, { "New", "Original logos", "Off" })) {
             m_game.graphics.startFilm = StartFilm(film);
-            launcher::saveThStartFilm(m_game.graphics.startFilm);
+            kept = launcher::saveThStartFilm(m_game.graphics.startFilm);
             saveGame = true;
         }
     }
@@ -2280,17 +2287,12 @@ void App::pageSettings() {
     heading("UPDATES");
     updatesSection();
     if (saveLauncher) {
-        launcher::saveLauncherSettings(m_settings);
+        kept = launcher::saveLauncherSettings(m_settings) && kept;
         refreshInstallState();
         prepareIfNeeded();
-        m_status = "Settings saved.";
-        m_statusColor = color::text2;
     }
-    if (saveGame) {
-        launcher::saveGameSettings(m_game);
-        m_status = "Game settings saved.";
-        m_statusColor = color::text2;
-    }
+    if (saveGame) kept = launcher::saveGameSettings(m_game) && kept;
+    if (saveLauncher || saveGame) saved(kept, saveGame ? "Game settings saved." : "Settings saved.");
     browserPopup();
 }
 
@@ -2566,9 +2568,7 @@ void App::updatesSection() {
             for (int i = 0; i < 2; ++i)
                 if (listRow((std::string(tr(items[i])) + "##u" + std::to_string(i)).c_str(), i == on) && i != on) {
                     m_settings.checkUpdates = i == 1;
-                    launcher::saveLauncherSettings(m_settings);
-                    m_status = "Settings saved.";
-                    m_statusColor = color::text2;
+                    saved(launcher::saveLauncherSettings(m_settings), "Settings saved.");
                 }
             ImGui::EndCombo();
         }
@@ -2714,12 +2714,12 @@ void App::browserPopup() {
             m_settings.installDir = chosen;
             if (m_settings.installDir == launcher::defaultInstallDir()) m_settings.installDir.clear();
             m_installDirEdit[0] = 0;
-            launcher::saveLauncherSettings(m_settings);
+            saved(launcher::saveLauncherSettings(m_settings));
             refreshInstallState();
         } else {
             m_settings.runtimePath = chosen;
             m_runtimeEdit[0] = 0;
-            launcher::saveLauncherSettings(m_settings);
+            saved(launcher::saveLauncherSettings(m_settings));
             refreshInstallState();
         }
         close = true;
@@ -2884,7 +2884,8 @@ int App::run() {
     launcher::l10n::setLanguage(launcher::launcherLanguage(m_settings));
     launcher::migrateInstall(m_settings);  // an older launcher's per-release folder becomes the one install
     m_game = loadGame();
-    if (!fs::exists(launcher::gameIniPath())) launcher::saveGameSettings(m_game);  // the runtime finds every key
+    std::error_code ec;
+    if (fs::status(launcher::gameIniPath(), ec).type() == fs::file_type::not_found) launcher::saveGameSettings(m_game);  // the runtime finds every key
     refreshInstallState();
     prepareIfNeeded();
     if (!m_settings.lastImage.empty()) std::snprintf(m_imagePath, sizeof m_imagePath, "%s", pathToUtf8(m_settings.lastImage).c_str());

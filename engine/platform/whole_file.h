@@ -22,8 +22,7 @@ enum class FileRead {
     Failed,   // there is one, but what it holds can't be told now: no permission, in use elsewhere, a card that does not answer
 };
 
-// Whoever keeps something in the file and writes it anew must not take Failed for an empty one.
-inline FileRead readWholeFile(const std::filesystem::path& file, std::string& out) {
+inline FileRead readWholeFileAt(const std::filesystem::path& file, std::string& out) {
     out.clear();
     errno = 0;
 #ifdef _WIN32
@@ -32,13 +31,25 @@ inline FileRead readWholeFile(const std::filesystem::path& file, std::string& ou
     std::FILE* in = std::fopen(file.c_str(), "rb");
 #endif
     if (!in) return errno == ENOENT || errno == ENOTDIR ? FileRead::Missing : FileRead::Failed;
+    const long whole = std::fseek(in, 0, SEEK_END) == 0 ? std::ftell(in) : -1;  // -1: not that kind of file
+    std::rewind(in);
     char part[4096];
     for (size_t size; (size = std::fread(part, 1, sizeof(part), in)) != 0;) out.append(part, size);
-    const bool good = !std::ferror(in);
+    const bool good = !std::ferror(in) && (whole < 0 || out.size() >= static_cast<size_t>(whole));  // else it broke off
     std::fclose(in);
     if (good) return FileRead::Whole;
     out.clear();
     return FileRead::Failed;
+}
+// Whoever keeps something in the file and writes it anew must not take Failed for an empty one.
+inline FileRead readWholeFile(const std::filesystem::path& file, std::string& out) {
+    FileRead read = readWholeFileAt(file, out);
+#ifdef __vita__
+    // While it is being replaced (vita::replace), and after a replacing that broke off, the old one lies beside its place
+    if (read == FileRead::Missing) read = readWholeFileAt(vita::previous(file), out);
+    if (read == FileRead::Missing) read = readWholeFileAt(file, out);
+#endif
+    return read;
 }
 
 // Writes the file whole or not at all: into a new one next to it, down to the disk, then renamed over the old one.

@@ -1,5 +1,7 @@
 #include "fswth/spawning/CReplacementTracker.h"
 
+#include "engine/platform/log.h"
+#include "engine/platform/whole_file.h"
 #include "fswth/ai/CAIActor.h"
 #include "fswth/libraries/zero/ZeroList.h"
 #include "fswth/loadsave/CCampaign.h"
@@ -57,6 +59,7 @@ CReplacementTracker::~CReplacementTracker() {
 void CReplacementTracker::ClearData() {
     _levelData.ClearData();
     _bLevelFound = false;
+    _bUnread = false;
     for (CExpression *&pTrigger : _savedTriggers) {
         if (pTrigger) {
             pTrigger->RemPassiveRef();
@@ -182,9 +185,10 @@ void CReplacementTracker::LoadData() {
         }
     }
     CBitStream stream(REPLACEMENT_SAVE_SIZE);
-    const bool bSaved = CProfileManager::_pProfileManager->GetReplacementSave(&stream);
+    const fsw::FileRead read = CProfileManager::_pProfileManager->ReadReplacementSave(&stream);
     _bLevelFound = false;
-    if (!bSaved)
+    _bUnread = read == fsw::FileRead::Failed;
+    if (read != fsw::FileRead::Whole)
         return;
     stream.ReadI32();  // the version
     const int iNumLevels = static_cast<int>(stream.ReadI32());
@@ -215,13 +219,27 @@ void CReplacementTracker::SaveData() {
             _levelData._triggerValues |= static_cast<unsigned char>(1 << i);
     }
     CBitStream oldData(REPLACEMENT_SAVE_SIZE), newData(REPLACEMENT_SAVE_SIZE);
-    const bool bSaved = CProfileManager::_pProfileManager->GetReplacementSave(&oldData);
+    const fsw::FileRead read = CProfileManager::_pProfileManager->ReadReplacementSave(&oldData);
+    if (read == fsw::FileRead::Failed) {  // the other missions' would be gone
+        fsw::log::print("this mission's replacements are not kept: the file can't be read now");
+        return;
+    }
+    const bool bSaved = read == fsw::FileRead::Whole;
     int iVersion = 0;
     if (bSaved)
         iVersion = static_cast<int>(oldData.ReadI32());
     newData.WriteI32(REPLACEMENT_SAVE_VERSION);
     const int iNumLevels = static_cast<int>(oldData.ReadI32());
     if (bSaved && iVersion == REPLACEMENT_SAVE_VERSION) {
+        if (_bUnread) {
+            const uint32_t lLevels = oldData.TellBit();
+            CLevelReplacementData level;
+            for (int i = 0; i < iNumLevels && !_bLevelFound; i++) {
+                level.LoadData(&oldData);
+                _bLevelFound = level._cLevelName == _levelData._cLevelName;
+            }
+            oldData.SeekBit(lLevels);
+        }
         newData.WriteI32(_bLevelFound ? iNumLevels : iNumLevels + 1);
         for (int i = 0; i < iNumLevels; i++) {
             CLevelReplacementData oldLevelData;

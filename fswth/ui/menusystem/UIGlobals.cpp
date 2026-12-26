@@ -20,7 +20,6 @@
 #include "fswth/network/CNetManager.h"
 #include "fswth/network/CNetState.h"
 #include "fswth/runtime/local_players.h"
-#include "fswth/runtime/settings.h"
 #include "fswth/runtime/unported.h"
 #include "fswth/script/triggers/CManualTrigger.h"
 #include "fswth/sound/CSoundEngine.h"
@@ -28,6 +27,7 @@
 #include "fswth/spawning/CSpawnManager.h"
 #include "fswth/ui/menueffects/CBackGroundUI.h"
 #include "fswth/ui/menusystem/CShellHandler.h"
+#include "fswth/ui/menusystem/PortMenus.h"
 #include "fswth/ui/video/Decoder.h"
 #include "fswth/ui/video/VideoManager.h"
 #include "fswth/utility/LocationStrings.h"
@@ -1130,7 +1130,7 @@ void CUIControllerSettings::RestoreProfileValues() {
 void CUIControllerSettings::SaveChanges() {
     if (!local_players::Current())
         CProfileManager::Get().SetControllerOptions(_controllerOptions);
-    settings::Save();
+    SaveSettings();
 }
 
 void CUIControllerSettings::ApplyChanges(uint32_t flags) {

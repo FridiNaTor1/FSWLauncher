@@ -9,6 +9,7 @@ code.info.pressAndHoldY	N'oubliez pas de maintenir {Y} enfoncé.
 menu.Error.Adapter	Aucune connexion réseau détectée. Vérifiez votre connexion réseau et réessayez ou revenez au menu principal pour jouer hors ligne.
 menu.Error.DeleteFailB	Impossible de supprimer les données de sauvegarde. Vérifiez que le dossier de sauvegarde est accessible en écriture. Sélectionnez Oui pour réessayer ou Non pour continuer sans sauvegarder.
 menu.Error.SaveFailB	Sauvegarde impossible. Vérifiez que le dossier de sauvegarde est accessible en écriture. Sélectionnez Oui pour réessayer ou Non pour continuer sans sauvegarder.
+menu.port.options.Unsaved	Impossible de sauvegarder les options pour l'instant. Vos changements seront perdus quand vous quitterez le jeu.
 menu.Error.LoadFailB	Les données sont peut-être corrompues. Vérifiez que le dossier de sauvegarde est accessible en lecture. Sélectionnez Oui pour réessayer ou Non pour continuer sans sauvegarder.
 Menu.Error.Disconnected	Connexion impossible. Vérifiez votre connexion réseau et réessayez.
 Menu.Error.ObtainingUserAccounts	Connexion impossible. Vérifiez votre connexion réseau et réessayez.

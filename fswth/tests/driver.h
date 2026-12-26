@@ -157,7 +157,7 @@ inline void WatchPages() {
     const local_players::Scope turn(IsMachinePage() ? 0 : local_players::Current(), IsMachinePage() ? 0 : local_players::CurrentShell());
     CUIMenu *menu = CStateUpdate::Get()._pCurrentMenu;
     CUIMenuItemList *list = menu ? menu->GetMenuItemList() : nullptr;
-    if (!list || list->GetSelectedItemIndex() < 0)
+    if (!list)
         return;
     const std::pair<CRC, std::vector<bool>> now{menu->_nameCRC, ShownEntries(*list)};
     const bool stays = s_Last == now;
@@ -167,7 +167,12 @@ inline void WatchPages() {
     s_Seen.push_back(now);
     if (std::getenv("FSWTH_PAGES"))
         std::printf("page %d %08x: %d of %zu entries\n", State(), menu->_nameCRC.crc, static_cast<int>(std::ranges::count(now.second, true)), now.second.size());
-    g_Unreached += TryArrows("arrows", *list, now.second);
+    if (list->GetSelectedItemIndex() >= 0) {
+        g_Unreached += TryArrows("arrows", *list, now.second);
+    } else if (std::ranges::count(now.second, true) > 1) {  // the arrows lead from the one that is selected
+        std::printf("page %d: none of its entries is selected\n", State());
+        g_Unreached++;
+    }
 }
 
 inline void Frame(int button = -1) {
