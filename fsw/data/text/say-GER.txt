@@ -1,0 +1,105 @@
+# How a lesson's spoken line names the touch screen's buttons or the bound keys (main/menu_text.h, Spoken).
+# <a word of the line it is for, several with ;, * every line> TAB <what is written>|<on touch>|<on the keyboard>, "-": not
+# there; one text after the | is for both. @xbox: only for the lines of the Xbox and PC releases, whose pad has other names; the rows after it know one pad.
+@xbox	die X-Taste|die Quadrat-Taste
+@xbox	die A-Taste|die X-Taste
+@xbox	nschließend A,|nschließend die X-Taste,
+@xbox	drücken Sie A.|drücken Sie die X-Taste.
+@xbox	rücken Sie A,|rücken Sie die X-Taste,
+@xbox	, A drücken|, die X-Taste drücken
+@xbox	noch einmal A drücken|noch einmal die X-Taste drücken
+@xbox	und A drücken|und die X-Taste drücken
+@xbox	die B-Taste|die Kreis-Taste
+@xbox	rücken Sie B,|rücken Sie die Kreis-Taste,
+@xbox	die Y-Taste|die Dreieck-Taste
+@xbox	die schwarze Taste|die R2-Taste
+@xbox	die weiße Taste|die L2-Taste
+@xbox	Ministicks|Analog-Sticks
+@xbox	Ministick|Analog-Stick
+@xbox	den Stick |den Analog-Stick 
+@xbox	Halten Sie jetzt den Schalter rechts weiter gedrückt|Halten Sie die R1-Taste gedrückt
+@xbox	Halten Sie jetzt den Schalter rechts|Halten Sie jetzt die R1-Taste
+@xbox	Ziehen und halten Sie jetzt den Schalter rechts gezogen|Halten Sie jetzt die R1-Taste gedrückt
+@xbox	Ziehen und halten Sie den Schalter rechts gezogen|Halten Sie die R1-Taste gedrückt
+@xbox	Ziehen und halten Sie den Schalter rechts|Halten Sie die R1-Taste gedrückt
+@xbox	Ziehen und halten Sie den Schalter links gezogen|Halten Sie die L1-Taste gedrückt
+@xbox	den Schalter rechts|die R1-Taste
+@xbox	dem Schalter links|der L1-Taste
+@xbox	Lassen Sie den Schalter wieder|Lassen Sie die R1-Taste wieder
+@xbox	Auswahlmöglichkeiten Ihres Steuerkreuzes|Auswahlmöglichkeiten Ihrer Richtungstasten
+@xbox	Drücken Sie das Steuerkreuz in die jeweils angegebene Richtung|Drücken Sie die Richtungstasten in die jeweils angegebene Richtung
+@xbox	das Steuerkreuz Links drücken|die linke Richtungstaste drücken
+@xbox	das Steuerkreuz Rechts drücken|die rechte Richtungstaste drücken
+@xbox	das Steuerkreuz nach unten|die Richtungstaste unten
+@xbox	das Steuerkreuz nach oben|die obere Richtungstaste
+@xbox	das Steuerkreuz rechts|die rechte Richtungstaste
+@xbox	Ihrem Steuerkreuz-HUD|Ihrem Richtungstasten-HUD
+@xbox	Ihrem Steuerkreuz |Ihrem Richtungstasten-Symbol 
+@xbox	drücken Sie dann rechts auf dem Steuerkreuz|drücken Sie dann rechts auf den Richtungstasten
+gruppiertes;vollständig	Bewegungscursor, die X-Taste|Bewegungscursor, die GO-Taste|-
+*	den Schalter links|die L1-Taste
+*	drücken Sie A.|drücken Sie die GO-Taste.|drücken Sie {ACTION_BUTTON}.
+gruppiertes;vollständig	die X-Taste und halten|die GO-Taste und halten|-
+gruppiertes;vollständig	die X-Taste gedrückt haben und|die GO-Taste gedrückt haben und|-
+gruppiertes;vollständig	halten Sie die X-Taste|halten Sie die GO-Taste|-
+*	den linken Analog-Stick in eine beliebige Richtung drücken|auf MOVE tippen|{MOVEMENT_CURSOR} drücken
+*	dem linken Analog-Stick|dem Finger|der Maus
+*	dem rechten Analog-Stick|dem Finger|der Maus
+*	des linken Analog-Sticks|Ihres Fingers|der Maus
+*	des linken Analog-Stick|Ihres Fingers|der Maus
+*	den linken Analog-Stick|Ihren Finger|die Maus
+*	den rechten Analog-Stick|Ihren Finger|die Maus
+*	den Analog-Stick|Ihren Finger|die Maus
+*	Stickbewegungen|Fingerbewegungen|Mausbewegungen
+*	Drücken Sie die Quadrat-Taste und halten Sie sie gedrückt|Tippen Sie auf SPECIALS|Drücken Sie {FRAG_GRENADE}
+*	Drücken Sie dazu die Quadrat-Taste und halten Sie sie fest|Tippen Sie dazu auf SPECIALS|Drücken Sie dazu {FRAG_GRENADE}
+*	Drücken Sie dazu die Quadrat-Taste und halten Sie sie gedrückt|Tippen Sie dazu auf SPECIALS|Drücken Sie dazu {FRAG_GRENADE}
+noch? Drücken	Drücken Sie die Quadrat-Taste|Tippen Sie auf SPECIALS|-
+gedrückt und	Drücken und halten Sie die Kreis-Taste gedrückt|Tippen Sie auf SPECIALS|Drücken Sie {FRAG_GRENADE}
+*	Halten Sie die L1-Taste gedrückt|Tippen Sie auf die Zoomtaste|-
+*	Lassen Sie die L1-Taste los|Tippen Sie noch einmal auf die Zoomtaste|-
+*	Wenn Sie die L1-Taste loslassen|Wenn Sie noch einmal auf die Zoomtaste tippen|-
+*	mit der L1-Taste|mit der Zoomtaste|mit {ZOOM}
+*	Solange Sie die R1-Taste gedrückt halten|Solange Sie mit den Augen eines Soldaten sehen|-
+*	Halten Sie jetzt die R1-Taste gedrückt|Tippen Sie jetzt auf die Soldatentaste|-
+*	Halten Sie die R1-Taste gedrückt|Tippen Sie auf die Soldatentaste|-
+*	Lassen Sie die R1-Taste wieder los|Tippen Sie noch einmal auf die Soldatentaste|-
+*	Drücken Sie die L2-Taste|Tippen Sie auf das Funkgerät|-
+*	drücken Sie die L2-Taste|tippen Sie auf das Funkgerät|-
+*	die L2-Taste drücken|auf das Funkgerät tippen|-
+*	Auswahlmöglichkeiten Ihrer Richtungstasten|Auswahlmöglichkeiten auf dem Kreuz unten links|Tasten {SELECT_TL}/{SELECT_AR}/{SELECT_G}/{SELECT_R}
+Position und	Drücken Sie die Richtungstaste der jeweils angegebenen Richtung|Tippen Sie auf den jeweils angezeigten Arm des Kreuzes|Drücken Sie die jeweils angezeigte Taste
+Position und	Drücken Sie die Richtungstasten in die jeweils angegebene Richtung|Tippen Sie auf den jeweils angezeigten Arm des Kreuzes|Drücken Sie die jeweils angezeigte Taste
+*	den Richtungstasten Ihres Steuerkreuzes|den Armen des Kreuzes|den Tasten {FRAG_GRENADE}, {M4203_GRENADE}, {SMOKE_GRENADE}, {INDIRECT_FIRE}
+zunächst den	die linke Richtungstaste drücken|auf den linken Arm des Kreuzes tippen|{SELECT_AR} drücken
+Ihre Flanken	die rechte Richtungstaste drücken|auf den rechten Arm des Kreuzes tippen|{SELECT_R} drücken
+*	Drücken Sie die rechte Richtungstaste|Tippen Sie auf den rechten Arm des Kreuzes|Drücken Sie {SMOKE_GRENADE}
+*	drücken Sie die rechte Richtungstaste|tippen Sie auf den rechten Arm des Kreuzes|drücken Sie {SMOKE_GRENADE}
+*	drücken Sie dann rechts auf den Richtungstasten|tippen Sie dann auf den rechten Arm des Kreuzes|drücken Sie dann {SMOKE_GRENADE}
+*	Drücken Sie jetzt die Richtungstaste unten|Tippen Sie jetzt auf den unteren Arm des Kreuzes|Drücken Sie jetzt {M4203_GRENADE}
+*	drücken Sie jetzt die Richtungstaste unten|tippen Sie jetzt auf den unteren Arm des Kreuzes|drücken Sie jetzt {M4203_GRENADE}
+*	Drücken Sie anschließend die Richtungstaste unten|Tippen Sie anschließend auf den unteren Arm des Kreuzes|Drücken Sie anschließend {M4203_GRENADE}
+*	drücken Sie anschließend die Richtungstaste unten|tippen Sie anschließend auf den unteren Arm des Kreuzes|drücken Sie anschließend {M4203_GRENADE}
+*	Drücken Sie jetzt die obere Richtungstaste|Tippen Sie jetzt auf den oberen Arm des Kreuzes|Drücken Sie jetzt {INDIRECT_FIRE}
+*	drücken Sie jetzt die obere Richtungstaste|tippen Sie jetzt auf den oberen Arm des Kreuzes|drücken Sie jetzt {INDIRECT_FIRE}
+*	Ihrem Richtungstasten-Symbol|dem Soldatenkreuz
+*	Ihrem Richtungstasten-HUD|dem Soldatenkreuz
+können Ihrem;in westliche	die X-Taste|die Drehtaste|{FACING}
+Missionsziele	die X-Taste|die OBJ-Taste|{ACTION_BUTTON}
+die Granate zu	die X-Taste|die Wurftaste|{ACTION_BUTTON}
+Sie den Cursor;Quadrat-Taste;Feuerbereichcursor;sich umdreht;zu befehlen;gleich wieder	die X-Taste|die Feuertaste|{ACTION_BUTTON}
+gruppiertes;vollständig	die X-Taste|die Feuertaste|{ACTION_BUTTON}
+*	die X-Taste|die GO-Taste|{ACTION_BUTTON}
+Fortschritte	die Kreis-Taste|die Zurück-Taste|{CANCEL}
+sie gedrückt	die Kreis-Taste|die Stopptaste|{TAKE_COVER}
+gedrückt und	die Kreis-Taste|SPECIALS|{FRAG_GRENADE}
+*	die Kreis-Taste|die Stopptaste|{CANCEL}
+Granatencursor	die Quadrat-Taste|SPECIALS|{FRAG_GRENADE}
+anzufordern	die Quadrat-Taste|die RECON-Taste|{MOVEMENT_CURSOR}
+*	die Quadrat-Taste|die AIM-Taste|{ACTION_BUTTON}
+*	die Dreiecks-Taste|die Teamtaste|{SWITCH_TEAMS}
+*	die Dreieck-Taste|die Teamtaste|{SWITCH_TEAMS}
+*	die L1-Taste|die Zoomtaste|{ZOOM}
+*	die R1-Taste|die Soldatentaste|{SOLDIER_VIEW}
+*	die L2-Taste|das Funkgerät|{REPORTING}
+*	die R2-Taste|die GPS-Taste|{GPS}

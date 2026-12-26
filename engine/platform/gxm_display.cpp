@@ -87,7 +87,12 @@ void flipCallback(const void* payload) {
         const unsigned now = unsigned(sceDisplayGetVcount());
         if (locked) {
             const unsigned elapsed = now - shown;
-            if (elapsed) vita::scanoutIntervals[std::min(elapsed, 4u) - 1].fetch_add(1, std::memory_order_relaxed);
+            if (elapsed) {
+                vita::scanoutIntervals[std::min(elapsed, 4u) - 1].fetch_add(1, std::memory_order_relaxed);
+                const unsigned n = vita::scanoutLogged.load(std::memory_order_relaxed);
+                vita::scanoutLog[n % 1024] = "0123456789abcdefghijklmnopqrstuvwxyz"[std::min(elapsed, 35u)];
+                vita::scanoutLogged.store(n + 1, std::memory_order_release);
+            }
         }
         shown = now;
     }
@@ -110,6 +115,10 @@ struct Display::State {
     // native, so the GPU bins and draws only the tiles of that surface.
     SceGxmRenderTarget* sized = nullptr;
     unsigned sizedWidth = 0, sizedHeight = 0;
+    // Half the scene size, on the memory of the two effect surfaces.
+    SceGxmRenderTarget* half = nullptr;
+    SceGxmColorSurface halfColour[2]{};
+    SceGxmTexture halfMap[2]{};
     // The scanout buffers' current size and pitch (display scaling).
     unsigned outWidth = Width, outHeight = Height, outPitch = Width;
     bool halfRate = false;
@@ -147,7 +156,7 @@ struct Display::State {
         return 0;
     }
 
-    int create() {
+    int create(bool withScene) {
         SceGxmContextParams p{};
         p.hostMem = host;
         p.hostMemSize = sizeof host;
@@ -190,7 +199,7 @@ struct Display::State {
             if (rc < 0) return fail(rc, __LINE__);
         }
         rc = initScanout(Width, Height, Width);
-        if (rc < 0) return rc;
+        if (rc < 0 || !withScene) return rc;
         return resize(Width, Height);
     }
 
@@ -240,8 +249,34 @@ struct Display::State {
             sceGxmTextureSetUAddrMode(&texture[i], SCE_GXM_TEXTURE_ADDR_CLAMP);
             sceGxmTextureSetVAddrMode(&texture[i], SCE_GXM_TEXTURE_ADDR_CLAMP);
         }
+        SceGxmRenderTarget* nextHalf = nullptr;
+        if (w % 16 == 0 && h % 2 == 0) {
+            SceGxmRenderTargetParams rt{};
+            rt.width = w / 2;
+            rt.height = h / 2;
+            rt.scenesPerFrame = 8;
+            rt.driverMemBlock = -1;
+            rc = sceGxmCreateRenderTarget(&rt, &nextHalf);
+            for (unsigned i = 0; i < 2 && rc >= 0; ++i) {
+                rc = sceGxmColorSurfaceInit(&halfColour[i], SCE_GXM_COLOR_FORMAT_A8B8G8R8,
+                        SCE_GXM_COLOR_SURFACE_LINEAR, SCE_GXM_COLOR_SURFACE_SCALE_NONE,
+                        SCE_GXM_OUTPUT_REGISTER_SIZE_32BIT, w / 2, h / 2, w / 2, surface(i + 1));
+                if (rc >= 0)
+                    rc = sceGxmTextureInitLinear(&halfMap[i], surface(i + 1), SCE_GXM_TEXTURE_FORMAT_A8B8G8R8,
+                                                 w / 2, h / 2, 1);
+                sceGxmTextureSetUAddrMode(&halfMap[i], SCE_GXM_TEXTURE_ADDR_CLAMP);
+                sceGxmTextureSetVAddrMode(&halfMap[i], SCE_GXM_TEXTURE_ADDR_CLAMP);
+            }
+            if (rc < 0) {  // the effects then use a quarter of the full surfaces
+                fail(rc, __LINE__);
+                if (nextHalf) sceGxmDestroyRenderTarget(nextHalf);
+                nextHalf = nullptr;
+            }
+        }
         // Queued scenes may still read the old surfaces.
         if (scene) sceGxmFinish(ctx);
+        if (half) sceGxmDestroyRenderTarget(half);
+        half = nextHalf;
         if (sized) sceGxmDestroyRenderTarget(sized);
         sized = nextTarget;
         sizedWidth = nextTarget ? w : 0;
@@ -258,6 +293,7 @@ struct Display::State {
         sceGxmDisplayQueueFinish();
         if (ctx) sceGxmDestroyContext(ctx);
         for (auto s : sync) if (s) sceGxmSyncObjectDestroy(s);
+        if (half) sceGxmDestroyRenderTarget(half);
         if (sized) sceGxmDestroyRenderTarget(sized);
         if (target) sceGxmDestroyRenderTarget(target);
     }
@@ -265,7 +301,7 @@ struct Display::State {
 
 Display::~Display() { shutdown(); }
 
-int Display::init() {
+int Display::init(bool scene) {
     if (state) return 0;
     // The parameter buffer holds every scene's binned geometry (transformed
     // vertices and per-tile lists) until its tiles are drawn. A scene that
@@ -300,7 +336,7 @@ int Display::init() {
         sceGxmTerminate();
         return SCE_GXM_ERROR_OUT_OF_MEMORY;
     }
-    rc = state->create();
+    rc = state->create(scene);
     if (rc < 0) shutdown();
     return rc;
 }
@@ -318,6 +354,12 @@ const SceGxmTexture* Display::frameTexture(unsigned target) const {
     if (!state || target > 2) return nullptr;
     return state->direct && !target ? &state->scanout[state->back] : &state->texture[target];
 }
+
+Display::Scanout Display::scanout() const {
+    if (!state) return {};
+    return {&state->colour[state->back], state->sync[state->back], &state->scanout[state->back], state->pixels(state->back)};
+}
+const void* Display::shown() const { return state ? state->pixels(state->previous) : nullptr; }
 
 int Display::setDirect(bool on) {
     if (!state || state->active) return SCE_GXM_ERROR_INVALID_VALUE;
@@ -376,6 +418,23 @@ int Display::begin(bool offscreen, unsigned target, bool loadDepth, bool storeDe
             s.stats.depthStores += storeDepth;
             s.stats.depthBytes += 4 * pixels * (unsigned(loadDepth) + unsigned(storeDepth));
         }
+    }
+    return rc;
+}
+
+const SceGxmTexture* Display::halfTexture(unsigned target) const {
+    return state && state->half && (target == 1 || target == 2) ? &state->halfMap[target - 1] : nullptr;
+}
+
+int Display::beginHalf(unsigned target) {
+    if (!halfTexture(target) || state->active) return SCE_GXM_ERROR_INVALID_VALUE;
+    auto& s = *state;
+    const int rc = sceGxmBeginScene(s.ctx, 0, s.half, nullptr, nullptr, nullptr, &s.halfColour[target - 1], nullptr);
+    if (rc >= 0) {
+        s.active = s.offscreen = true;
+        s.current = target;
+        ++s.stats.scenes;
+        s.stats.colourBytes += 2 * 4 * (s.sceneWidth / 2) * (s.sceneHeight / 2);
     }
     return rc;
 }

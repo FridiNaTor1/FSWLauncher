@@ -9,4 +9,6 @@
 
 namespace fsw::prompts {
 bool atlas(input::ControllerFamily family, std::vector<uint8_t>* rgba, int* width, int* height);
+// Any other embedded PNG
+bool decode(const unsigned char* png, int size, std::vector<uint8_t>* rgba, int* width, int* height);
 }

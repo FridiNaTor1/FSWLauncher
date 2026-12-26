@@ -6,6 +6,7 @@
 //   port-<CODE>.txt  the port's wording over those (console wording made neutral: memory cards, DUALSHOCK, console
 //                    button names, network configuration files) and keys of its own
 //   ui-<CODE>.txt    translations of the port's native English captions ("Video", "Quit"...), by English text
+//   say-<CODE>.txt   how a lesson's spoken line names the touch screen's buttons or the bound keys (Spoken below)
 // Lines are `<name or English text> TAB <text>`, '#' starts a comment line, \n \r \t \\ are escapes. A name may be
 // `0xxxxxxxxx` (the key's CRC in lower-case hex, for keys whose name is unknown: lesson text the level data names by
 // CRC) and may end in `@kbm`: that row is the key's wording while the player uses keyboard and mouse (lesson text
@@ -17,7 +18,7 @@
 // Button tokens in the text become the active device's names through the labeler the UI sets: {OK} / {BACK} the
 // menus' accept / back (South / North on a pad, Return / Escape), {A} {B} {X} {Y} the pad's positional face buttons
 // (South, East, West, North: PS2 Cross / Circle / Square / Triangle; the keyboard's Action / Cancel / Take cover /
-// Switch teams keys), {START}; the other pad buttons {LB} {RB} {LT} {RT} (PS2 L1 R1 L2 R2), {LSB} {RSB} (L3 R3),
+// Switch teams keys), {FACE} (turn the team: South, the keyboard's Facing key), {START}; the other pad buttons {LB} {RB} {LT} {RT} (PS2 L1 R1 L2 R2), {LSB} {RSB} (L3 R3),
 // {SELECT}, {LS} {RS} (the sticks), {DPAD} and {DUP} {DDOWN} {DLEFT} {DRIGHT}; and the PC's commands by their KeyMap
 // names ({ACTION_BUTTON}, {FACING}, {INDIRECT_FIRE} ...: the bound key, or the pad button that does the same).
 #include <cstdint>
@@ -57,10 +58,20 @@ void SetLabelState(uint32_t state);
 void SetKeyboard(bool keyboard);
 // Whether the `@touch` rows answer (the player uses the Android touch screen; they win over `@kbm`).
 void SetTouch(bool touch);
+// In a headset the `@hands` or `@vr` (controllers) rows answer before those.
+enum class Headset { None, Controllers, Hands };
+void SetHeadset(Headset headset);
+Headset InHeadset();
 // The key of a table row's name (CalcStrCRC, or the `0x` CRC) and whether it is an `@kbm` row.
 uint32_t KeyOf(std::string_view name, bool* keyboard);
 // Expands the tokens of `text` with the labeler (unknown tokens stay as written).
 std::u16string Expand(std::u16string_view text);
+
+// A lesson's spoken line (its subtitle, in the language of the level's records) names the pad's buttons. With touch or
+// the keyboard in use the say-<CODE> table's rows turn that into the names there, one after the other; with a pad the
+// line stays. `xbox`: the line is an Xbox or PC release's, whose pad has other names.
+// In a headset only that pad's names go (English), for lesson::wording() to find.
+std::u16string Spoken(int language, bool xbox, std::u16string line);
 
 // For tests and tools: parse one table (the embedded format) into `out`, keys as CalcStrCRC of the first field.
 // Returns the number of rows.

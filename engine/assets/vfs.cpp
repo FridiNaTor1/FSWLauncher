@@ -1,5 +1,6 @@
 // See vfs.h.
 #include "assets/vfs.h"
+#include "assets/fallback.h"
 
 #include <algorithm>
 #include <atomic>
@@ -504,18 +505,22 @@ std::vector<std::string> List(const fs::path& dir) {
 
 std::vector<uint8_t> FindAsset(uint32_t kind, const uint8_t key[32]) {
     auto m = Current();
-    if (!m) return {};
-    for (const auto& lib : m->layers)
-        if (auto i = lib->findAsset(kind, key)) {
+    if (m) {
+        for (const auto& lib : m->layers) {
+            auto i = lib->findAsset(kind, key);
+            if (!i) continue;
             auto f = lib->open(*i);
             std::vector<uint8_t> out(f->size());
             if (!f->read(0, out.data(), out.size())) return {};
             return out;
         }
+    }
+    if (auto* lookup = ScopedAssetFallback::For(kind); lookup && gOverridesEnabled) return (*lookup)(key);
     return {};
 }
 
 bool HasAssets(uint32_t kind) {
+    if (ScopedAssetFallback::For(kind) && gOverridesEnabled) return true;
     auto m = Current();
     if (!m) return false;
     auto it = m->assetKinds.find(kind);

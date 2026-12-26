@@ -49,6 +49,8 @@ class Effect {
 public:
     virtual ~Effect() = default;
     virtual void PrepareRender() {}
+    virtual bool PreparesPicture() const { return false; }  // PrepareRender only makes what Render draws
+    virtual bool ReadsPose() const { return false; }        // the next PrepareRender starts from an object's drawn pose
     virtual bool Update(float dt) = 0;  // false: remove
     virtual void Render(scene::Scene& scene, render::DisplayList& list, scene::RenderStats* st) const = 0;
 };
@@ -70,6 +72,7 @@ private:
     uint8_t m_alpha0 = 150;     // +0x3c (the near end's alpha)
     uint8_t m_alpha1 = 50;      // +0x3d (the far end's)
     uint8_t m_drawAlpha1 = 50;  // +0x3d as Render reads it before its fade
+    render::Thing m_which;      // (the port: DisplayList::recordMoving)
 };
 
 // CExplosion::TYPE: 0 / 1 M67 ground / air, 2 / 3 the M203's, 4 tank shell on a building, 5 mortar, 6 / 7 RPG air /
@@ -121,6 +124,7 @@ public:
                 std::function<scene::Mat4()> objectWorld = {});
     ~BloodSplash() override;
     void PrepareRender() override;
+    bool ReadsPose() const override { return m_pending && DropDue(); }
     bool Update(float dt) override;
     void Render(scene::Scene&, render::DisplayList&, scene::RenderStats*) const override {}
     static int Count();  // gp-0x6a44: the live splashes (AllowNonKillSpash < 6, AllowKillSpash < 11)
@@ -130,6 +134,7 @@ public:
     float time = 0, life = 45.0f;  // +0x20, +0x24
 
 private:
+    bool DropDue() const { return m_objectWorld && time < (kill ? 1.5f : 1.0f) && 0.24f < time - m_lastDrop; }
     std::function<scene::Mat4()> m_objectWorld;
     float m_lastDrop = 0.0f;
     int m_frame = 0;
@@ -154,6 +159,7 @@ public:
     // RenderBuffered 0x180290 (ProcessGame, after CParticleManager::Render, before CSceneManager::RenderAll): the
     // second list's Render(camera) into the scene; `camera` = the video camera's world matrix
     void RenderBuffered(scene::Scene& scene, const scene::Mat4& camera);
+    bool ReadsPoses() const;  // any effect's ReadsPose
     // the second list (+0xc..+0x14): CEmitter::ParseAndCreate's paper and leaf emitters
     void AddEmitter(std::unique_ptr<AmbientEffect> e) { m_emitters.push_back(std::move(e)); }
     void AddBirdEmitter(game::ZeroWorld& world, const game::LevelEmitter& emitter) { m_birds.AddEmitter(world, emitter); }
@@ -168,7 +174,9 @@ public:
     }
     const std::vector<std::unique_ptr<AmbientEffect>>& Emitters() const { return m_emitters; }
     // FireGun(from, to, tracers, TItem, -): false for a zero-length shot
-    bool FireGun(const scene::Vec3& from, const scene::Vec3& to, bool tracers, uint32_t item);
+    // `muzzle`, `ahead`: where the flash is, if the gun is seen in a headset's player's own hands
+    bool FireGun(const scene::Vec3& from, const scene::Vec3& to, bool tracers, uint32_t item, const scene::Vec3* muzzle = nullptr,
+                 const scene::Vec3* ahead = nullptr);
     static bool BulletSphereHit(const scene::Vec3& from, const scene::Vec3& to, float radius, const scene::Vec3& centre);
     // BulletHit(shooter's end, hit, -, TItem, hit object, normal, CMATERIAL_POLY, TBodyPart, -): `hitObject` false =
     // nothing hit (no effect); `objectWorld` gives the hit object's world matrix for the flesh effect

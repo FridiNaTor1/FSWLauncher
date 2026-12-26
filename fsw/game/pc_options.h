@@ -14,6 +14,8 @@
 //   +0x26c Bloom (bool)                          ProcessBloomInfo 0x101e2ec0: CScreenBloom off when 0
 //   +0x26d (bool, High preset only)              Render_Xbox: DynamicLightsControl, point lights in FUN_1045ded0
 // PC High = the PS2 build for every switch the port has (the PS2 code has no such settings).
+#include "dev_switch.h"
+#include "intro/start_film.h"
 #include <optional>
 #include <string>
 
@@ -92,10 +94,10 @@ struct PcOptions {
     // DeleteOldestRagDoll 0x14dee0 (the oldest dead body leaves the physics world and keeps its pose), at the PC's
     // count (15, CRagdoll::Setup 0x100a02b0). Off: no limit (every body stays simulated). Frozen bodies no longer
     // stop rays or take impulses, so it is part of the co-op content version.
-#if defined(__vita__) || defined(__ANDROID__)
+#ifdef __vita__
     bool bodyLimit = true;
 #else
-    bool bodyLimit = false;
+    bool bodyLimit = fsw::Handheld();
 #endif
     // QoL: the picture's horizontal field of view at 4:3, in degrees (wider screens add to the sides as before). Both
     // builds' cameras are 80 degrees (CCameraManagerImp::Setup: SetZoom(1.3962634, ...)), but the PS2 port's
@@ -114,6 +116,10 @@ struct PcOptions {
     // reflection, added). (2) The PC-only props (the PC's own extra scenery, game/pc_art.h): shown on PC levels, hidden
     // with Off. Neither changes gameplay (collision, cover and navigation are the PS2 data on every install).
     PcArt pcArt = PcArt::Auto;
+    // On the touch screen the lessons show what to touch (ui/touch_hints.h, Controls > "Touch hints")
+    bool touchHints = true;
+    // The films before the title: the port's own (engine/intro), the publisher's and the studio's logos, or none
+    StartFilm startFilm = StartFilm::New;
 
     void setQuality(Quality value);
     Quality quality() const;
@@ -125,7 +131,8 @@ struct PcOptions {
                visibleFlies == o.visibleFlies && burningBuildings == o.burningBuildings &&
                fasterAiAwareness == o.fasterAiAwareness && bodyLimit == o.bodyLimit && fieldOfView == o.fieldOfView &&
                pcArt == o.pcArt &&
-               originalMenuArt == o.originalMenuArt;
+               originalMenuArt == o.originalMenuArt && touchHints == o.touchHints &&
+               startFilm == o.startFilm;
     }
 };
 
@@ -157,7 +164,7 @@ void SetPreferredOptions(PcOptions options, bool online);
 // high | low | highest, bloom = 1 | 0, hud_aspect = 4:3 | 16:9 | 16:10 | screen, original_menu_art = 0 | 1,
 // field_of_view = 75..105 (degrees); [extras] stressed_voices = 1 | 0, lasting_bullet_holes = 1 | 0,
 // visible_flies = 1 | 0, burning_buildings = 1 | 0, faster_ai_awareness = 0 | 1, body_limit = 0 | 1,
-// pc_art = auto | on | off.
+// pc_art = auto | on | off, start_film = new | original | off.
 // A missing or unknown value keeps the default.
 PcOptions ReadOptions(const ini::Document& doc);
 void WriteOptions(const PcOptions& o, ini::Document& doc);

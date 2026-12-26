@@ -5,15 +5,17 @@
 #include <atomic>
 #include <charconv>
 #include <condition_variable>
+#include <cstdio>
 #include <cstdlib>
 #include <mutex>
 #include <string_view>
 #include <thread>
 #ifdef __vita__
-#include <cstdio>
 #include <psp2/kernel/cpu.h>
 #include <psp2/kernel/threadmgr.h>
 #include "platform/vita_perfstats.h"
+#else
+#include "platform/stand_still.h"
 #endif
 #if defined(__linux__) && !defined(__ANDROID__)
 #include <sched.h>
@@ -21,7 +23,7 @@
 
 namespace fsw::render {
 inline constexpr unsigned maxThreads = 8;
-enum class WorkerRole { Helper, Commands };
+enum class WorkerRole { Helper, Commands, Poses };
 
 inline unsigned threadLimit(std::string_view value, unsigned available, unsigned limit = maxThreads) {
     limit = std::clamp(limit, 1u, maxThreads);
@@ -56,7 +58,7 @@ inline void bindLane(unsigned lane, WorkerRole role = WorkerRole::Helper) {
         const int rc = priority < 0 ? priority : sceKernelChangeThreadPriority(id, priority - 1);
         if (rc < 0) std::fprintf(stderr, "render helper priority refused (0x%08x)\n", unsigned(rc));
     }
-    fsw::vita::perf::registerThread(recordingCommands ? "gxm" : names[lane]);
+    fsw::vita::perf::registerThread(recordingCommands ? "gxm" : role == WorkerRole::Poses ? "poses" : names[lane]);
     std::fprintf(stderr, "render lane %u thread %x affinity %x priority %d%s\n", lane, unsigned(id),
                  unsigned(result < 0 ? result : sceKernelGetThreadCpuAffinityMask(id)),
                  sceKernelGetThreadCurrentPriority(), recordingCommands ? " (GXM)" : "");
@@ -158,6 +160,7 @@ public:
             pending = false;
         }
 #else
+        const standstill::Place place("a helper thread's job");
         std::unique_lock lock(mutex);
         changed.wait(lock, [this] { return !job; });
         pending = false;
@@ -179,7 +182,9 @@ public:
 #ifdef __vita__
                     bindLane(lane, role);
 #else
-                    (void)lane;
+                    char name[16];
+                    std::snprintf(name, sizeof name, "helper %u", lane);
+                    standstill::name(name);
                     (void)role;
 #endif
                     loop();

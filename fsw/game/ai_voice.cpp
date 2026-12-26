@@ -1,3 +1,4 @@
+#include "dev_switch.h"
 #include "game/dev_squad.h"
 #include "game/ai_voice.h"
 
@@ -258,7 +259,7 @@ bool CAIVOManager::RadioCall::Update(float dt, const std::shared_ptr<CSoundSourc
 
 // CAIVOBucket::Activate (0x241cc0): buckets without subscribers retain their level at the threshold.
 void CAIVOManager::Activate(Bucket& bucket) {
-    static const bool devBuckets = std::getenv("FSW_DEV_VOBUCKETS") != nullptr;  // dev only
+    static const bool devBuckets = fsw::DevSwitch("FSW_DEV_VOBUCKETS") != nullptr;  // dev only
     if (devBuckets)
         MMI::BootLog("vo bucket: v=%u %08x subscribers %zu soldier %08x", unsigned(MMI::BOLTVBlankCount), bucket.type,
                      bucket.subscribers.size(), bucket.lastEvent.soldier ? bucket.lastEvent.soldier->name : 0u);

@@ -1,14 +1,21 @@
 # The launcher window: GLFW 3.4 (downloaded, pinned by hash, as in SafeHouse), Dear ImGui + its GLFW / OpenGL 3
 # backends and glad (third_party/), stb_image / stb_image_write (third_party/stb).
-include(FetchContent)
-set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
-set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
-FetchContent_Declare(glfw
-  URL https://codeload.github.com/glfw/glfw/tar.gz/refs/tags/3.4
-  URL_HASH SHA256=c038d34200234d071fae9345bc455e4a8f2f544ab60150765d7704e08f3dac01)
-FetchContent_MakeAvailable(glfw)
+# Android (`launcher`, the library of MainActivity): GLFW's interface over SDL (android/glfw_sdl.cpp) and OpenGL ES 3.
+if(ANDROID)
+  add_library(glfw INTERFACE)
+  target_include_directories(glfw SYSTEM INTERFACE ${PROJECT_SOURCE_DIR}/third_party/glfw/include)
+  target_link_libraries(glfw INTERFACE GLESv3)
+else()
+  include(FetchContent)
+  set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+  set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+  set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+  set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
+  FetchContent_Declare(glfw
+    URL https://codeload.github.com/glfw/glfw/tar.gz/refs/tags/3.4
+    URL_HASH SHA256=c038d34200234d071fae9345bc455e4a8f2f544ab60150765d7704e08f3dac01)
+  FetchContent_MakeAvailable(glfw)
+endif()
 
 set(fsw_tp ${PROJECT_SOURCE_DIR}/third_party)
 add_library(fsw_ui_deps STATIC
@@ -36,7 +43,7 @@ set(fsw_assets
   "font_mono|launcher/assets/fonts/ShareTechMono-Regular.ttf"
   "logo_fsw|launcher/assets/games/fsw.png"
   "logo_tenhammers|launcher/assets/games/fswth.png"
-  "logo_warriorspy|tools/brand/png/warriorspy-horizontal.png"
+  "logo_warriorspy|launcher/assets/warriorspy.png"
   "icon_16|dist/linux/icons/hicolor/16x16/apps/fsw-launcher.png"
   "icon_32|dist/linux/icons/hicolor/32x32/apps/fsw-launcher.png"
   "icon_48|dist/linux/icons/hicolor/48x48/apps/fsw-launcher.png"
@@ -64,8 +71,21 @@ foreach(entry IN LISTS fsw_assets)
 endforeach()
 
 find_package(Threads REQUIRED)
-add_executable(fsw-launcher
-  ${PROJECT_SOURCE_DIR}/launcher/main.cpp
+if(ANDROID)
+  set(fsw_launcher_target launcher)
+  add_library(launcher SHARED ${PROJECT_SOURCE_DIR}/android/glfw_sdl.cpp ${PROJECT_SOURCE_DIR}/android/launcher_platform.cpp
+    ${PROJECT_SOURCE_DIR}/engine/platform/screen_keyboard.cpp)
+  target_link_libraries(launcher PRIVATE SDL2::SDL2)
+  # (only SDL_main is called from outside; unreferenced game code goes)
+  target_link_options(launcher PRIVATE "LINKER:--exclude-libs,ALL")
+else()
+  set(fsw_launcher_target fsw-launcher)
+  add_executable(fsw-launcher ${PROJECT_SOURCE_DIR}/launcher/main.cpp ${PROJECT_SOURCE_DIR}/launcher/ui/platform.cpp)
+endif()
+if(FSW_RELEASE_BUILD)
+  target_sources(${fsw_launcher_target} PRIVATE ${PROJECT_SOURCE_DIR}/engine/dev_switch_off.cpp)
+endif()
+target_sources(${fsw_launcher_target} PRIVATE
   ${PROJECT_SOURCE_DIR}/launcher/core/process.cpp
   ${PROJECT_SOURCE_DIR}/launcher/ui/app.cpp
   ${PROJECT_SOURCE_DIR}/launcher/ui/assets.cpp
@@ -74,11 +94,11 @@ add_executable(fsw-launcher
   ${PROJECT_SOURCE_DIR}/launcher/ui/theme.cpp
   ${PROJECT_SOURCE_DIR}/launcher/ui/stb_write.cpp
   ${fsw_asset_headers})
-target_include_directories(fsw-launcher PRIVATE ${PROJECT_SOURCE_DIR}/launcher ${fsw_gen})
-target_compile_definitions(fsw-launcher PRIVATE FSW_LAUNCHER_GUI=1)
-target_link_libraries(fsw-launcher PRIVATE fsw_launcher_core fsw_ui_deps Threads::Threads)
+target_include_directories(${fsw_launcher_target} PRIVATE ${PROJECT_SOURCE_DIR}/launcher ${fsw_gen})
+target_compile_definitions(${fsw_launcher_target} PRIVATE FSW_LAUNCHER_GUI=1)
+target_link_libraries(${fsw_launcher_target} PRIVATE fsw_launcher_core fsw_ui_deps Threads::Threads)
 if(NOT MSVC)
-  target_compile_options(fsw-launcher PRIVATE -Wall -Wextra)
+  target_compile_options(${fsw_launcher_target} PRIVATE -Wall -Wextra)
 endif()
 if(WIN32)
   target_link_libraries(fsw-launcher PRIVATE shell32 ole32)

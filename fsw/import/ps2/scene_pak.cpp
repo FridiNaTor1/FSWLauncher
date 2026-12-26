@@ -1,6 +1,7 @@
 #include "import/ps2/scene_pak.h"
-#ifdef __vita__
 #include "main/level.h"
+#ifndef __vita__
+#include "prepared/level.h"
 #endif
 
 #include <cstdio>
@@ -191,8 +192,8 @@ scene::SceneTexture MakeTexture(const MMI::TEXTURE& tex, const MMI::LayerSetup& 
         st.id = render::Textures().retain(level->textures[index]);
     }
 #else
-    (void)pak;
-    (void)index;
+    if (pak && prepared::current(*pak) && unsigned(index) < CurrentLevel()->textures.size())
+        st.id = render::Textures().retain(CurrentLevel()->textures[index]);
 #endif
     if (!st.id) {
         fsw::gs::LocalMemory gs;
@@ -423,6 +424,12 @@ ScenePakResult BuildScene(const PakView& pak, scene::Scene* sc, bool withTexture
                 return;
             }
             auto& known = shadowOf[rec];
+#ifndef __vita__
+            if (!known && p.shadow) {
+                known = p.shadow;
+                ++res.shadowVolumes;
+            }
+#endif
             if (!known) {
                 auto g = std::make_shared<scene::ShadowVolumeGeometry>();
                 import::ps2::ShadowRecordStats sst;
@@ -445,6 +452,23 @@ ScenePakResult BuildScene(const PakView& pak, scene::Scene* sc, bool withTexture
             p.kind = type == 1 ? scene::PrimitiveKind::Skinned : scene::PrimitiveKind::Static;
             return;
         }
+        auto& known = geometryOf[rec];
+        auto geometryIndex = [&](const scene::MeshGeometry& g) {
+            size_t gi = 0;
+            while (gi < known.size() && !SameGeometry(*known[gi], g)) ++gi;
+            return gi;
+        };
+#ifndef __vita__
+        if (p.geometry) {
+            // First-use ordering and colour-dependent compaction can
+            // split instances. Compare the final streams before sharing.
+            const size_t gi = geometryIndex(*p.geometry);
+            if (gi == known.size()) known.push_back(p.geometry);
+            else p.geometry = known[gi];
+            coloursOf[key] = {p.colours, gi};
+            return;
+        }
+#endif
         auto geo = std::make_shared<scene::MeshGeometry>();
         auto col = std::make_shared<scene::MeshColours>();
         bool ok = false;
@@ -469,13 +493,14 @@ ScenePakResult BuildScene(const PakView& pak, scene::Scene* sc, bool withTexture
             p.error = "invalid static mesh indices or colours";
             return;
         }
-        auto& known = geometryOf[rec];
-        size_t gi = 0;
-        while (gi < known.size() && !SameGeometry(*known[gi], *geo)) ++gi;
+        const size_t gi = geometryIndex(*geo);
         if (gi == known.size()) {
             geo->vertices.shrink_to_fit();
             geo->indices.shrink_to_fit();
             geo->runs.shrink_to_fit();
+            // On the handheld the first visibility pass needs the box.
+            // Read the final compacted positions while they are hot.
+            if (type == 0 && render::clipRigidMeshes) geo->measureBounds();
             known.push_back(std::move(geo));
         }
         col->rgba.shrink_to_fit();
@@ -494,6 +519,11 @@ ScenePakResult BuildScene(const PakView& pak, scene::Scene* sc, bool withTexture
             if (desc) res.descriptors.emplace(desc, std::make_pair(int(sc->meshes.size()), int(m.prims.size())));
             scene::Primitive p;
             p.material = material(mat);
+#ifndef __vita__
+            // Consume one record per descriptor, including empty and immediate
+            // slots. Use the same source identities below for buffer sharing.
+            if (auto* level = prepared::current(pak)) level->primitive(p);
+#endif
             if (rd.Has(desc, 0x20)) {
                 p.descFlags = rd.U32(desc + 0xc);
                 p.lighting = uint16_t(rd.U32(desc + 0x14) >> 17 & 0x3fff);
@@ -632,7 +662,7 @@ ScenePakResult BuildScene(const PakView& pak, scene::Scene* sc, bool withTexture
     return res;
 }
 
-bool LoadSceneLightmap(const std::vector<uint8_t>& file, scene::Scene* sc, std::string* error) {
+bool LoadSceneLightmap(std::span<const uint8_t> file, scene::Scene* sc, std::string* error) {
     constexpr size_t kClut = 0xe4, kPixels = 0x4e4, kSide = 512;
     if (file.size() < kPixels + kSide * kSide) {
         if (error) *error = "lightmap file too short";

@@ -689,6 +689,13 @@ void CCinematicManager::Update(float dt) {
     }
 }
 
+// the lockout of Alpha 0x61404271, Bravo 0x65815fc6 and 0x68c2791f (when it exists)
+constexpr uint32_t kFireTeams[] = {0x61404271u, 0x65815fc6u, 0x68c2791fu};
+
+bool CCinematicManager::HoldsReactions(const CAITeam* team) const {
+    return cineractive && team && std::find(std::begin(kFireTeams), std::end(kFireTeams), team->crc) != std::end(kFireTeams);
+}
+
 // 0x17e928: a slowed casualty cinematic preserves the current orders and ambient VO.
 void CCinematicManager::SetCineractiveMode(bool on) {
     // 0x17e928 runs its whole body on every call (StartCinematic, the scene's NORMALMODE / CINEMAMODE rows, the end
@@ -697,8 +704,7 @@ void CCinematicManager::SetCineractiveMode(bool on) {
     auto* voice = CAIVOManager::Get();
     coop::ForEachView([&] { CHUDCmd::Get()->SetCineractiveMode(on); });
     cineractive = on;  // +0x50
-    // the lockout of Alpha 0x61404271, Bravo 0x65815fc6 and 0x68c2791f (when it exists)
-    for (const uint32_t crc : {0x61404271u, 0x65815fc6u, 0x68c2791fu})
+    for (const uint32_t crc : kFireTeams)
         if (auto* team = ai->GetTeamByCRC(crc)) team->SetSelfPreservationLockoutDeep(on);
 
     // on and not slowed (+0x3d): the actor's team kills its actions (vtable slot 0x74 (1, 0, 0) and
@@ -716,7 +722,7 @@ void CCinematicManager::SetCineractiveMode(bool on) {
     // the role characters (FindCharacterIDByRole 4, 2, 1, 3 of the three fire teams): +0x98 bits 34 and 18 = !on;
     // CHumanScript::SetInvincibility(on) unless the scene is slowed (+0x3d) or was started without +0x68
     constexpr uint64_t kRoleFlags = (1ull << 34) | (1ull << 18);
-    for (const uint32_t team : {0x61404271u, 0x65815fc6u, 0x68c2791fu})
+    for (const uint32_t team : kFireTeams)
         for (const int role : {4, 2, 1, 3})
             if (auto* soldier = script::FindCharacterByRole(role, team)) {
                 if (on) soldier->flags98 &= ~kRoleFlags;

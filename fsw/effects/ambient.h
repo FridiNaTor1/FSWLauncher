@@ -69,6 +69,7 @@ struct MshParticle {
     float flip = 0;          // +0x44 paper
     float spin = 0;          // +0x48 paper
     float axis[3] = {1, 0, 0};  // +0x4c / +0x50 / +0x54 paper: flip axis (-+0x54, 0, +0x4c)
+    uint32_t which = 0;      // (the port: render::PoseId::which)
 };
 
 // CEffect (CEffectsManager's +0xc list: Update(dt) false = remove; Render in RenderBuffered)

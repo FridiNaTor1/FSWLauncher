@@ -1,5 +1,7 @@
 #include "platform/frame_profile.h"
+#include "game/late_camera.h"
 #include "game/mission.h"
+#include "game/partner_avatar.h"
 #include "game/prop_occlusion.h"
 #include "render/workers.h"
 #include "main/motion_patch.h"
@@ -9,8 +11,10 @@
 #include <cstdio>
 #include <unordered_map>
 
+#include "assets/trace.h"
 #include "effects/camera_gfx.h"
 #include "effects/effects_level.h"
+#include "effects/effects_manager.h"
 #include "effects/fog_of_war.h"
 #include "effects/particle_storm.h"
 #include "game/ai_cellmap.h"
@@ -45,6 +49,11 @@
 #include "platform/vita_parts.h"
 
 namespace fsw::game {
+
+MissionLevel::~MissionLevel() {
+    poses.Finish();
+    ForgetAnimationSets(&sets);
+}
 
 const CGameObject* MissionLevel::ObjectOf(int node) const {
     for (const auto& o : sim.objects)
@@ -248,57 +257,78 @@ void DrawMission(MissionLevel& m, render::DisplayList& list, const render::Frame
     sc.farPlane = far;
     sc.cameraCuts = cameraCuts;
     sc.SetCamera(camera.View(far));
+#ifndef __vita__
+    late::Capture(sc, camera.local, draw);
+#endif
     if (!draw) sky::RememberFlatView();
     // ProcessGame's drawing before CSceneManager::RenderAll: CParticleManager::Render, CEffectsManager::RenderBuffered
     // (the video camera)
     const scene::Mat4 cam = camera.local;
     PropOcclusion volumes;
-    const bool overlap = sc.cull && m.data.occluders.size() >= 32 && render::threadCount() > 1 &&
+    // An undrawn tick keeps only what the simulation reads. A blood drop still falls from the drawn pose.
+    const bool upkeep = !draw && scene::undrawnUpkeep && !assettrace::Enabled();
+    const bool readsPoses = effects::EffectsManager::Get()->ReadsPoses();
+    const bool posed = !upkeep || readsPoses;
+    const bool inView = draw && scene::poseInView && sc.cull && !readsPoses && !assettrace::Enabled();
+    std::vector<CAnimObject*> restore;  // those whose bones hold a pose that is only for the picture
+    const bool overlap = !upkeep && sc.cull && m.data.occluders.size() >= 32 && render::threadCount() > 1 &&
                          PropOcclusion::Needed(m.sim);
+    // Only on presented frames and only when the level has no
+    // authored boxes. The simulation always uses the WLD records.
+    const bool hides = draw && scene::occludeRigidMeshes && scene::occlusionBuffer;
+    const bool drawOnly = hides && sc.cull && m.data.occluders.empty() && !m.drawBoxes.empty() &&
+                          render::threadCount() > 1;
     sc.preSubmit = [&] {
         // Render has now set the view width used by BoxVisible. Projection
         // needs no live transforms, so it can run alongside the ordered
         // bone writes. Join before particles or sky can change scene state.
-        {
+        if (posed) {
             profile::Scope timer(profile::Poses);
             auto poses = [&] {
-                FSW_VITA_TICK(PoseSetup, for (auto* a : m.sim.objects.Animated()) a->ApplyPose(m.world, true));
-                FSW_VITA_TICK(Fades, SetHumanRender(m));
+                FSW_VITA_TICK(PoseSetup, for (auto* a : m.sim.objects.Animated()) {
+                    if (inView && a->OutOfView(sc)) continue;
+                    a->inPicture = inView;
+                    a->ApplyPose(m.world, true);
+                    if (!a->visualPose.empty()) restore.push_back(a);
+                });
+                if (!upkeep) FSW_VITA_TICK(Fades, SetHumanRender(m));
             };
-            if (overlap) {
+            if (overlap || drawOnly) {
                 const bool borrow = render::threadCount() >= 3 && render::helpers()[0].outstanding();
                 render::parallel(2, [&](unsigned lane) {
-                    if (lane) volumes.Build(sc, m.data, cam.Translation(), false);
+                    if (lane) volumes.Build(sc, drawOnly ? m.drawBoxes : m.data.occluders, cam.Translation(), false);
                     else poses();
                 }, borrow);
             } else poses();
         }
         // Only reuse hulls already built alongside poses. Apply still
         // tests the restored simulation transforms after submission.
-        if (draw && overlap && scene::occludeRigidMeshes)
-            volumes.CollectDrawOccluders(sc, cam.Translation());
+        if (hides && (overlap || drawOnly)) volumes.CollectDrawOccluders(sc);
         effects::SubmitParticles(sc, cam);
     };
     // RenderAll's step: the frame time of the ProcessGame that ran before this picture (0 for a picture drawn again
     // without one: the pause menu's)
     const float step = m.renderStep;
     m.renderStep = 0.0f;
+    avatar::Partner partner;
     sc.updateLighting = [&] {
         auto* manager = CSceneManager::Get();
+        if (upkeep) return manager->AgeLights(m.world, step);
         manager->UpdateDetail(m.world, camera.local, camera.zoom, opt.environmentHigh);
         manager->UpdateLighting(m.world, step);
+        if (draw && coop::PartnerVR()) partner.install(m.world);
     };
     sc.Render(list, layout, st, draw);
+    partner.restore(m.world);
     sc.drawOccluders.clear();
     sc.preSubmit = nullptr;
     sc.updateLighting = nullptr;
     // The next view and the next tick must both start from simulation locals.
-    {
+    if (posed) {
         FSW_VITA_PART(Restore);
-        for (auto* a : m.sim.objects.Animated())
-            if (!a->visualPose.empty()) a->ApplyPose(m.world);
+        for (auto* a : restore) a->ApplyPose(m.world);
     }
-    { FSW_VITA_PART(Visibility); m.sim.flags.UpdateVisibility(sc); }
+    { FSW_VITA_PART(Visibility); m.sim.flags.UpdateVisibility(sc, upkeep); }
     {
         FSW_VITA_PART(Occlusion);
         if (overlap) volumes.Apply(m.sim, m.world);
@@ -356,7 +386,7 @@ std::string DumpLitObjects(MissionLevel& m) {
         const CGameObject* g = m.ObjectOf(o.node);
         const char* kind = g ? g->Kind() : "CLODObject";
         const scene::Vec3 p = m.world.World(o.node).Translation();
-        std::snprintf(line, sizeof line, "%zu %s 0x%08x 0x%x %.4f %.4f %.4f\n", i, kind, m.world.NodeAt(o.node).nameCrc,
+        std::snprintf(line, sizeof line, "%u %s 0x%08x 0x%x %.4f %.4f %.4f\n", unsigned(i), kind, m.world.NodeAt(o.node).nameCrc,
                       o.flags, double(p.x), double(p.y), double(p.z));
         s += line;
     }

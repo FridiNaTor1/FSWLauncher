@@ -11,8 +11,11 @@
 // alpha / 0x80 clamped to 1. Coefficients above 1.0 clamp to 1.0 (`BlendDesc::exact` false when the equation itself
 // needs a factor Vulkan's fixed blend cannot give).
 #include <cstdint>
+#include <span>
 
 namespace fsw::render {
+
+struct MeshUniforms;
 
 enum class BlendFactor : uint8_t { Zero, One, SrcAlpha, OneMinusSrcAlpha, DstAlpha, OneMinusDstAlpha, Constant, OneMinusConstant };
 enum class BlendOp : uint8_t { Add, Subtract, ReverseSubtract };
@@ -97,6 +100,9 @@ bool AlphaTestCanPass(CompareOp test, uint32_t ref);
 // The lowest pixel alpha (0..255) of a draw from the lowest vertex and texel alphas, through the texture function
 // (TEX0.TFX / TCC; the two-layer combines: 0, unknown)
 uint32_t LowestPixelAlpha(bool textured, bool combine, TexFunc func, bool texAlpha, uint32_t colour, uint32_t texel);
+// The lowest vertex alpha (0..255) a mesh draw's program writes (platform/shaders/mesh.vert) for vertex colours whose
+// alpha is `vertex` or more: `rows` are its merged objects', `layer` replaces their pass when not 0
+uint32_t LowestMeshAlpha(std::span<const MeshUniforms> rows, int32_t layer, uint32_t vertex);
 
 // Texture function on 8-bit values (the shader's formulas; used by tests)
 struct Rgba8 { uint32_t r = 0, g = 0, b = 0, a = 0; };

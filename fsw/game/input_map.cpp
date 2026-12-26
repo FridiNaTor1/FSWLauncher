@@ -9,6 +9,7 @@
 #include "ui/profile.h"
 #include "ui/ui_menu.h"
 #include "mmi/controller.h"
+#include "platform/point_input.h"
 #include "zero/input.h"
 
 namespace fsw::game {
@@ -243,7 +244,8 @@ bool CInputMapManager::Write(CBitStream& bits, ReplayInput& now, const ReplayInp
     };
     for (int i = 0; i < 56; ++i)
         if (changed(i)) ++digital;
-    const size_t required = (analog ? 3 + 22 * analog : 0) + (digital ? 3 + 8 * digital : 0);
+    const bool rifle = now.rifle != previous.rifle, point = now.point != previous.point;
+    const size_t required = (rifle ? 35 : 0) + (point ? 67 : 0) + (analog ? 3 + 22 * analog : 0) + (digital ? 3 + 8 * digital : 0);
     if (required && bits.Remaining() < required + 3) return false;
     now.axes = axes;
     if (analog) {
@@ -264,6 +266,17 @@ bool CInputMapManager::Write(CBitStream& bits, ReplayInput& now, const ReplayInp
             bits.WriteBit(--digital != 0);
         }
     }
+    if (rifle) {
+        bits.WriteBits(3, 3);
+        bits.WriteBits(now.rifle, 32);
+    }
+    if (point) {
+        // The rifle's tag: its word is 0 or has bit 31, a place has bit 30 instead. No place any more: that bit alone.
+        const uint64_t word = now.point ? now.point : input::point::set;
+        bits.WriteBits(3, 3);
+        bits.WriteBits(uint32_t(word >> 32), 32);
+        bits.WriteBits(uint32_t(word), 32);
+    }
     if (required) bits.WriteBits(0, 3);
     return true;
 }
@@ -278,6 +291,20 @@ bool CInputMapManager::Read(CBitStream& bits, ReplayInput& state, bool multiplay
         if (tag == 0) {
             state = next;
             return true;
+        }
+        if (tag == 3 && bits.Remaining() >= 32) {
+            const uint32_t word = bits.Read32Bits();
+            if (word >> 30 != 1) {
+                next.rifle = word;
+                continue;
+            }
+            if (bits.Remaining() < 32) {
+                bits.SeekBit(start);
+                return false;
+            }
+            next.point = uint64_t(word) << 32 | bits.Read32Bits();
+            if (next.point == input::point::set) next.point = 0;
+            continue;
         }
         if (tag != 4 && tag != 5) {
             const bool unchanged = bits.Position() == start + 3 && (tag == 1 || tag == 2 || tag == 6 || (multiplayer && tag == 7));

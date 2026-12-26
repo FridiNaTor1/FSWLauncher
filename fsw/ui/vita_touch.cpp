@@ -1,7 +1,5 @@
 #include "ui/vita_touch.h"
 
-#include <algorithm>
-
 #include "game/camera.h"
 #include "game/hud_cmd.h"
 #include "game/hud_config.h"
@@ -31,62 +29,17 @@ std::array<Icon, kIcons> Controls::Layout(const Context& ctx, const fsw::vita::T
 }
 
 void Controls::Reset() {
-    m_tap.reset();
-    m_pulse = 0;
-    m_finger = {-1, -1};
-    m_flash = {};
-    m_seenCount = 0;
-    for (auto& icon : m_icons) icon.pressed = false;
+    m_rear.reset();
+    m_touch.reset();
 }
 
 uint16_t Controls::Update(const Context& ctx, const fsw::vita::Touches& touches, uint32_t nowMs,
                           const fsw::vita::TouchOptions& options) {
-    uint16_t bits = 0;
     // Facing: a rear tap in move mode presses L3 for a press and a release (CHUDMoveCursorState::HandleButton 0x1f8b38
     // toggles it on the button's up event)
-    const bool armed = options.rearFacing && ctx.mode == Mode::Move;
-    if (m_tap.update(touches.rear, nowMs, armed)) m_pulse = kPulseFrames;
-    if (!armed) m_pulse = 0;
-    if (m_pulse > 0) {
-        bits |= fsw::input::kL3;
-        --m_pulse;
-    }
-
-    const auto placed = Layout(ctx, options);
-    const fsw::vita::Panel& front = touches.front;
-    for (int i = 0; i < kIcons; ++i) {
-        Icon& icon = m_icons[size_t(i)];
-        const bool was = m_finger[size_t(i)] >= 0;
-        icon = placed[size_t(i)];
-        int holder = -1;
-        if (icon.shown) {
-            for (unsigned c = 0; c < front.count; ++c) {
-                const auto& t = front.contact[c];
-                const bool fresh = std::find(m_seen.begin(), m_seen.begin() + m_seenCount, t.id) ==
-                                   m_seen.begin() + m_seenCount;
-                if (t.id != m_finger[size_t(i)] && !fresh) continue;  // only a finger that went down here
-                const float dx = t.x * kScreenW - icon.x, dy = t.y * kScreenH - icon.y;
-                // a held finger keeps the icon while it stays near (twice the radius); a new one must land on it
-                const float reach = icon.r * (t.id == m_finger[size_t(i)] ? 2.0f : kHitScale);
-                if (dx * dx + dy * dy <= reach * reach) {
-                    holder = t.id;
-                    break;
-                }
-            }
-        }
-        m_finger[size_t(i)] = holder;
-        if (was && holder < 0) {
-            m_releasedMs[size_t(i)] = nowMs;
-            m_flash[size_t(i)] = true;
-        }
-        if (m_flash[size_t(i)] && nowMs - m_releasedMs[size_t(i)] > kFlashMs) m_flash[size_t(i)] = false;
-        if (!icon.shown) m_flash[size_t(i)] = false;
-        icon.pressed = holder >= 0 || m_flash[size_t(i)];
-        if (holder >= 0) bits |= icon.bit;
-    }
-    m_seenCount = 0;
-    for (unsigned c = 0; c < front.count && c < m_seen.size(); ++c) m_seen[m_seenCount++] = front.contact[c].id;
-    return bits;
+    const bool facing = m_rear.update(touches.rear, nowMs, options.rearFacing && ctx.mode == Mode::Move);
+    const uint16_t bits = m_touch.update(Layout(ctx, options), touches.front, nowMs);
+    return facing ? uint16_t(bits | fsw::input::kL3) : bits;
 }
 
 namespace {

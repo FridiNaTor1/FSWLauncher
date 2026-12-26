@@ -54,6 +54,7 @@ bool Parser::parse(const std::string& command, const std::vector<std::string>& a
     if (command == "821") {
         list = std::exchange(partial, {});
         complete = true;
+        ++lists;
         return true;
     }
     if (command == "822" && args.size() == 4) {

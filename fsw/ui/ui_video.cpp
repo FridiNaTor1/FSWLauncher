@@ -11,6 +11,7 @@
 
 #include "bolt/bolt.h"
 #include "bolt/mmifile.h"
+#include "game/pc_options.h"
 #include "interface/crc.h"
 #include "main/location.h"
 #include "main/settings.h"
@@ -46,8 +47,9 @@ namespace {
 std::weak_ptr<MMI::IPUSTREAM> gIPU;
 TextureId gIPUTexture = 0;
 int gIPUTexW = 0, gIPUTexH = 0;
+bool gIPUPlanar = false;
 int gIPUFrameUploaded = -2;
-const MMI::IPUSTREAM* gIPUOwner = nullptr;
+std::weak_ptr<const MMI::IPUSTREAM> gIPUOwner;  // the one it is of (not by its address: the next film can lie there)
 
 // the video material (CVideoObject::_pMaterial: the IPU texture, modulate, RGBA, blend type 0)
 Material2D VideoMaterial(TextureId tex, int w, int h) {
@@ -60,13 +62,24 @@ Material2D VideoMaterial(TextureId tex, int w, int h) {
     return m;
 }
 
-void UploadIPU(const MMI::IPUSTREAM& s) {
-    if (s.CurrentFrame() == gIPUFrameUploaded && gIPUOwner == &s) return;
-    if (!gIPUTexture || gIPUTexW != s.Width() || gIPUTexH != s.Height()) {
+void UploadIPU(const std::shared_ptr<const MMI::IPUSTREAM>& stream) {
+    const MMI::IPUSTREAM& s = *stream;
+    if (s.CurrentFrame() == gIPUFrameUploaded && gIPUOwner.lock() == stream) return;
+    if (!gIPUTexture || gIPUTexW != s.Width() || gIPUTexH != s.Height() || gIPUPlanar != s.Planar()) {
         if (gIPUTexture) Textures().destroy(gIPUTexture);
+#ifdef __vita__
+        gIPUTexture = s.Planar() ? Textures().createPlanes(s.Width(), s.Height())
+                                 : Textures().createDynamic(s.Width(), s.Height());
+#else
         gIPUTexture = Textures().createDynamic(s.Width(), s.Height());
-        gIPUTexW = s.Width(), gIPUTexH = s.Height();
+#endif
+        gIPUTexW = s.Width(), gIPUTexH = s.Height(), gIPUPlanar = s.Planar();
     }
+#ifdef __vita__
+    if (s.Planar()) {
+        Textures().updatePlanes(gIPUTexture, s.Pixels());
+    } else
+#endif
     if (s.BytesPerPixel() == 4) {
         Textures().update(gIPUTexture, reinterpret_cast<const uint32_t*>(s.Pixels()));
     } else {
@@ -82,13 +95,15 @@ void UploadIPU(const MMI::IPUSTREAM& s) {
         Textures().update(gIPUTexture, px.data());
     }
     gIPUFrameUploaded = s.CurrentFrame();
-    gIPUOwner = &s;
+    gIPUOwner = stream;
 }
 
 
 bool gFullScreenVideo = false;  // TakeFullScreenVideo
 
-bool AnyButton() {
+}  // namespace
+
+bool AnyControllerButton() {
     for (int c = 0; c < 4; ++c) {
         const uint8_t* b = Input::ControllerButtons(c);
         if (!b) continue;
@@ -97,8 +112,6 @@ bool AnyButton() {
     }
     return false;
 }
-
-}  // namespace
 
 #ifndef __vita__
 static bool OpenMovie(fsw::media::Bink& movie, const std::filesystem::path& name) {
@@ -162,7 +175,7 @@ bool PlayMovie(const char* gamePath) {
     int tw = 0, th = 0;
     double clock = 0;           // seconds of movie shown
     size_t vblanks = 0, queued = 0;
-    bool stop = false, released = !AnyButton();
+    bool stop = false, released = !AnyControllerButton();
 #ifdef __vita__
     uint64_t presentUs = 0, waitUs = 0;  // dev timing for the summary line
     unsigned late = 0;                    // pictures shown more than one VBlank after their movie time
@@ -200,27 +213,32 @@ bool PlayMovie(const char* gamePath) {
             if (!MMI::WaitVSync()) { stop = true; return; }
             vblanks += 1;
             Input::Update();
-            const bool any = AnyButton();
+            const bool any = AnyControllerButton();
             if (!any) released = true;
             else if (released) { stop = true; return; }  // mmivCheckForButton
         }
     };
-    auto showFrame = [&](int64_t index, int w, int h, const uint8_t* rgba) {
+    // `picture`: RGBA, on the Vita the decoder's planes
+    auto showFrame = [&](int64_t index, int w, int h, const uint8_t* picture) {
         if (stop) return;
 #ifdef __vita__
         const uint64_t t0 = sceKernelGetProcessTimeWide();
 #endif
         if (!tex || tw != w || th != h) {
             if (tex) Textures().destroy(tex);
+#ifdef __vita__
+            tex = Textures().createPlanes(w, h);
+#else
             tex = Textures().createDynamic(w, h);
+#endif
             tw = w, th = h;
         }
 #ifdef __vita__
-        Textures().update(tex, reinterpret_cast<const uint32_t*>(rgba));
+        Textures().updatePlanes(tex, picture);
 #else
         // IPU colour conversion output: RGBA8 with alpha 0x80 (the GS's opaque)
         std::vector<uint32_t> px(size_t(w) * size_t(h));
-        std::memcpy(px.data(), rgba, px.size() * 4);
+        std::memcpy(px.data(), picture, px.size() * 4);
         for (uint32_t& p : px) p = (p & 0x00ffffffu) | 0x80000000u;
         Textures().update(tex, px.data());
 #endif
@@ -247,15 +265,10 @@ bool PlayMovie(const char* gamePath) {
     };
     bool ok = true;
 #ifdef __vita__
-    // the next picture decodes and converts on the movie's threads while this one is shown and held
-    // (AvcMovie::prefetch)
-    movie.prefetch();
     for (unsigned i = 0; i < movie.info.frames && !stop; ++i) {
         if (!movie.take()) { ok = false; break; }
-        movie.prefetch();
-        showFrame(i, movie.info.width, movie.info.height, reinterpret_cast<const uint8_t*>(movie.pixels.data()));
+        showFrame(i, movie.info.width, movie.info.height, movie.planes());
     }
-    movie.take();
 #else
     if (pc) {
         while (!stop && bink.frame+1 < bink.frames) {
@@ -273,17 +286,19 @@ bool PlayMovie(const char* gamePath) {
     if (const uint32_t n = movie.pictures) {
         const double wall = double(sceKernelGetProcessTimeWide() - startUs) / 1000.0;
         MMI::BootLog("PlayMovie(%s): %ux%u, %u of %u pictures in %.0f ms (%.1f fps, movie %.3f); ms per picture "
-                     "decode %.2f copy %.2f convert %.2f upload+present %.2f vblank-wait %.2f; %u late, %.0f ms behind at the end; "
+                     "decode %.2f copy %.2f wait %.2f upload+present %.2f vblank-wait %.2f; %u late, %.0f ms behind at the end; "
                      "longest gap %.1f ms, %u gaps over 1.5 picture times",
                      gamePath, unsigned(movie.info.width), unsigned(movie.info.height), n, unsigned(movie.info.frames),
                      wall, n * 1000.0 / wall, fps, movie.decodeUs / 1000.0 / n, movie.copyUs / 1000.0 / n,
-                     movie.convertUs / 1000.0 / n, presentUs / 1000.0 / n, waitUs / 1000.0 / n, late, lagMs,
+                     movie.waitUs / 1000.0 / n, presentUs / 1000.0 / n, waitUs / 1000.0 / n, late, lagMs,
                      longestGapMs, longGaps);
     }
 #endif
     MMI::BootLog("PlayMovie(%s): %s after %zu VBlanks", gamePath, stop ? "stopped" : ok ? "ended" : "decode failed", vblanks);
     return true;
 }
+
+void (*gStartFilm)() = nullptr;
 
 namespace {
 std::vector<uint32_t> gDecoders;  // CVideoManager's decoder list (names in the video table, no duplicates)
@@ -356,6 +371,15 @@ void CVideoPlayer::Load(uint32_t video, bool once) {
         CSoundEngine::Get()->mmiaStopAllBOLTSources();
         CSoundEngine::Get()->mmiaStopAllSounds();
     }
+    // THQ, Pandemic, Mass Media: the films before the title, in this order
+    if (m_index <= fsw::FindVideo("MMI.STREAM")) {
+        const auto film = fsw::game::Options().startFilm;
+        if (film == fsw::StartFilm::Off) return;
+        if (film == fsw::StartFilm::New && gStartFilm) {
+            if (m_index == 0) gStartFilm();
+            return;
+        }
+    }
     // QoL (language packages): the current language's own copy of a full-screen movie (the PS2 Europe attract loop
     // per language), on any install and platform (the Vita's prepared data holds it converted under the same path)
     if (v.type == 0) {
@@ -393,7 +417,7 @@ void CVideoPlayer::Load(uint32_t video, bool once) {
         } else {
             auto frames = std::make_shared<fsw::vita::AvcFrames>();
             frames->name = v.name;
-            if (!frames->open(base, info.width, info.height, info.frames, 4)) return;
+            if (!frames->open(base, info.width, info.height, info.frames)) return;
             decoder = [frames](int i, uint8_t* out) { return frames->decode(i, out); };
             m_audio = std::make_unique<MMI::AudioSample>();
             m_audio->info.rate = fsw::audio::Mixer::kOutputRate;
@@ -406,7 +430,8 @@ void CVideoPlayer::Load(uint32_t video, bool once) {
             };
         }
         auto stream = std::make_shared<MMI::IPUSTREAM>();
-        if (!stream->OpenFrames(info.width, info.height, info.frames, float(info.rate) / info.scale, std::move(decoder)))
+        if (!stream->OpenFrames(info.width, info.height, info.frames, float(info.rate) / info.scale,
+                                std::move(decoder), !v.panelReel()))
             return;
         stream->SetLoop(!once);
         m_stream = stream;
@@ -479,11 +504,10 @@ void CVideoPlayer::Load(uint32_t video, bool once) {
         auto frames = std::make_shared<fsw::vita::AvcFrames>();
         frames->name = v.name;
         if (frames->open(MMI::GetBOLTPath() / fsw::vita::ipuMoviePath(v.name), s->Width(), s->Height(),
-                         s->NumFrames(), s->BytesPerPixel()) &&
-            s->SetFrameDecoder([frames](int frame, uint8_t* output) { return frames->decode(frame, output); },
-                               s->BytesPerPixel()))
-            MMI::BootLog("CVideoObject::Load: %s from the prepared AVC (%dx%d, %d pictures, %d bytes per pixel)",
-                         v.name, s->Width(), s->Height(), s->NumFrames(), s->BytesPerPixel());
+                         s->NumFrames()) &&
+            s->SetPlaneDecoder([frames](int frame, uint8_t* output) { return frames->decode(frame, output); }))
+            MMI::BootLog("CVideoObject::Load: %s from the prepared AVC (%dx%d, %d pictures)",
+                         v.name, s->Width(), s->Height(), s->NumFrames());
         else
             MMI::BootLog("CVideoObject::Load: %s has no prepared AVC, IPU decoding", v.name);
     }
@@ -577,12 +601,13 @@ void BlackOutWideSides(fsw::render::DisplayList& list) {
     if (w <= 0 || h <= 0) return;
     const auto layout = fsw::render::ComputeFrameLayout(w, h);
     if (layout.hExtend <= 1.0f) return;
-    const float left = fsw::render::kFrameWidth * 0.5f * (1.0f - layout.hExtend);
+    // a column and a row past each edge: the output's need not fall on the frame's
+    const float left = fsw::render::kFrameWidth * 0.5f * (1.0f - layout.hExtend) - 1.0f;
     fsw::render::DrawState state = fsw::render::Display::defaults();
     state.wide = true;
     fsw::render::Vertex quad[2];
     quad[0].x = left;
-    quad[0].y = -1.0f;  // a row past each edge: the output's rows need not fall on frame rows
+    quad[0].y = -1.0f;
     quad[1].x = fsw::render::kFrameWidth - left;
     quad[1].y = fsw::render::kFrameHeight + 1.0f;
     for (auto& v : quad) {
@@ -602,7 +627,7 @@ void CVideoPlayer::Submit(ui::Vec2 pos, float w, float h) {
         m = VideoMaterial(m_texture,m_movie->width,m_movie->height);
     } else {
         if (!s || s->CurrentFrame() < 0) return;
-        UploadIPU(*s);
+        UploadIPU(s);
         m = VideoMaterial(gIPUTexture,gIPUTexW,gIPUTexH);
     }
     float v0 = 0, v1 = 1;

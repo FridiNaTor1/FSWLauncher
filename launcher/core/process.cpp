@@ -1,12 +1,13 @@
 // See process.h.
 #include "process.h"
+#include "settings.h"
 
 #include "platform/fs_util.h"
 
 #ifdef _WIN32
 #include <windows.h>
 #include <shellapi.h>
-#else
+#elif !defined(__ANDROID__)
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -16,8 +17,18 @@ extern char** environ;
 namespace fsw::launcher {
 namespace fs = std::filesystem;
 
-std::vector<std::string> runtimeArguments(const fs::path& installDir, const fs::path& settingsFile) {
-    return { "--data", pathToUtf8(installDir), "--settings", pathToUtf8(settingsFile) };
+std::vector<std::string> runtimeArguments(const fs::path& installDir, const fs::path& settingsFile,
+                                          const LauncherSettings* options) {
+    std::vector<std::string> args{ "--data", pathToUtf8(installDir), "--settings", pathToUtf8(settingsFile) };
+    if (options && options->vrView) {
+        args.emplace_back("--vr");
+        if (options->vrView == 2) args.emplace_back("--vr-chase");
+        if (options->vrInput == 1) args.emplace_back("--vr-hands");
+        if (options->vrInput == 2) args.emplace_back("--vr-controllers");
+        if (options->vrSeated) args.emplace_back("--vr-seated");
+        if (options->vrSmooth) args.emplace_back("--vr-smooth");
+    }
+    return args;
 }
 
 #ifdef _WIN32
@@ -73,7 +84,7 @@ bool ChildProcess::running() {
 bool openFolder(const fs::path& folder) {
     return reinterpret_cast<intptr_t>(ShellExecuteW(nullptr, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) > 32;
 }
-#else
+#elif !defined(__ANDROID__)
 ChildProcess::~ChildProcess() {
     // the game keeps running when the launcher closes; reap it if it already ended
     if (m_pid > 0) waitpid(m_pid, nullptr, WNOHANG);

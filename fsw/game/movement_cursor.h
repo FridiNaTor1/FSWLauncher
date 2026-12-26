@@ -90,13 +90,20 @@ public:
     void SetWorld(ZeroWorld* w) { m_world = w; }
     void LoadVisuals();
     void Submit(render::DisplayList& list, scene::RenderStats* stats) const;
-    void SubmitCameraRelative(render::DisplayList& list) const;
+    void SubmitCameraRelative(render::DisplayList& list, bool frame = true) const;
 
     void SetActiveState(int state, const scene::Vec3& soldierPos);  // 0x205fe0
     void SetMode(int mode);                                          // 0x206398
     void HandleAxes(float x, float y, float dt);                     // 0x206558
     void Update(float dt, const ZeroCamera& camera, int outputWidth, int outputHeight);  // 0x20a1e0
     void Step(float dt, bool usingPointer = false);  // Replay tests set the camera themselves.
+    // Where the team's men will stand (UpdatePreview)
+    int Places(scene::Vec3 (&at)[5]) const {
+        int n = 0;
+        for (const auto& slot : m_slots)
+            if (slot.visible) at[n++] = slot.pos;
+        return n;
+    }
     bool IsAtValidPos() const;                                       // 0x206458
     bool IsSpecialOrder() const { return (7 < type && type < 10) || (10 < type && type < 0xd); }  // 0x2064b0
     scene::Vec3 GetSoldierPos() const;                               // 0x20ab28 (CHUDCmd's viewed soldier)
@@ -178,6 +185,7 @@ public:
         CInven inven;                   // +0xc (the stock: AmmoCount rounds, the other items 0)
         CProp* prop = nullptr;          // +0x18 (the ammo box or truck: Restocking_locator, door_back)
         bool autoRefill = false;        // +0x20
+        uint32_t ring = render::newThing();  // (the port: its ring in the pictures between two ticks)
         // CHUDCASEVACInfo::CanRefillTeam 0x20edb8, GetRefillQuantity 0x20eec0, RefillTeam 0x20ef50 / 0x20f058
         // against the template (UI team 3: only its rounds)
         bool CanRefillTeam(int uiTeam) const;
@@ -185,7 +193,10 @@ public:
         void RefillTeam(int uiTeam);
         void RefillTeam(int uiTeam, int item, int most);
     };
+    static constexpr size_t kMaxStations = 8;
     std::vector<Station> stations;
+    static int NextCasevacId();
+    static void RestoreCasevacs(int next, const std::vector<Station>& saved);
     const Station* FindStation(const scene::Vec3& point) const;
     static void RegisterCasevac(uint32_t box, CAISoldier* medic, CProp* prop, bool autoHeal = false,
                                 bool autoRefill = false, int ammo = 1000000);
@@ -211,12 +222,23 @@ public:
                                          // scripts change it; Reset keeps it)
     float initialOffset = 0.5f;          // gp-0x7218 (ChooseInitialPosition: along the soldier's facing)
 
+    // It stands where the hand of a headset's player points
+    bool FollowsHand() const { return m_pointed && At(m_dragTarget, 0.3f); }
+
 private:
     void SyncCamera();  // what the main camera reads of the cursor (CameraInputState)
     void UpdatePreview();
     void UpdateTypeIcons(float dt);
     void SetFrameTarget(float time);
-    void UpdatePointer(const ZeroCamera& camera, int outputWidth, int outputHeight);
+    void UpdatePointer(float dt, const ZeroCamera& camera, int outputWidth, int outputHeight);
+    void UpdatePlace(const scene::Vec3& place);
+    void DragTo(const scene::Vec3& target);
+    bool DragRound();
+    bool DragAlong(const scene::Vec3& place);
+    void TryRound(const scene::Vec3& place);
+    void DevJumps();  // dev_cursor.cpp
+    bool At(const scene::Vec3& place, float near) const;
+    bool Reaches(const scene::Vec3& place) const;
 
     struct SlotMarker {
         scene::Vec3 pos;
@@ -248,7 +270,7 @@ private:
     void SubmitSavePoint(render::DisplayList& list, scene::RenderStats* stats) const;
     void SetupCylinder();
     void RenderCylinder(const scene::Vec3& centre, uint32_t baseColour, float radius, uint32_t topColour, float rim,
-                        float height, render::DisplayList& list, scene::RenderStats* stats) const;
+                        float height, uint32_t which, render::DisplayList& list, scene::RenderStats* stats) const;
     int m_targetMesh = -1;
     int m_slotMesh = -1;
     int m_leaderMesh = -1;
@@ -256,7 +278,20 @@ private:
     float m_alpha = 0.0f;
     int m_lastPointerX = -1, m_lastPointerY = -1;
     int m_lastPointerWidth = 0, m_lastPointerHeight = 0;
+    LocationData m_dragFrom;      // DragTo: the last place under the finger that the cursor got to
+    scene::Vec3 m_dragEnd{};      // where DragTo left the cursor
+    scene::Vec3 m_dragTarget{};   // the place under the finger
+    float m_dragRest = -1.0f;     // the finger rests on a place the cursor did not get to: for so long
+    scene::Vec3 m_dragOver{};     // the place that the last way round went over
+    bool m_dragWent = false;      // ... which got there
+    int m_dragPause = 0;          // ticks until the next search for one
+    // A hand points at the cursor's place: it is drawn there at once, not on its way from the tick before, and with no trail
+    bool m_pointed = false;
+    uint32_t m_drawn = 0;  // ticks
     std::array<SlotMarker, 5> m_slots;
+    render::Thing m_rings, m_saveRing;   // (the port: their rings are one thing for DisplayList::recordMoving, that of the save
+    render::Thing m_marks;               // point is another. Whose the flat marks are: 0 the frame's, 1 + i a type's icon,
+                                         // 32 + i a slot's.)
     std::array<TrailSample, 9> m_trail;  // current sample and eight earlier ticks
     std::array<TypeIcon, 18> m_typeIcons;
     scene::Mat4 m_iconTransform;

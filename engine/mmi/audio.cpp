@@ -17,6 +17,7 @@ namespace MMI {
 int BOLTMaxFiles = 0, BOLTMaxStreams = 0, BOLTMaxSfx = 0, BOLTStreamBufferSize = 0x8000, BOLTSPUBufferSize = 0x2000;
 int NumAudioReserveStreams = 0, AudioSamplePriority = 0, AudioStreamPriority = 0, ActualDataFileStreams = 1;
 bool MultistreamInitFlag = false;
+bool AudioReaderThread = false;
 AudioVolumes gAudioVolumes;
 uint16_t gAudioAttack = 0, gAudioRelease = 0;
 
@@ -43,10 +44,10 @@ uint32_t sReportSeen = 0;
 // ---- what the SOUND_* commands make the driver do, as mixer calls ----
 // The driver's volume / pitch values as the voice layer computes them: volumes 0..0x3fff (vol x 16383) or a
 // direct 16-bit value, pitch = rate << 12 / 48000.
-Mixer::VoiceParams Params(int16_t volL, int16_t volR, uint16_t pitch) {
+Mixer::VoiceParams Params(int16_t volL, int16_t volR, uint16_t pitch, float boost) {
     Mixer::VoiceParams p;
-    p.volL = fsw::audio::DriverVolume(volL);
-    p.volR = fsw::audio::DriverVolume(volR);
+    p.volL = fsw::audio::DriverVolume(volL) * boost;
+    p.volR = fsw::audio::DriverVolume(volR) * boost;
     p.pitch = pitch;
     p.attack = uint8_t(gAudioAttack);
     p.release = uint8_t(gAudioRelease);
@@ -56,13 +57,15 @@ void SOUND_SetChannelRequested(int ch) {
     if (ch >= 0 && ch < kChannels && sKeyStatus[ch] == 0) sKeyStatus[ch] = 3;
 }
 // SOUND_PlaySFXLoop (the driver's PlaySFX): the effect's channel on the channel's voice, once or looping.
-void SOUND_PlaySFXLoop(const AudioSample* s, int channel, int ch, int16_t volL, int16_t volR, uint16_t pitch, bool once) {
+void SOUND_PlaySFXLoop(const AudioSample* s, int channel, int ch, int16_t volL, int16_t volR, uint16_t pitch, float boost,
+                       bool once) {
     if (ch < 0 || ch >= kChannels || !sMixer) return;
     sKeyStatus[ch] = 3;
-    if (s && s->sound) sMixer->PlaySound(ch, s->sound, channel, Params(volL, volR, pitch), !once);
+    if (s && s->sound) sMixer->PlaySound(ch, s->sound, channel, Params(volL, volR, pitch, boost), !once);
+    else if (s && s->loader) sMixer->PlaySound(ch, s->loader, channel, Params(volL, volR, pitch, boost), !once);
 }
-void SOUND_SetChannelVolume(int ch, int16_t l, int16_t r) {
-    if (sMixer) sMixer->SetVolume(ch, fsw::audio::DriverVolume(l), fsw::audio::DriverVolume(r));
+void SOUND_SetChannelVolume(int ch, int16_t l, int16_t r, float boost) {
+    if (sMixer) sMixer->SetVolume(ch, fsw::audio::DriverVolume(l) * boost, fsw::audio::DriverVolume(r) * boost);
 }
 void SOUND_SetChannelPitch(int ch, uint16_t p) {
     if (sMixer) sMixer->SetPitch(ch, p);
@@ -75,17 +78,18 @@ void SOUND_StopStream(int ch) {  // (by the stream's channel: the mixer keeps st
 }
 
 // The flush's status part: a new report updates the EE's channel statuses (a channel the EE requested, 3, becomes
-// 4 on its first "free" report and free only on the next one) and the channels' stream-ready bits.
+// 4 on its first "free" report and free only on the next one) and the channels' stream-ready bits. A report from
+// before a queued start (Mixer::StartReader) says nothing about that channel.
 void CopyIOPReport() {
-    if (!sMixer || sMixer->ReportCounter() == sReportSeen) return;
     uint8_t st[kChannels], ready[kChannels];
-    sReportSeen = sMixer->ReportCounter();
-    sMixer->Report(st, ready);
+    bool known[kChannels];
+    if (!sMixer || !sMixer->NewReport(sReportSeen, st, ready, known)) return;
     for (int ch = 0; ch < kChannels; ++ch) {
+        if (!known[ch]) continue;
         if (st[ch] == 0) sKeyStatus[ch] = sKeyStatus[ch] == 3 ? 4 : 0;
         else sKeyStatus[ch] = st[ch];
+        sStreamReady[ch] = ready[ch];
     }
-    std::memcpy(sStreamReady, ready, sizeof ready);
 }
 
 // BOLT_FlushIOPCommand: the report, and the streams decoded ahead (the driver's reads).
@@ -375,6 +379,7 @@ void InitAudio() {
     MultistreamInitFlag = true;
     ++BOLTMaxFiles;  // the data stream
     sMixer = std::make_unique<Mixer>();
+    if (AudioReaderThread) sMixer->StartReader();
     sMixerShared.store(sMixer.get(), std::memory_order_release);
     sFileStreams.assign(size_t(BOLTMaxFiles + BOLTMaxStreams), 0);
     sFile.assign(size_t(BOLTMaxFiles + BOLTMaxStreams), FileStream{});
@@ -492,6 +497,7 @@ int PlaySampleWithFlagsVolumeRatePriChain(AudioSample* sample, int flags, int ra
     VoiceEntry& v = *vp;
     v.sample = sample;
     v.chain = chain;
+    v.boost = 1.0f;
     if (flags & 8) v.flags |= 8;
     const float m = gAudioVolumes.master;
     const int16_t l = int16_t(int(volL * m * 16383.0f)), r = int16_t(int(volR * m * 16383.0f));
@@ -637,7 +643,14 @@ bool SetSampleAttenDirect(int handle, int16_t l, int16_t r) {  // 0x3e9918
     v.directSet = 1;
     v.direct[0] = l;
     v.direct[1] = r;
-    SOUND_SetChannelVolume(v.ch[0], l, r);
+    SOUND_SetChannelVolume(v.ch[0], l, r, v.boost);
+    return true;
+}
+
+bool SetSampleBoost(int handle, float boost) {
+    const int i = GetHandleVoice(handle);
+    if (i == -1 || !(1.0f <= boost && boost <= 2.0f)) return false;
+    sVoice[i].boost = boost;
     return true;
 }
 
@@ -689,6 +702,22 @@ void StopAllSamples() {  // 0x3e9d20
 // ---------------------------------------------------------------------------------------------------------------
 // Per VBlank
 namespace {
+void IssueStop(VoiceEntry& v) {
+    const int ch0 = v.ch[0], ch1 = v.ch[1];
+    v.status = 9;
+    if (!(v.flags & 2)) {
+        SOUND_StopSound(ch0);
+        if (v.flags & 4) SOUND_StopSound(ch1);
+        return;
+    }
+    if (v.stream) SOUND_StopStream(ch0);
+    SOUND_StopSound(ch0);
+    if (v.flags & 4) {
+        SOUND_StopStream(ch1);
+        SOUND_StopSound(ch1);
+    }
+}
+
 // 0x3e9eb0
 void ProcessVoices() {
     for (int i = 0; i < kVoices; ++i) {
@@ -718,8 +747,8 @@ void ProcessVoices() {
             const uint16_t pitch = (fl & 0x40) ? 0 : uint16_t(Pitch(v.rate));
             if (!(fl & 2)) {
                 const bool once = !(fl & 8);
-                SOUND_PlaySFXLoop(v.sample, 0, ch0, aL, aR, pitch, once);
-                if (fl & 4) SOUND_PlaySFXLoop(v.sample, 1, ch1, bR, bL, pitch, once);
+                SOUND_PlaySFXLoop(v.sample, 0, ch0, aL, aR, pitch, v.boost, once);
+                if (fl & 4) SOUND_PlaySFXLoop(v.sample, 1, ch1, bR, bL, pitch, v.boost, once);
                 v.status = 4;
             } else {
                 FileStream* fs = v.stream;
@@ -752,8 +781,8 @@ void ProcessVoices() {
                                                    : fsw::import::ps2::OpenVagStream(fs->lib, v.sample->info);
                 if (!source) std::fprintf(stderr, "audio: VoiceEntry[%d]: the stream does not open\n", i);
                 else
-                    sMixer->PlayStream(ch0, stereo ? ch1 : -1, std::move(source), Params(aL, aR, pitch),
-                                       Params(bR, bL, pitch), (fl & 8) != 0, (fl & 1) != 0, buf);
+                    sMixer->PlayStream(ch0, stereo ? ch1 : -1, std::move(source), Params(aL, aR, pitch, v.boost),
+                                       Params(bR, bL, pitch, v.boost), (fl & 8) != 0, (fl & 1) != 0, buf);
                 v.status = (fl & 1) ? 10 : 4;
             }
             v.flags &= 0x9f;
@@ -764,18 +793,7 @@ void ProcessVoices() {
             v.status = 4;
         }
         if (st == 8) {
-            v.status = 9;
-            if (!(fl & 2)) {
-                SOUND_StopSound(ch0);
-                if (fl & 4) SOUND_StopSound(ch1);
-            } else {
-                if (v.stream) SOUND_StopStream(ch0);
-                SOUND_StopSound(ch0);
-                if (fl & 4) {
-                    SOUND_StopStream(ch1);
-                    SOUND_StopSound(ch1);
-                }
-            }
+            IssueStop(v);
         } else {
             if (st == 5) {
                 SOUND_SetChannelPitch(ch0, 0);
@@ -788,8 +806,8 @@ void ProcessVoices() {
                 if (st == 7) v.status = 4;
             }
             if (fl & 0x20) {
-                SOUND_SetChannelVolume(ch0, aL, aR);
-                if (fl & 4) SOUND_SetChannelVolume(ch1, bR, bL);
+                SOUND_SetChannelVolume(ch0, aL, aR, v.boost);
+                if (fl & 4) SOUND_SetChannelVolume(ch1, bR, bL, v.boost);
             }
         }
         v.flags &= 0x9f;
@@ -828,6 +846,12 @@ void AudioHousekeeping() {
     UpdateChannelStatus();
 }
 
+void IssueStops() {
+    if (!sMixer) return;
+    for (VoiceEntry& v : sVoice)
+        if (v.status == 8) IssueStop(v);
+}
+
 void DrainStoppedSamples() {
     if (!sMixer) return;
     // mmiaStopAllSounds 0x161288 waits for two Bolt3DIdle passes.
@@ -835,6 +859,7 @@ void DrainStoppedSamples() {
     // mixer stops streams synchronously even without a device callback.
     AudioHousekeeping();
     AudioHousekeeping();
+    sMixer->DropStopped();
     for (int ch = 0; ch < kChannels; ++ch) {
         const auto& channel = sChannel[ch];
         if (channel.state && sVoice[channel.voice].status == 9 && sMixer->VoiceStatus(ch) == Mixer::Free)

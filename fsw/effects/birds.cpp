@@ -63,6 +63,7 @@ struct Emitter {
 struct Shadow {
     Vec3 position;
     float scale, opacity;
+    uint32_t which;  // the bird's
 };
 
 Mat4 RotationY(float angle, const Vec3& position = {}) {
@@ -102,6 +103,7 @@ struct Bird {
     Vec3 position, target, root, rootDelta;
     Mat4 fallStart;
     unsigned id = 0;
+    uint32_t which = 0;  // (the port: DisplayList::recordMoving)
     int avoid = 0;
     float heading = 0, age = 0, animTime = 0, life = 0, voice = 0;
     float alarm = 0, alertRadius = 0, ground = 0, groundTarget = 0;
@@ -162,11 +164,13 @@ bool Bird::Spawn(game::ZeroWorld& world, Species species, const Vec3& pos, unsig
         if (species == Chicken) clips[Agitated] = clips[Hop];
     } else {
         game::CSceneManager::Get()->SetActive(world, model.node, true);
+        world.Scene().Forget(model.node);  // (it was another bird's)
     }
     Reset();
     position = pos;
     heading = Random().GetRandFloat() * 6.28f;
     id = serial;
+    which = render::newThing();
     alertRadius = Random().GetRandFloat() * spec->threatRange + spec->threatMin;
     voice = Random().GetRandFloat() * 10.0f + 10.0f;
     ground = groundTarget = pos.y;
@@ -664,7 +668,7 @@ void Birds::Update(float dt, const Mat4& activeCamera) {
                 const float opacity = std::min(1.0f, 1.0f - (bird.position.y - bird.ground) * 0.6f);
                 if (opacity > 0)
                     state.shadows[state.shadowCount++] = {{bird.position.x, bird.ground + 0.025f, bird.position.z},
-                        bird.spec->shadowSize - opacity * 0.5f, opacity * 0.55f};
+                        bird.spec->shadowSize - opacity * 0.5f, opacity * 0.55f, bird.which};
             }
             ++at;
         }
@@ -679,12 +683,12 @@ void Birds::Trace(std::FILE* out, int tick) const {
     for (size_t emitter = 0; emitter < state.emitters.size(); ++emitter) {
         const Emitter& e = state.emitters[emitter];
         const Vec3 at = e.transform.Translation();
-        std::fprintf(out, "# bird-emitter %d %zu %zu %.9g %.9g species %u at %.2f %.2f %.2f extents %.2f %.2f\n", tick,
-                     emitter, e.birds.size(), double(e.timer), double(e.interval), e.species, double(at.x), double(at.y),
+        std::fprintf(out, "# bird-emitter %d %u %u %.9g %.9g species %u at %.2f %.2f %.2f extents %.2f %.2f\n", tick,
+                     unsigned(emitter), unsigned(e.birds.size()), double(e.timer), double(e.interval), e.species, double(at.x), double(at.y),
                      double(at.z), double(e.extents.x), double(e.extents.z));
         for (size_t index : e.birds) {
             const Bird& b = state.pool[index];
-            std::fprintf(out, "# bird %d %zu %u %d %.9g %.9g %.9g %.9g %.9g\n", tick, emitter, b.id,
+            std::fprintf(out, "# bird %d %u %u %d %.9g %.9g %.9g %.9g %.9g\n", tick, unsigned(emitter), b.id,
                          int(b.motion), double(b.position.x), double(b.position.y), double(b.position.z),
                          double(b.ground), double(b.age));
         }
@@ -706,6 +710,7 @@ void Birds::DrawShadows(scene::Scene& scene, render::DisplayList& list, scene::R
             quad[corner].v = float(corner >> 1);
             quad[corner].colour = colour;
         }
+        const render::MovingScope moving(list, shadow.which, shadow.position);
         scene.RenderQuadList(state.shadowMaterial, quad, 4, list, stats, 0xffffffffu);
     }
 }

@@ -2,6 +2,7 @@
 
 #include "render/display_list.h"
 #include <algorithm>
+#include <array>
 #include <span>
 
 namespace fsw::gxm {
@@ -46,12 +47,21 @@ inline unsigned CullFaintTriangles(const render::DrawState& s, unsigned textureA
 }
 
 // Scan the immutable colour buffer before the store releases its bytes.
-// Includes every slot, so the minimum also holds for any indexed slice.
-inline uint8_t MinVertexAlpha(std::span<const uint8_t> rgba) {
-    if (rgba.empty() || rgba.size() % 4) return 0;
-    uint8_t low = 255;
-    for (size_t i = 3; i < rgba.size() && low; i += 4) low = std::min(low, rgba[i]);
-    return low;
+// Includes every slot, so the range also holds for any indexed slice.
+struct ColourRange {
+    std::array<uint8_t, 4> low{}, high{255, 255, 255, 255};
+};
+inline ColourRange VertexColourRange(std::span<const uint8_t> rgba) {
+    ColourRange r;
+    if (rgba.empty() || rgba.size() % 4) return r;
+    std::copy_n(rgba.begin(), 4, r.low.begin());
+    r.high = r.low;
+    for (size_t i = 4; i < rgba.size(); i += 4)
+        for (int c = 0; c < 4; ++c) {
+            r.low[c] = std::min(r.low[c], rgba[i + c]);
+            r.high[c] = std::max(r.high[c], rgba[i + c]);
+        }
+    return r;
 }
 
 // All lit and dual programs feed either vertex alpha, min(alpha,128)

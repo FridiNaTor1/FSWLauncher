@@ -210,6 +210,7 @@ public:
     float radioDuration = 0, radioPhase = 0;
     bool RequestGPSMode();             // 0x1f3878 (R2)
     bool RequestRecon();               // 0x1f3830 (Square in the GPS)
+    bool IgnoresButton(int button) const;
     void PcCommand(int event, int id);  // QoL: the PC's HUD commands 18..22 (keyboard / mouse)
     void HandleRequestReconPass(CAISoldier* s);  // HandleMsg(MRequestReconPass) 0x1f4960
     bool reconAlways = false;          // +0x31c (a pass whatever the time stamp; nothing in the port sets it)

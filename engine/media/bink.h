@@ -5,23 +5,24 @@
 #include <vector>
 #include <span>
 
+#include "media/movie.h"
+
 namespace MMI { struct YuvFrame; }
 namespace fsw::media {
-class Bink {
+class Bink : public Movie {
 public:
     Bink();
-    ~Bink();
+    ~Bink() override;
     static bool available();
-    // Loose Bink/XMV movies or an XMV member from the current shell.
+    // Loose Bink/XMV movies or a movie packed into the current shell (Bink by its signature, else XMV).
     bool open(const std::filesystem::path& path, std::span<const uint8_t> embedded = {}, int xmvRate = 0);
     // Planar movie samples without an RGB round trip. Valid until the next read.
     bool nextYuv(MMI::YuvFrame& out);
-    bool next();
-    bool rewind();
-    int width = 0, height = 0, frame = -1, frames = 0;
-    double fps = 0;
-    std::vector<uint32_t> pixels;
-    std::vector<int16_t> pcm;  // interleaved stereo, 48 kHz
+    bool next() override;
+    bool rewind() override;
+    // Set before open: the centre track of a movie with five sound tracks, 1 as recorded, 4 without strong
+    // language (Ten Hammers in English with CAudioOptions::_bProfanity off).
+    int centreTrack = 1;
 private:
     struct Decoder;
     std::unique_ptr<Decoder> decoder;

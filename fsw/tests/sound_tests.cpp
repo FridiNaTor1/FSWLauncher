@@ -36,7 +36,7 @@
 #include "mmi/audio.h"
 #include "mmi/controller.h"
 #include "mmi/system.h"
-#include "sound/mma.h"
+#include "import/ps2/mma.h"
 #include "sound/ps2_world_music.h"
 #include "sound/timing.h"
 #include "sound/sound_engine.h"

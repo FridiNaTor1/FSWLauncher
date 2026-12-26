@@ -391,6 +391,25 @@ static void testIpuStreamAndAudio(const fs::path& dir) {
             const int f = l.Play(.02f);
             CHECK(!l.Failed() && attempts == 1 && l.Pixels()[0] == cscR(16 + 10 * f, 128));
         }
+        // A decoder of 4:2:0 planes: the stream hands them out as they are. When it fails, the archive's own
+        // picture comes back, as pixels again.
+        MMI::IPUSTREAM yuv(1);
+        CHECK(yuv.Open(lib, MMI::BOLTId(0, 0)) && !yuv.Planar());
+        int last = 100;
+        CHECK(yuv.SetPlaneDecoder([&](int frame, uint8_t* out) {
+            std::memset(out, 0x40 + frame, 16 * 16 * 3 / 2);
+            return frame <= last;
+        }));
+        for (int i = 0; i < 4; ++i) {
+            const int f = yuv.Play(.02f);
+            CHECK(yuv.Planar() && yuv.Pixels()[0] == 0x40 + f && yuv.Pixels()[16 * 16 * 3 / 2 - 1] == 0x40 + f);
+        }
+        last = yuv.CurrentFrame();
+        for (int i = 0; i < 4; ++i) {
+            const int f = yuv.Play(.04f);
+            CHECK(f > last && !yuv.Failed() && !yuv.Planar());
+            CHECK(yuv.Pixels()[0] == cscR(16 + 10 * f, 128) && yuv.Pixels()[16 * 16 * 4 - 1] == 0x80);
+        }
         // play range + jump
         MMI::IPUSTREAM r(1);
         CHECK(r.Open(lib, MMI::BOLTId(0, 0)));

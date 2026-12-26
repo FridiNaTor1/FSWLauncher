@@ -16,7 +16,7 @@
 #include "folder_lock.h"
 #include "platform/settings_ini.h"
 #include "platform/sha256.h"
-#include "sound/mma.h"
+#include "import/ps2/mma.h"
 #include "sound/ps2_world_music.h"
 
 namespace fsw::install {
@@ -184,6 +184,15 @@ bool openSource(const std::shared_ptr<assets::Library>& library, const fs::path&
 bool acceptsEpilogue3(const fs::path& dest) {
     const auto& manifest = installedManifest(dest);
     return !ps2Manifest(manifest) && quickCheck(dest, manifest).kind == VerifyReport::Kind::Ok;
+}
+
+std::vector<std::string> importedPaks(const fs::path& dest) {
+    const auto levels = importedLevels(dest);
+    auto names = stemsOf(levels);
+    if (names.empty() || names.size() != levels.size()) return {};
+    for (auto& name : names) name += ".pak";
+    names.push_back("shell.pak");
+    return names;
 }
 
 bool hasEpilogue3(const fs::path& dest) {

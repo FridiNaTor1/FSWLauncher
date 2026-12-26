@@ -13,12 +13,28 @@
 #include <cstdint>
 #include <memory>
 
+#include "scene/scene_math.h"
+
+namespace fsw::game { class CAISoldier; }
+
 namespace fsw::script {
+
+// QoL, no counterpart in the original: what a player does to make a trigger true (script/player_goals.h)
+struct PlayerGoal {
+    enum Kind { None, Press, Team, Cursor, Stand, Down, Aim, Look, SoldierView, Gps, GrenadeCursor, TargetCursor,
+                SupportCursor, Bound, Support, Lift, Aid, TeamView, Wait } kind = None;
+    scene::Vec3 pos{};
+    int number = 0;       // Press: the TUIActionID; Team, Bound: the team
+    uint32_t name = 0;    // Down: the prop's; Stand: the box's
+    const game::CAISoldier* actor = nullptr;
+    const class CCursorLocatorTrigger* waypoint = nullptr;  // Cursor: whose place it is
+};
 
 class CExpression : public std::enable_shared_from_this<CExpression> {
 public:
     virtual ~CExpression() = default;
     virtual const char* Name() const { return "CExpression"; }
+    virtual PlayerGoal Goal() const { return {}; }
     virtual bool Evaluate() const { return enabled && value; }
     virtual bool Update(float) { return value; }
     virtual void AddUpdateRef();

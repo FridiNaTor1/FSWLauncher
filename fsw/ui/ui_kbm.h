@@ -10,6 +10,9 @@
 // E = Triangle, Q = Square, Backspace = Circle, Return = Start). On top of that, Escape is the menus' Back (kMsgBack,
 // the shell's Triangle) and Return / keypad Enter select (kMsgA) where Start would not (a menu without a
 // StartFunction, a focus that is not a movie; there Start already does the job).
+// A text field (the name grid, the chat's key page) takes the keyboard's own letters (platform/typing.h, SetTyped):
+// Backspace deletes, Delete clears, Return is OK, Escape Back, Tab shows / hides a password, Ctrl+V pastes. After an
+// arrow key Return (or Space, where the field has no spaces) presses the key chosen in the grid instead.
 // Mouse: moving over a control's rectangle (the one its Render draws: pos, width x height; a selector's data
 // rectangle too; a list box's rows; the name grid's cells) focuses it as the D-pad would (CUIMenuManager::SetFocus);
 // the left button sends kMsgA / kMsgAUp to it (a selector or slider steps left / right by the half clicked instead),
@@ -25,6 +28,7 @@
 #include <optional>
 #include <vector>
 
+#include "platform/screen_keyboard.h"
 #include "platform/controller_family.h"
 #include "platform/input_frame.h"
 #include "ui/ui_core.h"
@@ -58,6 +62,8 @@ Vec2 WindowToUi(float mx, float my, int winW, int winH, int outW, int outH);
 // This VBlank's input (fsw/runtime: after the pads are read) and the window / output sizes for the mouse.
 void SetFrame(const fsw::input::InputFrame& f, int winW, int winH, int outW, int outH,
               std::optional<Family> family = {}, bool menuInputBlocked = false);
+// A key or a button of the mouse is down (KbmState::any)
+bool AnythingHeld();
 // The output (target) size SetFrame last received (0 x 0 before the first frame)
 void OutputSize(int* outW, int* outH);
 // Store a decoded RGBA8 prompt atlas.
@@ -73,6 +79,20 @@ PadPrompt BoundPrompt(PadPrompt button);
 // button tokens show it (the Vita's L2 / R2 / L3 / R3: the touch zone the player assigned).
 std::u16string PadButtonLabel(Family family, uint16_t bit);
 bool PadPromptMaterial(PadPrompt button, fsw::render::Material2D* m, float uv[4]);
+// The controller whose names and pictures the pages show: the one in use, with the keyboard the last one. And the
+// picture of a physical button (input_frame.h bit), whatever it is mapped to.
+Family PadFamily();
+bool PadButtonMaterial(uint16_t bit, fsw::render::Material2D* m, float uv[4]);
+
+// The open text field for this frame's typing (pad.h setTyping): another number for every field, 0 without one.
+uint32_t TypingField();
+// That field for the system's screen keyboard: what it holds, and its text line in window coordinates.
+fsw::keyboard::Field ScreenField();
+// The system's screen keyboard is open (it leaves only the field in sight).
+void SetScreenKeyboard(bool open);
+bool ScreenKeyboard();
+// The text typed for it since the last call; Update writes it.
+void SetTyped(std::u32string text);
 
 // CUIInputManager::Update's hook. `menuBefore`: the current menu before the pads' messages of this frame (a menu
 // they changed takes no keyboard / mouse message in the same frame). `enabled`: CUIInputManager::enabled.
@@ -91,15 +111,20 @@ Device LastDevice();
 // selectors, swipe lists (no hover, no right button).
 void SetTouchMenus(bool on);
 bool TouchMenus();
+bool TakesFinger(float x, float y, int winW, int winH, int outW, int outH, bool hand, bool on);
 // The finger touching a menu, not dragging: where it went down (UI units); false otherwise
 bool TouchPointerDown(Vec2* p);
 // The legend drawn as buttons (touch, or the keyboard / mouse used last) instead of the controller's glyphs.
 bool ButtonLegend();
+void DrawMenuRay();
+const char16_t* VrLegend(int index);
 // How legend button i (CUIMenu::LegendAt's 0..5) of menu m looks now.
 enum class LegendLook { Plain, Hovered, Pressed };
 LegendLook LegendButtonLook(const CUIMenu* m, int i);
 // The keyboard atlas' keycap cell (KeycapMaterial) of the key that does legend entry i (0..5); -1 none.
 int LegendKeycap(int i);
 int LegendMouseKeycap(int i);
+// A mapping page waits for a key (ui/bind_menu.h): the legend's X is Delete, and no mouse button does an entry.
+void SetRebindLegend(bool on);
 
 }  // namespace ui::kbm

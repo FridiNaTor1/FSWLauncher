@@ -161,6 +161,8 @@ struct WorldState {
         float azimuth;
     };
     std::vector<View> cameras;
+    int nextCasevacId = -1;  // before World20 the registrations came solely from script activation
+    std::vector<game::CMovementCursor::Station> stations;
 };
 
 void WriteWorld(std::ostream& out, uint32_t responder) {
@@ -175,7 +177,7 @@ void WriteWorld(std::ostream& out, uint32_t responder) {
     // CMissionScript::LoadSave 0x2e2e28 saves the actor referenced by
     // OnLoadedSavePoint. A peer can receive the redeploy before its
     // own script runs the save callback, so the host supplies the actor.
-    out << " World19 " << responder << ' ' << game::CObjectiveManager::Get()->FlashTime() << ' ';
+    out << " World20 " << responder << ' ' << game::CObjectiveManager::Get()->FlashTime() << ' ';
     out << radio->Reminder() << ' ' << radio->Pending() << ' '
         << game::CHUDCmd::Get()->radioDuration << ' ' << sm->lastDigital << ' ' << sm->lastAnalog << ' ' << locks << ' ';
     // CScriptManager::Save 0x2eda48, between input locks and casualties.
@@ -377,6 +379,17 @@ void WriteWorld(std::ostream& out, uint32_t responder) {
             for (float value : row) out << ' ' << value;
         out << ' ' << camera->azimuth;
     });
+    // CHUDCASEVACManager::LoadSave 0x20fe50. Direct mission registrations have no
+    // activation descriptor. Save the shared list once, including partially used stock.
+    const auto& stations = game::CMovementCursor::MissionAreas()->stations;
+    out << " Casevacs " << game::CMovementCursor::NextCasevacId() << ' ' << stations.size();
+    for (const auto& station : stations) {
+        const size_t prop = station.prop
+            ? size_t(std::find(props.begin(), props.end(), station.prop) - props.begin()) + 1 : 0;
+        out << ' ' << station.id << ' ' << station.box << ' ' << ref(station.medic) << ' ' << prop
+            << ' ' << station.autoHeal << ' ' << station.autoRefill;
+        for (int i = 0; i < 8; ++i) out << ' ' << station.inven.GetQuantity(i);
+    }
 }
 
 bool ReadWorld(std::istream& in, WorldState& world) {
@@ -385,8 +398,9 @@ bool ReadWorld(std::istream& in, WorldState& world) {
                          tag != "World6" && tag != "World7" && tag != "World8" &&
                          tag != "World9" && tag != "World10" && tag != "World11" && tag != "World12" &&
                          tag != "World13" && tag != "World14" && tag != "World15" && tag != "World16" &&
-                         tag != "World17" && tag != "World18" && tag != "World19")) return false;
-    const bool v19 = tag == "World19";
+                         tag != "World17" && tag != "World18" && tag != "World19" && tag != "World20")) return false;
+    const bool v20 = tag == "World20";
+    const bool v19 = tag == "World19" || v20;
     const bool v18 = tag == "World18" || v19;
     const bool v17 = tag == "World17" || v18;
     const bool v16 = tag == "World16" || v17;
@@ -711,6 +725,26 @@ bool ReadWorld(std::istream& in, WorldState& world) {
             if (!(in >> view.azimuth) || !std::isfinite(view.azimuth) || std::fabs(view.azimuth) > 100) return false;
         }
     }
+    if (v20) {
+        if (!(in >> tag >> world.nextCasevacId >> count) || tag != "Casevacs" || world.nextCasevacId < 0 ||
+            count > game::CMovementCursor::kMaxStations) return false;
+        std::set<int> ids;
+        for (size_t i = 0; i < count; ++i) {
+            auto& station = world.stations.emplace_back();
+            size_t medic, prop;
+            if (!(in >> station.id >> station.box >> medic >> prop >> station.autoHeal >> station.autoRefill) ||
+                station.id < 0 || station.id >= world.nextCasevacId || !ids.insert(station.id).second ||
+                !station.box || !CScriptManager::Get()->GetTriggerBox(station.box) ||
+                medic > actors.size() || prop > props.size()) return false;
+            if (medic) station.medic = actors[medic - 1];
+            if (prop) station.prop = props[prop - 1];
+            for (int item = 0; item < 8; ++item) {
+                int quantity;
+                if (!(in >> quantity) || quantity < 0) return false;
+                station.inven.SetQuantity(item, quantity);
+            }
+        }
+    }
     return in && (in >> std::ws).eof();
 }
 
@@ -870,6 +904,10 @@ void ApplyWorld(const WorldState& world) {
         for (const auto& script : sm->Scripts())
             if (auto* mission = dynamic_cast<CMissionScript*>(script.get())) mission->LoadSave(bits, false);
     }
+    // RestoreActions rebinds the release listeners and can register their stations
+    // again. Replace those defaults only after all script owners have resumed.
+    if (world.nextCasevacId >= 0)
+        game::CMovementCursor::RestoreCasevacs(world.nextCasevacId, world.stations);
     // CAITeam::LoadSave 0x24f6c0 (after the mission script in CLoadSave's list): the third asset team gets its
     // saved members back. On the PS2 a loaded game does not run the scripts' OnActivate (CScript::SetActive 0x4cdc30
     // calls it only when the active bit changes, and the stream already set it), so the team stays in the squad and
@@ -1099,11 +1137,16 @@ static bool RestoreCheckpoint(Checkpoint point, const std::string& data) {
             }
             RestoreViews(state, team);
         });
-    } else if (hasWorld)
-        CScriptManager::Get()->QueueRestore([state = std::move(world), team] {
-            ApplyWorld(state);
-            RestoreViews(state, team);
+    } else if (hasWorld || point == Checkpoint::Report) {
+        CScriptManager::Get()->QueueRestore([state = std::move(world), team, point, hasWorld] {
+            if (hasWorld) ApplyWorld(state);
+            if (point == Checkpoint::Report)
+                for (const auto& script : CScriptManager::Get()->Scripts())
+                    if (auto* mission = dynamic_cast<CMissionScript*>(script.get()); mission && mission->active)
+                        mission->ResumeReport(state.nextCasevacId >= 0);
+            if (hasWorld) RestoreViews(state, team);
         });
+    }
     CScriptManager::Get()->completedBehaviors.insert(scenes.begin(), scenes.end());
     for (const auto& r : actors) {
         auto* body = r.soldier->body;

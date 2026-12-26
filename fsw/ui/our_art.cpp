@@ -7,13 +7,17 @@
 #include <memory>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include "game/pc_options.h"
+#include "ui/map_pictures.h"
 
 #include "bolt/mmifile.h"
+#include "import/pc/pak.h"
 #include "main/level.h"
 #include "platform/iso9660.h"
+#include "platform/vita_formats.h"
 #include "render/display_list.h"
 
 #include "our_art_browser_lock.h"
@@ -252,12 +256,12 @@ struct Surface : XBSurfaceRef {
 };
 
 // The install's own replacement (port/ui/<name>.png, a plain file or a logical file of the packages).
-std::vector<unsigned char> InstallCopy(const char* name) {
+std::vector<unsigned char> InstallCopy(const char* name, const char* extension = ".png", unsigned long long limit = 16u << 20) {
     std::vector<unsigned char> bytes;
     fsw::iso::ImageFile file;
     if (MMI::GetBOLTPath().empty() ||
-        !file.open(MMI::GetBOLTPath() / "port" / "ui" / (std::string(name) + ".png")) || !file.size() ||
-        file.size() > (16u << 20))
+        !file.open(MMI::GetBOLTPath() / "port" / "ui" / (std::string(name) + extension)) || !file.size() ||
+        file.size() > limit)
         return bytes;
     bytes.resize(size_t(file.size()));
     if (!file.read(0, bytes.data(), bytes.size())) bytes.clear();
@@ -413,5 +417,100 @@ const XBSurfaceRef* RemadeSurface(OurArt art, const XBSurfaceRef* original) {
 }
 
 bool OriginalMenuArt() { return fsw::game::Options().originalMenuArt; }
+
+std::vector<unsigned char> InstallMapPicture(const char* name) {
+    const std::string stem = std::string("map-") + name;
+    for (const char* extension : {".png", ".jpg"})
+        if (auto bytes = InstallCopy(stem.c_str(), extension, 64u << 20); !bytes.empty()) return bytes;
+    return {};
+}
+
+namespace {
+struct WideSurface : XBSurfaceRef {
+    fsw::render::TextureId of = 0;  // the surface it stands in for
+    uint64_t version = 0;
+    int picture = -1, lines = 0, waited = 0;
+    float screen = 0, extent = 0, light = 1;
+    ~WideSurface() { Drop(); }
+    void Drop() {
+        if (material.texture) fsw::render::Textures().destroy(std::exchange(material.texture, 0));
+    }
+};
+std::vector<std::unique_ptr<WideSurface>>& WideSurfaces() {
+    static const bool storeFirst = (fsw::render::Textures(), true);
+    (void)storeFirst;
+    static std::vector<std::unique_ptr<WideSurface>> all;
+    return all;
+}
+WideSurface* FindWide(const XBSurfaceRef* original, const char* name) {
+    if (!original || !original->material.texture || !fsw::maps::HavePack() || OriginalMenuArt()) return nullptr;
+    if (!SameStem(name, "SHELL_BACKGROUND") && !SameStem(name, "SHELL_MapZoomStart") && !SameStem(name, "SHELL_MapZoomStartTraining"))
+        return nullptr;
+    const auto* image = fsw::render::Textures().get(original->material.texture);
+    if (!image) return nullptr;
+    auto& all = WideSurfaces();
+    for (auto& s : all)
+        if (s->of == original->material.texture && s->version == image->version) return s->picture < 0 ? nullptr : s.get();
+    std::erase_if(all, [](const auto& s) {  // of menus that are gone
+        const auto* now = fsw::render::Textures().get(s->of);
+        return !now || now->version != s->version;
+    });
+    auto s = std::make_unique<WideSurface>();
+    s->of = original->material.texture, s->version = image->version;
+#ifdef __vita__
+    // its texels are the GPU's own blocks by now, or gone there: decoded once more for the look
+    fsw::render::TextureImage decoded;
+    if (const auto* p = image->prepared.get(); p && image->width >= 64) {
+        fsw::vita::Texture info;
+        info.width = unsigned(image->width), info.height = unsigned(image->height), info.levels = unsigned(image->levels.size());
+        info.bits = p->bits, info.swizzled = p->swizzled, info.minAlpha = 1;
+        std::vector<uint8_t> rows;
+        if (p->swizzled && info.bytes() == p->bytes.size()) rows = p->bytes, fsw::vita::linearize(info, rows);
+        fsw::pc::decodePrepared({p->format, p->bits, p->offset, info.width, info.height, info.levels, rows.empty() ? p->bytes : rows}, decoded);
+    }
+    if (decoded.levels.empty() && image->width >= 64) CachedPcTexels(s->of, decoded);
+    if (!decoded.levels.empty()) image = &decoded;
+#endif
+    s->picture = fsw::maps::Find(fsw::maps::kScreenSlot, *image);
+    s->light = fsw::maps::Light(s->picture, *image);
+    all.push_back(std::move(s));
+    return all.back()->picture < 0 ? nullptr : all.back().get();
+}
+}  // namespace
+
+bool HasWidePicture(const XBSurfaceRef* original, const char* name) { return FindWide(original, name) != nullptr; }
+
+const XBSurfaceRef* WidePicture(const XBSurfaceRef* original, const char* name, float* extent) {
+    WideSurface* s = FindWide(original, name);
+    if (!s) return nullptr;
+    const float screen = fsw::maps::OutputExtent();
+    const int lines = fsw::maps::OutputLines();
+    const bool fits = s->screen == screen && s->lines == lines;
+    if (fits) s->waited = 0;
+    // while the window is being resized the picture stays; it is made anew when the size has settled
+    if (!s->material.texture || (!fits && ++s->waited > 20)) {
+        s->Drop();
+        s->waited = 0;
+        s->screen = screen, s->lines = lines;
+        auto built = fsw::maps::FromFile(InstallMapPicture(fsw::maps::Name(s->picture)), screen, true);
+        if (built.image.levels.empty()) built = fsw::maps::Build(s->picture, screen, lines, s->light);
+        if (built.image.levels.empty()) return s->picture = -1, nullptr;
+        const int w = built.image.width, h = built.image.height;
+        s->material = original->material;
+        s->material.lod.maxLevel = float(built.image.levels.size() - 1);
+        s->extent = built.extent;
+        s->material.texture = fsw::maps::Create(std::move(built));
+        if (!s->material.texture) return s->picture = -1, nullptr;
+        s->material.texWidth = w, s->material.texHeight = h;
+        s->material.sampler.mipmap = s->material.sampler.mipLinear = true;
+        s->material.lod.mipmap = s->material.lod.gradients = true;
+        s->material.lod.nearestLevel = false;
+        s->width = original->width, s->height = original->height;
+    }
+    *extent = s->extent;
+    return s;
+}
+
+void ReleaseWidePictures() { WideSurfaces().clear(); }
 
 }  // namespace ui

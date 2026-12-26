@@ -1,15 +1,11 @@
 #include "ui/discord_menu.h"
 
-#include <algorithm>
-#include <atomic>
 #include <memory>
 #include <string>
-#include <thread>
 #include <utility>
 
 #include "interface/crc.h"
 #include "main/level.h"
-#include "mmi/system.h"
 #include "ui/our_art.h"
 #include "ui/shell.h"
 #include "ui/ui_core.h"
@@ -17,23 +13,6 @@
 
 namespace ui::discord {
 namespace {
-
-LinkOpener gOpener;
-bool gThreaded = false;
-
-// One attempt at a time. The worker only touches the atomics; the log and the message box are the main thread's.
-struct Attempt {
-    std::thread worker;
-    std::atomic<bool> running{false};
-    std::atomic<int> result{0};  // 0 none, 1 opened, 2 failed
-    ~Attempt() {
-        if (worker.joinable()) worker.join();
-    }
-};
-Attempt& State() {
-    static Attempt attempt;
-    return attempt;
-}
 
 // Open Link / Back: the Online menu's button art, its own action.
 struct LinkButton final : CUIFunctionalButton {
@@ -84,45 +63,6 @@ struct Card final : CUIControl {
 constexpr float kCardTop = .06f, kCardHeight = .70f, kButtonY = .81f, kButtonWidth = .3f;
 
 }  // namespace
-
-void SetLinkOpener(LinkOpener opener, bool threaded) {
-    Finish();
-    gOpener = std::move(opener);
-    gThreaded = threaded;
-}
-
-bool CanOpenLinks() { return bool(gOpener); }
-
-void OpenLink() {
-    Attempt& a = State();
-    if (!gOpener || a.running) return;
-    if (a.worker.joinable()) a.worker.join();
-    MMI::BootLog("Discord: opening %s", kUrl);
-    a.running = true;
-    auto run = [&a, opener = gOpener] {
-        bool ok = false;
-        try {
-            ok = opener(kUrl);
-        } catch (...) {
-            ok = false;
-        }
-        a.result = ok ? 1 : 2;
-        a.running = false;
-    };
-    if (gThreaded) a.worker = std::thread(std::move(run));
-    else run();
-}
-
-bool TakeFailure() {
-    const int result = State().result.exchange(0);
-    if (result) MMI::BootLog("Discord: the link %s", result == 1 ? "was opened" : "could not be opened");
-    return result == 2;
-}
-
-void Finish() {
-    Attempt& a = State();
-    if (a.worker.joinable()) a.worker.join();
-}
 
 void Open(const CUIFunctionalButton& style) {
     auto menu = std::make_shared<CUIMenu>(CalcStrCRC("DiscordMenu"));

@@ -1,0 +1,201 @@
+// The start-up film for the PS Vita: ../film.frag, function by function. K_KIND says which one this program is
+// (tools/intro/vita.py writes it in front, with film_kinds.h). Light is worked out in half the precision, places are not.
+uniform float4 n[10] : BUFFER[0];  // a .. j
+uniform sampler2D tex0 : TEXUNIT0;
+uniform sampler2D tex1 : TEXUNIT1;
+uniform sampler2D tex2 : TEXUNIT2;
+uniform sampler2D tex3 : TEXUNIT3;
+
+static const float kEdge = 128.0 / 255.0, kUnits = 16.0 * 255.0 / 127.0;
+static const half3 GOLD = half3(0.975, 0.485, 0.0060);
+
+half4 soften(sampler2D from, float2 at) { return half4(tex2D(from, at)); }
+half3 store(half3 light) { return sqrt(max(light, 0.0h) * 0.5h); }
+float boxDistance(float2 p, float2 most, float r) {
+    float2 q = abs(p) - most + r;
+    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+}
+half3 metal(half light) {
+    half l = min(light, 1.15h), more = max(light - 1.15h, 0.0h), root = sqrt(l);
+    return GOLD * half3(l, l * sqrt(root), l * root) + half3(0.35, 0.36, 0.30) * more;
+}
+
+#if K_KIND == FILM_INK
+half4 film(float4 uv, float4 k, half4 first, half4 second) {
+    float s = (dot(tex2D(tex0, uv.xy), n[0]) - kEdge) * k.x + k.z;
+    half form = half(saturate(0.5 + s)) * first.a, rim = half(saturate(0.5 + k.y - abs(s))) * second.a;
+    form *= lerp(1.0h, half(tex2D(tex1, uv.zw).r) * 1.7h, half(k.w));
+    return half4(first.rgb * (form * (1.0h - rim)) + second.rgb * rim, 1.0h - (1.0h - form) * (1.0h - rim));
+}
+#elif K_KIND == FILM_FORM
+half4 film(float4 uv, float4 k, half4 first, half4 second) {
+    half form = half(saturate(0.5 + (dot(tex2D(tex0, uv.xy), n[0]) - kEdge) * k.x + k.z)) * first.a;
+    return half4(first.rgb * form, form);
+}
+#elif K_KIND == FILM_SNOW
+half4 film(float4 uv, float4 k, half4 first, half4 second) {
+    half s = half(saturate((dot(tex2D(tex1, uv.xy), n[0]) - k.x) * k.y));
+    half4 c = lerp(first, second, s);
+    c *= lerp(1.0h, half(saturate(1.0 - dot(uv.zw, uv.zw))), half(k.z));
+    return half4(c.rgb * c.a, c.a);
+}
+#elif K_KIND == FILM_LIGHT
+half4 film(float4 uv, float4 k, half4 first, half4 second) {
+    half f = half(saturate(1.0 - length(uv.xy)));
+    f *= f;
+    return half4(first.rgb * (f * (half(k.x) + half(k.y) * f * f)), 0.0h);
+}
+#elif K_KIND == FILM_SMALLER
+half4 film(float4 uv, float4 k, half4 first, half4 second) {
+    half3 p = soften(tex0, uv.xy + n[0].xy).rgb, q = soften(tex0, uv.xy - n[0].xy).rgb;
+    half3 r = soften(tex0, uv.xy + n[0].zw).rgb, s = soften(tex0, uv.xy - n[0].zw).rgb;
+    return half4(sqrt(0.25h * (p * p + q * q + r * r + s * s)), 1.0h);
+}
+#elif K_KIND == FILM_BACK
+half4 film(float4 uv, float4 k, half4 first, half4 second) {
+    float2 q = uv.xy, s = q - n[1].xy;
+    float spot = exp(-dot(s, s) * n[1].z);
+    float3 c = lerp(float3(0.0016, 0.0042, 0.0062), float3(0.0095, 0.0260, 0.0330) * n[1].w, spot);
+    c *= 0.86 + 0.42 * dot(tex2D(tex0, uv.zw).rg, n[0].xy);
+    c *= 0.93 + 0.14 * tex2D(tex1, q * 0.7 + n[2].xy).b;
+    float roll = (frac(q.y * 0.5 - n[2].z) - 0.5) * 11.0;
+    c *= 0.90 + 0.35 * exp(-roll * roll);
+    float light = (1.0 - n[3].x * exp(-max(boxDistance(q - n[4].xy, n[4].zw, n[3].z), 0.0) * n[3].y)) * n[3].w;
+    return half4(half3(sqrt(c * light * 0.5)), half(light));
+}
+#elif K_KIND == FILM_BEHIND
+half4 film(float4 uv, float4 k, half4 first, half4 second) {
+    half4 soft = soften(tex0, uv.zw);
+    half grain = soften(tex1, uv.xy * 1.4 + n[2].zw * 7.3).a;
+    grain *= grain, grain *= grain, grain *= grain;
+    half bright = 0.36h + 0.21h * half(saturate(1.5 - 3.0 * abs(frac(uv.y * 270.0) - 0.5)));
+    return half4(sqrt((soft.rgb * soft.rgb * 2.0h + half3(0.0042, 0.0126, 0.0168) * (grain * soft.a)) * bright), 1.0h);
+}
+#elif K_KIND == FILM_SIDE
+half4 film(float4 uv, float4 k, half4 first, half4 second) {
+    float d = boxDistance(uv.xy - n[0].xy, n[0].zw, n[1].x) * n[1].y;
+    half bright = 0.10h + 0.30h * half(saturate(-0.6 * ddx(d) - 0.8 * ddy(d))) + half(k.x);
+    half cover = half(saturate(0.5 - d) * k.y);
+    return half4(store(metal(bright) * half(k.z)) * cover, cover);
+}
+#elif K_KIND == FILM_FACE || K_KIND == FILM_PANEL
+half4 film(float4 uv, float4 k, half4 first, half4 second) {
+    float2 P = uv.xy;
+    float px = n[1].y;
+    float d = boxDistance(P - n[0].xy, n[0].zw, n[1].x);
+    half cover = half(saturate(0.5 - d * px));
+#if K_KIND == FILM_FACE
+    float2 F = clamp(P, float2(1.0, 16.0), float2(959.0, 974.0));
+    float s = (dot(tex2D(tex0, F * n[6].xy + n[6].zw), n[4]) + dot(tex2D(tex1, F * n[7].xy + n[7].zw), n[5]) - kEdge) * kUnits;
+#else
+    float2 q = abs(P - float2(480.0, 1201.5)) - float2(454.0, 212.5);
+    float s = P.y > 989.0 ? max((tex2D(tex2, uv.zw).r - kEdge) * kUnits, max(q.x, q.y)) : 8.0;
+#endif
+    half lip = half((-0.6 * ddx(s) - 0.8 * ddy(s)) * px);
+    s = min(s, abs(boxDistance(P - float2(480.0, 495.0), n[2].xy, n[2].z)) - 2.5);
+    lip *= half(saturate(1.0 - abs(s) * 0.55));
+    half yellow = half(saturate(0.5 + s * px));
+    float2 to = P - n[3].xy;
+    half lamp = half((n[2].w + 0.86 * exp(-dot(to, to) * 1.85e-6) + n[3].w) * n[3].z);
+    half grain = soften(tex3, P * float2(0.0014, 0.0075)).b - 0.5h;
+    half3 face = lerp(half3(0.0008h + 0.00192h * lamp), metal(max(0.02h, lamp * (1.0h + 0.05h * grain))), yellow);
+    face += half3(0.975, 0.55775, 0.036) * (max(-lip, 0.0h) * 0.30h * lamp);
+    face *= 1.0h - 0.45h * max(lip, 0.0h);
+    // the bevelled edge and the light that runs along it
+    half bevel = half(saturate((11.0 + d) * 0.4));
+    half facing = 0.5h + 0.5h * half(dot(normalize(float2(ddx(d), ddy(d)) + 1e-6), n[9].zw));
+    half one = half(max(dot(normalize(P - n[0].xy), n[9].xy), 0.0));
+    one *= one, one *= one, one *= one, one *= one, one *= one;
+    half3 edge = metal(0.16h + 0.57h * facing * facing * (1.0h + lamp)) + half3(1.0, 0.82, 0.42) * (one * half(n[1].w));
+    face = lerp(face, edge, bevel);
+    // the sweeps and the line of light the change follows down
+    float s1 = dot(P - float2(480.0, 700.0), float2(0.864, 0.503)) - n[8].x, s2 = s1 + 150.0;
+    half sweep = half((exp(-s1 * s1 / 9000.0) + 0.6 * exp(-s2 * s2 / 700.0)) * n[8].y);
+    face += lerp(half3(0.030, 0.028, 0.022), half3(0.75, 0.585, 0.225), yellow) * sweep;
+#if K_KIND == FILM_FACE
+    float dy = P.y - n[8].z;
+    face += half3(1.0, 0.86, 0.50) * half(n[8].w * (1.5 * exp(min(dy, -dy) * 0.31) + 0.20 * exp(min(dy, 0.0) * 0.0167) * step(dy, 0.0)));
+#endif
+    return half4(store(face) * cover, cover) * half(n[1].z);
+}
+#elif K_KIND == FILM_INSIDE || K_KIND == FILM_INSIDE_SWEEP || K_KIND == FILM_INSIDE_LINE
+half4 inside(float2 P, float2 one, float2 two, float2 dust) {
+    float s = (dot(tex2D(tex0, one), n[4]) + dot(tex2D(tex1, two), n[5]) - kEdge) * kUnits;
+    half lip = half((-0.6 * ddx(s) - 0.8 * ddy(s)) * n[1].y) * half(saturate(1.0 - abs(s) * 0.55));
+    half yellow = half(saturate(0.5 + s * n[1].y));
+    float2 to = P - n[3].xy;
+    half lamp = half((n[2].w + 0.86 * exp(-dot(to, to) * 1.85e-6) + n[3].w) * n[3].z);
+    half grain = soften(tex3, dust).b - 0.5h;
+    half3 face = lerp(half3(0.0008h + 0.00192h * lamp), metal(max(0.02h, lamp * (1.0h + 0.05h * grain))), yellow);
+    face += half3(0.975, 0.55775, 0.036) * (max(-lip, 0.0h) * 0.30h * lamp);
+    face *= 1.0h - 0.45h * max(lip, 0.0h);
+#if K_KIND == FILM_INSIDE_SWEEP
+    float s1 = dot(P - float2(480.0, 700.0), float2(0.864, 0.503)) - n[8].x, s2 = s1 + 150.0;
+    face += lerp(half3(0.030, 0.028, 0.022), half3(0.75, 0.585, 0.225), yellow) * half((exp(-s1 * s1 / 9000.0) + 0.6 * exp(-s2 * s2 / 700.0)) * n[8].y);
+#elif K_KIND == FILM_INSIDE_LINE
+    float dy = P.y - n[8].z;
+    face += half3(1.0, 0.86, 0.50) * half(n[8].w * (1.5 * exp(min(dy, -dy) * 0.31) + 0.20 * exp(min(dy, 0.0) * 0.0167) * step(dy, 0.0)));
+#endif
+    return half4(store(face), 1.0h) * half(n[1].z);
+}
+#elif K_KIND == FILM_WORD
+half4 film(float4 uv, float4 k, half4 first, half4 second) {
+    float s = (dot(tex2D(tex2, uv.xy), n[0]) - kEdge) * kUnits;
+    half letters = half(saturate(0.5 + s * k.x)), rim = half(saturate(0.5 + (s + 11.0) * k.x)) * second.a;
+    half3 c = first.a > 0.5h ? metal(half(k.y)) : first.rgb * half(k.y);
+    float at = uv.z - n[1].x;
+    c += second.rgb * half(k.z + 0.6 * exp(-at * at / 9000.0));
+    half cover = max(letters, rim);
+    return half4(store(lerp(half3(0.0012), c, letters)) * cover, cover) * half(k.w);
+}
+#elif K_KIND == FILM_VEIL
+half4 film(float4 uv, float4 k, half4 first, half4 second) {
+    half3 near = soften(tex1, uv.xy).rgb, far = soften(tex2, uv.xy).rgb;
+    near *= near, far *= far;
+    half most = half(n[4].x);
+    return half4(store(near * half(n[1].x) + far * half(n[1].y)), most / max(dot(far, half3(0.42, 1.43, 0.15)), most));
+}
+#else
+half4 tube(float4 uv, float4 k, float2 red, float2 blue, float2 dust) {
+#if K_KIND == FILM_TUBE_CALM
+    half3 c = soften(tex0, uv.xy).rgb;
+#elif K_KIND == FILM_TUBE_SMALL
+    half3 c = half3(soften(tex0, red).r, soften(tex0, uv.xy).g, soften(tex0, blue).b);
+#else
+    float2 at = lerp(uv.xy, (floor(uv.xy * n[3].xy) + 0.5) * n[3].zw, n[0].w);
+    half3 c = half3(soften(tex0, at + float2(k.y, 0.0)).r, soften(tex0, at).g, soften(tex0, at - float2(k.y, 0.0)).b);
+#endif
+    c *= c * 2.0h;
+    half4 veil = soften(tex1, uv.xy);
+    veil.rgb *= veil.rgb;
+    c += veil.rgb * (0.4h + 3.6h * saturate(dot(veil.rgb, half3(1.08, 2.16, 0.36)) + dot(c, half3(0.2, 0.4, 0.07))));
+    c *= half(k.x) * veil.a;
+#if K_KIND != FILM_TUBE_CALM
+    // three colours a dot, dark between the lines
+    half3 off = abs(half(frac(uv.z * n[1].w * n[0].x)) - half3(0.17, 0.5, 0.83));
+    c *= lerp(half3(1.0), saturate((0.36h - off) * 7.2h) * 1.55h + 0.25h, half(n[0].y));
+    c *= lerp(1.0h, 0.62h + 0.62h * half(saturate(1.5 - 3.0 * abs(frac(uv.w * n[0].x * 1.5) - 0.5))), half(n[0].z));
+#endif
+    half2 v = half2((uv.zw - 0.5) * float2(min(n[1].w, 1.9), 1.0));
+    half middle = dot(v, v);
+    c *= 1.0h - half(n[1].z) * middle * (0.35h + middle);
+    half3 x = sqrt(c);
+    c = (((1.55959h * x - 2.15028h) * x + 1.43293h) * x - 0.0269957h) / (((1.26187h * x - 0.738776h) * x - 0.643525h) * x + 1.0h);
+    c += (soften(tex3, dust).a - 0.5h) * half(n[2].x);
+    return half4(c, 1.0h);
+}
+#endif
+
+#if K_KIND == FILM_INSIDE || K_KIND == FILM_INSIDE_SWEEP || K_KIND == FILM_INSIDE_LINE
+half4 main(float2 at : TEXCOORD0, float2 one : TEXCOORD6, float2 two : TEXCOORD7, float2 dust : TEXCOORD8) : COLOR {
+    return inside(at, one, two, dust);
+}
+#elif K_KIND == FILM_TUBE_CALM || K_KIND == FILM_TUBE_SMALL || K_KIND == FILM_TUBE_COARSE
+half4 main(float4 uv : TEXCOORD0, float4 k : TEXCOORD1, float2 red : TEXCOORD4, float2 blue : TEXCOORD5, float2 dust : TEXCOORD7) : COLOR {
+    return tube(uv, k, red, blue, dust);
+}
+#else
+half4 main(float4 uv : TEXCOORD0, float4 k : TEXCOORD1, half4 first : TEXCOORD2, half4 second : TEXCOORD3) : COLOR {
+    return film(uv, k, first, second);
+}
+#endif

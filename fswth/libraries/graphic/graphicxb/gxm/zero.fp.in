@@ -1,0 +1,794 @@
+// The pixel programs of the Zero engine's materials for the PS Vita: ../shaders/zero.frag, line by line. Which program
+// this is say the K_ numbers (tools/vita/th-shaders.py writes them in front).
+uniform sampler2D texture0 : TEXUNIT0;
+uniform sampler2D texture1 : TEXUNIT1;
+uniform sampler2D texture2 : TEXUNIT2;
+uniform sampler2D texture3 : TEXUNIT3;
+
+#define KIND (K_WITH / 65536)
+#define With(bit) ((K_WITH & (bit)) != 0)
+// Reads the picture and blends itself: a decal in one pass
+#define IS_BLENDING ((K_PIXEL == PIXEL_WHOLE) && (K_WITH & WITH_ALPHA))
+#define READS_PICTURE (IS_BLENDING || (K_PIXEL == PIXEL_CURVE && (K_WITH & WITH_SCENE)))
+#define IS_WATER (K_PIXEL == PIXEL_WATER && !(K_WITH & WITH_BEHIND))
+// The fog comes from the vertices (HasAir in programs.h), and for colours half the precision will do
+#define HAS_AIR (K_DISTANCE && (K_PIXEL == PIXEL_TEXTURE || K_PIXEL == PIXEL_LIT || K_PIXEL == PIXEL_WHOLE || K_PIXEL == PIXEL_LAMPS || IS_WATER))
+// What is lit in passes of its own, plants above all; the few with a normal map of their own stay as they are written
+#define IS_LIT (K_PIXEL == PIXEL_LIT && !(K_WITH & WITH_BUMP))
+
+// A limit costs an instruction for each of its sides here, and there were more of them than of anything else. So: what the
+// vertices give as a colour lies within 0 and 1 already (zero.vp.in), and so does every product of two such numbers; the
+// picture itself takes nothing below 0 or above 1; and four numbers are limited at once.
+#define IS_LEAN (K_PIXEL == PIXEL_WHOLE || K_PIXEL == PIXEL_LAMPS || K_PIXEL == PIXEL_SPECULAR || K_PIXEL == PIXEL_SKIN || \
+                 K_PIXEL == PIXEL_CURVE || IS_WATER || IS_LIT || (K_PIXEL == PIXEL_TEXTURE && !K_FLAT && !(K_WITH & WITH_BLEND)))
+// Which pixels a test keeps is decided in full precision, whatever the colours are worked out in: the alpha for it is put aside.
+#define IS_FENCE ((K_PIXEL == PIXEL_WHOLE || K_PIXEL == PIXEL_LAMPS) && !(K_WITH & WITH_ALPHA) && K_ALPHATEST == 9)
+#define TESTS_ASIDE (((K_ALPHATEST & 7) && IS_LIT) || IS_FENCE)
+// What is clear in the first texture is thrown away. Where the alpha for the test is that texture's times others, the test for
+// "more than" does it as well.
+#define FALLS_BY_TEST (IS_FENCE || (K_ALPHATEST == 9 && IS_LIT && (K_WITH & WITH_ALPHA) && !(K_WITH & WITH_BLEND)))
+// Bringing a number down to half the precision costs one as well, and so does bringing it up again. So each of these programs
+// has forms, by what comes in with half of it: 1 the colours, 2 the directions of what is lit (the steep line of the shine
+// takes them whole), 4 the fog's share. th-shaders.py has all of them compiled and packs the shortest.
+#ifndef HALF
+#define HALF 0
+#endif
+#if HALF & 1
+#define Colour half4
+#else
+#define Colour float4
+#endif
+#define IS_SUNLIGHT(slot) ((slot) == SLOT_SUNLIGHT || (slot) == SLOT_SUNLIGHT_AMBIENT)
+#define IS_FINE(slot) (!(HALF & 2) || ((slot) > SLOT_POINT_LIGHTS && !IS_SUNLIGHT(slot)) || (K_PIXEL != PIXEL_WHOLE && K_PIXEL != PIXEL_LAMPS && !IS_LIT && (slot) < SLOT_LIGHT))
+#if HALF & 4
+#define Air half2
+#else
+#define Air float2
+#endif
+
+struct Input {
+    Colour colour0, colour1;
+    float4 slot[4];
+    float distance;
+    Air air;
+    float3 place;
+};
+
+static half left = 0.0;    // the alpha of a wall in one pass
+static float tested = 0.0;  // the alpha for the test, where it is put aside
+
+float Sat(float v) { return saturate(v); }
+float3 Sat(float3 v) { return saturate(v); }
+float4 Sat(float4 v) { return saturate(v); }
+float Range(float v) { return clamp(v, -1.0, 1.0); }
+float3 Range(float3 v) { return clamp(v, float3(-1.0), float3(1.0)); }
+float3 Unpack(float3 v) { return 2.0 * max(v, float3(0.0)) - 1.0; }
+float Dot(float3 a, float3 b) { return Range(dot(a, b)); }
+float Towards(float3 a, float3 b) { return Sat(dot(a, b)); }
+
+int Mode(int stage) { return stage == 0 ? K_SLOT0 : stage == 1 ? K_SLOT1 : stage == 2 ? K_SLOT2 : K_SLOT3; }
+bool IsDirection(int stage) { return Mode(stage) >= SLOT_NORMAL && Mode(stage) <= SLOT_HALF_TANGENT_FRONT; }
+bool IsColour(int stage) { return Mode(stage) >= SLOT_LIGHT && Mode(stage) <= SLOT_POINT_LIGHTS; }
+bool IsOnScreen(int stage) {
+    return Mode(stage) == SLOT_SCREEN || Mode(stage) == SLOT_WATER_MIRROR || Mode(stage) == SLOT_WATER_BEHIND;
+}
+float2 Place(int stage, Input i) { return IsOnScreen(stage) ? i.slot[stage].xy / i.slot[stage].w : i.slot[stage].xy; }
+
+// What a stage gives: a texture, or a colour the vertex program made.
+float4 Stage(int stage, Input i) {
+    if (IsColour(stage)) return Sat(i.slot[stage]);
+    if (stage == K_FLAT - 1) return float4(0.5 + 0.5 * surface.position.z * normalize(i.slot[stage].xyz), surface.position.w);
+    float2 uv = Place(stage, i);
+    if (stage == 0) return tex2D(texture0, uv);
+    if (stage == 1) return tex2D(texture1, uv);
+    if (stage == 2) return tex2D(texture2, uv);
+    return tex2D(texture3, uv);
+}
+// A direction: interpolated, or from a normal map.
+float3 Direction(int stage, Input i) { return IsDirection(stage) ? normalize(i.slot[stage].xyz) : Unpack(Stage(stage, i).rgb); }
+// A direction in a vertex colour: one step towards the length 1, as the original has it.
+float3 Direction(float3 colour) {
+    float3 v = Unpack(colour);
+    return Range(v + (colour - 0.5) * (1.0 - Sat(dot(v, v))));
+}
+
+#if HAS_AIR
+float FogFactor(Input i) { return saturate(exp2(i.air.x) + i.air.y); }
+#else
+float FogFactor(Input i) {
+    float d = abs(i.distance);
+    if (frameBlock.fogRange.w == 1.0) return Sat(exp(-d * frameBlock.fogRange.z));
+    if (frameBlock.fogRange.w == 2.0) return Sat(exp(-d * d * frameBlock.fogRange.z * frameBlock.fogRange.z));
+    if (frameBlock.fogRange.w == 3.0) return Sat((frameBlock.fogRange.y - d) / (frameBlock.fogRange.y - frameBlock.fogRange.x));
+    return 1.0;
+}
+#endif
+float3 Fog(float3 colour, Input i) { return lerp(frameBlock.fogColour.rgb, Sat(colour), FogFactor(i)); }
+
+float3 Darker(float3 light, float3 scene) {
+    float3 weight = surface.param[2].rgb;
+    return Dot(Sat(light), weight) >= Dot(Sat(scene), weight) ? Sat(scene) : Sat(light);
+}
+
+float4 Ambient(float4 v0, float4 v1, Input i) {
+    float3 ambient = frameBlock.ambient.rgb, sun = lighting.sunColour.rgb;
+    float base = With(WITH_BASE) ? Stage(0, i).a : surface.param[1].a;
+    if (With(WITH_SUN) || With(WITH_SUN2)) {
+        float3 normal = Direction(With(WITH_BUMP) || With(WITH_BASE) ? 1 : 0, i);
+        float s = Towards(normal, With(WITH_BUMP) ? Direction(2, i) : Unpack(lighting.sunBump.rgb));
+        if (With(WITH_SUN)) return float4(s * sun + ambient, With(WITH_BASE) ? base : 0.0);
+        float s2 = Towards(normal, With(WITH_BUMP) ? Direction(3, i) : Unpack(surface.param[1].rgb));
+        return float4(Sat(s * sun + s2 * surface.param[0].rgb) + ambient, With(WITH_BASE) ? base : s2);
+    }
+    float3 more = With(WITH_LIGHTMAP) ? Sat(v1.rgb) : float3(0.0);
+    if (!With(WITH_BUMP)) return float4((With(WITH_LIGHTMAP) ? Sat(Stage(2, i).rgb + more) : Sat(v0.rgb)) + ambient, base);
+    float3 scene = Stage(2, i).rgb;
+    float3 light = Towards(Direction(1, i), Direction(3, i)) * sun;
+    return float4((v1.a >= 0.5 ? Darker(light, scene) : scene) + more + ambient, base);
+}
+
+#if K_PIXEL == PIXEL_TEXTURE && !K_FLAT && !(K_WITH & WITH_BLEND)
+half4 Read(int stage, Input i) {
+    if (IsColour(stage)) return saturate((half4)i.slot[stage]);
+    return (half4)(stage == 0 ? tex2D(texture0, Place(0, i)) : tex2D(texture1, Place(1, i)));
+}
+half4 Textured(Input i) {
+    half4 c = (half4)i.colour0;
+    if (K_SLOT0 != SLOT_NONE) c *= Read(0, i);
+    if (K_SLOT0 != SLOT_NONE && K_SLOT1 != SLOT_NONE && With(WITH_SECOND)) c *= Read(1, i);
+    if (With(WITH_CLEAR)) return c;
+    half share = (half)FogFactor(i);
+    if (With(WITH_DISTANCE)) return half4(c.rgb, share);
+    return half4(lerp((half3)frameBlock.fogColour.rgb, c.rgb, share), c.a);
+}
+#endif
+float4 Textured(float4 v0, float4 v1, Input i) {
+    float4 c = v0;
+    if (K_SLOT0 != SLOT_NONE) {
+        float4 t0 = Stage(0, i), t1 = K_SLOT1 != SLOT_NONE ? Stage(1, i) : float4(1.0);
+        if (With(WITH_BLEND)) {
+            float front = Sat(dot(Direction(3, i), Direction(v1.rgb)));
+            float4 paint = With(WITH_SECOND) ? Stage(2, i) * v0 : float4(1.0);
+            float3 near = With(WITH_SECOND) ? t0.rgb * paint.rgb : t0.rgb * v0.rgb;
+            c.rgb = lerp(t1.rgb * paint.rgb, near, front);
+        } else {
+            c = t0 * v0;
+            if (With(WITH_SECOND)) c *= t1;
+        }
+    }
+    return With(WITH_DISTANCE) ? float4(c.rgb, FogFactor(i)) : float4(Fog(c.rgb, i), c.a);
+}
+
+#if IS_LIT
+#if TESTS_ASIDE || (K_WITH & WITH_ALPHA)
+#define Exact float4
+#else
+#define Exact half4
+#endif
+// The same as Lit below, in half the precision, with the limits that are left when the others are known to hold, and as few
+// steps as go into one instruction: twice the light goes with the limit at one half, the fog with the last sum.
+half3 LightOf(int stage, Input i) {
+    if (Mode(stage) == SLOT_LIGHT) return (half3)i.slot[stage].rgb;
+    if (IsColour(stage)) return min((half3)i.slot[stage].rgb, half3(1.0));
+    return (half3)Stage(stage, i).rgb;
+}
+half FacingSun(int stage, Input i) {
+    if (!IsDirection(stage) && stage != K_FLAT - 1) return (half)Towards(Direction(stage, i), Unpack(lighting.sunBump.rgb));
+    half3 way = (half3)(2.0 * lighting.sunBump.rgb - 1.0);
+    half3 normal = (half3)i.slot[stage].xyz;
+    return max(dot(normal, IsDirection(stage) ? way : way * (half)surface.position.z) * rsqrt(dot(normal, normal)), (half)0.0);
+}
+half4 LitShort(Input i) {
+    const bool second = With(WITH_SECOND), blend = With(WITH_BLEND), points = With(WITH_POINT), bright = With(WITH_BRIGHT) && !blend;
+    const int next = second || blend ? 2 : 1;
+    half3 fog = (half3)frameBlock.fogColour.rgb;
+    Exact own = (Exact)i.colour0, first = (Exact)Stage(0, i), other = second || blend ? (Exact)Stage(1, i) : (Exact)float4(1.0);
+    half share = HAS_AIR ? (half)(exp2(i.air.x) + i.air.y) : (half)FogFactor(i);
+    half4 light = half4(0.0, 0.0, 0.0, share);
+    if (With(WITH_SUN))  // (with two textures and no point light the original takes the second one for the normal)
+        light.rgb = FacingSun(second && !points ? 1 : next, i) * (half3)((bright ? 2.0 : 1.0) * lighting.sunColour.rgb) +
+                    (half3)((bright ? 2.0 : 1.0) * frameBlock.ambient.rgb);
+    else
+        light.rgb = (LightOf(next, i) + (With(WITH_LIGHTMAP) ? (half3)frameBlock.ambient.rgb : half3(0.0))) * (half)(bright ? 2.0 : 1.0);
+    light = saturate(light);
+    share = light.a;
+    if (points && !bright && Mode(next + 1) != SLOT_NONE) light.rgb += LightOf(next + 1, i);
+    Exact both = first * own;
+    if (second) both *= With(WITH_SCREEN) ? (Exact)float4(other.rgb, 1.0) : other;
+    if (blend) both.a = With(WITH_SCREEN) ? first.a : lerp(other.a, first.a, i.colour1.a) * own.a;
+    if (TESTS_ASIDE) tested = With(WITH_ALPHA) ? both.a : own.a;  // (products of numbers up to 1)
+    half4 base = (half4)both, v0 = (half4)own, t0 = (half4)first, t1 = (half4)other;
+    half3 c;
+    if (blend) {
+        half over = (half)i.colour1.a;
+        c = min(t0.rgb * light.rgb, half3(0.5));
+        // (without the screen's light the original blends the colours too and then does not use them)
+        if (With(WITH_SCREEN)) c = lerp(min(t1.rgb * light.rgb, half3(0.5)), c, over);
+        c = c * (half3)(2.0 * v0.rgb) - fog;
+    } else {
+        c = bright ? light.rgb * base.rgb - fog : min(base.rgb * light.rgb, half3(0.5)) * (half)2.0 - fog;
+    }
+    return half4(fog + share * c, With(WITH_ALPHA) ? base.a : v0.a);
+}
+#endif
+float4 Lit(float4 v0, float4 v1, Input i) {
+    float4 t0 = Stage(0, i);
+    float3 ambient = frameBlock.ambient.rgb, sun = lighting.sunColour.rgb;
+    const bool second = With(WITH_SECOND), blend = With(WITH_BLEND);
+    const int next = second || blend ? 2 : 1;
+    float3 base = t0.rgb * v0.rgb;
+    float alpha = t0.a * v0.a;
+    if (second) {
+        float4 t1 = Stage(1, i);
+        base *= t1.rgb;
+        if (!With(WITH_SCREEN)) alpha *= t1.a;
+    }
+    float3 light;
+    if (With(WITH_BUMP)) {
+        float3 normal = Direction(next == 2 ? 2 : 1, i);
+        float3 shine;
+        if (second) shine = Towards(normal, Direction(v1.rgb)) * sun;
+        else shine = Towards(normal, Direction(3, i)) * sun + Towards(normal, Direction(v1.rgb)) * surface.param[0].rgb;
+        if (!second) shine = Sat(shine) + ambient;
+        light = Darker(shine, Stage(second ? 3 : 2, i).rgb);
+        return float4(Fog(Sat(2.0 * light) * base, i), alpha);
+    }
+    if (With(WITH_SUN)) {
+        // With two textures and no point light the original takes the second texture for the normal.
+        const int stage = second && !With(WITH_POINT) ? 1 : next;
+        light = Sat(Towards(Direction(stage, i), Unpack(lighting.sunBump.rgb)) * sun + ambient);
+    } else {
+        light = Stage(next, i).rgb;
+        if (With(WITH_LIGHTMAP)) light = Sat(light + ambient);
+    }
+    float3 points = With(WITH_POINT) && Mode(next + 1) != SLOT_NONE ? Stage(next + 1, i).rgb : float3(0.0);
+    float3 c;
+    if (blend) {
+        c = Sat(2.0 * t0.rgb * (light + points));
+        float4 t1 = Stage(1, i);
+        if (With(WITH_SCREEN)) c = lerp(Sat(2.0 * t1.rgb * (light + points)), c, v1.a), alpha = t0.a;
+        else alpha = lerp(t1.a, t0.a, v1.a) * v0.a;  // the original blends the colours too and then does not use them
+        c *= v0.rgb;
+    } else {
+        c = With(WITH_BRIGHT) ? Sat(2.0 * light) * base : Sat(2.0 * base * (light + points));
+    }
+    return float4(Fog(c, i), With(WITH_ALPHA) ? alpha : v0.a);
+}
+
+float4 Reflective(float4 v0, float4 v1, Input i) {
+    float4 t0 = Stage(0, i);
+    float3 around = Stage(1, i).rgb * t0.rgb, light;
+    float facing;
+    if (With(WITH_GLOSS)) around *= t0.a;
+    if (With(WITH_SUN)) {
+        float3 normal = Direction(2, i);
+        light = Towards(normal, Unpack(lighting.sunBump.rgb)) * lighting.sunColour.rgb;
+        facing = Dot(normal, Direction(3, i));
+    } else {
+        light = Stage(2, i).rgb;
+        facing = Dot(Direction(v1.rgb), Direction(3, i));
+    }
+    light = Sat(light + frameBlock.ambient.rgb);
+    if (!With(WITH_GLOSS) && (With(WITH_SUN) || With(WITH_ALPHA))) facing = Sat(facing);
+    facing = Sat(facing + v0.r);
+    return float4(Fog(Sat(2.0 * light * t0.rgb) + (1.0 - facing) * around, i), With(WITH_ALPHA) ? t0.a : 0.0);
+}
+
+#if K_PIXEL == PIXEL_SPECULAR || K_PIXEL == PIXEL_SKIN
+// The angle in full precision, for a steep line goes over it; the colours in half of it. Both directions are made one long
+// at once.
+float Between(Input i) {
+    float3 a = i.slot[1].xyz, b = i.slot[2].xyz;
+    const bool flat = 1 == K_FLAT - 1;
+    if (IsDirection(1) || flat) {
+        float d = dot(a, b) * rsqrt(dot(a, a) * dot(b, b));
+        return flat && !IsDirection(1) ? d * surface.position.z : d;
+    }
+    return dot(2.0 * tex2D(texture1, i.slot[1].xy).rgb - 1.0, b) * rsqrt(dot(b, b));
+}
+
+// Without the sun the material could have a little shine of its own, but the constant for it is 0 with every material, and the
+// steep line is 0 where the first program would leave it out: so there is nothing to choose between.
+half4 Specular(Input i) {
+    const bool sunlit = With(WITH_SUN), map = With(WITH_MAP), gloss = With(WITH_GLOSS);
+    float d = Between(i);
+    half4 t0 = map || gloss ? (half4)Stage(0, i) : half4(1.0);
+    // the exponent 1, 2 or, as a steep line, 16
+    float power = KIND == 2 ? max(4.0 * d - 4.0 * surface.param[2].a, 0.0) : max(d, 0.0);
+    if (KIND < 2) power *= power;
+    if (KIND == 1) power *= power;
+    float glow = power * power;
+    if (KIND > 0) glow *= glow;
+    if (KIND == 2 && !(sunlit && ((!map && !gloss) || (map && gloss)))) glow *= glow;
+    float shine = min(power + surface.param[2].b, 1.0);
+    if (KIND == 2 && sunlit && !map && !gloss) shine = glow = min(glow + surface.param[2].b, 1.0);
+    if (gloss) glow *= (map && KIND == 2 && With(WITH_BAKED) ? 1.0 : 2.0) * t0.a;
+    if (gloss && map && sunlit && KIND == 2) glow *= t0.a;
+    if (!gloss && map && sunlit && KIND == 2) glow *= lighting.sunColour.a;
+    if (With(WITH_GLOW)) return half4((half)glow);
+    half3 paint = (half3)i.colour0.rgb, base = t0.rgb, light = (half3)lighting.sunColour.rgb;
+    if (!sunlit) light = min((IsColour(3) ? (half3)i.slot[3].rgb : (half3)tex2D(texture3, i.slot[3].xy).rgb) + (half3)surface.param[3].rgb, half3(1.0));
+    if (!map || sunlit) light *= paint;
+    else base *= paint;
+    half3 c = (half)(With(WITH_BRIGHT) ? shine : 2.0 * shine) * light;
+    if (map) c = min(c, half3(1.0)) * base;
+    if (gloss) c = min(c, half3(1.0)) * t0.a;
+    return half4(c, (half)glow);
+}
+
+half4 Skin(Input i) {
+    half4 t0 = (half4)Stage(0, i), sun = (half4)lighting.sunColour;
+    float s = Between(i);
+    half rim = (half)i.colour0.a;
+    if (!IsDirection(1) && KIND != 0) rim *= K_FLAT == 2 ? (half)surface.position.w : (half)tex2D(texture1, i.slot[1].xy).a;
+    s = max(KIND == 0 || KIND == 3 ? 4.0 * s - 4.0 * surface.param[2].a : s, 0.0);
+    if (KIND != 1) s *= s;
+    half3 c = min((half)(2.0 * s) * sun.rgb, half3(1.0)) * t0.a + rim * t0.rgb;
+    return KIND == 0 ? half4(c, 1.0) : half4(c * sun.a, (half)i.colour1.a);
+}
+#endif
+
+float3 PointAt(int n, float3 slot, float3 normal) {
+    float3 way = slot * 2.0 - 1.0;
+    float range = length(way);
+    float s = Towards(normal, (With(WITH_BUMP) ? way : -way) / max(range, 1e-6));
+    return s * Sat(1.0 - range) * lighting.light[n].colour.rgb;
+}
+float4 Points(float4 v0, Input i) {
+    const int count = KIND + 1, first = count == 4 ? 0 : 1;
+    float3 normal = count == 4 ? Direction(v0.rgb) : Direction(0, i);
+    float3 sum = PointAt(0, i.slot[first].xyz, normal);
+    if (count > 1) sum += PointAt(1, i.slot[first + 1].xyz, normal);
+    if (count > 2) sum += PointAt(2, i.slot[first + 2].xyz, normal);
+    if (count > 3) sum += PointAt(3, i.slot[3].xyz, normal);
+    return float4(sum, 0);
+}
+
+float4 SkyLight(int n, float3 slot) {
+    float strength = Sat(1.0 - length(slot * 2.0 - 1.0));
+    float4 light = lighting.light[n].colour;
+    return float4(light.rgb * strength, light.a * min(1.0, 16.0 * strength));
+}
+float4 SkyDome(float4 v0, float4 v1, Input i) {
+    float4 c = Stage(0, i);
+    c.rgb = With(WITH_GLOW) ? float3(0.0) : c.rgb * (1.0 - v0.a) + v0.rgb * v0.a + v1.rgb;
+    if (K_SLOT1 != SLOT_NONE) c += SkyLight(0, i.slot[1].xyz);
+    if (K_SLOT2 != SLOT_NONE) c += SkyLight(1, i.slot[2].xyz);
+    if (K_SLOT3 != SLOT_NONE) c += SkyLight(2, i.slot[3].xyz);
+    return c;
+}
+
+#if K_PIXEL == PIXEL_WHOLE || K_PIXEL == PIXEL_LAMPS
+// By far the most pixels are these two's: half the precision will do for colours, the fog's share comes from the vertices
+half Bright(half3 light) { return dot(light, half3(0.3, 0.59, 0.11)); }
+// The same as an alpha: 1 to 254 of 255, for 0 and 255 say something else
+half AsAlpha(half3 light) { return dot(half4(light, 1.0), half4(0.3, 0.59, 0.11, 0.0) * (half)(253.0 / 255.0) + half4(0.0, 0.0, 0.0, 1.0 / 255.0)); }
+
+// A wall of flat faces, lit by the sun at its corners
+#define IS_EVEN IS_SUNLIGHT(K_SLOT3)
+// How much the surface looks to a direction one long; below 0: away from it
+half Facing(Input i, half3 way) {
+    if (With(WITH_BUMP) && !K_FLAT)
+        return dot(half4((half3)tex2D(texture3, i.slot[3].xy).rgb, 1.0), half4(2.0 * way, -(way.x + way.y + way.z)));
+    half3 normal = (half3)i.slot[3].xyz;
+    return dot(normal, With(WITH_BUMP) ? way * (half)surface.position.z : way) * rsqrt(dot(normal, normal));
+}
+half3 Sunlight(Input i) {
+    return max(Facing(i, (half3)(2.0 * lighting.sunBump.rgb - 1.0)), (half)0.0) * (half3)lighting.sunColour.rgb;
+}
+
+#if K_PIXEL == PIXEL_LAMPS
+float3 LampNormal(Input i) {
+    if (With(WITH_BUMP) && !K_FLAT) return (float3)(half3)Unpack(tex2D(texture3, i.slot[3].xy).rgb);
+    half3 normal = normalize((half3)i.slot[3].xyz);
+    return With(WITH_BUMP) ? normal * (half)surface.position.z : normal;
+}
+#endif
+
+half4 Whole(Input i) {
+    half4 v0 = (half4)i.colour0, v1 = (half4)i.colour1;
+    half4 t0 = tex2D(texture0, i.slot[0].xy);
+    half3 base = t0.rgb * v0.rgb, fog = (half3)frameBlock.fogColour.rgb;
+    if (With(WITH_SECOND)) base *= (half3)tex2D(texture1, i.slot[1].xy).rgb;
+    half share = HAS_AIR ? (half)(exp2(i.air.x) + i.air.y) : (half)1.0;  // (without: all of it lies before the fog)
+    half3 light = (half3)frameBlock.ambient.rgb;
+#if IS_EVEN
+    // What the sun gives comes from the corners, and with it the ambient light. As below the darker one of the two lights counts
+    half4 sun = (half4)i.slot[3];
+    half3 weight = (half3)surface.param[2].rgb;
+    if (With(WITH_SUN)) {
+        light = max(sun.rgb, light);
+    } else {
+        half3 scene = With(WITH_LIGHTMAP) ? (half3)tex2D(texture2, i.slot[2].xy).rgb : v1.rgb;
+        half much = With(WITH_LIGHTMAP) ? dot(scene, weight) : dot(half4(scene, 1.0), half4(weight, -dot(light, weight)));
+        if (sun.a >= 0.0 && much > sun.a) scene = sun.rgb;
+        light = With(WITH_LIGHTMAP) ? scene + (K_COLOUR1 ? v1.rgb : light) : scene;
+    }
+#else
+    if (!With(WITH_SHADE)) {
+        if (With(WITH_SUN)) {
+            light += Sunlight(i);
+        } else {
+            half3 scene = With(WITH_LIGHTMAP) ? (half3)tex2D(texture2, i.slot[2].xy).rgb : v1.rgb;
+            if (With(WITH_BUMP)) {  // the darker one of the two lights
+                half3 bright = min(Sunlight(i), half3(1.0));
+                if (v1.a >= 0.5 && dot(scene - bright, (half3)surface.param[2].rgb) > 0.0) scene = bright;
+            }
+            light += scene;
+            if (With(WITH_LIGHTMAP)) light += v1.rgb;
+        }
+    }
+#endif
+#if K_PIXEL == PIXEL_LAMPS
+    float3 normal = LampNormal(i);
+    for (int n = 0; n <= KIND; ++n) {
+        float4 way = float4((lighting.light[n].position.xyz - i.place) * (1.0 / lighting.light[n].position.w), 1e-6);
+        float square = dot(way, way), inverse = rsqrt(square);
+        half2 share = (half2)max(float2(dot(normal, way.xyz) * inverse, 1.0 - square * inverse), float2(0.0));
+        light += share.x * share.y * (half3)lighting.light[n].colour.rgb;
+    }
+#endif
+    half4 most = HAS_AIR ? saturate(half4(light, share)) : half4(saturate(light), 1.0);
+    light = most.rgb;
+    if (With(WITH_POINT)) light += K_SLOT3 == SLOT_POINT_LIGHTS ? min((half3)i.slot[3].rgb, half3(1.0)) : v1.rgb;
+    if (With(WITH_BRIGHTNESS)) left = AsAlpha(With(WITH_POINT) ? min(light, half3(1.0)) : light);
+#if K_WITH & WITH_NOTHING
+    return half4(0.0);
+#else
+    if (!HAS_AIR) return half4((half)2.0 * base * light, t0.a);
+    half3 c = 2.0 * min(base * light, half3(0.5)) - fog;
+    return half4(fog + most.a * c, t0.a);
+#endif
+}
+#endif
+
+#if IS_BLENDING
+// A decal takes its light from the picture and is blended here, no other blending follows. How bright it is says the alpha of the
+// wall it lies on (AsAlpha); only the light's colour comes from the decal's own. Such a wall and a light above the ambient one
+// are nearly all there is, so everything else has a branch of its own; and where the decal is clear nothing is worked out at all.
+// Only plants come with a test. Their leaves lie over one another in one draw, and an emulator has the picture from before the
+// draw there: a clear corner of the last leaf would wipe out the others, so it is thrown away.
+#define IS_SOLID K_ALPHAZERO  // no clear texel, no clear corner
+unsigned char4 Decal(Input i, unsigned char4 there, half limit) {
+    half4 t0 = tex2D(texture0, i.slot[0].xy), v0 = (half4)i.colour0;
+    half3 own = With(WITH_LIGHTMAP) ? (half3)tex2D(texture2, i.slot[2].xy).rgb : With(WITH_BAKED) ? ((half4)i.colour1).rgb : half3(0.0);
+    half3 second = With(WITH_SECOND) ? (half3)tex2D(texture1, i.slot[1].xy).rgb : half3(1.0);
+    half alpha = t0.a * v0.a;
+    unsigned char4 blended = there;
+#if K_ALPHATEST
+    if (alpha <= limit) discard;
+#elif !IS_SOLID
+    if (alpha > limit)
+#endif
+    {
+        half4 picture = half4(there) * (half)(1.0 / 255.0);
+        half3 fog = (half3)frameBlock.fogColour.rgb, ambient = (half3)frameBlock.ambient.rgb;
+        half3 more = own + (half3)(0.02 * lighting.sunColour.rgb + 0.002);
+        half dark = Bright(ambient);
+        half3 light = min(ambient + more * ((picture.a - dark) / Bright(more)), half3(1.0));
+        half stays = picture.a;
+        if (picture.a <= dark || picture.a >= 0.998) {
+            light = picture.a >= 0.998 ? fog : ambient * (half)(picture.a * (1.0 / dark));
+            light = picture.a >= 0.002 ? light : picture.rgb;
+            stays = picture.a >= 0.002 ? stays : alpha >= 0.04 ? AsAlpha(picture.rgb) : (half)0.0;
+        }
+        if (With(WITH_POINT)) light += min((half3)i.slot[3].rgb, half3(1.0));
+        half3 base = t0.rgb * v0.rgb;
+        if (With(WITH_SECOND)) base *= second;
+        half3 c = 2.0 * min(base * light, half3(0.5));
+        if (HAS_AIR) c = fog + saturate((half)(exp2(i.air.x) + i.air.y)) * (c - fog);
+        blended = (unsigned char4)(half4(IS_SOLID ? c : lerp(picture.rgb, c, alpha), stays) * (half)255.0);
+    }
+    return blended;
+}
+#endif
+
+float4 SkyFlat(Input i) {
+    float4 t0 = Stage(0, i), t1 = Stage(1, i), fade = surface.custom[SKY_FLAT_FADE];
+    return float4(lerp(t0.rgb, t1.rgb, t1.a), Sat(t0.a + t1.a) * (1.0 - Sat(i.distance * fade.x + fade.y)));
+}
+
+#if IS_WATER
+// ../shaders/zero.frag has it as the original writes it. In all levels the two normal maps count half each, so their sum is a
+// direction without a limit; the shine begins at 0.75, and the water's own colour comes a quarter earlier than the angle says
+// (CWater.cpp: a level's file can't change the three). The angle in full precision, for the shine's steep line goes over it.
+half4 Water(Input i) {
+    float4 t0 = tex2D(texture0, i.slot[0].xy), t2 = tex2D(texture2, i.slot[2].xy);
+    half4 mirror = (half4)(IsOnScreen(3) ? tex2Dproj(texture3, i.slot[3].xyw) : tex2D(texture3, i.slot[3].xy));
+    float3 normal = t0.rgb + t2.rgb - 1.0, way = i.slot[1].xyz;
+    float s = dot(normal, way) * rsqrt(dot(way, way));
+    half3 most = (half3)saturate(float3(4.0 * s * abs(s) - 3.0, dot(normal, 2.5 * i.colour1.rgb - 1.25), exp2(i.air.x) + i.air.y));
+    half glow = most.x * most.x, front = most.y;
+    if (With(WITH_SCREEN)) glow -= glow * mirror.a;
+    half3 fog = (half3)frameBlock.fogColour.rgb, c = mirror.rgb * (half3)surface.param[3].rgb;
+    c = (c + front * ((half3)surface.param[2].rgb - c)) * (half3)i.colour0.rgb - fog;
+    return half4(fog + most.z * c + glow * (half3)surface.param[1].rgb,
+                 With(WITH_ALPHA) ? (half)((1.0 - front) * (1.0 - front) + t2.a) : (half)4.0 * glow);
+}
+#else
+// As the original writes it. Only what shows the picture behind it still comes here, and no level asks for that.
+float4 Water(float4 v0, float4 v1, Input i) {
+    float4 shine = surface.param[1], steep = surface.param[2], own = surface.param[3];
+    float4 t2 = Stage(2, i), t3 = Stage(3, i);
+    float3 normal = Range(shine.a * Unpack(Stage(0, i).rgb) + shine.a * Unpack(t2.rgb));
+    const bool mirror = With(WITH_SCREEN), behind = With(WITH_BEHIND);
+    float s = Towards(normal, behind ? Direction(v0.rgb) : Direction(1, i));
+    float front = Towards(normal, Unpack(v1.rgb));
+    if (!behind) front = Sat(front * own.a + front);
+    float3 c = lerp(t3.rgb * own.rgb, steep.rgb, front);
+    float glow = Sat(4.0 * (s * s - steep.a));
+    glow *= glow;
+    if (mirror) glow *= 1.0 - t3.a;
+    if (behind) {
+        float share = Sat((1.0 - front) * (1.0 - front) + (1.0 - front) * t2.a);
+        return float4(Sat(Fog(lerp(Stage(1, i).rgb, c, share), i) + glow * shine.rgb * (1.0 - front)), 1);
+    }
+    return float4(Sat(Fog(c * v0.rgb, i) + glow * shine.rgb), With(WITH_ALPHA) ? (1.0 - front) * (1.0 - front) + t2.a : 4.0 * glow);
+}
+#endif
+
+#if K_PIXEL == PIXEL_CURVE
+// FixedGamma (WarmEffect.h) in the fewest steps: with t from -0.5 at the darkest level to 0.5 at the brightest it is t and an
+// even rest, and the rest loses its first number when the squares are counted from one of the places where it is 0. With the
+// range the game sets, the result is that of the table for each of the 256 levels. Far above the brightest level it falls
+// again: a range that ends early needs the limit.
+float3 Curve(float3 level) {
+    float2 range = 1.00013832 * (surface.custom[CURVE_RANGE].xy - float2(0.0, 0.5));
+    float3 t = level * range.xxx + range.yyy;
+    if (With(WITH_LIMIT) || !With(WITH_SCENE)) t = min(t, float3(0.5));
+    float3 s = t * t - 0.906926316;
+    return ((s * -4.83793827 - 8.24990184) * s - 4.092619) * s + t;
+}
+#endif
+
+// A table of 256 colours in one row
+float Table(float v) { return (floor(v * 255.0 + 0.5) + 0.5) / 256.0; }
+
+#if IS_LEAN
+half4 Shade(Input i, float facing) {
+#else
+float4 Shade(Input i, float facing) {
+#endif
+    float4 v0 = i.colour0, v1 = i.colour1;
+#if K_PIXEL == PIXEL_TEXTURE && !K_FLAT && !(K_WITH & WITH_BLEND)
+    return Textured(i);
+#elif K_PIXEL == PIXEL_TEXTURE
+    return Textured(v0, v1, i);
+#elif K_PIXEL == PIXEL_AMBIENT
+    return Ambient(v0, v1, i);
+#elif IS_LIT
+    return LitShort(i);
+#elif K_PIXEL == PIXEL_LIT
+    return Lit(v0, v1, i);
+#elif K_PIXEL == PIXEL_WHOLE || K_PIXEL == PIXEL_LAMPS
+    return Whole(i);
+#elif K_PIXEL == PIXEL_REFLECTIVE
+    return Reflective(K_SLOT2 != SLOT_NONE && facing < 0.0 ? v0 : float4(0.0), v1, i);
+#elif K_PIXEL == PIXEL_SPECULAR
+    return Specular(i);
+#elif K_PIXEL == PIXEL_SKIN
+    return Skin(i);
+#elif K_PIXEL == PIXEL_POINT_LIGHTS
+    return Points(v0, i);
+#elif K_PIXEL == PIXEL_RAMP
+    // XBVideo::CreateMinnaertMap: the ramp by the angles of the normal to the sun and to the eye
+    float3 n = Direction(0, i);
+    float3 ramp = tex2D(texture2, float2(dot(n, i.slot[1].xyz), dot(n, i.slot[2].xyz))).rgb;
+    return float4(Sat(Towards(n, Unpack(lighting.sunBump.rgb)) * ramp * lighting.sunColour.rgb) + frameBlock.ambient.rgb, surface.param[1].a);
+#elif K_PIXEL == PIXEL_COLOUR
+    return float4(frameBlock.ambient.rgb, 1);
+#elif K_PIXEL == PIXEL_FOG_QUAD
+    float4 t = Stage(0, i);
+    return float4(lerp(frameBlock.fogColour.rgb, t.rgb, t.a), 0);
+#elif K_PIXEL == PIXEL_FONT
+    // four letters share a texel, one in each channel: the vertex colour picks the channel
+    float4 t = Stage(0, i);
+    return float4(surface.param[1].rgb, Sat(dot(v0.rgb, t.rgb)) + v0.a * t.a);
+#elif K_PIXEL == PIXEL_BLACK
+    return float4(0.0);
+#elif K_PIXEL == PIXEL_COPY
+    return Stage(0, i);
+#elif K_PIXEL == PIXEL_SKY_DOME
+    return SkyDome(v0, v1, i);
+#elif K_PIXEL == PIXEL_SKY_FLAT
+    return SkyFlat(i);
+#elif K_PIXEL == PIXEL_GAMMA
+    float3 c = Stage(0, i).rgb;
+    return float4(tex2D(texture1, float2(Table(c.r), 0.5)).r, tex2D(texture1, float2(Table(c.g), 0.5)).g,
+                  tex2D(texture1, float2(Table(c.b), 0.5)).b, 1);
+#elif K_PIXEL == PIXEL_CURVE
+    return half4((half3)Curve(Stage(0, i).rgb), 1.0);
+#elif K_PIXEL == PIXEL_BLOOM_COPY
+    float4 d = surface.custom[BLOOM_OFFSETS];
+    float2 uv = i.slot[0].xy, x = uv.x + float2(-d.x, d.x), y = clamp(uv.y + float2(-d.y, d.y), d.zz, d.ww);
+    return (tex2D(texture0, float2(x.x, y.x)) + tex2D(texture0, float2(x.y, y.y)) + tex2D(texture0, float2(x.x, y.y)) + tex2D(texture0, float2(x.y, y.x))) * 0.25;
+#elif K_PIXEL == PIXEL_BLOOM_BLUR
+    float2 uv = i.slot[0].xy;
+    float4 d = surface.custom[BLOOM_OFFSETS];
+    return Sat(tex2D(texture0, uv + d.xy) * surface.param[0] + tex2D(texture0, uv + d.zw) * surface.param[2]) + tex2D(texture0, uv) * surface.param[1];
+#elif K_PIXEL == PIXEL_BLOOM_AXIS
+    float2 uv = i.slot[0].xy, d = surface.custom[BLOOM_OFFSETS].xy;
+    float2 a = d * 1.45924, b = d * 3.40625, c = d * 5.356037, e = d * 7.309229;
+    return tex2D(texture0, uv) * 0.1591799 + (tex2D(texture0, uv - a) + tex2D(texture0, uv + a)) * 0.2787425 +
+        (tex2D(texture0, uv - b) + tex2D(texture0, uv + b)) * 0.1642857 +
+        (tex2D(texture0, uv - c) + tex2D(texture0, uv + c)) * 0.0637217 +
+        (tex2D(texture0, uv - e) + tex2D(texture0, uv + e)) * 0.0163377;
+#elif K_PIXEL == PIXEL_BLOOM_ADD
+    // (in full precision: what is off here by a level is off by up to three after the curve)
+    float4 c = Stage(0, i);
+    c.a = min(c.a * 2.0, 1.0);
+    return With(WITH_SCENE) ? tex2D(texture1, i.slot[0].xy) + c * c.a : c;
+#elif IS_WATER
+    return Water(i);
+#elif K_PIXEL == PIXEL_WATER
+    return Water(v0, v1, i);
+#elif K_PIXEL == PIXEL_MIRROR
+    if (i.slot[1].y < 0.0) discard;
+    float3 c = Stage(0, i).rgb;
+    return float4(Fog(lerp(c, c * surface.param[1].a, v0.a), i), surface.param[3].b);
+#elif K_PIXEL == PIXEL_SKY_PLANET
+    float4 t0 = Stage(0, i), t1 = Stage(1, i);
+    return float4(lerp(t0.rgb, t1.rgb, t1.a), 1);
+#elif K_PIXEL == PIXEL_SEPIA
+    return float4(dot(Stage(0, i).rgb, surface.param[0].rgb) * v0.rgb, v0.a);
+#elif K_PIXEL == PIXEL_HEAT_MAP
+    // the middle one of the depth's three bytes, squared: goes round near the eye, steady from some 25 m on
+    float depth = tex2D(texture1, i.slot[1].xy).r * 256.0;
+    float strength = floor(frac(depth) * 256.0) / 255.0;
+    return float4(strength * strength * (Stage(0, i).rgb - 0.5) + surface.param[1].rgb, 1);
+#elif K_PIXEL == PIXEL_HEAT
+    float4 way = Stage(0, i);
+    float3 d = (way.rgb * 255.0 - 128.0) / 127.0;
+    return float4(tex2D(texture2, i.slot[2].xy * d.b + i.slot[1].xy * d.rg * surface.texel[1].xy).rgb * v0.rgb, dot(way.rgb, surface.param[1].rgb) * 0.5);
+#elif K_PIXEL == PIXEL_SCATTERED
+    float4 t0 = Stage(0, i);
+    if (With(WITH_SUN)) return float4(t0.rgb + v1.rgb, t0.a);
+    float3 light = With(WITH_BAKED) ? i.slot[1].rgb : Stage(1, i).rgb;
+    if (With(WITH_AMBIENT)) light = Sat(light + frameBlock.ambient.rgb);
+    float3 c = Sat(2.0 * t0.rgb * light + i.slot[2].rgb);
+    return float4(lerp(Sat(frameBlock.fogColour.rgb + v1.rgb), c, FogFactor(i)), t0.a);
+#elif K_PIXEL == PIXEL_VOXEL
+    float noise = ((Stage(1, i).b + Stage(2, i).b) * 0.5 + Stage(3, i).b) * 0.5;
+    float4 c = Stage(0, i);
+    return float4(Fog(c.rgb, i), noise * (1.0 - c.a) * v0.a);
+#elif K_PIXEL == PIXEL_DECAL
+    // the whole part of u is the decal's age
+    float4 c = Stage(0, i);
+    return float4(Fog(c.rgb, i), c.a * saturate(i.slot[0].x * surface.custom[0].x + surface.custom[0].y));
+#else
+    return float4(1, 0, 1, 1);
+#endif
+}
+
+// Such a program writes whole levels. Bringing `x * 255.0` to them limits x and takes the nearest one: nothing is to be added
+#if READS_PICTURE
+__nativecolor __regformat unsigned char4 main(
+#elif IS_LEAN
+half4 main(
+#else
+float4 main(
+#endif
+#if K_COLOUR0
+            Colour inColour0 : TEXCOORD0,
+#endif
+#if K_COLOUR1
+            Colour inColour1 : TEXCOORD1,
+#endif
+#if K_SLOT0 && IS_FINE(K_SLOT0)
+            float4 inSlot0 : TEXCOORD2,
+#elif K_SLOT0
+            half4 inSlot0 : TEXCOORD2,
+#endif
+#if K_SLOT1 && IS_FINE(K_SLOT1)
+            float4 inSlot1 : TEXCOORD3,
+#elif K_SLOT1
+            half4 inSlot1 : TEXCOORD3,
+#endif
+#if K_SLOT2 && IS_FINE(K_SLOT2)
+            float4 inSlot2 : TEXCOORD4,
+#elif K_SLOT2
+            half4 inSlot2 : TEXCOORD4,
+#endif
+#if K_SLOT3 && IS_FINE(K_SLOT3)
+            float4 inSlot3 : TEXCOORD5,
+#elif K_SLOT3
+            half4 inSlot3 : TEXCOORD5,
+#endif
+#if HAS_AIR
+            Air inAir : TEXCOORD6,
+#elif K_DISTANCE
+            float inDistance : TEXCOORD6,
+#endif
+#if K_PIXEL == PIXEL_LAMPS
+            float3 inPlace : TEXCOORD7,
+#endif
+#if K_PIXEL == PIXEL_REFLECTIVE
+            float facing : FACE,
+#endif
+#if READS_PICTURE
+            __regformat unsigned char4 inPicture : FRAGCOLOR,
+#endif
+            uniform float alphaReference) : COLOR {
+    Input i;
+    i.colour0 = i.colour1 = Colour(0.0);
+    i.slot[0] = i.slot[1] = i.slot[2] = i.slot[3] = float4(0, 0, 0, 1);
+    i.distance = 0.0;
+    i.air = Air(0.0), i.place = float3(0.0);
+#if K_COLOUR0
+    i.colour0 = inColour0;
+#endif
+#if K_COLOUR1
+    i.colour1 = inColour1;
+#endif
+#if K_SLOT0
+    i.slot[0] = inSlot0;
+#endif
+#if K_SLOT1
+    i.slot[1] = inSlot1;
+#endif
+#if K_SLOT2
+    i.slot[2] = inSlot2;
+#endif
+#if K_SLOT3
+    i.slot[3] = inSlot3;
+#endif
+#if HAS_AIR
+    i.air = inAir;
+#elif K_DISTANCE
+    i.distance = inDistance;
+#endif
+#if K_PIXEL == PIXEL_LAMPS
+    i.place = inPlace;
+#endif
+#if K_PIXEL != PIXEL_REFLECTIVE
+    const float facing = 1.0;
+#endif
+#if K_PIXEL == PIXEL_CURVE && READS_PICTURE
+    half4 picture = half4(inPicture) * (half)(1.0 / 255.0);
+    // Nobody reads this picture's alpha
+    return (unsigned char4)(Curve((float3)picture.rgb).rgbb * 255.0);
+#elif IS_BLENDING
+    // The alpha counts in whole 255ths
+    return Decal(i, inPicture, (K_ALPHATEST & 7) ? max((half)((alphaReference + 0.5) / 255.0), (half)0.002) : (half)0.002);
+#else
+#if (K_ALPHATEST & 8) && K_SLOT0 && !FALLS_BY_TEST
+    if (Stage(0, i).a <= 0.0) discard;
+#endif
+#if IS_LEAN
+    half4 c = Shade(i, facing);
+#elif K_PIXEL == PIXEL_BLOOM_ADD
+    float4 c = Shade(i, facing);
+#else
+    float4 c = Sat(Shade(i, facing));
+#endif
+#if K_ALPHATEST & 7
+    // The alpha counts in whole 255ths: what is rounded to the reference begins half a step below it
+    float below = (alphaReference - 0.5) / 255.0, above = (alphaReference + 0.5) / 255.0;
+#if IS_FENCE
+    tested = Stage(0, i).a;
+#endif
+#if TESTS_ASIDE
+#define ALPHA tested
+#else
+#define ALPHA c.a
+#endif
+#if (K_ALPHATEST & 7) == 1
+    if (ALPHA < above) discard;
+#elif (K_ALPHATEST & 7) == 2
+    if (ALPHA < below) discard;
+#elif (K_ALPHATEST & 7) == 3
+    if (ALPHA >= below) discard;
+#elif (K_ALPHATEST & 7) == 4
+    if (ALPHA < below || ALPHA >= above) discard;
+#elif (K_ALPHATEST & 7) == 5
+    if (ALPHA >= below && ALPHA < above) discard;
+#else
+    if (ALPHA >= above) discard;
+#endif
+#endif
+#if K_ALPHAZERO
+    c.a = left;
+#endif
+    return c;
+#endif
+}

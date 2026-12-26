@@ -111,6 +111,7 @@ inline void blocks(uint32_t state[8], const uint8_t* p, size_t n) {
 class Sha256 {
 public:
     void update(const void* data, size_t cb) {
+        if (!cb) return;
         const uint8_t* p = static_cast<const uint8_t*>(data);
         total_ += cb;
         if (fill_) {

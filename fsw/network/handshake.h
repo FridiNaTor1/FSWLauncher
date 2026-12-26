@@ -30,6 +30,9 @@ public:
     // The guest sends its need with Loaded; the host answers with the session's rate in the final Start.
     void tickRates(int own, int needed) { ownRate = own, neededRate = needed; }
     // The rate both machines use from the final Start on (0 before it).
+    // Optional cosmetics follow the versioned content tag and rate, in old zero padding.
+    bool localVR = false, peerVR = false, peerPoses = false, peerArms = false, peerFingers = false;
+    bool peerRifle = false;
     int sessionRate() const { return agreedRate; }
     // Why the load barrier refused the partner: another protocol version (an older or newer build, including a
     // legacy packet without a tag) or the same version with other mission content / gameplay options.

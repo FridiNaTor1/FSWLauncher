@@ -14,7 +14,7 @@
 //   level, held for ever). A rate is 7 bits, shift << 2 | step: every 2^max(0, shift - 11) samples the level moves
 //   by (7 - step) << max(0, 11 - shift) (attack) or (8 - step) << max(0, 11 - shift) (release), 0x7f never moves.
 //   FSW passes attack 0 and release 0: full level after 3 samples, silent 2 samples after a key off.
-// - Volume: per voice left / right gains (the driver's fixed volumes: 0x3fff = unity), the sum clipped to 16 bits
+// - Volume: per voice left / right gains (the driver's fixed volumes: 0x3fff = unity; MMI::SetSampleBoost: up to twice that), the sum clipped to 16 bits
 //   and scaled by the driver's main volume (InitSPU 0x653c: 0x3fff).
 // - End: a loaded sound plays its PCM; at the end the voice either stops (SoundChannel::endRepeats false), goes on
 //   with the loop part (looping voice) or with silence (one-shot voice). A stream voice stops when its source
@@ -35,6 +35,12 @@
 // Threads: every call takes the mixer's lock, except Feed, which decodes without it (the sources belong to the
 // calling thread) and takes it to hand the frames over. Render runs on the audio device thread (or the game thread
 // for frame-synchronous output).
+// With a reader thread (StartReader) the game thread never waits for a block that is being mixed, nor for the disc.
+// As on the original, where the SOUND_* calls fill a command buffer for the IOP and the driver there reads the
+// streams: the commands are queued and Render applies them in order before its next block, so each takes effect at
+// the same sample as with the lock. Feed only wakes the reader, which decodes the streams ahead and fetches the
+// loaded sounds that are not in memory yet (SoundLoader).
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -42,6 +48,8 @@
 #include <vector>
 
 #include "audio/sound_data.h"
+
+namespace fsw::render { class Worker; }
 
 namespace fsw::audio {
 
@@ -54,7 +62,7 @@ public:
     enum Status : uint8_t { Free = 0, Playing = 1, Starting = 2, Keyed = 4 };
 
     struct VoiceParams {
-        float volL = 0.0f, volR = 0.0f;  // gains (1.0 = unity; the driver's 0x3fff)
+        float volL = 0.0f, volR = 0.0f;  // gains (1.0 = unity; the driver's 0x3fff; at most 2.0)
         uint16_t pitch = 0x1000;         // 4.12 source samples per output sample
         uint8_t attack = 0;              // the driver's attack value (low byte of its ADSR word): rate = attack & 0x7f
         uint8_t release = 0;             // the driver's release value (high byte): rate = (release & 0x1f) << 2
@@ -74,6 +82,9 @@ public:
     // A loaded sound's channel on a voice (anything on the voice ends; a stream on it is dropped). `loop`: the voice
     // repeats the sound's loop part, otherwise it is a one-shot.
     void PlaySound(int voice, std::shared_ptr<const SoundData> sound, int channel, const VoiceParams& p, bool loop);
+    // The same for a sound the reader thread fetches first: the voice reports "starting" until then. The voices of one
+    // loader start together.
+    void PlaySound(int voice, std::shared_ptr<SoundLoader> loader, int channel, const VoiceParams& p, bool loop);
     // A stream on one voice (mono: channel 0) or two (`voiceR` >= 0: channel 0 left voice, channel 1 right voice).
     // The voices are keyed off and report "starting" until the stream is ready (see above).
     void PlayStream(int voiceL, int voiceR, std::unique_ptr<StreamSource> source, const VoiceParams& pL,
@@ -85,16 +96,26 @@ public:
     void StopStream(int voice);               // the voice's stream (both voices of a stereo one) ends: key off at
                                               // the fastest release, the voices free now
     void StopAll();                           // every voice silent and free, every stream dropped (tests / shutdown)
+    // The voices already told to stop end now and let go of their sounds, not after their release: between two levels,
+    // where the next one needs the memory (the game's release, 0, is two samples long).
+    void DropStopped();
 
     // ---- status ----
     uint32_t ReportCounter() const;           // changes with every status check
     void Report(uint8_t status[kVoices], uint8_t streamReady[kVoices]) const;
-    int VoiceStatus(int voice) const;         // the live status (0 / 1 / 2 / 4), for tests and the overlay
-    bool VoiceSounding(int voice) const;      // envelope above zero
+    // The last status check if it is not the one `seen` names. `known`: the check ran after the voice's last start (a
+    // queued one can still be on its way: the check then says nothing about it).
+    bool NewReport(uint32_t& seen, uint8_t status[kVoices], uint8_t streamReady[kVoices], bool known[kVoices]) const;
+    int VoiceStatus(int voice);               // the live status (0 / 1 / 2 / 4), for tests and the overlay
+    bool VoiceSounding(int voice);            // envelope above zero
 
     // ---- running ----
-    // Decodes ahead for the playing streams and starts the ready ones; drops streams whose voices are done.
+    // Decodes ahead for the playing streams and starts the ready ones; drops streams whose voices are done. With a
+    // reader thread: hands that to it.
     void Feed();
+    // From here on commands are queued and a thread of its own reads (see "Threads" above).
+    void StartReader();
+    bool HasReader() const { return m_reader != nullptr; }
     // 48 kHz stereo (interleaved int16 L R), running the status check every kTickFrames.
     void Render(int16_t* out, size_t frames);
 
@@ -107,6 +128,12 @@ public:
 private:
     struct Stream;
     struct Voice;
+    struct Command;
+    void Post(Command&& c);
+    void Apply(Command& c);
+    void ApplyPosted();
+    void FeedStreams();
+    bool LoadSounds();
     void KeyOn(Voice& v);
     void KeyOff(Voice& v);
     void DetachStream(int voice);
@@ -119,13 +146,23 @@ private:
     mutable std::mutex m_mutex;
     std::vector<Voice> m_voice;
     std::vector<std::shared_ptr<Stream>> m_streams;
+    std::vector<Command> m_applying;                    // (kept for its memory)
+    std::vector<std::shared_ptr<const void>> m_retired;  // sounds and streams the reader thread frees
     int m_tickPhase = 0;
+    // What the game thread touches: held only to copy, never while mixing. Taken after m_mutex where both are.
+    mutable std::mutex m_postMutex;
+    std::vector<Command> m_posted;
+    uint32_t m_postCount = 0, m_applyCount = 0;  // commands so far
+    uint32_t m_started[kVoices] = {};            // each voice's last start (its m_postCount)
     uint32_t m_reportCounter = 0;
+    uint32_t m_reportApplied = 0;                // m_applyCount at the last status check
     uint8_t m_report[kVoices] = {};
     uint8_t m_reportReady[kVoices] = {};
+    std::atomic<bool> m_toRead{false};  // streams to feed, sounds to fetch or memory to free
     std::vector<int16_t> m_pcm;
     size_t m_pcmPos = 0;
     int32_t m_pcmGainL = 0x8000, m_pcmGainR = 0x8000;  // Q15
+    std::unique_ptr<render::Worker> m_reader;  // (last: it ends before what it works on)
 };
 
 // The driver's volume value (a 16-bit fixed volume: bits 0-14 = volume / 2) as a mixer gain.

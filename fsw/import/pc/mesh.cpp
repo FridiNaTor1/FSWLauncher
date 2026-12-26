@@ -1,4 +1,8 @@
 #include "import/pc/mesh.h"
+#include "import/xbox/vertex.h"
+#ifndef __vita__
+#include "prepared/level.h"
+#endif
 #include <bit>
 #include <cmath>
 
@@ -15,9 +19,8 @@ bool position(Bytes data, float* out, bool packed, unsigned selectors) {
     // byte. Map signed endpoints to +/-range, as for the compressed UVs.
     if (packed) {
         if (data.size() < 6) return false;
-        const float scale = std::ldexp(1.f, int((selectors >> 8) & 15) - 5) / 65535.f;
-        for (int i = 0; i < 3; ++i)
-            out[i] = (2 * int16_t(half(data.data() + 2 * i)) + 1) * scale;
+        const float scale = import::xbox::PositionScale(selectors >> 8);
+        for (int i = 0; i < 3; ++i) out[i] = import::xbox::PackedPosition(int16_t(half(data.data() + 2 * i)), scale);
         return true;
     }
     if (data.size() < 12) return false;
@@ -32,10 +35,8 @@ bool position(Bytes data, float* out, bool packed, unsigned selectors) {
 // (scale, bias) pairs at 0x10680b84.
 bool uv(Bytes data, unsigned flags, float* out) {
     if (data.size() < 4) return false;
-    constexpr float scale[] = {1, 32.0f / 65535, 1.0f / 65535, 0};
-    constexpr float bias[] = {0, 16.0f / 65535, 32768.0f / 65535, 0};
-    for (int i = 0; i < 2; ++i)
-        out[i] = int16_t(half(data.data() + 2 * i)) * scale[flags & 3] + bias[flags & 3];
+    const auto [scale, bias] = import::xbox::PackedUvCodec(flags);
+    for (int i = 0; i < 2; ++i) out[i] = int16_t(half(data.data() + 2 * i)) * scale + bias;
     return true;
 }
 
@@ -81,7 +82,7 @@ bool vertex(Bytes src, uint32_t format, unsigned selectors, Draw& draw, size_t i
     }
     if (format & 4) {
         if (src.size() < 3 || !(format & 0x80000)) return false;
-        for (int i = 0; i < 3; ++i) v.normal[i] = (2 * src[i]) / 255.f - 1.f;
+        for (int i = 0; i < 3; ++i) v.normal[i] = import::xbox::PackedNormal(src[i]);
         src = src.subspan(3);
     }
     for (unsigned bit : {16u, 32u}) {
@@ -128,6 +129,9 @@ Bytes stream(const Pak& pak, Bytes cookie, int slot, unsigned n) {
 // The render descriptor names a cookie with one packed stream, or a
 // per-instance colour/UV stream followed by shared vertices (0x104649d0).
 bool decodeDraw(const Pak& pak, uint32_t descriptor, Draw& draw, bool lightmapped, bool palette) {
+#ifndef __vita__
+    if (auto* level = prepared::current(pak); level && level->draw(draw)) return true;
+#endif
     auto desc = pak.record(Pak::Descriptor, descriptor);
     if (desc.size() != 40) return false;
     auto cookie = pak.resolve(word(desc, 36), 72);

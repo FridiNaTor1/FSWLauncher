@@ -11,7 +11,8 @@
 // Record file: "FSWINPUT" + u32 version (1) + u32 frame size, then one record per frame whose input differs from the
 // previous record: u32 frame (MMI::BOLTVBlankCount at the time), then the frame's bytes (little endian, the layout
 // of SerializeFrame). A frame without a record repeats the last one before it. Version 1 files are 50 Hz (PAL
-// VBlanks); version 2 adds a u32 VBlank rate (30 or 60) after the frame size. Replay also reads text routes ("FSWROUTE",
+// VBlanks); version 2 adds a u32 VBlank rate (30 or 60) after the frame size. Version 3 adds the rifle word after KBM, version 4
+// (a headset's) the place that the hand points at after that. Replay also reads text routes ("FSWROUTE",
 // 50 Hz, or "FSWROUTE <rate>"; Replay::parseRoute). The runtime runs a replay at its rate.
 #include <cstdint>
 #include <filesystem>
@@ -42,6 +43,15 @@ struct KbmState {
     int32_t wheel = 0;
     bool hasMousePosition = false;  // absolute position supplied by the window or route
     bool key(int scancode) const { return scancode >= 0 && scancode < 512 && (keys[scancode >> 3] >> (scancode & 7)) & 1; }
+    // A key or a button of the mouse is down: not Shift or Control alone, and nothing with Alt or the system's key, which are for
+    // the window
+    bool any() const {
+        constexpr int kLeftControl = 224, kLeftAlt = 226, kLeftSystem = 227, kRightAlt = 230, kRightSystem = 231;
+        if (key(kLeftAlt) || key(kLeftSystem) || key(kRightAlt) || key(kRightSystem)) return false;
+        for (int i = 0; i < kLeftControl / 8; ++i)
+            if (keys[i]) return true;
+        return mouseButtons != 0;
+    }
     void setKey(int scancode, bool down) {
         if (scancode < 0 || scancode >= 512) return;
         if (down) keys[scancode >> 3] |= uint8_t(1u << (scancode & 7));
@@ -53,6 +63,8 @@ inline constexpr int kPorts = 2;
 struct InputFrame {
     PadState pad[kPorts];
     KbmState kbm;
+    uint32_t rifle = 0;
+    uint64_t point = 0;  // platform/point_input.h
 };
 
 // QoL (controller rebinding): which physical button (a PadBit, by position) each pad button comes from. The D-pad
@@ -109,7 +121,7 @@ size_t SerializedFrameSize();
 
 class Recorder {
 public:
-    bool open(const std::filesystem::path& file, int vblankRate = 50);
+    bool open(const std::filesystem::path& file, int vblankRate = 50, bool headset = false);
     void add(uint32_t frame, const InputFrame& input);  // writes when it differs from the last record
     void close();
     bool isOpen() const { return m_file != nullptr; }
@@ -118,7 +130,7 @@ public:
 private:
     std::FILE* m_file = nullptr;
     std::vector<uint8_t> m_last;
-    bool m_any = false;
+    bool m_any = false, m_headset = false;
 };
 
 class Replay {

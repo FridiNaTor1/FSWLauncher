@@ -17,7 +17,11 @@
 //                     and starts the launcher again.
 //   macOS arm64       (kind macos-arm64, marker in Contents/Resources): verify the new app and atomically exchange
 //                     whole bundles on the same volume, keeping all signed resources together.
-// Android and the Vita have no update check (their packages are plain downloads on the release page).
+//   Android           (kind android-package, the phones' and tablets' APK): the APK is downloaded into the app's own
+//                     files and checked: size, SHA-256, package name, a higher version and this app's signing key. Then
+//                     Android's installer gets it (android/java-phone SelfUpdate); it asks the player when it has to,
+//                     and replaces the app, whose data stays. The Quest package (another package name) has no check.
+// The Vita has no update check (its package is a plain download on the release page).
 // Nothing outside the package's own files is touched: settings, saves and the game install live in the user's
 // config / data folders (settings.h), never in the package folder, and extra files beside the programs in a
 // Windows portable install are left alone. A failed update keeps the old version and says why (update-result.ini,
@@ -74,7 +78,7 @@ Release parseRelease(const std::string& apiJson, const std::string& manifestJson
 Release fetchLatest(const std::atomic<bool>* cancel = nullptr);
 
 // ------------------------------------------------------------ this installation
-enum class Kind { Unsupported, AppImage, WindowsPortable, MacBundle };
+enum class Kind { Unsupported, AppImage, WindowsPortable, MacBundle, AndroidPackage };
 const char* kindKey(Kind kind);
 Kind kindFromKey(const std::string& key);
 struct Install {
@@ -84,6 +88,10 @@ struct Install {
     std::string reason;  // why this copy cannot update itself
 };
 Install detectInstall();
+#ifdef __ANDROID__
+// Android's own look at a downloaded package (android/launcher_platform.cpp): "" when it can replace this app.
+extern std::string (*checkPackage)(const std::string& file);
+#endif
 // The package a release offers for this installation, or nothing.
 std::optional<Package> packageFor(const Release& release, const Install& install);
 
@@ -125,6 +133,8 @@ struct Result {
 };
 fs::path resultFile();
 void writeResult(const Plan& plan, bool ok, const std::string& message);
+// (Android: written as ok before the installer takes the package, for it ends this process; an update that did not
+// happen is a failed one at the next start.)
 // The last update's result (and forgets it), or nothing.
 std::optional<Result> takeResult();
 // Leftovers of an earlier update (the old files, the helper, a download that was not used).

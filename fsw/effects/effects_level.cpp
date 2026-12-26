@@ -1,4 +1,5 @@
 #include "effects/effects_level.h"
+#include "dev_switch.h"
 #include "effects/laser_aim.h"
 
 #include "effects/fog_of_war.h"
@@ -370,7 +371,7 @@ void TraceDevEffects(int tick) {
     static bool tried = false;
     if (!tried) {
         tried = true;
-        if (const char* path = std::getenv("FSW_DEV_FXTRACE"); path && *path) {
+        if (const char* path = fsw::DevSwitch("FSW_DEV_FXTRACE"); path && *path) {
             f = std::fopen(path, "w");
             if (f) std::fputs("tick\teffect\temitter\tindex\tx\ty\tz\tsize\tr\tg\tb\ta\ttime\n", f);
         }
@@ -381,7 +382,7 @@ void TraceDevEffects(int tick) {
         if (!e) continue;
         for (size_t m = 0; m < e->Emitters().size(); ++m) {
             e->Emitters()[m]->ForEach([&](const Particle& p) {
-                std::fprintf(f, "%d\t%zu\t%zu\t%u\t%.6g\t%.6g\t%.6g\t%.6g\t%.6g\t%.6g\t%.6g\t%.6g\t%.6g\n", tick, k, m,
+                std::fprintf(f, "%d\t%u\t%u\t%u\t%.6g\t%.6g\t%.6g\t%.6g\t%.6g\t%.6g\t%.6g\t%.6g\t%.6g\n", tick, unsigned(k), unsigned(m),
                              p.index & 0x7fffffffu, double(p.pos.x), double(p.pos.y), double(p.pos.z), double(p.size),
                              double(p.colour[0]), double(p.colour[1]), double(p.colour[2]), double(p.colour[3]),
                              double(p.time));
@@ -394,7 +395,7 @@ void TraceDevEffects(int tick) {
     const auto& shells = EffectsManager::Get()->Shells();
     for (size_t i = 0; i < shells.size(); ++i) {
         const ShellCase& c = *shells[i];
-        std::fprintf(f, "# shell %d\t%zu\t%.6g\t%.6g\t%.6g\t%.6g\t%.6g\t%.6g\t%d\t%d\t%.6g\n", tick, i, double(c.pos.x),
+        std::fprintf(f, "# shell %d\t%u\t%.6g\t%.6g\t%.6g\t%.6g\t%.6g\t%.6g\t%d\t%d\t%.6g\n", tick, unsigned(i), double(c.pos.x),
                      double(c.pos.y), double(c.pos.z), double(c.vel.x), double(c.vel.y), double(c.vel.z),
                      (c.airborne ? 1 : 0) | (c.resting ? 2 : 0), int(c.restCount), double(c.life));
     }
@@ -411,7 +412,7 @@ float ApplyDevSeeds(int tick, float dt) {
     static bool loaded = false;
     if (!loaded) {
         loaded = true;
-        if (const char* path = std::getenv("FSW_DEV_FXSEEDS"); path && *path)
+        if (const char* path = fsw::DevSwitch("FSW_DEV_FXSEEDS"); path && *path)
             if (std::FILE* f = std::fopen(path, "r")) {
                 char line[256];
                 int created = -1;

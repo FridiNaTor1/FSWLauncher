@@ -40,18 +40,26 @@ void SubmitHUDMesh(const HUDCanvas& c, const scene::Scene& sc, int mesh, const s
                               (channel(8, 8) << 8) | channel(0, 16);
         const auto& vs = pr.geometry->vertices;
         std::vector<Font::Vertex> tri;
+        std::vector<float> height;
         tri.reserve(pr.geometry->indices.size());
         for (uint32_t idx : pr.geometry->indices) {
             const render::MeshVertex& mv = vs[idx];
             const scene::Vec3 p = scene::TransformPoint({mv.pos[0], mv.pos[1], mv.pos[2]}, m);
-            const float v[] = {p.z, p.y, p.x, 1.0f};  // Camera-relative axes are depth, up, right.
-            float projected[4] = {};
-            for (int column = 0; column < 4; ++column)
-                for (int row = 0; row < 4; ++row) projected[column] += v[row] * viewport.proj.m[row][column];
-            if (projected[3] <= 0.0f) break;
-            float x = projected[0] / projected[3] - (2048.0f - render::kFrameWidth * 0.5f);
-            float y = projected[1] / projected[3] - (2048.0f - render::kFrameHeight * 0.5f);
-            if (place) place->Apply(x, y);
+            float x = 0, y = 0;
+            if (c.solid) {
+                const scene::Vec3 at = scene::TransformPoint(p, c.solid->place);
+                x = at.x, y = -at.y;
+                height.push_back(at.z);
+            } else {
+                const float v[] = {p.z, p.y, p.x, 1.0f};  // Camera-relative axes are depth, up, right.
+                float projected[4] = {};
+                for (int column = 0; column < 4; ++column)
+                    for (int row = 0; row < 4; ++row) projected[column] += v[row] * viewport.proj.m[row][column];
+                if (projected[3] <= 0.0f) break;
+                x = projected[0] / projected[3] - (2048.0f - render::kFrameWidth * 0.5f);
+                y = projected[1] / projected[3] - (2048.0f - render::kFrameHeight * 0.5f);
+                if (place) place->Apply(x, y);
+            }
             uint32_t col = tint;
             if (pr.colours && idx < pr.colours->rgba.size()) {
                 const uint32_t vc = pr.colours->rgba[idx];  // R | G << 8 | B << 16 | A << 24, 0x80 = 1.0
@@ -62,7 +70,8 @@ void SubmitHUDMesh(const HUDCanvas& c, const scene::Scene& sc, int mesh, const s
             }
             tri.push_back({x, y, col, mv.uv[0], mv.uv[1]});
         }
-        if (tri.size() == pr.geometry->indices.size()) render::DrawTriangles2D(*c.list, mt, tri.data(), tri.size());
+        if (tri.size() == pr.geometry->indices.size())
+            render::DrawTriangles2D(*c.list, mt, tri.data(), tri.size(), nullptr, c.solid ? height.data() : nullptr);
     }
 }
 

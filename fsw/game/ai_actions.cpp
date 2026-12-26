@@ -2045,8 +2045,8 @@ void CAITeamCASEVACAction::Finish(bool completed) {
         CCinematicManager::Get()->Continue();
         cinematic = false;
     }
-    if (resupplier) resupplier->flags98 &= ~uint64_t(0x80024000u);
-    if (carrier) carrier->flags98 &= ~uint64_t(0x80024000u);
+    if (resupplier) resupplier->flags98 &= ~uint64_t(0x80004000u), resupplier->UnlockReactions();
+    if (carrier) carrier->flags98 &= ~uint64_t(0x80004000u), carrier->UnlockReactions();
     actor.team->DeltaMoveActionDepth(-1);
 }
 
@@ -2113,7 +2113,8 @@ void CAITeamCASEVACAction::UpdateRefill(float dt) {
     case 3:
         station->RefillTeam(ui, 0, int(float(quantity) * dt / 5.0f));
         if (!resupplier->body->IsIdle()) break;
-        resupplier->flags98 &= ~uint64_t(0x80024000u);
+        resupplier->flags98 &= ~uint64_t(0x80004000u);
+        resupplier->UnlockReactions();
         station->RefillTeam(ui);
         MMI::BootLog("CAITeamCASEVACAction: restocked, team rounds %d",
                      CInvenManager::Get()->GetTeamInven(ui)->GetQuantity(0));
@@ -2148,7 +2149,8 @@ void CAITeamCASEVACAction::UpdateDrop() {
         carrier->flags98 |= 0x80024000u;
         auto* h = carrier->human;
         if (!h || !h->carried) {
-            carrier->flags98 &= ~uint64_t(0x80024000u);
+            carrier->flags98 &= ~uint64_t(0x80004000u);
+            carrier->UnlockReactions();
             next();
             return;
         }
@@ -2174,7 +2176,8 @@ void CAITeamCASEVACAction::UpdateDrop() {
         if (h->carried) h->carried->carrier = nullptr;
         h->carried = nullptr;
         h->dropping = false;
-        carrier->flags98 &= ~uint64_t(0x80024000u);
+        carrier->flags98 &= ~uint64_t(0x80004000u);
+        carrier->UnlockReactions();
         casualty = nullptr;
         next();
     }
@@ -2433,7 +2436,8 @@ void CAITeamPickupAction::Finish(bool completed) {
         return;
     }
     if (phase < Lift && casualty) AidedUnsecure(*casualty);
-    carrier->flags98 &= ~uint64_t(0x8002c000u);
+    carrier->flags98 &= ~uint64_t(0x8000c000u);
+    carrier->UnlockReactions();
     actor.team->DeltaMoveActionDepth(-1);
     if (cinematic) CCinematicManager::Get()->Continue();
     // Finish 0x276a00, its last store: every finish that is not refused (completed or cancelled, lifted or not)
@@ -2881,7 +2885,7 @@ void CAISoldierSelfPreservationAction::Finish(bool cancelled) {
     auto& s = *actor.soldier;
     if (phase == Sheltering && s.human) ProjectileCover(s, false);
     CAICompoundAction::Finish(cancelled);
-    if (!cancelled && s.team) s.team->flags200 |= 0x10;
+    if (!cancelled && s.ActiveTeam()) s.ActiveTeam()->flags200 |= 0x10;
     if (s.human && unsigned(s.human->GetIdlePosture() - IDLE_KNL_SIGHT_PIN) < 4 &&
         !s.threatTracker.ChooseThreat()) s.SetStopPosture(IDLE_KNL, false, true);
 }
@@ -2973,9 +2977,9 @@ bool CAISoldierSelfPreservationAction::Update(float dt) {
     switch (phase) {
     case Wait: case Duck: case Sheltering: case Recover: break;
     case Choose: {
-        if (s.IsProne() || (s.team && manager->HaveQueuedFireAction(*s.team))) {
+        if (s.IsProne() || (s.ActiveTeam() && manager->HaveQueuedFireAction(*s.ActiveTeam()))) {
             phase = Engage;
-        } else if (unobserved || (s.team && (s.team->flags200 & 8))) {
+        } else if (unobserved || (s.ActiveTeam() && (s.ActiveTeam()->flags200 & 8))) {
             phase = Reposition;
         } else {
             // 0x264b80: radius 0, no search, prone allowed.

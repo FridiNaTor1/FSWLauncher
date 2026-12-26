@@ -28,6 +28,15 @@ protected:
     static inline bool activeStale = true;
     static inline std::vector<SolverRegistry*> active;
     static const std::vector<SolverRegistry*>& Active() { return activeStale ? All() : active; }
+    // Beside `active`: the spheres of the solvers at rest (CRagdoll::NoteBounds), so that a moving one need not look
+    // at each of them. A negative radius: look at the solver itself.
+    struct Resting {
+        scene::Vec3 centre;
+        float radius = -1;
+    };
+    static inline std::vector<Resting> resting;
+    static inline PlanBoxes castPlan;  // and all of their cast bounds
+    size_t place = 0;  // in `active`
 };
 
 class CRagdoll : private SolverRegistry {
@@ -47,7 +56,6 @@ public:
         // its collidable's filter info (CHavokManager::IsCollisionEnabled): which bodies of other solvers, the
         // level and the soldiers' boxes it touches
         uint32_t filter = 0;
-
     private:
         friend class CRagdoll;
         scene::Vec3 boundCentre{};
@@ -69,6 +77,8 @@ public:
     // CastWorld's pass over the solvers in the world (activated: one motion per part): the nearest hit replaces
     // `best` (object set, user data = the part's material << 12)
     static bool CastSolvers(const scene::Vec3& from, const scene::Vec3& to, CHavokManager::RayHit* best);
+    // whether it has anything to look at for a segment inside a box
+    static bool CastsNear(const scene::Vec3& lo, const scene::Vec3& hi);
     // On the simulation thread: list the solvers with bodies (the passes over all solvers skip the others)
     static void RebuildActive();
     static void RefreshActive() { if (activeStale) RebuildActive(); }
@@ -85,9 +95,11 @@ public:
         void ApplyForces(const Part& part, float dt);
         // Advance from the world velocities after the last constraint pass.
         void Integrate(const Part& part, float dt);
-        // Before changing velocities, shorten an overlapping sweep. Returns the retained fraction.
+        // Before changing velocities, shorten an overlapping sweep. A limb (a body with joints) that went through a
+        // surface is set back onto it, with `near`. Returns the retained fraction.
         float RestartSweep(const Part& part, const scene::Mat4& start, float dt,
-                           const CHavokManager& level, const BodyHull& hull, float clearance);
+                           const CHavokManager& level, const BodyHull& hull, float clearance,
+                           const CHavokManager::Surroundings::Near* near = nullptr, bool limb = false);
     };
 
 private:
@@ -108,6 +120,8 @@ public:
         Contact(const Part& part, const Motion& m, const CHavokManager::BodyContact& hit,
                 float dt, float correction);
         void Solve(Motion& m);
+        // For the passes after the step: keep the surfaces apart, no longer part an overlap.
+        void Relax() { target = std::min(target, 0.f); }
         bool SupportsWeight() const { return normal.y > 0 && normalImpulse > 0; }
 
     private:
@@ -123,6 +137,7 @@ public:
         Pivot(const Part& a, const Motion& ma, scene::Vec3 localA,
               const Part& b, const Motion& mb, scene::Vec3 localB, float correctionRate);
         void Solve(Motion& ma, Motion& mb) const;
+        void Relax() { target = {}; }
 
     private:
         PointResponse first, second;
@@ -136,6 +151,7 @@ public:
         PairContact(const Part& a, const Motion& ma, scene::Vec3 offsetA, const Part& b, const Motion& mb,
                     scene::Vec3 offsetB, scene::Vec3 normal, float separation, float dt, float correction);
         void Solve(Motion& ma, Motion& mb);
+        void Relax() { target = std::min(target, 0.f); }
         float NormalImpulse() const { return normalImpulse; }
 
     private:
@@ -149,6 +165,7 @@ public:
         AngularLimits(const LevelRagdoll::Joint& joint, const Part& a, const Motion& ma,
                       const Part& b, const Motion& mb, float dt, float correction);
         void Solve(Motion& ma, Motion& mb, float relaxation = 1);
+        void Relax();
 
     private:
         struct Limit {
@@ -207,6 +224,10 @@ public:
     };
     // Return control to animation while retaining the skeleton binding.
     void Deactivate();
+    // Whether SetBonesToRB with this origin would find the bones as it left them (NoteBones): neither the bodies nor
+    // a bone or one of its parents have moved since.
+    bool BonesInPlace(ZeroWorld& world, const scene::Vec3& rootAt) const;
+    void NoteBones(ZeroWorld& world, const scene::Vec3& rootAt);
     // Step: the impulses of the contacts with other solvers' bodies go to both
     // A one-way pair (`fixed`): the other body is a fixed body at `fixedMotion` (a synced solver as a cosmetic body
     // sees it, or a cosmetic body's synced pose as a synced solver sees it); it takes no impulse and joins no island.
@@ -223,6 +244,10 @@ public:
     static float StepTime(float scaledDt);
     // How many StepTime steps the world takes this frame (CHavokManager::WorldSteps; one at the time scale 0.1).
     static int Steps();
+    // One step as long as the tick for every falling man instead of the world's steps: what this platform wants in a
+    // mission of its own (the Vita's fsw.ini [vita] long_falls). Where a body comes to rest is part of the mission, so
+    // the mission's recording decides (CReplayManager::LongFalls), and two machines in one game never use it.
+    static inline bool longFalls = false;
     static scene::Mat4 CarryOrientation(const LevelRagdoll::Joint::End& a, const scene::Mat4& target);
     void SetCarryPose();
     // A cosmetic body's readiness is the synced one: its carry pose published (SyncedPose below)
@@ -326,6 +351,16 @@ private:
     std::vector<scene::Mat4> previous;
     std::vector<BodyHull> hulls;
     float BoundRadius(size_t index);
+    // Where each body of a man is held: by his heaviest one, the chest, at the joints on the way to it. The body belongs
+    // on that side of the surfaces it touches.
+    struct Hold {
+        size_t body, by;  // (the same: the first one, held at its centre of mass)
+        scene::Vec3 at;   // in the body's space
+    };
+    std::vector<Hold> holds;        // from the chest outwards
+    std::vector<scene::Vec3> held;  // this step's places in the world, by body
+    void SetHolds();
+    bool Limbs() const { return cosmetic && !joints.empty(); }  // a man (not a car with its doors)
     // CastSolvers' test for the whole solver: one sphere holding every part's contact sphere (centre in world
     // space, reach as the parts' own test widens it). Valid only while every part has a built sphere and the
     // poses are the ones it was made from: whatever moves a body or changes a part's sphere rebuilds or drops it.
@@ -335,6 +370,13 @@ private:
         bool valid = false;
     } castBound;
     template <class World> CastBound BoundOf(World world) const;  // world(i): part i's world
+    void NoteBounds();
+    uint32_t moves = 0;  // counts the changes of the bodies' poses (RefreshCastBound)
+    struct {
+        uint32_t moves = 0, versions = 0;
+        scene::Vec3 rootAt;
+        bool valid = false;
+    } boneNote;
     // the synced pose of a cosmetic body (empty: none yet for this activation) and its cast bound
     std::vector<scene::Mat4> synced;
     CastBound syncedBound;

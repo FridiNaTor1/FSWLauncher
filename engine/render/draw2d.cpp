@@ -11,7 +11,7 @@ OrthoPoint OrthoToFrame(float x, float y) {
 
 namespace {
 void Draw2D(DisplayList& list, const Material2D& m, const Font::Vertex* v, size_t n, PrimType prim,
-            const float* reciprocalDepth = nullptr) {
+            const float* reciprocalDepth = nullptr, const float* height = nullptr) {
     DrawState s = Display::defaults();
     s.texture = m.texture;
     s.texFunc = m.texFunc;
@@ -39,7 +39,7 @@ void Draw2D(DisplayList& list, const Material2D& m, const Font::Vertex* v, size_
             Vertex& o = out[i];
             o.x = p.x;
             o.y = p.y;
-            o.z = 0;
+            o.z = height ? height[i] : 0;
             const uint32_t c = v[i].colour;  // ZeroColor 0xAARRGGBB (the game writes e.g. TextColor 0xffaaaaaa)
             o.r = uint8_t(((c >> 16) & 0xff) >> rgbShift);
             o.g = uint8_t(((c >> 8) & 0xff) >> rgbShift);
@@ -53,13 +53,14 @@ void Draw2D(DisplayList& list, const Material2D& m, const Font::Vertex* v, size_
         n -= count;
         v += count;
         if (reciprocalDepth) reciprocalDepth += count;
+        if (height) height += count;
     }
 }
 }  // namespace
 
 void DrawTriangles2D(DisplayList& list, const Material2D& m, const Font::Vertex* v, size_t n,
-                     const float* reciprocalDepth) {
-    Draw2D(list, m, v, n, PrimType::Triangles, reciprocalDepth);
+                     const float* reciprocalDepth, const float* height) {
+    Draw2D(list, m, v, n, PrimType::Triangles, reciprocalDepth, height);
 }
 
 void DrawLines2D(DisplayList& list, const Material2D& m, const Font::Vertex* v, size_t n) {

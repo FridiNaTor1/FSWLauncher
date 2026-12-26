@@ -5,6 +5,7 @@
 // training icons' projection), the orator's cue names and Busy rule (CAIOrator 0x29fd20..), the MPAT / SPWN records. `--data` reads
 // train1.CIN and Speech.mma from FSW_TEST_INSTALL (exit 77 when not set): Lesson 1's first lines and their cues.
 #include "game/pc_options.h"
+#include "zero/input.h"
 #include "game/dev_protection.h"
 #include <algorithm>
 #include <cfloat>
@@ -29,6 +30,8 @@
 #include "game/cinematic.h"
 #include "game/camera.h"
 #include "game/hud_cmd.h"
+#include "game/kbm_input.h"
+#include "ui/ui_kbm.h"
 #include "game/hud_dpad.h"
 #include "game/movement_cursor.h"
 #include "game/target_cursor.h"
@@ -38,6 +41,7 @@
 #include "game/hud_designators.h"
 #include "game/inven.h"
 #include "game/hud_gps.h"
+#include "platform/xr_equipment.h"
 #include "game/hud_widgets.h"
 #include "game/level_data.h"
 #include "game/objects.h"
@@ -65,6 +69,7 @@
 #include "script/chapter5.h"
 #include "script/chapter6.h"
 #include "script/expression.h"
+#include "script/player_goals.h"
 #include "script/training.h"
 #include "ui/shell.h"
 #include "script/script.h"
@@ -72,7 +77,7 @@
 #include "script/checkpoint.h"
 #include "script/script_manager.h"
 #include "script/triggers.h"
-#include "sound/mma.h"
+#include "import/ps2/mma.h"
 #include "sound/sound_engine.h"
 
 using namespace fsw;
@@ -465,11 +470,13 @@ void testCameraCheckpoint() {
     const auto save = CaptureCheckpoint(Checkpoint::Oscar);
     setup();
     cam->physics.velocity = {1, 2, 3};
+    auto previous = save.substr(0, save.find(" Casevacs "));
+    previous.replace(previous.find("World20"), 7, "World19");
     const auto at = save.find(" Cameras ");
     CHECK(at != std::string::npos);
     if (at != std::string::npos) {
-        CHECK(!DevRestoreCheckpoint(Checkpoint::Oscar, save.substr(0, save.rfind(' '))));
-        CHECK(!DevRestoreCheckpoint(Checkpoint::Oscar, save.substr(0, at) + " Cameras 1 99"));
+        CHECK(!DevRestoreCheckpoint(Checkpoint::Oscar, previous.substr(0, previous.rfind(' '))));
+        CHECK(!DevRestoreCheckpoint(Checkpoint::Oscar, previous.substr(0, at) + " Cameras 1 99"));
         CHECK(hud->GetCurrTeam() == 1 && cam->physics.velocity.x == 1);
     }
     CHECK(DevRestoreCheckpoint(Checkpoint::Oscar, save));
@@ -481,8 +488,11 @@ void testCameraCheckpoint() {
     CHECK(std::fabs(cam->physics.azimuth.value + 0.2f) < 0.001f);
     CHECK(std::fabs(cam->physics.inclination.value - 0.1f) < 0.001f);
     if (at != std::string::npos) {
+        setup();
+        CHECK(DevRestoreCheckpoint(Checkpoint::Oscar, previous));
+        CHECK(cam->azimuth == -0.12936f && hud->viewed == bravo.aiSoldier);
         auto legacy = save.substr(0, at);
-        legacy.replace(legacy.find("World19"), 7, "World18");
+        legacy.replace(legacy.find("World20"), 7, "World18");
         setup();
         CHECK(DevRestoreCheckpoint(Checkpoint::Oscar, legacy));
         CHECK(hud->viewed == bravo.aiSoldier && cam->reference == bravo.node);
@@ -562,7 +572,7 @@ void testCarryCheckpoint() {
             CHECK(!alpha.carried && !patient.carrier && patient.bodyState == 0);
         }
         auto legacy = saved.substr(0, start);
-        legacy.replace(legacy.find("World19"), 7, "World17");
+        legacy.replace(legacy.find("World20"), 7, "World17");
         restore(legacy);
         reset();
     }
@@ -642,8 +652,8 @@ void testLessonCheckpoint() {
     // The responding leader travels with the snapshot, even on a peer
     // that did not run the local save callback. Reject stale references.
     const auto reply = CaptureCheckpoint(Checkpoint::Training, 1);
-    CHECK(snapshot.find(" World19 0 2.25 ") != std::string::npos);
-    CHECK(reply.find(" World19 1 ") != std::string::npos);
+    CHECK(snapshot.find(" World20 0 2.25 ") != std::string::npos);
+    CHECK(reply.find(" World20 1 ") != std::string::npos);
     CHECK(!DevRestoreCheckpoint(Checkpoint::Training, CaptureCheckpoint(Checkpoint::Training, 9999)));
     first->scanFacing = {};
     first->scanLimitLo = first->scanLimitHi = first->scanFov = 0;
@@ -676,7 +686,7 @@ void testLessonCheckpoint() {
     CHECK(DevRestoreCheckpoint(Checkpoint::Training, reply));
     const auto callbacks = sm.PendingActions();
     CHECK(std::count(callbacks.begin(), callbacks.end(), ActionCRC("CMissionScript::OnLoadedSavePoint")) == 1);
-    const std::string marker = " World19 0 2.25 ";
+    const std::string marker = " World20 0 2.25 ";
     if (const auto at = snapshot.find(marker); at != std::string::npos) {
         auto legacy = [&](const char* header) {
             auto saved = snapshot.substr(0, snapshot.find(" Scanners"));
@@ -1188,9 +1198,104 @@ void testLocks() {
     CHECK(!sm->GetDigitalIsLocked(2, 1));
     sm->LockAll(false);
     CHECK(!sm->IsLocked(kActDPadUp));
+    // keyboard and mouse in team view: FACING is the pad's Cross (Lesson 1 waits for it), ACTION the pad's Square
+    auto* hud = game::CHUDCmd::Get();
+    auto* savedState = hud->state;
+    hud->state = &game::CHUDInactiveState::s_Instance;
+    game::kbm::SetMissionHud(true);
+    ui::kbm::SetFrame({}, 640, 480, 640, 480, ui::kbm::Family::Keyboard);
+    CHECK(sm->GetDigitalIndex(8, 1) == kActMoveCursor && sm->GetDigitalIndex(9, 1) == kActButton11);
+    sm->LockAll(true);
+    sm->LockInput(kActMoveCursor, false);  // Lesson1::OnExpectFaceA
+    CHECK(!sm->GetDigitalIsLocked(8, 1) && sm->lastDigital == kActMoveCursor);
+    CHECK(sm->GetDigitalIsLocked(9, 1) && sm->lockedTried == kActButton11);  // (would open the fire sector for good)
+    // R3 (a controller's Facing row, the FACING key, the VR gesture) goes through the same lock, in team view only
+    const uint32_t savedFlags = hud->flags;
+    hud->flags |= 1u;
+    const game::MButtonMsg r3{5, 0x138 + Input::kR3, 0};
+    sm->LockInput(kActMoveCursor, true);
+    sm->lockedTried = kActButton11;
+    CHECK(hud->OnButtonUp(r3) == 4 && sm->lockedTried == kActMoveCursor);
+    for (game::CHUDCmdStateBase* s : {static_cast<game::CHUDCmdStateBase*>(&game::CHUDSoldierInactiveState::s_Instance),
+                                      static_cast<game::CHUDCmdStateBase*>(&game::CHUDMoveCursorState::s_Instance)}) {
+        hud->state = s;
+        sm->lockedTried = kActButton11;
+        CHECK(hud->OnButtonDown(r3) == 3 && hud->OnButtonUp(r3) == 3 && hud->OnButtonRepeat({5, r3.button, 1}) == 3);
+        CHECK(hud->state == s && sm->lockedTried == kActButton11);
+    }
+    // The view of one man ends in a lesson when R1 is let go, with the button locked as well (every step of a lesson waits for that); nobody gets into it then, and
+    // in a chapter the lock keeps the release, as the original's does
+    const auto r1 = [&](float value) { return hud->OnAxisMove({5, 5, value, 0, 0.02f}); };
+    const auto savedLevel = CSettings::Get()->levelCRC;
+    hud->state = &game::CHUDSoldierInactiveState::s_Instance;
+    sm->LockInput(kActR1, true);
+    CSettings::Get()->levelCRC = CSettings::s_TrainingCRC + 1;
+    CHECK(r1(1) == 4 && r1(0.5f) == 4 && r1(0) == 4 && hud->state->GetSuperstate() == 2);
+    CSettings::Get()->levelCRC = CSettings::s_TrainingCRC;
+    CHECK(r1(1) == 4 && r1(0.5f) == 4 && hud->state->GetSuperstate() == 2);
+    CHECK(r1(0) == 3 && hud->state == &game::CHUDInactiveState::s_Instance && !(hud->flags & 0x20));
+    CHECK(r1(1) == 4 && r1(0) == 4 && hud->state == &game::CHUDInactiveState::s_Instance);
+    CSettings::Get()->levelCRC = savedLevel;
+    hud->state = &game::CHUDInactiveState::s_Instance;
+    sm->LockInput(kActMoveCursor, false);
+    hud->flags = savedFlags;
+    hud->state = &game::CHUDGPSState::s_Instance;
+    CHECK(sm->GetDigitalIndex(9, 1) == kActMoveCursor && sm->GetDigitalIndex(8, 1) == kActR3);
+    // the PC's keys of their own go through the locks of the pad's buttons, and a step that waits for those sees them:
+    // the recon on the GPS (Lesson 5), take cover, the special items' menu and an item in it
+    // A lesson's step that locks both ways out of the GPS and waits for what is done without it (lesson 3, the M203) lets
+    // it go; while it speaks, or has the recon to ask for, it keeps it
+    sm->LockAll(true);
+    auto* cinemas = game::CCinematicManager::Get();
+    const bool savedDone = cinemas->done;
+    for (const bool done : {false, true}) {
+        cinemas->done = done;
+        for (int button : {10, 13}) CHECK(sm->GetDigitalIsLocked(button, 1) == !done);
+        CHECK(sm->GetDigitalIsLocked(9, 1) && sm->GetDigitalIsLocked(12, 1));
+    }
+    sm->LockInput(kActButton11, false);
+    CHECK(sm->GetDigitalIsLocked(10, 1) && sm->GetDigitalIsLocked(13, 1));
+    hud->state = &game::CHUDInactiveState::s_Instance;
+    sm->LockInput(kActButton11, true);
+    CHECK(sm->GetDigitalIsLocked(10, 1) && sm->GetDigitalIsLocked(13, 1));
+    hud->state = &game::CHUDGPSState::s_Instance;
+    cinemas->done = savedDone;
+    sm->LockInput(kActButton11, false);
+    sm->lastDigital = 0;
+    game::kbm::Player().movementCursorReleased = true;
+    hud->Update(0.0f);
+    CHECK(sm->lastDigital == kActButton11 && !game::kbm::Player().movementCursorReleased);
+    sm->LockAll(true);
+    hud->state = &game::CHUDInactiveState::s_Instance;
+    for (auto [id, action] : {std::pair{18, int(kActButton10Repeat)}, {19, int(kActButton11Repeat)}, {21, int(kActButton11Repeat)}}) {
+        sm->lockedTried = 0;
+        hud->PcCommand(id == 18 ? 0 : 1, id);
+        CHECK(sm->lockedTried == action && hud->state == &game::CHUDInactiveState::s_Instance);
+    }
+    hud->state = &game::CHUDGrenadeState::s_Instance;
+    for (auto [id, action] : {std::pair{19, int(kActDPadLeft)}, {20, int(kActDPadDown)}, {21, int(kActDPadRight)}, {22, int(kActDPadUp)}}) {
+        sm->lockedTried = 0;
+        hud->PcCommand(1, id);
+        CHECK(sm->lockedTried == action && hud->state == &game::CHUDGrenadeState::s_Instance);
+    }
+    hud->state = &game::CHUDInactiveState::s_Instance;
+    ui::kbm::SetFrame({}, 640, 480, 640, 480, ui::kbm::Family::Xbox);
+    CHECK(sm->GetDigitalIndex(9, 1) == kActMoveCursor && sm->GetDigitalIndex(8, 1) == kActMoveCursor);
+    game::kbm::SetMissionHud(false);
+    hud->state = savedState;
     sm->LockAll(true);
     CHECK(sm->IsLocked(kActL1) && sm->IsLocked(kActDPadUp));
     CHECK(!sm->IsLocked(-1) && !sm->IsLocked(kActCount));
+    sm->Reset();
+    // What a step wants of the player begins with its team: with the other one chosen none of its buttons counts
+    struct Step : CScript { const char* Name() const override { return "Lesson4"; } int Next() { return 0; } } step;
+    const int savedTeam = hud->currTeam;
+    hud->currTeam = 2;
+    step.CreateAction(&Step::Next, "Lesson4::Next", CreateTrigger<CIssueCommandTrigger>(kActButton10, 1, false) && CreateTrigger<CCurrentTeamTrigger>(1));
+    const auto tasks = LessonTasks();
+    CHECK(tasks.size() == 1 && tasks[0].goals.size() == 2 && tasks[0].goals[0].kind == PlayerGoal::Team && tasks[0].goals[0].number == 1 &&
+          tasks[0].goals[1].kind == PlayerGoal::Press && tasks[0].goals[1].number == kActButton10);
+    hud->currTeam = savedTeam;
     sm->Reset();
 }
 
@@ -2451,6 +2556,53 @@ void testCineractiveInvincibleCast() {
     ai->Reset();
 }
 
+// Lesson1Event51 0x1de22f8 and Lesson4Event18 0x1e03ac8 say two lines each. LessonBase::PlayCinema 0x1e1d8d8 queues every
+// line: none is lost while another is spoken, one that is asked for twice comes once, and the squad stays invincible through
+// all of them and after.
+template <class L> void testQueuedLessonLines(int number, int (L::*event)(), const char* first, const char* second) {
+    auto* ai = game::CAIManager::Get();
+    auto* cinema = game::CCinematicManager::Get();
+    auto* sm = CScriptManager::Get();
+    const uint32_t lines[] = {CalcStrCRC(first), CalcStrCRC(second), CalcStrCRC("vo_platoonleader_lessonANY_pl_4")};
+    const std::string csv = "Line,*Root,none,none,1\n";
+    constexpr uint32_t names = 12 + 3 * 32;
+    std::vector<uint8_t> cin;
+    Put32(cin, 0, 1);
+    Put32(cin, 4, names);
+    Put32(cin, 8, 3);
+    for (uint32_t i = 0; i < 3; ++i) {
+        Put32(cin, 12 + i * 32, lines[i]);
+        Put32(cin, 16 + i * 32, names + 4);
+        Put32(cin, 20 + i * 32, uint32_t(csv.size()));
+    }
+    Put32(cin, names, 0);
+    cin.insert(cin.end(), csv.begin(), csv.end());
+    ai->Reset();
+    cinema->Reset();
+    sm->Reset();
+    CHECK(cinema->CacheCinData(false, cin.data(), cin.size()));
+    game::CSoldier body;
+    auto* leader = ai->NewSoldier(42, &body, 4, 0);
+    ai->AddUSSoldier(leader, game::kTeam0);
+    body.invincible = true;
+    L lesson;
+    lesson.m_2a0 = number;
+    lesson.m_218 = CreateTrigger<CFadingTrigger>();
+    (lesson.*event)();
+    // (what he says to an order that the lesson doesn't want, twice)
+    lesson.PlayReprimandCue(4, 10);
+    lesson.UnlockCue();
+    lesson.PlayReprimandCue(4, 10);
+    for (const uint32_t line : lines) {
+        CHECK(cinema->Current() == line && !cinema->IsDone() && body.invincible);
+        for (int i = 0; i < 20 && cinema->Current() == line; ++i) cinema->Update(.02f);
+    }
+    CHECK(cinema->IsDone() && body.invincible);
+    sm->Reset();
+    cinema->Reset();
+    ai->Reset();
+}
+
 // CCinematicManager::SetCineractiveMode 0x17e928 runs its whole body on every call: a scene started without
 // cineractive mode still takes the bars down and sets the named actors' +0x98 bits 34 and 16; the ambient VO stops
 // for a cineractive scene and comes back only when Update 0x17f118 completes it.
@@ -2559,7 +2711,9 @@ void testMovieBorders() {
     clipCinematicTiles = true;
     list.clear();
     CScript::RenderBorders(list, native);
-    CHECK(list.cinematicBorders && list.vertices().size() == 12);
+    CHECK(list.cinematicBorders == 0 && list.vertices().size() == 12);
+    CScript::RenderBorders(list, native);
+    CHECK(list.cinematicBorders == 0 && list.draws().size() == 1);
     CHECK(list.vertices().front().x < 320 * (1 - native.hExtend));
     list.clear();
     CHECK(!list.cinematicBorders);
@@ -3731,6 +3885,16 @@ void testGPS() {
     g.View({100, 0, 100});
     g.HandleAxes(*h, 2, 0.75f, 0, 0.1f);
     CHECK(std::fabs(g.centre[0] - (100.0f + 3.0f * 251.43f * 0.5f * 0.1f)) < 1e-2f && g.centre[1] == 100.0f);
+    // a finger on a headset's map takes the spot under it along, only while the map is shown
+    g.View({100, 0, 100});
+    g.Drag({fsw::xr::Receiver::wide, fsw::xr::Receiver::high, 0});
+    CHECK(std::fabs(g.centre[0] - std::max(100.0f - 251.43f * 0.5f, -100 + 251.43f * 0.5001f)) < 1e-2f &&
+          std::fabs(g.centre[1] - std::min(100.0f + 171.43f * 0.5f, 250 - 171.43f * 0.5001f)) < 1e-2f);
+    g.View({100, 0, 100});
+    g.page = 1;
+    g.Drag({.05f, 0, 0});
+    CHECK(g.centre[0] == 100.0f);
+    g.page = 0;
     CHECK(CHUDGPSManager::Index(1) == 0 && CHUDGPSManager::Index(2) == 1 && CHUDGPSManager::Index(3) == 2);
     CHECK(CHUDGPSState::s_Instance.GetSuperstate() == 4);
     // CalcMat / CalcTextMat: rows normalised and scaled, the translation kept
@@ -4531,6 +4695,105 @@ void testLossOverride() {
     game::infiniteDowns = false;
     game::CCinematicManager::Get()->Reset();
     scripts.Reset();
+}
+
+// Direct mission registrations have no CActivateCasevac action to reinstall them.
+void testCasevacCheckpoint() {
+    using namespace game;
+    auto* sm = CScriptManager::Get();
+    auto* ai = CAIManager::Get();
+    auto* cursor = CMovementCursor::MissionAreas();
+    auto* props = CPropManager::Get();
+    sm->Reset();
+    ai->Reset();
+    props->Reset();
+    cursor->stations.clear();
+    LevelTriggerBox box;
+    box.halfX = box.halfZ = 2;
+    box.nameCrc = 101;
+    sm->AddTriggerBox(box);
+    box.nameCrc = 102;
+    box.transform.m[3][0] = 10;
+    sm->AddTriggerBox(box);
+    CSoldier alpha, bravo;
+    ai->AddUSSoldier(ai->NewSoldier(1, nullptr, 4, 0, &alpha), kTeam0);
+    ai->AddUSSoldier(ai->NewSoldier(2, nullptr, 4, 0, &bravo), kTeam1);
+    auto* medic = ai->NewSoldier(3, nullptr, 0, 2);
+    ZeroWorld world;
+    CProp truck;
+    truck.world = &world;
+    truck.node = world.NewObject(4);
+    props->AddGenericProp(truck);
+    sm->Activate();
+    CHUDCmd::Get()->SwitchTeams(1, true);
+    const auto empty = CaptureCheckpoint(Checkpoint::Report);
+    CMovementCursor::RegisterCasevac(101, medic, nullptr);
+    CMovementCursor::RegisterCasevac(102, medic, &truck, true, true, 37);
+    CHECK(cursor->stations.size() == 2);
+    const int first = cursor->stations.front().id, second = cursor->stations.back().id;
+    cursor->stations.back().inven.SetQuantity(7, 9);
+    const auto saved = CaptureCheckpoint(Checkpoint::Report);
+    const auto prefix = saved.substr(0, saved.find(" Casevacs "));
+    CHECK(!DevRestoreCheckpoint(Checkpoint::Report, saved.substr(0, saved.rfind(' '))));
+    CHECK(!DevRestoreCheckpoint(Checkpoint::Report, prefix + " Casevacs 10 9"));
+    CHECK(!DevRestoreCheckpoint(Checkpoint::Report, prefix + " Casevacs 1 1 0 102 0 2 0 0 37 0 0 0 0 0 0 0"));
+    CHECK(cursor->stations.size() == 2 && cursor->stations.back().prop == &truck);
+    CMovementCursor::UnregisterCasevac(102);
+    CMovementCursor::RegisterCasevac(101, nullptr, nullptr);
+    const int next = cursor->stations.back().id;
+    CHECK(DevRestoreCheckpoint(Checkpoint::Report, saved));
+    const auto* atTruck = CMovementCursor::FindCasevac({10, 0, 0});
+    CHECK(cursor->stations.size() == 2 && cursor->stations.front().id == first);
+    CHECK(atTruck && atTruck == CMovementCursor::GetCasevac(second) && atTruck->medic == medic &&
+          atTruck->prop == &truck && atTruck->autoHeal && atTruck->autoRefill &&
+          atTruck->inven.GetQuantity(0) == 37 && atTruck->inven.GetQuantity(7) == 9);
+    CHECK(atTruck && CMovementCursor::FindNearestCasevac({9, 0, 0}) == atTruck);
+    CMovementCursor::UnregisterCasevac(101);
+    const auto one = CaptureCheckpoint(Checkpoint::Report);
+    CHECK(DevRestoreCheckpoint(Checkpoint::Report, empty));
+    CHECK(cursor->stations.empty());
+    CHECK(DevRestoreCheckpoint(Checkpoint::Report, one));
+    CHECK(cursor->stations.size() == 1 && CMovementCursor::GetCasevac(second));
+    CMovementCursor::RegisterCasevac(101, medic, nullptr);
+    CHECK(!cursor->stations.empty() && cursor->stations.back().id == next);
+    cursor->stations.clear();
+
+    // A Zulu report from before World20, after the courtyard callback is gone.
+    CProp crate;
+    crate.world = &world;
+    crate.node = world.NewObject(CalcStrCRC("CASEVAC01_Supply_inst"));
+    props->AddGenericProp(crate);
+    box.nameCrc = CalcStrCRC("TR_CASEVAC_0");
+    box.transform.m[3][0] = 0;
+    sm->AddTriggerBox(box);
+    Chapter1Register();
+    auto* mission = CreateScript(CalcStrCRC("Chapter1_1Script"), false);
+    CHECK(mission);
+    if (mission) {
+        mission->active = true;
+        box.nameCrc = CalcStrCRC("TR_CASEVAC_1");
+        sm->AddTriggerBox(box);
+        sm->AddManualTrigger({CalcStrCRC("TR_CourtyardCinemaOver"), true});
+        sm->AddManualTrigger({CalcStrCRC("TR_Perm_Objective_6_active"), true});
+        LevelData data;
+        data.proximityTriggers.push_back({CalcStrCRC("TR_Bradley_proximity"), 1, CalcStrCRC("TF_SOLDIERS"), 10});
+        sm->BindVehicleTriggers(data);
+        auto legacy = CaptureCheckpoint(Checkpoint::Report);
+        legacy.resize(legacy.find(" Casevacs "));
+        legacy.replace(legacy.find("World20"), 7, "World19");
+        sm->SetManualTrigger(false, CalcStrCRC("TR_CourtyardCinemaOver"));
+        CHECK(DevRestoreCheckpoint(Checkpoint::Report, legacy));
+        CHECK(cursor->stations.size() == 2 && cursor->stations.front().prop == &crate &&
+              cursor->stations.back().box == box.nameCrc);
+        const auto waits = sm->PendingActions();
+        CHECK(std::count(waits.begin(), waits.end(), ActionCRC("Chapter1_1::OnAtBradleyAtFirst")) == 1);
+        CHECK(std::count(waits.begin(), waits.end(), ActionCRC("Chapter1_1::OnAfterSquadRendezvous")) == 0);
+    }
+    cursor->stations.clear();
+    props->Reset();
+    sm->Reset();
+    ai->Reset();
+    Chapter1Unregister();
 }
 
 void testStationActivation() {
@@ -5375,7 +5638,57 @@ void testCivilianDown() {
     CHECK(!actor->IsDeadOrKnockedOut());
     scripts->SetManualTrigger(true, breach);
     scripts->Update(.02f);
+    actor->Idle(.02f);
     CHECK(civilian.physicsActive && civilian.bodyState == 6 && actor->IsDeadOrKnockedOut());
+    scripts->Reset();
+    ai->Reset();
+}
+
+// CDeadBehavior on soldiers: an enemy is killed, one of ours knocked out, whoever lies there already is left alone
+void testScriptedDown() {
+    auto* scripts = CScriptManager::Get();
+    auto* ai = game::CAIManager::Get();
+    scripts->Reset();
+    ai->Reset();
+    game::CSoldier enemy, shot, ours;
+    game::LevelData level;
+    const auto gate = CalcStrCRC("Gate");
+    const auto add = [&](const char* name, int side, game::CSoldier& body) {
+        body.aiSoldier = ai->NewSoldier(CalcStrID(name), &body, 0, side);
+        body.aiSoldier->actorFlags |= 2;
+        ai->AddSoldier(body.aiSoldier, 0);
+        auto& move = level.actorMoves.emplace_back();
+        move.name = CalcStrCRC((std::string("HeartAttack_") + name).c_str());
+        move.unit = body.aiSoldier->name;
+        move.scriptedDown = true;
+        move.triggers.push_back({gate});
+    };
+    add("Alive", 1, enemy);
+    add("Shot", 1, shot);
+    add("Ours", 0, ours);
+    shot.bodyState = 6;
+    shot.aiSoldier->outTime = 9;
+    scripts->AddManualTrigger({gate, false});
+    scripts->BindCursorTriggers(level);
+    const int lesson = std::exchange(CSettings::Get()->missionIndex, -1);
+    scripts->Update(.02f);
+    const bool guarded = std::exchange(game::soldiersCantDie, true);  // (a script's casualty all the same)
+    enemy.invincible = true;
+    // a body part for the living enemy and for the dead one, none for ours
+    auto expected = *CRandomManager::Get()->GetAIRand();
+    game::CRulesManager::ChooseBodyPart(6, expected);
+    game::CRulesManager::ChooseBodyPart(6, expected);
+    scripts->SetManualTrigger(true, gate);
+    scripts->Update(.02f);
+    auto drawn = *CRandomManager::Get()->GetAIRand();
+    CHECK(drawn.GetRandFloat() == expected.GetRandFloat());
+    CHECK(enemy.bodyState == 0 && ours.bodyState == 0);  // the next Idle does it, and tells the squads
+    for (auto* body : {&enemy, &shot, &ours}) body->aiSoldier->Idle(.02f);
+    game::soldiersCantDie = guarded;
+    CSettings::Get()->missionIndex = lesson;
+    CHECK(enemy.bodyState == 6 && ours.bodyState == 4);
+    CHECK(scripts->Casualties().size() == 1 && scripts->Casualties()[0] == ours.aiSoldier);
+    CHECK(shot.bodyState == 6 && shot.aiSoldier->outTime == 9);
     scripts->Reset();
     ai->Reset();
 }
@@ -6218,6 +6531,8 @@ int main(int argc, char** argv) {
     testCinemaAid();
     testMovieBorders();
     testCineractiveInvincibleCast();
+    testQueuedLessonLines(1, &Lesson1::Lesson1Event51, "vo_tutorial_lesson1_pl_35", "vo_tutorial_lesson1_pl_36");
+    testQueuedLessonLines(4, &Lesson4::Lesson4Event18, "vo_tutorial_lesson4_pl_8", "vo_tutorial_lesson4_pl_9");
     testCineractiveEveryCall();
     testNPCScriptSetup();
     testLevelRecords();
@@ -6255,6 +6570,7 @@ int main(int argc, char** argv) {
     testActorChange();
     testLossOverride();
     testStationActivation();
+    testCasevacCheckpoint();
     testChapterOneCover();
     testChapterTwoOpening();
     testChapterThreeOpening();
@@ -6267,6 +6583,7 @@ int main(int argc, char** argv) {
     testChapterFiveOpening();
     testGeneralPickup();
     testCivilianDown();
+    testScriptedDown();
     testCivilianSpawn();
     testHostagePauses();
     testBridgePauses();

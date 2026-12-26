@@ -20,6 +20,7 @@ namespace fsw::game {
 
 namespace {
 constexpr float kPi = 3.1415927f;
+constexpr int kObjectiveMarks = 256;  // render::MarkerScope::key: more than the strip has marks and letters
 
 uint32_t ScaleAlpha(uint32_t c, float s) {  // (char)(int)(A x s): the colour's alpha scaled
     return (c & 0x00ffffffu) | uint32_t(uint8_t(int(float(c >> 24) * s))) << 24;
@@ -135,7 +136,7 @@ void CUICompass::Update(const scene::Mat4& view, float hw, float hh) {
             best = dot;
         }
         float x = width, y = 0.0f;
-        if (MapOnCompass(view, hw, hh, d, &x, &y)) icons.push_back({x, y, 1});
+        if (MapOnCompass(view, hw, hh, d, &x, &y)) icons.push_back({x, y, 1, render::MarkerScope::key(strip, kObjectiveMarks + int(i))});
         else AddtoSideLists((hw + hw) * 0.5f <= x ? 1 : 0, 1);
     }
     if (0.0001f < dist) {
@@ -143,9 +144,12 @@ void CUICompass::Update(const scene::Mat4& view, float hw, float hh) {
         CompassDistanceText(dist, text, 64);
         HUDCompassBox().SetPrimaryText(text);
         HUDCompassBox().SetState(3);
-        if (desc != shownDesc) {
-            HUDObjectiveBox().ShowText(LocationGetString(desc));
+        // (QoL: also when its wording changes: it names the buttons of the device in use)
+        const char16_t* words = LocationGetString(desc);
+        if (desc != shownDesc || (words && std::u16string_view(words) != shownWords)) {
+            HUDObjectiveBox().ShowText(words);
             shownDesc = desc;
+            shownWords = words ? words : u"";
         }
     } else {
         HUDCompassBox().SetState(2);
@@ -165,7 +169,7 @@ void CUICompass::Update(const scene::Mat4& view, float hw, float hh) {
             icon = 3;
         }
         float x = width, y = 0;
-        if (MapOnCompass(view, hw, hh, pos - eye, &x, &y)) icons.push_back({x, y, icon});
+        if (MapOnCompass(view, hw, hh, pos - eye, &x, &y)) icons.push_back({x, y, icon, render::MarkerScope::key(s->marks, icon)});
         else AddtoSideLists(hw <= x ? 1 : 0, icon);
     }
 }
@@ -203,6 +207,8 @@ void CUICompass::Submit(const HUDCanvas& c) const {
     const float hud = GetHUDAlpha(0);
     const float screen = halfW + halfW;
     std::vector<Font::Vertex> lines, text;
+    std::vector<std::pair<int, uint32_t>> letters;  // which mark's, and where they start
+    std::vector<int> marks;
     for (int i = 0; i < k.marks; ++i) {
         float a = heading - float(i) * k.markStep;
         if (a < -180.0f) a += 360.0f;
@@ -213,6 +219,7 @@ void CUICompass::Submit(const HUDCanvas& c) const {
         const float y = k.y + k.curve * cs;
         const uint32_t colour = ScaleAlpha(k.colour, cs * hud), shadow = ScaleAlpha(k.shadow, cs * hud);
         const float len = (i & 3) == 0 ? k.tick[2] : (i & 1) == 0 ? k.tick[1] : k.tick[0];
+        marks.push_back(i);
         lines.push_back({x, y, colour, 0, 0});
         lines.push_back({x, y + len, colour, 0, 0});
         if ((i & 3) == 0) {
@@ -220,23 +227,39 @@ void CUICompass::Submit(const HUDCanvas& c) const {
             const unsigned n = unsigned(std::char_traits<char>::length(s));
             const std::u16string w(s, s + n);
             const int tw = font.font->Width(reinterpret_cast<const uint16_t*>(w.c_str()), int(n));
+            letters.push_back({i, uint32_t(text.size())});
             font.font->DrawShadow(text, int(x - float(tw / 2)), int(y + len), s, n, colour, shadow);
         }
     }
+    // Between two ticks each mark goes with the camera, and what a turn is on the strip does not depend on where it is.
+    const float perRadian = k.degPerRad * width * (1.0f / k.fov) * (render::OrthoToFrame(1, 0).x - render::OrthoToFrame(0, 0).x);
+    const auto turns = [&](uint32_t first, size_t count, int which) {
+        c.list->recordHeading(first, uint32_t(count), perRadian, render::MarkerScope::key(strip, which));
+    };
     render::Material2D lm;
     lm.texture = 0;
     lm.space = render::Space2D::Ortho;
     lm.anchor = c.anchor;
+    uint32_t at = uint32_t(c.list->vertices().size());
     if (!lines.empty()) render::DrawLines2D(*c.list, lm, lines.data(), lines.size());
+    for (size_t i = 0; i < marks.size(); ++i) turns(at + uint32_t(i) * 2, 2, marks[i]);
     if (!text.empty()) {
         render::Material2D tm = font.surface ? font.surface->material : render::Material2D{};
         tm.blend.enable = true;
         tm.space = render::Space2D::Ortho;
         tm.anchor = c.anchor;
+        at = uint32_t(c.list->vertices().size());
         render::DrawTriangles2D(*c.list, tm, text.data(), text.size());
+        for (size_t i = 0; i < letters.size(); ++i)
+            turns(at + letters[i].second, (i + 1 < letters.size() ? letters[i + 1].second : text.size()) - letters[i].second,
+                  k.marks + letters[i].first);
     }
     const float flash = GetHUDAlpha(3);
-    for (const Icon& i : icons) DrawIcon(c, k.icons[i.type], flash, i.x, i.y, halfW, halfH);
+    for (const Icon& i : icons) {
+        at = uint32_t(c.list->vertices().size());
+        DrawIcon(c, k.icons[i.type], flash, i.x, i.y, halfW, halfH);
+        c.list->recordHeading(at, uint32_t(c.list->vertices().size()) - at, perRadian, i.of);
+    }
     // RenderSideLists: the left list at (sideX, sideY), the right one mirrored (its icon's width in from the edge)
     const float rx = (screen - k.sideX) - k.iconSize * screen;
     for (int side = 0; side < 2; ++side)

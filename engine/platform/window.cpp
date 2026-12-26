@@ -5,7 +5,9 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <cstring>
 
+#include "platform/error_box.h"
 #include "platform/log.h"
 #include "platform/video_driver.h"
 
@@ -116,7 +118,8 @@ bool open(const Options& options) {
 #if !defined(__ANDROID__)
     // the app icon (tools/brand); Wayland desktops take it from the .desktop file instead
     int iw = 0, ih = 0, channels = 0;
-    if (unsigned char* rgba = stbi_load_from_memory(fsw_app_icon, int(sizeof fsw_app_icon), &iw, &ih, &channels, 4)) {
+    const std::span<const unsigned char> png = options.icon.empty() ? std::span<const unsigned char>(fsw_app_icon) : options.icon;
+    if (unsigned char* rgba = stbi_load_from_memory(png.data(), int(png.size()), &iw, &ih, &channels, 4)) {
         if (SDL_Surface* icon = SDL_CreateRGBSurfaceWithFormatFrom(rgba, iw, ih, 32, iw * 4, SDL_PIXELFORMAT_RGBA32)) {
             SDL_SetWindowIcon(sWindow, icon);
             SDL_FreeSurface(icon);
@@ -171,4 +174,14 @@ bool handleEvent(const SDL_Event& e) {
 }
 
 bool hasFocus() { return sWindow && (SDL_GetWindowFlags(sWindow) & SDL_WINDOW_INPUT_FOCUS) != 0; }
+
+bool hasScreen() {
+    const char* driver = SDL_GetCurrentVideoDriver();
+    if (!driver) driver = SDL_getenv("SDL_VIDEODRIVER");
+    return !driver || (std::strcmp(driver, "offscreen") && std::strcmp(driver, "dummy"));
+}
+
+void errorBox(const char* title, const char* message) {
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title, message, nullptr);
+}
 }  // namespace fsw::window

@@ -1,3 +1,4 @@
+#include "game/rifle.h"
 #include "network/team_order.h"
 #include "game/players.h"
 #include "game/movement_cursor.h"
@@ -179,8 +180,22 @@ bool DispatchRagdollPose(std::string_view s) {
 }
 }
 
+std::string EncodeRifle(uint32_t actor, uint32_t input) {
+    auto s = order(33,0,12);
+    put(s,4,actor);
+    put(s,8,input);
+    return s;
+}
+
 bool Dispatch(std::string_view s) {
     if (s.size() < 8) return false;
+    if (s[0] == 33) {
+        if (s.size()!=12) return false;
+        if (!word(s,4)) return game::rifle::receive(nullptr,word(s,8));
+        for (auto* actor : game::CAIManager::Get()->AllSoldiers())
+            if (actor->name==word(s,4)) return game::rifle::receive(actor,word(s,8));
+        return false;
+    }
     if (s[0] == 32) return DispatchRagdollPose(s);
     if (s[0] == 19 || s[0] == 22) {
         if (s.size() != (s[0] == 19 ? 8u : 12u)) return false;

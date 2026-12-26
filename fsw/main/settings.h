@@ -17,7 +17,8 @@ int DefaultSubtitles();  // ui/profile.h
 // 04/21/05) starts with the subtitles on: its CSettings 0x175410 (+0x103c), CProfile 0x165b50 (+0x38),
 // CGameStateInfo 0x48b670 (+0x1c), GameState 0x1689c8 (+0x834), the gOMSavedOptions* constructor (0x1c7ce8) and the
 // option blocks in PerMissionInit / ConfirmedLaunchMainMenu store 1 where the review build (03/22/05) stores 0, and
-// its DefaultAudioMenu 0x1c8918 turns HUDSubtitleManager on. Every other release keeps the review build's defaults.
+// its DefaultAudioMenu 0x1c8918 turns HUDSubtitleManager on. The later programs of Korea (SLKA_252.64 of 2005-08-18) and
+// Japan (SLPM_662.63 of 2006-05-16) do the same. Every other release keeps the review build's defaults.
 // True when the retail defaults apply.
 bool ApplyProgramDefaults();
 

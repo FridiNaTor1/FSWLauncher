@@ -15,7 +15,7 @@ permissions:
 jobs:
   apple-silicon:
     runs-on: macos-15
-    timeout-minutes: 90
+    timeout-minutes: 150
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
       MACOSX_DEPLOYMENT_TARGET: "15.0"
@@ -30,7 +30,7 @@ jobs:
         run: |
           test "$(uname -m)" = arm64
           xcodebuild -version
-          brew install cmake ninja pkgconf python@3.13 xz openssl@3 shaderc vulkan-headers vulkan-loader molten-vk
+          brew install cmake ninja pkgconf python@3.13 xz openssl@3 shaderc vulkan-loader molten-vk
           echo "$(brew --prefix python@3.13)/libexec/bin" >> "$GITHUB_PATH"
       - name: Cache SDL2 and the two FFmpeg builds
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0

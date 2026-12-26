@@ -26,6 +26,7 @@ std::vector<int> DepthFirst(const scene::Scene& sc, int node) {
 }  // namespace
 
 void ZeroWorld::Reset() {
+    fingers.clear();
     m_scene.ClearNodes(), m_scene.meshes.clear(), m_scene.materials.clear(), m_scene.textures.clear();
     m_scene.lightmap = {};
     m_scene.objects.clear(), m_scene.lightingSets.clear();

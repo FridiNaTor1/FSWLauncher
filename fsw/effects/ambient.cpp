@@ -93,7 +93,7 @@ void MshEmitter::Render(scene::Scene& scene, const Mat4& camera,
         const uint32_t colour = uint32_t(uint8_t(int(p.alpha * rgba[3] * 255.0f))) << 24 | rgb;
         // ZeroMatrix(rotation, position), then scale x that; ZeroObject::Render(matrix, 0) with lighting set 0 (the
         // value SubmitObjects leaves in ZeroVideo +0x49e0: CSceneManager +0xc4)
-        scene.SubmitDynamic(p.mesh, scene::Mul(s, scene::PoseMatrix(p.rot, p.pos)), colour, 0);
+        scene.SubmitDynamic(p.mesh, scene::Mul(s, scene::PoseMatrix(p.rot, p.pos)), colour, 0, p.which);
     }
 }
 
@@ -139,6 +139,7 @@ bool LeafEmitter::Setup(const EmitterRecord& r, const std::function<int(uint32_t
 }
 
 void LeafEmitter::SetupParticle(MshParticle& p) {
+    p.which = render::newThing();
     const float half = radius * 0.5f;
     const float x = Rand() * radius - half;
     const float y = (Rand() - 0.5f) + height;
@@ -236,6 +237,7 @@ void PaperEmitter::SetupParticle(MshParticle& p, bool atWindSide) {
     // the wind-side start (atWindSide: a spot on the side the type-1 winds blow from) is never asked for: Setup
     // and the vtable entry both pass false
     (void)atWindSide;
+    p.which = render::newThing();
     const float a = Rand() * 0.6f;
     const float b = Rand();
     p.pos = {sizeX * (a + 0.2f), 0.0f, sizeZ * (b * 0.6f + 0.2f)};

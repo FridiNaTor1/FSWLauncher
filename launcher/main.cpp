@@ -16,6 +16,7 @@
 
 #include "core/install.h"
 #include "core/assets.h"
+#include "core/prepare.h"
 #include "core/epilogue3.h"
 #include "core/upgrade.h"
 #include "core/vita.h"
@@ -50,8 +51,11 @@ void usage(std::FILE* out) {
                  "                                               into the native packages (as --pack; --keep-plain or\n"
                  "                                               the launcher's \"Keep plain files\": no pack step). The\n"
                  "                                               default folder is the one in the settings\n"
-                 "  fsw-launcher --verify-vita <data/FSW>\n"
-                 "  fsw-launcher --prepare-vita <install> <output>\n"
+                 "                                               (Ten Hammers: an Xbox or PS2 image, Steam's folder, GOG's installer;\n"
+                 "                                               it has its own install folder and stays plain files)\n"
+                 "  fsw-launcher --prepare [<dir>]              rebuild prepared level graphics from this install\n"
+                 "  fsw-launcher --verify-vita <data/FSW or data/FSWTH>\n"
+                 "  fsw-launcher --prepare-vita <install> <output>     the Vita's data folder of either game\n"
                  "  fsw-launcher --verify [<dir>]                check every installed file against the manifest\n"
                  "  fsw-launcher --repair [<dir>] [--source <iso|folder|GOG.exe>]...\n"
                  "                                               repair the install from every source it was made from\n"
@@ -107,7 +111,7 @@ public:
         static const char* packPhases[] = { "pack", "pack", "pack-verify", "pack-finish" };
         const double percent = p.bytesTotal ? 100.0 * double(p.bytesDone) / double(p.bytesTotal) : 100.0;
         std::fprintf(stderr, "[%5.1f%%] %-6s %zu/%zu %s\n", percent,
-                     (p.packing ? packPhases : phases)[static_cast<int>(p.phase)],
+                     p.preparing ? "prepare" : (p.packing ? packPhases : phases)[static_cast<int>(p.phase)],
                      std::min(p.fileIndex + 1, p.fileCount), p.fileCount, p.file.c_str());
         return true;
     }
@@ -126,7 +130,9 @@ fs::path settingsInstallDir() {
 
 int runVerify(const fs::path& dir, bool quiet) {
     ProgressPrinter printer(quiet);
-    const install::VerifyReport report = install::verify(dir, [&](const install::Progress& p) { return printer(p); }, install::installedManifest(dir));
+    const auto progress = [&](const install::Progress& p) { return printer(p); };
+    const install::VerifyReport report = install::holdsTh(dir) ? install::verifyAll(dir, progress)
+                                                               : install::verify(dir, progress, install::installedManifest(dir));
     for (const install::FileState& f : report.bad) {
         static const char* kinds[] = { "ok", "missing", "wrong size", "wrong SHA-256" };
         std::printf("BAD  %s (%s)\n", f.path.c_str(), kinds[static_cast<int>(f.kind)]);
@@ -174,8 +180,12 @@ bool installOptions(const std::string& compress, bool keepPlain, install::Instal
 }
 
 // --upgrade-with (and --import-epilogue3, its old name for a PS2 install as the source): the preview, then the upgrade.
-int runUpgrade(const fs::path& source, const fs::path& dir, const install::InstallOptions& options, bool preview, bool quiet) {
-    const install::UpgradeSource src = install::identifyUpgradeSource(source);
+// Without a folder the source tells which game's install it is for.
+int runUpgrade(const fs::path& source, const fs::path& dest, const install::InstallOptions& options, bool preview, bool quiet) {
+    const bool th = dest.empty() ? install::holdsTh(source) || install::checkDisc(source, install::thManifest()).kind == install::DiscCheck::Kind::Supported
+                                 : install::holdsTh(dest);
+    const fs::path dir = !dest.empty() ? dest : th ? launcher::thInstallDir(launcher::loadLauncherSettings()) : settingsInstallDir();
+    const install::UpgradeSource src = install::identifyUpgradeSource(source, th);
     if (!src.release) {
         std::printf("%s\n", src.error.c_str());
         return kDiscRejected;
@@ -221,7 +231,10 @@ int runPack(const fs::path& dir, const std::string& compress, bool quiet) {
     if (compress == "none") options.compress = install::PackOptions::Compress::None;
     else if (compress == "all") options.compress = install::PackOptions::Compress::All;
     else if (!compress.empty() && compress != "media") return usage(stderr), kUsage;
-    const auto r = install::pack(dir, options, [&](const install::Progress& p) { return printer(p); });
+    auto progress = [&](const install::Progress& p) { return printer(p); };
+    const auto packed = install::pack(dir, options, progress);
+    install::Result r{packed.status, packed.message};
+    if (launcher::loadGameSettings().prepared) r = install::finishPrepared(std::move(r), dir, progress);
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     std::printf("%s (%.1f s)\n", r.message.c_str(), seconds);
     switch (r.status) {
@@ -272,21 +285,7 @@ int runAssetTool(const std::vector<std::string>& args) {
     return child.exitCode() == 0 ? kOk : child.exitCode() == 2 ? kUsage : kIoError;
 }
 
-int runInstall(const fs::path& iso, const fs::path& dest, const install::InstallOptions& options, bool quiet) {
-    ProgressPrinter printer(quiet);
-    const auto start = std::chrono::steady_clock::now();
-    const auto check = install::checkDisc(iso);
-    const auto folder = dest.empty() ? settingsInstallDir() : dest;
-    if (check.kind == install::DiscCheck::Kind::Supported) {
-        const install::InstallState state = install::installState(folder);
-        if (state.primary && &state.primary->manifest() != &check.dataManifest()) {
-            std::printf("%s holds %s already: upgrade it with this release instead (--upgrade-with).\n",
-                        folder.string().c_str(), state.primary->name);
-            return kDiscRejected;
-        }
-    }
-    if (install::hasUpgradeRecord(folder)) return runRepair(folder, {iso}, options, quiet);
-    const install::Result r = install::installPacked(iso, folder, options, [&](const install::Progress& p) { return printer(p); });
+int installResult(const install::Result& r, std::chrono::steady_clock::time_point start) {
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     std::printf("%s (%zu written, %zu kept, %.1f MB in %.1f s)\n", r.message.c_str(), r.filesWritten, r.filesKept,
                 double(r.bytesWritten) / (1 << 20), seconds);
@@ -299,14 +298,42 @@ int runInstall(const fs::path& iso, const fs::path& dest, const install::Install
     case install::Status::IoError:
     case install::Status::Busy: return kIoError;
     }
-    if (r.status == install::Status::Ok) {
+    return kOk;
+}
+
+int runInstall(const fs::path& iso, const fs::path& dest, const install::InstallOptions& options, bool quiet) {
+    ProgressPrinter printer(quiet);
+    const auto start = std::chrono::steady_clock::now();
+    // Ten Hammers' files tell themselves apart: its folder, image or installer goes into its own install folder.
+    if (install::checkDisc(iso, install::thManifest()).kind == install::DiscCheck::Kind::Supported) {
+        const auto progress = [&](const install::Progress& p) { return printer(p); };
+        const fs::path folder = dest.empty() ? launcher::thInstallDir(launcher::loadLauncherSettings()) : dest;
+        if (install::hasUpgradeRecord(folder) && install::holdsTh(folder)) return runRepair(folder, {iso}, options, quiet);
+        auto r = install::install(iso, folder, progress, install::thManifest());
+        if (options.prepareGraphics) r = install::finishPrepared(std::move(r), folder, progress);
+        return installResult(r, start);
+    }
+    const auto check = install::checkDisc(iso);
+    const auto folder = dest.empty() ? settingsInstallDir() : dest;
+    if (check.kind == install::DiscCheck::Kind::Supported) {
+        const install::InstallState state = install::installState(folder);
+        if (state.primary && &state.primary->manifest() != &check.dataManifest()) {
+            std::printf("%s holds %s already: upgrade it with this release instead (--upgrade-with).\n",
+                        folder.string().c_str(), state.primary->name);
+            return kDiscRejected;
+        }
+    }
+    if (install::hasUpgradeRecord(folder)) return runRepair(folder, {iso}, options, quiet);
+    const install::Result r = install::installPacked(iso, folder, options, [&](const install::Progress& p) { return printer(p); });
+    const int code = installResult(r, start);
+    if (code == kOk) {
         // Remember the image, like an install from the window does.
         launcher::LauncherSettings s = launcher::loadLauncherSettings();
         std::error_code ec;
         s.lastImage = fs::absolute(iso, ec);
         launcher::saveLauncherSettings(s);
     }
-    return kOk;
+    return code;
 }
 
 #ifndef __ANDROID__
@@ -373,7 +400,9 @@ int main(int argc, char** argv) {
     if (argc == 3 && !std::strcmp(argv[1], "--verify-vita")) {
         const fs::path root = argv[2];
         std::ifstream file(root / vita::inventory, std::ios::binary);
-        const bool ok = vita::verify(file, [&](const std::string& path) { return install::hashFile(root / path); });
+        const auto hash = [&](const std::string& path) { return install::hashFile(root / path); };
+        bool ok = vita::verify(file, hash);
+        if (!ok) file.clear(), file.seekg(0), ok = vita::verifyTh(file, hash);
         std::puts(ok ? "Vita data verified." : "Missing, incompatible or damaged Vita data.");
         return ok ? kOk : kVerifyFailed;
     }
@@ -440,7 +469,7 @@ int main(int argc, char** argv) {
             const std::string s = next(false);
             if (s.empty()) return usage(stderr), kUsage;
             repairFrom.push_back(s);
-        } else if (a == "--verify" || a == "--uninstall" || a == "--pack" || a == "--repair") {
+        } else if (a == "--prepare" || a == "--verify" || a == "--uninstall" || a == "--pack" || a == "--repair") {
             if (!command.empty()) return usage(stderr), kUsage;
             command = a;
             commandArg = next(true);
@@ -460,15 +489,24 @@ int main(int argc, char** argv) {
         std::signal(SIGINT, onSignal);
         std::signal(SIGTERM, onSignal);
         install::InstallOptions options;
+        options.prepareGraphics = launcher::loadGameSettings().prepared;
         if (!installOptions(compress, keepPlain, options)) return usage(stderr), kUsage;
         if (command == "--install" || command == "--install-iso") return runInstall(commandArg, dest, options, quiet);
         if (command == "--import-epilogue3" || command == "--upgrade-with")
-            return runUpgrade(commandArg, dest.empty() ? settingsInstallDir() : fs::path(dest), options, preview, quiet);
+            return runUpgrade(commandArg, dest, options, preview, quiet);
         if (preview) return usage(stderr), kUsage;
         if (!dest.empty()) return usage(stderr), kUsage;
         if (command == "--repair")
             return runRepair(commandArg.empty() ? settingsInstallDir() : fs::path(commandArg), repairFrom, options, quiet);
         if (!repairFrom.empty()) return usage(stderr), kUsage;
+        if (command == "--prepare") {
+            ProgressPrinter print(quiet);
+            const auto result = install::prepare(commandArg.empty() ? settingsInstallDir() : fs::path(commandArg),
+                                                  [&](const auto& p) { return print(p); });
+            std::puts(result.message.c_str());
+            return result.status == install::Status::Ok ? kOk :
+                   result.status == install::Status::Cancelled ? kCancelled : kIoError;
+        }
         if (command == "--pack") {
             const fs::path dir = commandArg.empty() ? settingsInstallDir() : fs::path(commandArg);
             // notes/ASSETS.md section 5: desktop and Android read the same packages; the Vita gets its own layout
@@ -493,7 +531,8 @@ int main(int argc, char** argv) {
             return kOk;
         }
         if (command == "--check" || command == "--check-iso") {
-            const install::DiscCheck check = install::checkDisc(commandArg);
+            install::DiscCheck check = install::checkDisc(commandArg, install::thManifest());
+            if (check.kind != install::DiscCheck::Kind::Supported) check = install::checkDisc(commandArg);
             std::printf("%s\n", install::describe(check).c_str());
             return check.kind == install::DiscCheck::Kind::Supported ? kOk : kDiscRejected;
         }

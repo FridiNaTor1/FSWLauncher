@@ -1,3 +1,5 @@
+#include "ui/vr_reference.h"
+#include "platform/xr_preferences.h"
 #include "ui/display_menu.h"
 #include "ui/our_art.h"
 #include "network/voice.h"
@@ -18,17 +20,19 @@
 #include "interface/location_table.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <string>
 
 #include "game/pc_options.h"
 #include "game/players.h"
+#ifndef __vita__
+#include "game/vr_instructor.h"
+#endif
 #include "interface/crc.h"
 #include "main/level.h"
 #include "render/display_list.h"
 #include "ui/ui_menu.h"
-#include "ui/ui_kbm.h"
-#include "game/kbm_bindings.h"
 
 namespace ui {
 // The audio page owns the same device settings on desktop, Android and
@@ -142,6 +146,7 @@ struct Option : CUIMultipleFunctionalButton {
     Option() : CUIMultipleFunctionalButton(CalcStrCRC("CUIMultipleFunctionalButton")) {}
     Change change;
     bool checkbox = false;
+    bool live = false;  // its value may change by itself
     void update(int dir) {
         const auto value = change(dir);
         if (checkbox) {
@@ -149,6 +154,10 @@ struct Option : CUIMultipleFunctionalButton {
             image = OptionIcon(art, false);
             highlightImage = OptionIcon(art, true);
         } else label = LocationFromUtf8(value);
+    }
+    void Render() override {
+        if (live) update(0);
+        CUIMultipleFunctionalButton::Render();
     }
     bool ProcessMessage(const CUIMessage& m) override {
         if (m.msg == kMsgRefresh) {
@@ -195,8 +204,10 @@ struct Page {
     std::shared_ptr<CUIMenu> owned;
     CUIMenu* menu;
     std::vector<CUIControl*> rows;
+    float left = .15f, share = 1;  // a narrower page: where it begins, and how much of the usual width it has
     template<class T, class... Args>
     T& put(const char* name, float x, float y, float w, float h, Args... args) {
+        if (share != 1) x = left + (x - .15f) * share, w *= share;
         auto p = std::make_unique<T>(args...);
         auto& c = *p;
         c.menu = menu;
@@ -211,9 +222,9 @@ struct Page {
         menu->controls.emplace_back(c.crc, std::move(p));
         return c;
     }
-    Page(const char* name, const char16_t* title, float top, float height, CUIMenu* imported = nullptr)
+    Page(const char* name, const char16_t* title, float top, float height, CUIMenu* imported = nullptr, float from = .15f, float wide = 1)
         : owned(imported ? nullptr : std::make_shared<CUIMenu>(CalcStrCRC(name))),
-          menu(imported ? imported : owned.get()) {
+          menu(imported ? imported : owned.get()), left(from), share(wide) {
         if (owned) menu->backMenu = MenuManager()->GetCurrMenu()->Crc();
         menu->legend[0].y = menu->legend[1].y = top >= .2f ? .83f : .86f;
         for (bool border : {false, true}) {
@@ -242,13 +253,15 @@ struct Page {
         b.textHighlightColor = 0xffffffff;
         rows.push_back(&b);
     }
-    void choice(const char* name, float y, Change change, bool box = false, float boxX = .53f) {
+    Option& choice(const char* name, float y, Change change, bool box = false, float boxX = .53f) {
         label(name, y);
         auto& c = put<Option>(name, box ? boxX : .52f, y, box ? .04f : .30f, box ? .055f : .07f);
         style(c, Art::Selector);
+        if (box) c.width = ConvertWidth(.04f);
         c.checkbox = box;
         c.change = std::move(change);
         c.update(0);
+        return c;
     }
     template<class T>
     void toggle(const char* name, float y, T& value, float boxX = .53f) {
@@ -274,16 +287,20 @@ struct Page {
         c.call = std::move(call);
     }
     void finish(float y, std::function<void()> defaults) {
-        button("DefaultButton", u"Defaults", y, [defaults] {
-            defaults();
-            MenuManager()->RefreshCurrMenu();
-            if (DisplayOptions().apply) DisplayOptions().apply();
-        });
-        button("ApplyButton", u"Apply", y + .08f, [] {
-            if (DisplayOptions().apply) DisplayOptions().apply();
-            MenuManager()->GoBackAMenu(true);
-        }, .19f);
-        button("BackButton", u"Back", y + .08f, [] { MenuManager()->GoBackAMenu(true); });
+        if (!defaults) {
+            button("BackButton", u"Back", y, [] { MenuManager()->GoBackAMenu(true); }, .35f);
+        } else {
+            button("DefaultButton", u"Defaults", y, [defaults] {
+                defaults();
+                MenuManager()->RefreshCurrMenu();
+                if (DisplayOptions().apply) DisplayOptions().apply();
+            });
+            button("ApplyButton", u"Apply", y + .08f, [] {
+                if (DisplayOptions().apply) DisplayOptions().apply();
+                MenuManager()->GoBackAMenu(true);
+            }, .19f);
+            button("BackButton", u"Back", y + .08f, [] { MenuManager()->GoBackAMenu(true); });
+        }
         auto* prev = rows.back();
         for (auto* row : rows) {
             row->upControl = prev->crc;
@@ -348,13 +365,25 @@ void touchMenu() {
 }
 #endif
 
+// QoL: how far a level is drawn (Options > Video > Advanced; on the Vita PC extras)
+void levelOptions(Page& p, float y, float step) {
+    auto& o = Options();
+    p.toggle("Level fog", y, o.levelFog);
+    p.choice("Draw distance", y + step, labels(o.drawDistance, {"PS2", "PC"}));
+}
+
+void defaultLevelOptions() {
+    Options().levelFog = PcOptions{}.levelFog;
+    Options().drawDistance = PcOptions{}.drawDistance;
+}
+
 // QoL: the "PC extras" (fsw.ini [extras]): what the PC build has that the PS2 build left out, and the port's own
 // additions on top, each switchable back to the PS2 original (notes/RE.md "PC vs PS2 feature diff")
 // Faster AI awareness and the body limit are taken when a mission loads (both machines of a co-op game must agree:
 // fsw::ContentVersion).
 void extras() {
     auto& o = Options();
-    Page p("ExtrasMenu", u"PC EXTRAS", .16f, .62f);
+    Page p("ExtrasMenu", u"PC EXTRAS", .15f, .7f);
     auto gameplay = [&p](const char* name, float y, bool PcOptions::*field) {
         p.choice(name, y, [field](int d) {
             auto preferred = SavedOptions();
@@ -365,16 +394,26 @@ void extras() {
             return preferred.*field ? "On" : "Off";
         }, true, .76f);
     };
-    gameplay("Stressed voices", .21f, &PcOptions::stressedVoices);
-    p.toggle("Lasting bullet holes", .27f, o.lastingBulletHoles, .76f);
-    p.toggle("Visible flies", .33f, o.visibleFlies, .76f);
-    p.toggle("Burning buildings", .39f, o.burningBuildings, .76f);
-    gameplay("Faster AI awareness", .45f, &PcOptions::fasterAiAwareness);
-    gameplay("Body limit", .51f, &PcOptions::bodyLimit);
+#ifdef __vita__
+    constexpr float top = .185f, step = .05f, gap = 0;  // (no Advanced page there: the two level options are here)
+    levelOptions(p, top + 8 * step, step);
+#else
+    constexpr float top = .19f, step = .0565f, gap = .015f;
+#endif
+    gameplay("Stressed voices", top, &PcOptions::stressedVoices);
+    p.toggle("Lasting bullet holes", top + step, o.lastingBulletHoles, .76f);
+    p.toggle("Visible flies", top + 2 * step, o.visibleFlies, .76f);
+    p.toggle("Burning buildings", top + 3 * step, o.burningBuildings, .76f);
+    gameplay("Faster AI awareness", top + 4 * step, &PcOptions::fasterAiAwareness);
+    gameplay("Body limit", top + 5 * step, &PcOptions::bodyLimit);
     // the PC version's window reflections and scenery props on a PS2 install upgraded with the PC data
     // (Auto: on when the PC data is installed; notes/ASSETS.md section 10)
-    p.choice("PC art", .57f, labels(o.pcArt, {"Auto", "On", "Off"}));
-    p.finish(.65f, [] {
+    p.choice("PC art", top + 6 * step + gap / 2, labels(o.pcArt, {"Auto", "On", "Off"}));
+    p.choice("Start-up film", top + 7 * step + gap, labels(o.startFilm, {"New", "Original", "Off"}));
+    p.finish(.69f, [] {
+#ifdef __vita__
+        defaultLevelOptions();
+#endif
         PcOptions defaults;
         auto preferred = SavedOptions();
         preferred.stressedVoices = defaults.stressedVoices;
@@ -384,6 +423,7 @@ void extras() {
         preferred.fasterAiAwareness = defaults.fasterAiAwareness;
         preferred.bodyLimit = defaults.bodyLimit;
         preferred.pcArt = defaults.pcArt;
+        preferred.startFilm = defaults.startFilm;
         SetPreferredOptions(preferred, fsw::coop::Lockstep());
     });
 }
@@ -408,22 +448,27 @@ void fieldOfView(Page& p, float y) {
 void advanced() {
     auto& o = Options();
     Page p("AdvancedVideoMenu", u"ADVANCED VIDEO", .15f, .7f);
-    p.choice("Texture detail", .18f, labels(o.textureDetail, {"Lowest", "Lower", "Normal"}));
-    p.choice("Environment detail", .26f, labels(o.environmentHigh, {"Low", "High"}));
-    p.choice("Character detail", .34f, [&o](int d) {
+    constexpr float top = .165f, step = .0605f;
+    p.choice("Texture detail", top, labels(o.textureDetail, {"Lowest", "Lower", "Normal"}));
+    p.choice("Environment detail", top + step, labels(o.environmentHigh, {"Low", "High"}));
+    p.choice("Character detail", top + 2 * step, [&o](int d) {
         constexpr CharacterDetail levels[] = {CharacterDetail::Low, CharacterDetail::High, CharacterDetail::Highest};
         cycle(o.characterDetail, levels, d);
         return o.characterDetail == CharacterDetail::Low ? "Low" :
                o.characterDetail == CharacterDetail::Highest ? "Highest" : "High";
     });
-    p.choice("Shadows", .42f, [&o](int d) {
+    p.choice("Shadows", top + 3 * step, [&o](int d) {
         constexpr ShadowDetail levels[] = {ShadowDetail::Off, ShadowDetail::Low, ShadowDetail::High};
         cycle(o.shadows, levels, d);
         return o.shadows == ShadowDetail::Off ? "Off" : o.shadows == ShadowDetail::Low ? "Low" : "High";
     });
-    p.toggle("Bloom", .50f, o.bloom);
-    p.toggle("Dynamic lights", .58f, o.dynamicLights);
-    p.finish(.66f, [] { Options().setQuality(Quality::High); });
+    p.toggle("Bloom", top + 4 * step, o.bloom);
+    p.toggle("Dynamic lights", top + 5 * step, o.dynamicLights);
+    levelOptions(p, top + 6 * step, step);
+    p.finish(.665f, [] {
+        Options().setQuality(Quality::High);
+        defaultLevelOptions();
+    });
 }
 
 void scaling() {
@@ -485,24 +530,111 @@ void scaling() {
     });
 }
 
+// What the row in focus does, a line of two below the rows
+struct Explanation : CUIStaticControl {
+    using Lines = std::array<const char*, 2>;
+    Explanation() : CUIStaticControl(CalcStrCRC("CUIStaticControl")) {}
+    int line = 0;
+    std::vector<std::pair<const CUIControl*, std::function<Lines()>>> rows;
+    void Render() override {
+        const auto row = std::ranges::find_if(rows, [](const auto& r) { return r.first->focused; });
+        if (row == rows.end()) return;
+        text = row->second()[line];
+        CUIStaticControl::Render();
+    }
+};
+
+// The headset: how its player sits, turns and is warned, how often its display shows a picture, what gives way when its GPU does not keep up
+void headset() {
+    using fsw::xr::WideHands;
+    using Lines = Explanation::Lines;
+    auto& prefs = fsw::xr::preferences;
+    struct Row {
+        const char* name;
+        Change change;
+        std::function<Lines()> about;
+        bool box = false, live = false;
+    };
+    std::vector<Row> rows;
+    const auto add = [&rows](const char* name, Change change, const char* first, const char* second) {
+        rows.push_back({name, std::move(change), [=] { return Lines{first, second}; }});
+    };
+    if (!fsw::xr::refreshRates.empty()) add("Refresh rate", [&prefs](int d) -> std::string {
+        std::vector<int> choices{0};
+        choices.insert(choices.end(), fsw::xr::refreshRates.begin(), fsw::xr::refreshRates.end());
+        cycle(prefs.refresh, choices, d);
+        return prefs.refresh ? std::to_string(prefs.refresh) + " Hz" : "Default";
+    }, "How often the display shows a new picture.", "Default leaves that to the headset.");
+    if (fsw::xr::dynamicEyesOffered) {
+        add("Dynamic resolution", labels(prefs.dynamicEyes, {"Off", "On"}), "Less sharp, down to 75%, while the headset", "cannot keep up or gets too warm.");
+        rows.back().box = true;
+    }
+    add("Posture", [&prefs](int d) {
+        if (d) prefs.seated = !fsw::xr::seated(), fsw::xr::options.seated = false;
+        return fsw::xr::seated() ? "Seated" : "Standing";
+    }, "Seated: your eyes are as high as your", "soldier's, your equipment hangs higher.");
+    add("Turning", [&prefs](int d) {
+        if (d) prefs.smoothTurn = !fsw::xr::smoothTurn(), fsw::xr::options.smooth = false;
+        return fsw::xr::smoothTurn() ? "Smooth" : "Snap";
+    }, "What the right stick does. Snap: 30 degrees", "at a time. Smooth: as long as you hold it.");
+    // Strong covers the view for one who stands all the time, too (xr_warning.h)
+    add("Under-fire warning", [&prefs](int d) -> std::string {
+        int now = !prefs.pinnedWarning ? 2 : prefs.pinnedVeil ? 1 : 0;
+        if (d) now = (now + d + 3) % 3, prefs.pinnedWarning = now != 2, prefs.pinnedVeil = now == 1;
+        return now == 2 ? "Off" : now ? "Strong" : "Light";
+    }, "Warns you while your head is above the cover.", "Strong darkens the view even if you stand.");
+    if (fsw::xr::wideHandsOffered) rows.push_back({"Hands out of view", [&prefs](int d) -> std::string {
+        // (refused, the way on asks the headset again)
+        if (d && !(d > 0 && fsw::xr::wideHands == WideHands::Refused)) prefs.wideHands = !prefs.wideHands;
+        if (d) fsw::xr::wideHands = WideHands::Off;
+        return !prefs.wideHands ? "Off" : fsw::xr::wideHands == WideHands::Refused ? "Not allowed" : "On";
+    }, [] {
+        return fsw::xr::wideHands == WideHands::Refused ? Lines{"The headset did not allow body tracking.", "Its settings for this app can change that."} :
+                                                          Lines{"Keeps your hands when the cameras can't see", "them. Uses body tracking, stores nothing."};
+    }, false, true});
+
+    const float step = rows.size() > 7 ? .0515f : .0625f, height = step * float(rows.size()) + .236f, top = .5f - .5f * height;
+    Page p("HeadsetMenu", u"HEADSET", top, height);
+    float y = top + .01f;
+    std::vector<std::pair<const CUIControl*, std::function<Lines()>>> about;
+    for (auto& row : rows) {
+        auto& option = p.choice(row.name, y, std::move(row.change), row.box, .76f);
+        option.live = row.live;
+        about.emplace_back(&option, std::move(row.about));
+        y += step;
+    }
+    for (int line : {0, 1}) {
+        auto& l = p.put<Explanation>(line ? "Second" : "First", .19f, y + .008f + .034f * float(line), .63f, .05f);
+        l.justify = kJustifyLeft;
+        l.textColor = 0xffcecece;
+        l.fontScaleX = l.fontScaleY = .8f;
+        l.line = line;
+        l.rows = about;
+    }
+    p.finish(y + .076f, [&prefs] {
+        const fsw::xr::Preferences usual;
+        prefs.refresh = usual.refresh, prefs.dynamicEyes = usual.dynamicEyes, prefs.seated = usual.seated, prefs.smoothTurn = usual.smoothTurn;
+        prefs.pinnedWarning = usual.pinnedWarning, prefs.pinnedVeil = usual.pinnedVeil, prefs.wideHands = usual.wideHands;
+        fsw::xr::options.seated = fsw::xr::options.smooth = false;
+    });
+}
+
 void display() {
     auto& s = DisplayOptions();
     auto& o = Options();
     Page p("DisplayMenu", u"DISPLAY", .15f, .7f);
-#ifdef __ANDROID__
-    // Use the space of the two desktop controls for the remaining rows.
-    constexpr float first = .19f, step = .0625f;
-#else
-    constexpr float first = .27f, step = .0525f;
-    p.choice("Window mode", .16f, labels(s.mode, {"Windowed", "Borderless", "Fullscreen"}));
-    p.choice("Window size", .215f, [&s](int d) {
-        std::pair size{s.width, s.height};
-        if (d) cycle(size, s.screen.choices(s.aspect, true), d);
-        s.width = size.first;
-        s.height = size.second;
-        return s.width ? fsw::display::dimensions(size) : "Default";
-    });
-#endif
+    // An Android device uses the space of the two desktop controls for the remaining rows.
+    const float first = fsw::Handheld() ? .19f : .27f, step = fsw::Handheld() ? .0625f : .0525f;
+    if (!fsw::Handheld()) {
+        p.choice("Window mode", .16f, labels(s.mode, {"Windowed", "Borderless", "Fullscreen"}));
+        p.choice("Window size", .215f, [&s](int d) {
+            std::pair size{s.width, s.height};
+            if (d) cycle(size, s.screen.choices(s.aspect, true), d);
+            s.width = size.first;
+            s.height = size.second;
+            return s.width ? fsw::display::dimensions(size) : "Default";
+        });
+    }
     p.choice("Aspect ratio", first, [&s](int d) {
         auto name = labels(s.aspect, fsw::display::aspects)(d);
         if (d) {
@@ -547,215 +679,6 @@ void display() {
         s.sharpFonts = defaults.sharpFonts;
         o.hudAspect = PcOptions{}.hudAspect;
         o.originalMenuArt = PcOptions{}.originalMenuArt;
-    });
-}
-
-// QoL (owner item 26): the rebinding pages of Options > Controls. Keyboard and mouse: the PC's commands
-// (game/kbm_bindings.h, three keys each, the PC's KeyMap slots); Controller: the pad buttons by position
-// (input::ButtonMap). Both are kept in fsw.ini ([controls], [pad]) by options_page::Save.
-namespace kbmpage = fsw::game::kbm;
-using Family = fsw::input::ControllerFamily;
-
-struct Capture {
-    int kind = 0;  // 1 a key for the keyboard page's row, 2 a button for the controller page's row
-    int row = 0;
-    std::string message;
-} gCapture;
-int gKeySlot = 0, gFirstCommand = 0;
-int gPadPlayer = 0;  // the controller page's player (split screen: each has a map of their own)
-Family gPadFamily = Family::PlayStation;
-constexpr int kKeyRows = 5;
-constexpr int kKeyListRows = kbmpage::kCommandCount;
-
-Family padFamily() {
-    const Family f = ui::kbm::PromptFamily();
-    if (f != Family::Keyboard) gPadFamily = f;
-    return gPadFamily;
-}
-
-std::string padLabel(uint16_t bit) {
-    // the same names as the text's button tokens (ui_kbm.h)
-    return LocationToUtf8(ui::kbm::PadButtonLabel(padFamily(), bit).c_str());
-}
-
-// Translate fragments before combining them with bound keys in the status line.
-std::string caption(const char* text) {
-    if (const auto* translated = fsw::menutext::Translate(text)) return LocationToUtf8(translated);
-    return text;
-}
-
-std::string keyLabel(int key) {
-    if (key == kbmpage::kNoKey) return "-";
-    if (key >= kbmpage::kMouseBase + 1 && key <= kbmpage::kMouseBase + 8) {
-        static constexpr const char* names[] = {"LMB", "MMB", "RMB", "M4", "M5", "M6", "M7", "M8"};
-        return caption(names[key - kbmpage::kMouseBase - 1]);
-    }
-    if (key == kbmpage::kWheelUp) return caption("Wheel up");
-    if (key == kbmpage::kWheelDown) return caption("Wheel down");
-    return kbmpage::KeyLabel(key);
-}
-
-constexpr const char* kPadFunctions[fsw::input::ButtonMap::kCount] = {
-    "Action", "Cancel", "Target cursor", "Switch teams", "Zoom", "Soldier View", "Radio report", "GPS",
-    "Formation turn", "Face direction", "Pause", "Select"};
-CUIStaticControl* gStatus = nullptr;
-CUIStaticControl* gKeyLabels[kKeyRows] = {};
-
-void showStatus() {
-    if (gStatus) gStatus->text = gCapture.message;
-}
-
-void refreshKeyLabels() {
-    for (int i = 0; i < kKeyRows; ++i)
-        if (auto* row = gKeyLabels[i]) {
-            const int command = gFirstCommand + i;
-            row->textCRC = command == kbmpage::kSoldierView ? CalcStrCRC("menu.InGame.ControllerHelp.SoldierView") : 0;
-            row->text = kbmpage::Info(command).label;
-        }
-}
-
-// One visible row of the keyboard list: Left / Right pick the slot, Cross waits for a key; at the list's ends Up /
-// Down scroll it.
-struct KeyRow : Option {
-    int index = 0;
-    bool ProcessMessage(const CUIMessage& m) override {
-        if (gCapture.kind) return true;
-        if (m.msg == kMsgUp && index == 0 && gFirstCommand > 0) {
-            --gFirstCommand;
-            refreshKeyLabels();
-            MenuManager()->RefreshCurrMenu();
-            return true;
-        }
-        if (m.msg == kMsgDown && index == kKeyRows - 1 && gFirstCommand + kKeyRows < kKeyListRows) {
-            ++gFirstCommand;
-            refreshKeyLabels();
-            MenuManager()->RefreshCurrMenu();
-            return true;
-        }
-        if (m.msg == kMsgA) {
-            PlaySound(activatedSound);
-            gCapture = {1, gFirstCommand + index, "Press a key or mouse button (Esc cancels, Delete clears)"};
-            showStatus();
-            update(0);
-            return true;
-        }
-        if (m.msg == kMsgLeft || m.msg == kMsgRight) {
-            gKeySlot = (gKeySlot + (m.msg == kMsgLeft ? -1 : 1) + kbmpage::kSlots) % kbmpage::kSlots;
-            PlaySound(activatedSound);
-            MenuManager()->RefreshCurrMenu();
-            return true;
-        }
-        return Option::ProcessMessage(m);
-    }
-};
-
-struct PadRow : Option {
-    int index = 0;
-    bool ProcessMessage(const CUIMessage& m) override {
-        if (gCapture.kind) return true;
-        if (m.msg == kMsgA) {
-            PlaySound(activatedSound);
-            gCapture = {2, index, "Press a controller button (Esc cancels)"};
-            showStatus();
-            update(0);
-            return true;
-        }
-        return Option::ProcessMessage(m);
-    }
-};
-
-void keyboardMenu() {
-    gCapture = {};
-    gFirstCommand = gKeySlot = 0;
-    Page p("KeyboardMenu", u"KEYBOARD AND MOUSE", .15f, .7f);
-    for (int i = 0; i < int(std::size(kbmpage::kMouseOptions)); ++i)
-        p.choice(kbmpage::kMouseOptions[i], .155f + .065f * i, [i](int d) {
-            return kbmpage::AdjustMouse(kbmpage::PlayerBindings(), i, d);
-        });
-    for (int i = 0; i < kKeyRows; ++i) {
-        const float y = .355f + i * .055f;
-        const std::string name = "KeyRow" + std::to_string(i);
-        auto& l = p.put<CUIStaticControl>((name + "Static").c_str(), .17f, y + .006f, .32f, .058f,
-                                          CalcStrCRC("CUIStaticControl"));
-        l.justify = kJustifyLeft;
-        l.textColor = 0xffffffff;
-        gKeyLabels[i] = &l;
-        auto& c = p.put<KeyRow>(name.c_str(), .49f, y, .34f, .052f);
-        p.style(c, Art::Selector);
-        c.index = i;
-        c.change = [i](int) {
-            const int command = gFirstCommand + i;
-            if (gCapture.kind == 1 && gCapture.row == command) return std::string("Press a key");
-            std::string text;
-            for (int slot = 0; slot < kbmpage::kSlots; ++slot) {
-                const std::string key = keyLabel(kbmpage::PlayerBindings(0).keys[command][slot]);
-                if (slot) text += "  ";
-                text += slot == gKeySlot ? "[" + key + "]" : key;
-            }
-            return text;
-        };
-        c.update(0);
-    }
-    refreshKeyLabels();
-    gStatus = &p.put<CUIStaticControl>("BindStatus", .17f, .635f, .66f, .05f, CalcStrCRC("CUIStaticControl"));
-    gStatus->textColor = 0xff7ed9e1;
-    gStatus->text = "Left / Right: key slot. Select: change.";
-    p.finish(.69f, [] {
-        kbmpage::PlayerBindings(0).Reset();
-        gCapture.message = "Keyboard and mouse defaults restored";
-        showStatus();
-    });
-}
-
-void controllerMenu() {
-    using fsw::input::ButtonMap;
-    gCapture = {};
-    gPadPlayer = 0;
-    Page p("PadMenu", u"CONTROLLER", .15f, .7f);
-    for (int i = 0; i < ButtonMap::kCount; ++i) {
-        const float y = .155f + i * .04f;
-        const std::string name = std::string("PadRow") + std::to_string(i);
-        auto& l = p.put<CUIStaticControl>((name + "Static").c_str(), .17f, y + .004f, .30f, .04f,
-                                          CalcStrCRC("CUIStaticControl"));
-        l.justify = kJustifyLeft;
-        l.textColor = 0xffffffff;
-        l.text = kPadFunctions[i];
-        if (ButtonMap::kBits[i] == fsw::input::kR1) l.textCRC = CalcStrCRC("menu.InGame.ControllerHelp.SoldierView");
-        auto& c = p.put<PadRow>(name.c_str(), .52f, y, .30f, .037f);
-        p.style(c, Art::Selector);
-        c.index = i;
-        c.change = [i](int d) {
-            auto& map = kbmpage::PlayerButtonMap(gPadPlayer);
-            if (d) {
-                // Left / Right: the next physical button (the row that had it takes this one's)
-                int at = 0;
-                while (at < ButtonMap::kCount && ButtonMap::kBits[at] != map.source[i]) ++at;
-                map.bind(i, ButtonMap::kBits[(at + ButtonMap::kCount + d) % ButtonMap::kCount]);
-                MenuManager()->RefreshCurrMenu();
-            }
-            if (gCapture.kind == 2 && gCapture.row == i) return std::string("Press a button");
-            return padLabel(map.source[i]);
-        };
-        c.update(0);
-    }
-    gStatus = &p.put<CUIStaticControl>("BindStatus", .17f, .637f, .66f, .03f, CalcStrCRC("CUIStaticControl"));
-    gStatus->textColor = 0xff7ed9e1;
-    gStatus->text = "";
-    // whose map the rows show: player 1 (also the single player) or split screen player 2
-    auto& who = p.put<Option>("PadPlayer", .19f, .69f, .30f, .07f);
-    p.style(who, Art::Selector);
-    who.change = [](int d) {
-        if (d && !gCapture.kind) {
-            gPadPlayer ^= 1;
-            MenuManager()->RefreshCurrMenu();
-        }
-        return std::string(gPadPlayer ? "Player 2" : "Player 1");
-    };
-    who.update(0);
-    p.finish(.69f, [] {
-        kbmpage::PlayerButtonMap(gPadPlayer) = {};
-        gCapture.message = std::string(gPadPlayer ? "Player 2" : "Player 1") + " controller defaults restored";
-        showStatus();
     });
 }
 #endif
@@ -817,6 +740,7 @@ void OpenDisplayMenu() {
     p.button("DisplayButton", u"Display", .515f, display, .19f);
     p.button("AdvancedButton", u"Advanced", .515f, advanced);
     p.button("ScalingButton", u"Rendering", .59f, scaling, .19f);
+    if (fsw::stereo::enabled || !fsw::xr::refreshRates.empty()) p.button("HeadsetButton", u"Headset", .59f, headset);
     p.button("ExtrasButton", u"PC extras", .665f, extras, .19f);
     p.finish(.665f, [&s] {
         DisplaySettings defaults;
@@ -829,51 +753,85 @@ void OpenDisplayMenu() {
 #endif
 }
 
-void OpenKeyboardMenu() {
 #ifndef __vita__
-    if (MenuManager()->GetCurrMenu()) keyboardMenu();
-#endif
-}
-
-void OpenControllerMenu() {
-#ifndef __vita__
-    if (MenuManager()->GetCurrMenu()) controllerMenu();
-#endif
-}
-
-int RebindWaiting() {
-#ifndef __vita__
-    return gCapture.kind;
-#else
-    return 0;
-#endif
-}
-
-void FinishRebind(int value, bool cancel) {
-#ifndef __vita__
-    if (!gCapture.kind) return;
-    const int kind = gCapture.kind, row = gCapture.row;
-    gCapture.kind = 0;
-    if (cancel) {
-        gCapture.message.clear();
-    } else if (kind == 1) {
-        const int moved = kbmpage::PlayerBindings(0).Bind(row, gKeySlot, value);
-        const std::string command = caption(kbmpage::Info(row).label);
-        gCapture.message = value == kbmpage::kNoKey ? command + caption(": cleared") :
-                           moved >= 0 ? keyLabel(value) + caption(" moved from") + " " + caption(kbmpage::Info(moved).label) :
-                                        command + ": " + keyLabel(value);
-    } else {
-        auto& map = kbmpage::PlayerButtonMap(gPadPlayer);
-        const int moved = map.bind(row, uint16_t(value));
-        gCapture.message = caption(kPadFunctions[row]) + ": " + padLabel(map.source[row]);
-        if (moved >= 0) gCapture.message += ", " + caption(kPadFunctions[moved]) + ": " + padLabel(map.source[moved]);
+namespace {
+// A line that a longer translation makes narrower, not wider than its room
+struct Fitted : CUIStaticControl {
+    Fitted() : CUIStaticControl(CalcStrCRC("CUIStaticControl")) {}
+    void Render() override {
+        const auto f=FontSysGetFont(font);
+        const auto words=LocationFromUtf8(text);
+        fontScaleX=.86f;
+        if (f.font) fontScaleX=std::min(fontScaleX,width/std::max(.001f,ui::ConvertPixelWidth(1)*float(ui::TextWidth(*f.font,fsw::menutext::Tr(words)))));
+        CUIStaticControl::Render();
     }
-    showStatus();
-    MenuManager()->RefreshCurrMenu();
-    if (DisplayOptions().apply) DisplayOptions().apply();  // (saves fsw.ini)
+};
+// The instructor beside the page, who makes the sign that is chosen there
+struct Teaches : CUIStaticControl {
+    int prompt = -1;
+    Teaches() : CUIStaticControl(CalcStrCRC("CUIStaticControl")) {}
+    void Render() override {
+        if (auto* list = ui::DrawList()) fsw::game::instructor::page(*list, prompt, .80f, 1.0f, .50f);
+    }
+};
+struct Browse : Option {
+    bool ProcessMessage(const CUIMessage& m) override {
+        if (m.msg!=kMsgLeft && m.msg!=kMsgRight && m.msg!=kMsgA) return Option::ProcessMessage(m);
+        update(m.msg==kMsgLeft ? -1 : 1);
+        PlaySound(activatedSound);
+        return true;
+    }
+};
+}
+#endif
+void OpenVrReference(bool controllers) {
+#ifndef __vita__
+    if (!MenuManager()->GetCurrMenu()) return;
+    using namespace reference;
+    auto& prefs=fsw::xr::preferences;
+    const bool taught=!controllers && fsw::game::instructor::there();
+    Page p(controllers ? "VRControllers" : "VRSignals",controllers ? u"VR CONTROLLERS" : u"VR HAND SIGNALS",.15f,.7f,nullptr,taught ? .085f : .15f,taught ? .77f : 1);
+    Teaches* teacher=nullptr;
+    if (taught) {
+        // (behind the page)
+        teacher=&p.put<Teaches>("Instructor",0,0,0,0);
+        auto& all=p.menu->controls;
+        std::rotate(all.begin(),all.end()-1,all.end());
+    }
+    auto line=[&](const char* key,float y,uint32_t colour) -> CUIStaticControl& {
+        auto& c=p.put<Fitted>(key,.21f,y,.60f,.05f);
+        c.textColor=colour;
+        return c;
+    };
+    auto& context=line("Context",.29f,0xff7ed9e1);
+    auto& motion=line("Gesture",.36f,0xffffffff);
+    auto& effect=line("Result",.43f,0xffffffff);
+    auto& browse=p.put<Browse>("Command",.19f,.17f,.63f,.074f);
+    p.style(browse,Art::Selector);
+    if (!controllers) {
+        // (a pinch that marks a place sends the team there as well)
+        const float box=taught ? .74f : .53f;
+        p.toggle("Quick orders",.54f,prefs.quickOrders,box);
+        p.toggle("Rifle at the left",.61f,prefs.leftRifle,box);
+    } else line("Profile",.55f,0xff7ed9e1).text=fsw::xr::indexButtons ? "Index" : "Touch";
+    browse.change=[&context,&motion,&effect,&prefs,controllers,teacher,index=0](int d) mutable {
+        const auto rows=entries(controllers);
+        const int count=int(rows.size());
+        index=(index+d+count)%count;
+        const auto& e=rows[size_t(index)];
+        context.text=e.context;
+        if (teacher) teacher->prompt=e.prompt;
+        // (a pinch that sends at once)
+        const bool quick=!controllers && prefs.quickOrders;
+        effect.text=quick && e.prompt==Mark ? "The team goes there" : quick && e.prompt==Target ? "The team opens fire" : e.effect;
+        motion.text=controllers ? controller(e.prompt) : guides[e.prompt].hands;
+        return std::to_string(index+1)+" / "+std::to_string(count)+"   "+name(e.title,LocationCurrLanguage());
+    };
+    browse.update(0);
+    if (controllers) p.finish(.70f,{});
+    else p.finish(.69f,[&prefs] { prefs.quickOrders=prefs.leftRifle=false; });
 #else
-    (void)value;
-    (void)cancel;
+    (void)controllers;
 #endif
 }
 

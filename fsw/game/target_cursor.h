@@ -24,9 +24,12 @@
 //                                      0 (off)
 // The state +0x48 (0 off, 1 aiming, 2 the camera stick held, 3 the camera turned it) is shared with
 // CMainCamera::HandleAxes (CameraInput().targetCursorState).
+#include "render/thing.h"
 #include "scene/scene_math.h"
 
 #include <array>
+#include <optional>
+#include <cstdint>
 namespace fsw::render { class DisplayList; }
 namespace fsw::scene { struct RenderStats; }
 namespace fsw::game {
@@ -57,6 +60,9 @@ public:
     bool highToss = true;  // +0x374 (GetRelativeOffset's bool out: false for the low toss, trigger 5)
     void HandleAxes(float x, float y, float dt);
     void HandleMouse(int dx, int dy);
+    void PointAt(const CAISoldier& soldier, const scene::Vec3& place);
+    scene::Vec3 Lands(float height) const;  // where it comes down to that with nothing in its way
+    std::optional<scene::Vec3> meant;  // PointAt's place: the arc is then the flight itself, tick by tick, for the mark stands where the grenade comes down
     void Update(const CAISoldier& soldier, float dt);
     void Submit(ZeroWorld& world, render::DisplayList& list, scene::RenderStats* stats);
     std::array<scene::Vec3, 64> points{};
@@ -64,6 +70,7 @@ public:
     scene::Vec3 offset, velocity;
     float power = 0.7f, yaw = 0, time = 0;
     int material = -1;
+    render::Thing which;  // (the port: DisplayList::recordMoving)
 };
 
 class CTargetCursor {
@@ -95,9 +102,14 @@ public:
     void Submit(ZeroWorld& world, render::DisplayList& list, scene::RenderStats* stats) const;
     CTargetBoxInfo box;       // +0x74
 private:
-    void ResetTrail() { trailCount = 0; }
+    void PointAt(const scene::Vec3& place);
+    void ResetTrail() { trailCount = 0, which.renew(); }
     std::array<scene::Vec3, 256> trail{};
     unsigned trailHead = 0, trailCount = 0;
+    scene::Vec3 trailDir;     // the aim that the trail was drawn with last, if a hand has it
+    bool atOnce = false;      // the trail is another one than in the tick before
+    render::Thing which;      // (the port: this trail and its lines, DisplayList::recordMoving)
+    uint32_t trailLines = 0;
     float trailTime = 0, trailAngle = 0;
 };
 

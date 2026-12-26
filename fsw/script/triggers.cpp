@@ -213,6 +213,29 @@ bool CAIMoveActionDoneTrigger::Update(float) {
     return m_cosine == -1.0f || scene::Dot(m_direction, m_move->facing) >= m_cosine;
 }
 
+CAIMoveFormationDoneTrigger::CAIMoveFormationDoneTrigger(uint32_t team, const scene::Vec3& pos, float radius)
+    : m_radius(radius) {
+    auto* ai = game::CAIManager::Get();
+    auto* found = ai->GetTeamByCRC(team);
+    if (!found) return;
+    for (const auto* man : found->soldiers)
+        if (man->role >= 1 && man->role <= 4) m_men[size_t(man->role - 1)] = man;
+    // (GetLinearArray 0x2979d0 packs the places that are taken)
+    const auto formation = ai->PreviewFormation(found, pos, nullptr, true);
+    size_t count = 0;
+    for (size_t i = 0; i < formation.positions.size() && count < m_places.size(); ++i)
+        if (formation.occupied[i]) m_places[count++] = formation.positions[i];
+}
+
+// 0x301558: any man further off ends the test. MAIMoveActionDone is kept but never looked at.
+bool CAIMoveFormationDoneTrigger::Update(float) {
+    for (size_t i = 0; i < m_men.size(); ++i) {
+        const scene::Vec3 delta = (m_men[i] ? m_men[i]->GetWorldPos() : scene::Vec3{}) - m_places[i];
+        if (delta.x * delta.x + delta.z * delta.z > m_radius) return false;
+    }
+    return true;
+}
+
 // 0x2f65c0. The VO flag raises Projectile on every evaluation, even while counting is suspended.
 bool CTimerTrigger::Update(float dt) {
     const float before = elapsed;
@@ -479,6 +502,7 @@ CCursorLocatorTrigger::CCursorLocatorTrigger(const CSpawnLocator* locator, float
                                              std::optional<int> positionCode)
     : m_radiusSquared(radius * radius), m_positionCode(positionCode) {
     m_hasGoal = locator && ReadFormationSlots(locator->pos, m_goal);
+    if (locator) m_place = locator->pos;
 }
 
 bool CCursorLocatorTrigger::Matches(const Slots& expected, const Slots& current, float radiusSquared) {
@@ -504,15 +528,27 @@ bool CCursorLocatorTrigger::Update(float dt) {
             if ((soldier->role == 1 || soldier->role == 4) && (soldier->flags98 & (1u << 9))) return m_match;
     }
 
-    const scene::Vec3& pos = game::CMovementCursor::Get()->loc.pos;
+    return m_match = Fits(game::CMovementCursor::Get()->loc.pos);
+}
+
+bool CCursorLocatorTrigger::Fits(const scene::Vec3& pos) const {
     Slots current{};
-    if (!ReadFormationSlots(pos, current) || !Matches(m_goal, current, m_radiusSquared)) return m_match = false;
-    if (m_positionCode) {
-        game::CAICellmap::EdgeData edge;
-        if (!game::CAICellmap::Get()->GetEdgeDataNearPoint(pos, nullptr, nullptr, &edge) ||
-            edge.code != *m_positionCode) return m_match = false;
-    }
-    return m_match = true;
+    if (!ReadFormationSlots(pos, current) || !Matches(m_goal, current, m_radiusSquared)) return false;
+    if (!m_positionCode) return true;
+    game::CAICellmap::EdgeData edge;
+    return game::CAICellmap::Get()->GetEdgeDataNearPoint(pos, nullptr, nullptr, &edge) && edge.code == *m_positionCode;
+}
+
+bool CCursorLocatorTrigger::CursorPlace(int n, scene::Vec3* at) const {
+    auto& cells = *game::CAICellmap::Get();
+    // (rings of twelve, a quarter of a metre apart)
+    const float angle = float(n % 12) * 0.5235988f, r = n ? float((n + 11) / 12) * 0.25f : 0.0f;
+    *at = m_place + scene::Vec3{r * scene::det::Cos(angle), 0, r * scene::det::Sin(angle)};
+    scene::Vec3 freed;
+    game::CAICellmap::Normals normals;
+    // (CMovementCursor::MoveTo)
+    if (cells.FreeCircleFromClosedEdges(*at, 0.5f, &freed, cells.GetCell(*at), &normals, true, true)) at->x = freed.x, at->z = freed.z;
+    return Fits(*at);
 }
 
 // 0x300b58 (each length 0 normalises to 0)

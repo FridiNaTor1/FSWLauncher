@@ -269,17 +269,22 @@ Release fetchLatest(const std::atomic<bool>* cancel) {
 }
 
 // ------------------------------------------------------------ this installation
+#ifdef __ANDROID__
+std::string (*checkPackage)(const std::string&) = nullptr;
+#endif
+
 const char* kindKey(Kind kind) {
     switch (kind) {
     case Kind::MacBundle: return "macos-arm64";
     case Kind::AppImage: return "linux-appimage";
     case Kind::WindowsPortable: return "windows-portable";
+    case Kind::AndroidPackage: return "android-package";
     default: return "";
     }
 }
 
 Kind kindFromKey(const std::string& key) {
-    for (Kind k : {Kind::AppImage, Kind::WindowsPortable, Kind::MacBundle})
+    for (Kind k : {Kind::AppImage, Kind::WindowsPortable, Kind::MacBundle, Kind::AndroidPackage})
         if (key == kindKey(k)) return k;
     return Kind::Unsupported;
 }
@@ -311,6 +316,13 @@ Install detectInstall() {
     in.kind = Kind::MacBundle;
     in.target = app;
     // A unique private sibling is created only when Download is pressed.
+#elif defined(__ANDROID__)
+    if (!checksAllowed()) {
+        in.reason = notPackage;
+        return in;
+    }
+    in.kind = Kind::AndroidPackage;
+    in.target = in.staging = launcher::configDir() / "update";
 #else
     const std::string appimage = environment("APPIMAGE");
     if (appimage.empty() || !fs::is_regular_file(pathFromUtf8(appimage), ec) || packageKind(exe) != kindKey(Kind::AppImage)) {
@@ -391,6 +403,8 @@ Plan stage(const Release& r, Install in, const net::Progress& progress, const st
         }
     } cleanup{in.staging};
     const fs::path download = in.staging / pathFromUtf8(package->file), part = in.staging / pathFromUtf8(package->file + ".part");
+    // (the download, the installer's copy and the installed one)
+    if (in.kind == Kind::AndroidPackage && fs::space(in.staging, ec).available < 3 * package->size) fail("Not enough free space for the update.");
     log("Downloading " + package->file + " (" + r.version + ")");
     net::get({.url = package->url, .file = part, .progress = progress, .cancel = cancel});
     if (package->size && fs::file_size(part, ec) != package->size) {
@@ -407,6 +421,11 @@ Plan stage(const Release& r, Install in, const net::Progress& progress, const st
         plan.source = download;
         fs::permissions(download, fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec | fs::perms::others_read |
                                       fs::perms::others_exec, ec);
+    } else if (in.kind == Kind::AndroidPackage) {
+        plan.source = download;
+#ifdef __ANDROID__
+        if (const std::string wrong = checkPackage ? checkPackage(download.string()) : "Unsupported"; !wrong.empty()) fail(wrong);
+#endif
     } else {
         log("Unpacking");
         std::string error;
@@ -419,8 +438,8 @@ Plan stage(const Release& r, Install in, const net::Progress& progress, const st
         if (in.kind == Kind::MacBundle) {
             const auto contents = plan.source / "Contents";
             bool ok = plan.source.filename() == "FSWLauncher.app" && packageKind(contents / "Resources") == kindKey(in.kind);
-            // zip::unpack writes ordinary files. Only the three known programs need execute permission.
-            for (const char* name : {"fsw-launcher", "fsw", "ffmpeg"}) {
+            // zip::unpack writes ordinary files. Only the four known programs need execute permission.
+            for (const char* name : {"fsw-launcher", "fsw", "fswth", "ffmpeg"}) {
                 const auto file = contents / "MacOS" / name;
                 if (!fs::is_regular_file(file, ec)) { ok = false; break; }
                 fs::permissions(file, fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec,
@@ -453,6 +472,7 @@ void apply(const Plan& plan, const Log& log, int attempts) {
         fail("This package requires macOS.");
 #endif
     }
+    if (plan.kind == Kind::AndroidPackage) fail("Android's installer replaces this package.");  // (ui/platform.h installUpdate)
     const fs::path backup = plan.staging / "previous";
     std::error_code ec;
     fs::remove_all(backup, ec);
@@ -638,6 +658,9 @@ std::optional<Result> takeResult() {
     r.fromVersion = get("from_version");
     r.message = get("message");
     if (r.version.empty()) return std::nullopt;
+#ifdef __ANDROID__
+    if (r.ok && compareVersions(currentVersion(), r.version) < 0) r.ok = false, r.message = "The update was not installed.";
+#endif
     return r;
 }
 

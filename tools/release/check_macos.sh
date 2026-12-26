@@ -8,7 +8,7 @@ trap 'rm -rf "$work"' EXIT
 export HOME="$work/home" XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state"
 export XDG_CACHE_HOME="$work/cache" XDG_RUNTIME_DIR="$work/run" TMPDIR="$work/tmp" SDL_AUDIODRIVER=dummy
 mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR" "$TMPDIR"
-unset FSW_TEST_INSTALL
+unset FSW_TEST_INSTALL FSW_TEST_TH_INSTALL
 ctest --test-dir "$build" --output-on-failure -E '_route$|_intro$|media_data'
 ctest --test-dir "$build" -V -R '^determinism_trace$' --no-tests=error
 ditto -x -k "$zip" "$work"
@@ -19,6 +19,7 @@ version=$(python3 tools/release/release_info.py version)
 actual=$("$bin/fsw-launcher" --version)
 echo "$actual"
 [[ $actual == "fsw-launcher $version ($(git rev-parse --short=8 HEAD))" ]]
+"$bin/fswth" --version | grep -F "$version"
 mkdir "$work/empty"
 VK_DRIVER_FILES="$work/no-icd.json" VK_ICD_FILENAMES="$work/no-icd.json" \
     "$bin/fsw" --headless --data "$work/empty" --frames 2 --log "$work/boot.log"

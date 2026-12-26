@@ -102,6 +102,7 @@ CAICellEdge* CAICellEdge::FindStairLanding(bool far, Vec3* anchor) {
 }
 
 void CAICellEdge::Block(bool on) {
+    ++cellmapRevision;
     typeBits = on ? (typeBits | 0x200) : (typeBits & 0xfdff);
     typeBits = on ? (typeBits | 8) : (typeBits & 0xfff7);
 }
@@ -109,6 +110,7 @@ void CAICellEdge::Block(bool on) {
 // ---- CAICell
 
 void CAICell::Init(uint32_t f, uint16_t g, float p, const char* n) {
+    ++cellmapRevision;
     flags = f | 1;
     plane = p;
     group = g;
@@ -118,22 +120,26 @@ void CAICell::Init(uint32_t f, uint16_t g, float p, const char* n) {
 }
 
 void CAICell::AddEdge(CAICellEdge* e) {
+    ++cellmapRevision;
     e->index = uint8_t(edges.size());
     edges.push_back(e);
     fullEdges.insert(fullEdges.begin(), e);
 }
 
 void CAICell::AddDynamicCell(CAIDynamicCell* d) {
+    ++cellmapRevision;
     dynCells.insert(dynCells.begin(), d);
     Dirty();
 }
 
 void CAICell::AddDynamicCellEdge(CAICellEdge* e) {
+    ++cellmapRevision;
     fullEdges.insert(fullEdges.begin(), e);
     Dirty();
 }
 
 void CAICell::Link(CAICell* o, CAICellEdge* e) {
+    ++cellmapRevision;
     for (size_t i = 0; i < o->edges.size(); ++i) {
         CAICellEdge* t = o->edges[i];
         if (t->v1.x == e->v2.x && t->v1.z == e->v2.z && t->v2.x == e->v1.x && t->v2.z == e->v1.z) {
@@ -217,11 +223,19 @@ bool CAIDynamicCell::ContainsPointIncInactive(const Vec3& p) const {
     return true;
 }
 
+namespace {
+// (a parked vehicle sets the same matrix again and again)
+void Place(CAICellEdge& e, const Vec3& v1, const Vec3& v2) {
+    const auto same = [](const Vec3& a, const Vec3& b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
+    if (!same(e.v1, v1) || !same(e.v2, v2)) ++cellmapRevision;
+    e.v1 = v1;
+    e.v2 = v2;
+}
+}  // namespace
+
 void CAIDynamicCell::SetMatrixFast(const scene::Mat4& m) {
-    for (size_t i = 0; i < edges.size() && i < local.size(); ++i) {
-        edges[i]->v1 = scene::TransformPoint(local[i].v1, m);
-        edges[i]->v2 = scene::TransformPoint(local[i].v2, m);
-    }
+    for (size_t i = 0; i < edges.size() && i < local.size(); ++i)
+        Place(*edges[i], scene::TransformPoint(local[i].v1, m), scene::TransformPoint(local[i].v2, m));
 }
 
 void CAIDynamicCell::SetMatrix(const scene::Mat4& m) {
@@ -231,10 +245,8 @@ void CAIDynamicCell::SetMatrix(const scene::Mat4& m) {
         return Vec3{l.x * m.m[0][0] + l.y * m.m[1][0] + l.z * m.m[2][0] + m.m[3][0], 0.0f,
                     l.x * m.m[0][2] + l.y * m.m[1][2] + l.z * m.m[2][2] + m.m[3][2]};
     };
-    for (size_t i = 0; i < edges.size() && i < local.size(); ++i) {
-        edges[i]->v1 = place(local[i].v1);
-        edges[i]->v2 = place(local[i].v2);
-    }
+    for (size_t i = 0; i < edges.size() && i < local.size(); ++i)
+        Place(*edges[i], place(local[i].v1), place(local[i].v2));
     Dirty();
 }
 
@@ -253,6 +265,7 @@ void CAIDynamicCell::ClearFootprint() {
                 }
         c->Dirty();
     }
+    if (!footprint.empty()) ++cellmapRevision;
     footprint.clear();
     for (CAICellEdge* e : edges) e->crossCells.clear();
 }
@@ -281,7 +294,7 @@ void CAIDynamicCell::CalcFootprint() {
             }
         }
     }
-    // The pathfinder derives its dynamic nodes from the current footprint when it needs a graph.
+    // The pathfinder derives its dynamic nodes from the current footprint when it needs a new graph.
 }
 
 // ---- CAICellmap
@@ -292,6 +305,7 @@ CAICellmap* CAICellmap::Get() {
 }
 
 void CAICellmap::Reset() {
+    ++cellmapRevision;
     m_cells.clear();
     m_edges.clear();
     m_list.clear();
@@ -520,7 +534,8 @@ void CAICellmap::Setup() {
                 if (RectangleOverlap(g0, g1, a, b)) m_grid[row][col].insert(m_grid[row][col].begin(), c);
             }
     }
-    // The soldier graph builds on demand in Pathfind. The vehicle graph from "RoadData" is still pending.
+    // The soldier graph builds on demand in Pathfind and stays until a cell changes. The vehicle graph from "RoadData"
+    // is still pending.
     if (!m_list.empty())
         for (CAICell* c : m_list) c->Clean();
     for (CAIDynamicCell* d : m_dynList) d->CalcFootprint();
@@ -532,7 +547,7 @@ void CAICellmap::Setup() {
 // rules manager's list, every edge of such a zone cleared, the zones deleted once), the rules cache is flushed, then
 // each dirty cell builds its zones again (UpdateCoverZonesFromCell 0x19f3d8: outdoor cells only, through
 // BuildCoverZonesFromCell) and is cleaned. (CAILocalNodeGraph::UpdateNeighbourVisibility 0x288d90 before the rebuild
-// belongs to the people node graph, which the port's pathfinder does not keep.)
+// belongs to the people node graph: the port's pathfinder builds its graph again when cellmapRevision has moved.)
 void CAICellmap::UpdateDirtyCells() {
     bool dirty = false;
     for (CAIDynamicCell* d : m_dynList) dirty = dirty || d->IsGraphDirty();
@@ -595,6 +610,7 @@ CAIDynamicCell* CAICellmap::CreateDynamicCell(const char* name, const CAIDynamic
     }
     d->SetMatrix(m);
     m_dynList.insert(m_dynList.begin(), d);
+    ++cellmapRevision;
     return d;
 }
 
@@ -667,6 +683,7 @@ bool CAICellmap::BlockEdge(const Vec3& point, bool block, bool wallOnly) {
     if (block) havok->AddGhostWall(edge->v1, edge->v2, point);
     else havok->RemoveGhostWall(point);
     if (auto* other = edge->other) {
+        ++cellmapRevision;
         if (block) other->flags |= CAICell::kBlocked;
         else other->flags &= ~uint32_t(CAICell::kBlocked);
         other->Dirty();

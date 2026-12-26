@@ -48,20 +48,40 @@ public:
     // 0x1e2ff98. The first visit offers to save the unlocked Extras entry.
     void OnActivate(bool on) override {
         if (!on) return;
+        const bool report = SelectedReportSlot() >= 0;
         if (ResumeCheckpoint(Checkpoint::Kilo)) {
             Setup();
             SetupCasualties();
-            WatchCover();
-            WatchCourtyard();
-            RegisterCasevac("TR_CASEVAC_0", "CASEVAC01_Supply_inst");
-            BeginHold();
+            if (!report) {
+                WatchCover();
+                WatchCourtyard();
+                RegisterCasevac("TR_CASEVAC_0", "CASEVAC01_Supply_inst");
+                BeginHold();
+            }
             CScriptManager::Get()->LockAll(false);
             FadeSet(0);
-            MMI::BootLog("Chapter1_1: resumed Kilo");
+            MMI::BootLog("Chapter1_1: resumed %s", report ? "report" : "Kilo");
             return;
         }
         if (UnlockBonus(6)) SaveProfileWithPrompt(CalcStrCRC("menu.InGame.UnlockBonus"));
         StartMovie("FSWINTRO.stream");
+    }
+
+    // Chapter1_1::LoadSave 0x1e30568 delegates to the base. On the PS2 ACTS
+    // restores only the live callbacks. These chapter actions were created
+    // after activation, so rebind the current wait from the saved manual
+    // triggers without replaying the Bradley arrival or the courtyard rewards.
+    void ResumeReport(bool hasCasevacs) override {
+        if (!hasCasevacs) RegisterCasevac("TR_CASEVAC_0", "CASEVAC01_Supply_inst");
+        auto* scripts = CScriptManager::Get();
+        const auto* done = scripts->FindLevelTrigger(CalcStrCRC("TR_CourtyardCinemaOver"));
+        if (!done || !done->Evaluate()) {
+            WatchCourtyard();
+            return;
+        }
+        if (!hasCasevacs) RegisterCasevac("TR_CASEVAC_1", "VH_M923_02_inst");
+        const auto* rendezvous = scripts->FindLevelTrigger(CalcStrCRC("TR_Perm_Objective_6_active"));
+        if (rendezvous && rendezvous->Evaluate()) WatchBradley();
     }
 
     bool Setup() override {
@@ -397,9 +417,13 @@ private:
         scripts->SetManualTrigger(false, CalcStrCRC("TR_Perm_Objective_5_active"));
         scripts->SetManualTrigger(true, CalcStrCRC("TR_Perm_Objective_6_active"));
         RegisterSavePoint(this, CalcStrCRC("TR_SaveGame03"), Checkpoint::Report, "Zulu");
-        CreateAction(&Chapter1_1::OnAtBradleyAtFirst, "Chapter1_1::OnAtBradleyAtFirst",
-                     scripts->CreateProximityTrigger(CalcStrCRC("TR_Bradley_proximity")));
+        WatchBradley();
         return 0;
+    }
+
+    void WatchBradley() {
+        CreateAction(&Chapter1_1::OnAtBradleyAtFirst, "Chapter1_1::OnAtBradleyAtFirst",
+                     CScriptManager::Get()->CreateProximityTrigger(CalcStrCRC("TR_Bradley_proximity")));
     }
 
     // 0x1e32ac8
@@ -516,6 +540,18 @@ public:
         game::CCinematicManager::Get()->StartCinematic(FindCharacterByRole(4, kAlpha),
             CalcStrCRC("C_ChapterTwo_BombsAway"), false, true, nullptr, 1.0f, true, true);
         CreateAction(&Chapter1_2::OnAutosave, "Chapter1_2::OnAutosave", CreateTrigger<CCinematicTrigger>(0u));
+    }
+
+    // World19 and earlier saved the two initial one-shot actions but lost the
+    // changes they made to the truck's registration. Restore each consumed edge.
+    void ResumeReport(bool hasCasevacs) override {
+        if (hasCasevacs) return;
+        const auto pending = CScriptManager::Get()->PendingActions();
+        const auto consumed = [&](const char* name) {
+            return std::find(pending.begin(), pending.end(), ActionCRC(name)) == pending.end();
+        };
+        if (consumed("Chapter1_2::OnRemoveCASEVAC")) OnRemoveCASEVAC();
+        if (consumed("Chapter1_2::OnMedTruck")) OnMedTruck();
     }
 
     // LoadSave 0x1e2efe0 (before CMissionScript's): the Bradley's next missile carriage (+0x368) and whether it

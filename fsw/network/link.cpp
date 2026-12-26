@@ -1,5 +1,6 @@
 #include "network/link.h"
 #include "network/upnp.h"
+#include "network/way.h"
 #include <openssl/evp.h>
 #include <openssl/hmac.h>
 #include <openssl/kdf.h>
@@ -101,6 +102,8 @@ bool aead(bool seal, const Key& key, const std::array<uint8_t, 12>& iv, std::str
 }
 // The NAT negotiation's own ping (header 7, 20 bytes). A partner that
 // missed our final ping keeps pinging after we started the session.
+// The last two bytes say that the sender has heard the other one, and that
+// he is through with it.
 bool natPing(const Link& link, std::string_view packet) {
     return packet.size() == 20 && packet.substr(0, 12) == header(7, link.cookie);
 }
@@ -150,11 +153,12 @@ void requestRelay(const Socket& socket, Link& link, Clock::time_point now) {
 
 bool serverPacket(const Socket& socket, Link& link, std::string_view packet, Clock::time_point now) {
     if (packet.size() < 13 || uint8_t(packet[12]) != uint8_t(link.hosting)) return false;
-    if (packet.size() == 13 && packet.starts_with(header(char(RelayOffer), link.cookie))) {
+    // Either packet may be longer from a later server: what follows is for later games.
+    if (packet.starts_with(header(char(RelayOffer), link.cookie))) {
         requestRelay(socket, link, now);
         return true;
     }
-    if (packet.size() != 85 || !packet.starts_with(header(char(RelayReady), link.cookie))) return false;
+    if (packet.size() < 85 || !packet.starts_with(header(char(RelayReady), link.cookie))) return false;
     auto& s = state(link);
     if (s.ready) return true;  // repeated reply to a repeated request
     s.token = std::string(packet.substr(13, 8));
@@ -164,6 +168,7 @@ bool serverPacket(const Socket& socket, Link& link, std::string_view packet, Clo
     link.requesting = false;
     link.route = Link::Route::Relay;
     link.upnp = false;
+    connectedOver(true);
     for (; !link.outbox.empty(); link.outbox.pop_front()) send(socket, link, link.outbox.front(), now);
     return true;
 }
@@ -228,9 +233,13 @@ void pairForTest(Link& a, Link& b) {
 
 bool linkReady(const Socket& socket, Link& link, int ms) {
     const auto deadline = Clock::now() + std::chrono::milliseconds(std::max(ms, 0));
+    // However many packets come that aren't the game's: they don't hold the
+    // caller up for much longer than he wants to wait.
+    int packets = 0;
     for (;;) {
         if (!link.inbox.empty()) return true;
         auto now = Clock::now();
+        if (packets >= 64 && now >= deadline) return false;
         service(socket, link, now);
         const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
         if (!socket.poll(int(std::clamp<long long>(left, 0, 250)))) {
@@ -239,6 +248,7 @@ bool linkReady(const Socket& socket, Link& link, int ms) {
         }
         sockaddr_in from{};
         auto packet = socket.receiveFrom(from);
+        ++packets;
         if (packet.empty()) continue;
         now = Clock::now();
         if (sameEndpoint(from, link.server)) {
@@ -249,8 +259,11 @@ bool linkReady(const Socket& socket, Link& link, int ms) {
         } else if (sameEndpoint(from, link.peer)) {
             // Direct datagrams stay valid while the partner joins the relay.
             if (natPing(link, packet)) {
-                if (link.route == Link::Route::Direct)
-                    socket.sendTo(link.peer, packet.substr(0, 18) + char(1) + packet.substr(19));
+                // Our answer says that we are through, and such a one gets
+                // none: two in the session would send a late ping to and fro
+                // for ever, as fast as they can.
+                if (link.route == Link::Route::Direct && !packet[19])
+                    socket.sendTo(link.peer, packet.substr(0, 18) + char(1) + char(1));
             } else link.inbox.push_back(std::move(packet));
         }
     }

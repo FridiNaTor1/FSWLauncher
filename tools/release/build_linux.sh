@@ -38,7 +38,7 @@ if ((apt)); then
     # the compiler and tools; the launcher's and game's libraries (OpenSSL linked statically, the rest the system's);
     # SDL2's and GLFW's headers (their drivers are loaded at run time: no hard dependency)
     $sudo apt-get install -y --no-install-recommends g++-12 cmake ninja-build pkg-config python3 curl ca-certificates \
-        file desktop-file-utils patchelf git make nasm xz-utils \
+        file desktop-file-utils patchelf git make nasm xz-utils zstd \
         libssl-dev liblzma-dev zlib1g-dev \
         libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev libdbus-1-dev libdecor-0-dev libdrm-dev libgbm-dev \
         libgl-dev libegl-dev libx11-dev libxext-dev libxfixes-dev libxss-dev libxrandr-dev libxinerama-dev \
@@ -55,7 +55,8 @@ deps=$(realpath "$deps")
 export VULKAN_SDK=$deps/vulkan PATH=$deps/vulkan/bin:$PATH PKG_CONFIG_PATH=$deps/lib/pkgconfig
 cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$deps" \
     -DFSW_VITA_ENCODER="$deps/encoder/bin/ffmpeg" -DFSW_RELEASE_BUILD=ON -DFSW_BUILD_COMMIT="$commit" -DFSW_BUILD_DATE="$date" \
-    -DOPENSSL_USE_STATIC_LIBS=ON -DFSW_OPUS_DOWNLOAD=ON -DFSW_BUILD_TESTS=$((tests ? 1 : 0))
+    -DOPENSSL_USE_STATIC_LIBS=ON -DFSW_OPUS_DOWNLOAD=ON -DFSW_BUILD_TESTS=$((tests ? 1 : 0)) \
+    -DFSW_WARRIORSPY_DEV_SERVER=OFF  # (on by itself with the tests)
 cmake --build "$build" -j"$jobs"
 if ((tests)); then
     # (the game's tests that need the game's files skip themselves)

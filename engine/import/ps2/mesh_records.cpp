@@ -375,7 +375,7 @@ bool DecodeStaticRecord(const uint8_t* record, size_t limit, bool chain, const u
 
 bool DecodeSkinnedRecord(const uint8_t* vertices, size_t vertexBytes, const uint8_t* commands, size_t commandBytes,
                          scene::MeshGeometry* geometry, scene::MeshColours* colours, std::string* error,
-                         MeshRecordStats* stats) {
+                         MeshRecordStats* stats, bool pieces) {
     BatchSlots m;
     Builder B;
     B.geo = geometry;
@@ -392,6 +392,21 @@ bool DecodeSkinnedRecord(const uint8_t* vertices, size_t vertexBytes, const uint
     SkinVertex slots[64];
     int mat[3] = {-1, -1, -1};  // matrix indices of A, B, C (-1: never loaded)
     size_t s = 0, src = 0;
+    if (pieces) {
+        const auto word = [&](size_t at) { return size_t(commands[at]) | size_t(commands[at + 1]) << 8; };
+        const size_t count = commandBytes >= 2 ? word(0) : 0;
+        s = 2 + count * 4;
+        if (s > commandBytes) return fail("parts past the commands");
+        for (size_t i = 0; i < count; ++i) {
+            const size_t bone = word(2 + i * 4), qwords = word(4 + i * 4), first = geometry->vertices.size();
+            if (!qwords || src + qwords * 16 > vertexBytes || bone > 255) return fail("a part past the record");
+            if (!m.Run(vertices + src + 16, qwords - 1)) return fail(B.error.empty() ? m.error : B.error);
+            for (size_t v = first; v < geometry->vertices.size(); ++v)
+                geometry->vertices[v].bones[0] = uint8_t(bone), geometry->vertices[v].flags |= 1u << 8;
+            src += qwords * 16;
+            m.cl = 4, m.wl = 1;  // the packet ends with STCYCL 4, 4; the next one's tag sets 4, 1 again
+        }
+    }
     auto next = [&](int8_t* v) {
         if (s >= commandBytes) return false;
         *v = int8_t(commands[s++]);

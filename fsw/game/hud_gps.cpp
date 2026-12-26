@@ -1,8 +1,18 @@
+#include "dev_switch.h"
+#include "game/vr_equipment.h"
+#ifndef __vita__
+#include "game/vr_gpsboot.h"
+#include "game/vr_grip.h"
+#endif
 #include "game/hud_gps.h"
+#include "game/spatial_hud.h"
+#include "game/hud_cmd.h"
 #include "game/players.h"
 #include "game/input_map.h"
 
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <vector>
@@ -19,7 +29,9 @@
 #include "game/zero_world.h"
 #include "interface/crc.h"
 #include "main/location.h"
+#include "mmi/system.h"
 #include "main/settings.h"
+#include "platform/xr_preferences.h"
 #include "render/draw2d.h"
 #include "render/frame_layout.h"
 #include "script/script_manager.h"
@@ -54,6 +66,10 @@ bool CHUDGPSManager::Setup() {
     }
     for (CHUDGPS& g : gps) g.Setup(panels);
     panels.font = FontSysGetFont(CalcStrCRC("CONSOLE"));
+    if (stereo::enabled) equipment::prepare();
+#ifndef __vita__
+    gpsboot::boot.level();
+#endif
     return locator >= 0;
 }
 
@@ -155,6 +171,10 @@ void CHUDGPS::HandleAxes(CHUDCmd&, int axes, float x, float y, float dt) {
     }
 }
 
+void CHUDGPS::Drag(scene::Vec3 way) {
+    if (page == 0) View({centre[0] - way.x * dims[0] / (2 * xr::Receiver::wide), 0, centre[1] + way.y * dims[1] / (2 * xr::Receiver::high)});
+}
+
 // ---- the picture
 
 namespace {
@@ -191,6 +211,19 @@ struct LocalVertex {
 void Draw(GPSCanvas& c, const render::Material2D& m, const LocalVertex* lv, size_t n) {
     if (!c.list || n == 0) return;
     std::vector<Font::Vertex> out(n);
+    if (stereo::immersive()) {
+        render::DisplayList surface;
+        // Map and icons use locator XZ, text uses YZ. Preserve native UV clipping.
+        const bool text=std::any_of(lv,lv+n,[](const auto& a){ return a.p.y!=0; });
+        for (size_t i=0;i<n;++i) {
+            auto p=lv[i].p;
+            out[i]={text ? p.y : p.x,-p.z,lv[i].colour,lv[i].u,lv[i].v};
+        }
+        render::DrawTriangles2D(surface,m,out.data(),n);
+        auto plane=xr::frame(c.mat.Row(text ? 1 : 0),c.mat.Row(2),{},c.mat.Translation());
+        spatial::mount(*c.list,surface,plane,1,0,0);
+        return;
+    }
     for (size_t i = 0; i < n; ++i) {
         float x = 0, y = 0;
         if (!ToFrame(c, lv[i].p, &x, &y)) return;
@@ -224,6 +257,10 @@ void DrawText3D(GPSCanvas& c, const FontRef& f, float xs, float ys, float penY, 
     float z = penZ;
     for (const char16_t* t = text; *t; ++t) {
         const Font::Glyph& g = font.glyphW(uint16_t(*t));
+        if (g.x1 <= g.x0 || g.y1 <= g.y0) {  // a space (ui_core.cpp DrawTextT)
+            z += xs * float(g.advance);
+            continue;
+        }
         const float l = z + xs * (float(g.x0) - 0.5f), r = z + xs * (float(g.x1) + 0.5f);
         const float top = penY - ys * (float(g.y0) - 0.5f), bot = penY - ys * (float(g.y1) + 0.5f);
         const float u0 = g.u0 - hu, u1 = g.u1 + hu, v0 = g.v0 - hv, v1 = g.v1 + hv;
@@ -408,17 +445,31 @@ void CHUDGPS::SubmitIcon(GPSCanvas& c, const CHUDGPSPanels& p, int icon, float x
     SubmitXZUV(c, p.icons[icon], cl, uv, 0xffffffffu);
 }
 
-// 0x2173a0
-void CHUDGPS::SubmitMap(GPSCanvas& c, const CHUDGPSPanels& p, const scene::Mat4& locator, const CHUDGPSIconInfo* icons,
-                        unsigned iconCount, int index) {
+void CHUDGPS::Look(GPSCanvas& c, const scene::Mat4& locator) {
     const HUDGPSLook& look = HUDConfig().gps;
     viewArea[0] = centre[0] - dims[0] * 0.5f, viewArea[1] = centre[1] - dims[1] * 0.5f;
     viewArea[2] = centre[0] + dims[0] * 0.5f, viewArea[3] = centre[1] + dims[1] * 0.5f;
     CalcTransforms();
-    scene::Mat4 m = CalcMat(locator, look.mapScale[0], look.mapScale[1]);
+    scene::Mat4 m = CalcMat(locator, look.mapScale[0]*c.size, look.mapScale[1]*c.size);
     const float lift = HUDConfig().Float(kHcfGPSMapLift);
     for (int i = 0; i < 3; ++i) m.m[3][i] += m.m[2][i] * lift;
     c.mat = m;  // ZeroVideo::SetMatrices
+}
+
+void CHUDGPS::Unroll(GPSCanvas& c, const CHUDGPSPanels& p, const scene::Mat4& locator, float part) {
+    if (!p.map) return;
+    Look(c, locator);
+    const float top = uvT[1] * viewArea[1] + uvT[3], end = uvT[1] * viewArea[3] + uvT[3];
+    const float area[4] = {kViewArea[0], kViewArea[1], kViewArea[2], kViewArea[1] + (kViewArea[3] - kViewArea[1]) * part};
+    const float uv[4] = {uvT[0] * viewArea[0] + uvT[2], top, uvT[0] * viewArea[2] + uvT[2], top + (end - top) * part};
+    SubmitXZUV(c, p.map, area, uv, 0xffffffffu);
+}
+
+// 0x2173a0
+void CHUDGPS::SubmitMap(GPSCanvas& c, const CHUDGPSPanels& p, const scene::Mat4& locator, const CHUDGPSIconInfo* icons,
+                        unsigned iconCount, int index) {
+    const HUDGPSLook& look = HUDConfig().gps;
+    Look(c, locator);
     SubmitMapTexture(c, p);
     // the cone: the camera manager's current camera (vtable +0x7c)
     SubmitCone(c, CCameraManager::Get()->CurrentMatrix(), look.coneColour);
@@ -479,7 +530,7 @@ void CHUDGPS::SubmitMap(GPSCanvas& c, const CHUDGPSPanels& p, const scene::Mat4&
 void CHUDGPS::SubmitObjectivesText(GPSCanvas& c, const CHUDGPSPanels& p, const scene::Mat4& locator, uint32_t title) {
     if (!p.font.font) return;
     const CHUDConfig& hc = HUDConfig();
-    c.mat = CalcTextMat(locator, hc.gps.textMatScale, hc.gps.textMatScale);
+    c.mat = CalcTextMat(locator, hc.gps.textMatScale*c.size, hc.gps.textMatScale*c.size);
     // (a camera aspect above 1.5 scales the glyphs' height by 0.9 and starts a line lower: the port's video camera
     // is 4:3)
     const float xs = hc.Float(kHcfGPSFontX), ys = hc.Float(kHcfGPSFontY);
@@ -509,9 +560,27 @@ void CHUDGPS::SubmitObjectivesText(GPSCanvas& c, const CHUDGPSPanels& p, const s
 void CHUDGPS::SubmitHelp(GPSCanvas& c, const CHUDGPSPanels& p, const scene::Mat4& locator) {
     if (!p.font.font) return;
     const CHUDConfig& hc = HUDConfig();
-    const float k = hc.gps.textMatScale;
+    const float k = hc.gps.textMatScale*c.size;
     c.mat = CalcMat(locator, k, k);
     const float step = (hc.Float(kHcfGPSFontY) + hc.Float(kHcfGPSFontY)) * float(p.font.font->headerByte(5));
+    if (stereo::immersive()) {
+        const bool hands=xr::displaySample.hand[1-xr::gpsHand].tracked;
+        c.mat=CalcTextMat(locator,k,k);
+        float y=hc.Float(kHcfGPSHelpY)+hc.Float(kHcfGPSTextLift);
+        const char16_t* keys[]={hands ? u"Pinch" : u"RT", hands ? u"Fist" : u"B", hands ? u"Pair" : u"A"};
+        auto line=[&](const char16_t* text) {
+            DrawText3D(c,p.font,hc.Float(kHcfGPSFontX),hc.Float(kHcfGPSFontY),y,hc.Float(kHcfGPSTextZ),
+                       text,hc.Colour(kHccGPSHelp));
+            y-=step;
+        };
+        for (int i=0;i<3;++i) {
+            auto* action=LocationGetString(hc.gps.helpText[i]);
+            line((std::u16string(keys[i])+u"   "+(action ? action : u"")).c_str());
+        }
+        line(hands ? u"Drag the map to pan" : u"Right stick to pan");
+        line(hands ? u"Tap it to zoom" : u"Left trigger to zoom");
+        return;
+    }
     float iz = -hc.Float(kHcfGPSHelpY);
     for (int i = 0; i < 3; ++i, iz += step) SubmitIcon(c, p, hc.gps.helpIcons[i], hc.Float(kHcfGPSHelpIconX), iz, 0);
     c.mat = CalcTextMat(locator, k, k);
@@ -543,11 +612,43 @@ void CHUDGPS::SubmitPressYForHelp(GPSCanvas& c, const CHUDGPSPanels& p, const sc
 // 0x2165a8 (after the manager has put the panel at the holder's hand and drawn it)
 void CHUDGPS::Submit(GPSCanvas& c, const CHUDGPSPanels& p, const scene::Mat4& locator, const CHUDGPSIconInfo* icons,
                      unsigned iconCount, uint32_t title, int index) {
+    if (stereo::immersive() && fsw::DevSwitch("FSW_DEV_XR_LOG"))
+        std::fprintf(stderr,"XR GPS hand %d page %d zoom %d centre %.2f %.2f width %.2f icons %d\n",
+                     xr::gpsHand,page,zoomed,centre[0],centre[1],dims[0],blink);
     if (page == 1) SubmitObjectivesText(c, p, locator, title);
     else if (page == 0) SubmitMap(c, p, locator, icons, iconCount, index);
     else if (page == 2) SubmitHelp(c, p, locator);
-    SubmitPressYForHelp(c, p, locator);
+    if (stereo::immersive()) {
+        const auto& hc=HUDConfig();
+        float scale=hc.gps.textMatScale*c.size;
+        c.mat=CalcTextMat(locator,scale,scale);
+        const bool hands=xr::displaySample.hand[1-xr::gpsHand].tracked;
+        const char16_t* keys=hands ? u"Drag  Pan     Tap  Zoom     Pinch  Page" :
+                               xr::indexButtons ? u"RT  Page  L-B  Help  R-A  Recon" :
+                                                  u"RT  Page    Y  Help    A  Recon";
+        DrawText3D(c,p.font,hc.Float(kHcfGPSFontX),hc.Float(kHcfGPSFontY),
+                   hc.Float(kHcfGPSPressY)+hc.Float(kHcfGPSTextLift),hc.Float(kHcfGPSTextZ),
+                   keys,hc.Colour(kHccGPSHelp));
+    } else SubmitPressYForHelp(c, p, locator);
 }
+
+#ifndef __vita__
+namespace {
+// Seconds until the soldier's animation hands the GPS over (its event GrabGPS), below 0 while no queued one does
+float Unfolds(const CHuman& man) {
+    float wait = 0;
+    for (const auto& a : man.queue) {
+        if (!a.anim.anim) continue;
+        for (const auto& e : a.anim.anim->events)
+            if (e.id == 0x355b4d44u && a.time <= e.time * a.duration) return wait + e.time * a.duration - a.time;
+        // (an idle that something follows ends at once: SkipQueuedIdles)
+        const bool idle = a.mode == HumanAnim::IDLE || a.mode == HumanAnim::CUSTOM_IDLE;
+        if (!idle) wait += a.duration - a.time;
+    }
+    return -1;
+}
+}  // namespace
+#endif
 
 // 0x218b60 / CHUDGPS::Submit's first half: for every GPS in a hand, the panel object takes the holder's
 // Left_Grab_Bone world matrix and is drawn at once (ZeroObject::Render(4)), then the page on its locator
@@ -557,15 +658,85 @@ void CHUDGPSManager::Submit(render::DisplayList& list) {
     GPSCanvas c;
     c.list = &list;
     scene::XbSetCamera(&c.vp, sc.Camera());
+    // A headset's player holds it himself (vr_grip.h). Put away, it goes to the hip at once: the soldier takes another second for it.
+    const auto held=[&]() -> std::optional<scene::Mat4> {
+#ifndef __vita__
+        const auto& s=xr::displaySample;
+        grip::update(s);
+        if (!s.focused || !grip::receiverShown) return {};
+        const auto screen=Mul(grip::receiver,s.reference);
+        if (scene::ik::distance(screen.Translation()-spatial::head().Translation())<.08f) return {};
+        equipment::receiver(list,screen);
+        return screen;
+#else
+        return {};
+#endif
+    };
+    [[maybe_unused]] bool shown=false;  // (the headset's)
+#ifndef __vita__
+    const auto starts=[&](const scene::Mat4& screen) {
+        auto* hud=CHUDCmd::Get();
+        auto& g=ForTeam(hud->GetCurrTeam());
+        const auto* reader=hud->gpsSoldier;
+        if (!gpsboot::boot.running() || !reader) return;
+        c.size=xr::Receiver::wide/HUDConfig().gps.mapScale[0];
+        const auto target=xr::frame(screen.Row(0),screen.Row(2),screen.Row(1)*-1,TransformPoint({0,0,.004f},screen));
+        g.Look(c,target);
+        const auto at=reader->GetWorldPos();
+        const float lift=HUDConfig().Float(kHcfGPSMapLift);
+        gpsboot::Map map;
+        map.u0=g.uvT[0]*g.viewArea[0]+g.uvT[2], map.v0=g.uvT[1]*g.viewArea[1]+g.uvT[3];
+        map.u1=g.uvT[0]*g.viewArea[2]+g.uvT[2], map.v1=g.uvT[1]*g.viewArea[3]+g.uvT[3];
+        map.up=-lift*xr::Receiver::high;
+        map.x=(g.viewT[0]*at.x+g.viewT[2])*xr::Receiver::wide;
+        map.y=-(g.viewT[1]*at.z+g.viewT[3]+lift)*xr::Receiver::high;
+        map.east=int(at.x-g.areaMin[0]), map.north=int(g.areaMax[1]-at.z);
+        map.page=g.page==0;
+        gpsboot::draw(list,screen,panels.font,map,[&](float part) { g.Unroll(c,panels,target,part); });
+    };
+#endif
     for (int i = 0; i < 3; ++i) {
         CHUDGPS& g = gps[i];
         if (!((g.flags >> 1) & 1) || !g.holder || !g.holder->world) continue;
         const int bone = g.holder->world->Find(g.holder->node, CalcStrID("Left_Grab_Bone"));
         if (bone < 0) continue;
-        world->SetLocal(panel, g.holder->world->World(bone));
+        auto transform=g.holder->world->World(bone);
+        c.size=1;
+        auto saved=world->NodeAt(panel).local;
+        if (stereo::immersive() && g.holder->node==stereo::anchor.observer) {
+            shown=true;
+            render::CarriedScope carried(list);
+            const auto screen=held();
+            if (!screen) continue;
+            // Fit the original XZ viewport to the new LCD, keeping the
+            // same scale for icons, objectives, the cone and help.
+            c.size=xr::Receiver::wide/HUDConfig().gps.mapScale[0];
+            auto target=xr::frame(screen->Row(0),screen->Row(2),screen->Row(1)*-1,
+                                  TransformPoint({0,0,.004f},*screen));
+            g.Submit(c,panels,target,icons,iconCount,title,i);
+#ifndef __vita__
+            starts(*screen);
+#endif
+            continue;
+        }
+        world->SetLocal(panel,transform);
         sc.RenderNow(panel, list, nullptr);
         g.Submit(c, panels, world->World(locator), icons, iconCount, title, i);
+        if (stereo::immersive()) world->SetLocal(panel,saved);
     }
+    // The soldier takes two to three seconds to unfold it. Until then it is in the player's hand and starts up.
+#ifndef __vita__
+    if (!stereo::immersive()) return;
+    auto& boot=gpsboot::boot;
+    const auto* reader=CHUDCmd::Get()->gpsSoldier;
+    const bool draws=boot.update(xr::gpsOpen,shown,!shown && xr::gpsOpen && reader && reader->human ? Unfolds(*reader->human) : -1,xr::displaySample.time);
+    static bool logs=fsw::DevSwitch("FSW_DEV_XR_LOG")!=nullptr;
+    if (logs && boot.shown && !boot.after) MMI::BootLog("GPS: the map came %.2f s after it was taken, the start-up was at %.3f",xr::displaySample.time-boot.since,boot.reached);
+    if (!shown && (xr::gpsOpen || draws)) {
+        render::CarriedScope carried(list);
+        if (const auto screen=held(); screen && draws) starts(*screen);
+    }
+#endif
 }
 
 }  // namespace fsw::game

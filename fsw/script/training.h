@@ -77,6 +77,9 @@ public:
     // holds): a mission's own bits after it (Chapter3_2 0x1e3e7c8, Chapter6_2 0x1e425c8); `save` false reads them back
     // after the level's actions are restored
     virtual void LoadSave(CBitStream&, bool) {}
+    // A mission report can be later than the initial checkpoint. Rebind chapter waits
+    // after the manual triggers and ACTS have loaded, including older saves without the station list.
+    virtual void ResumeReport(bool /*hasCasevacs*/) {}
     virtual bool Setup();               // vtable 0x13c (0x2e31a0)
     void OnActivate(bool on) override;  // 0x2e3230
     // vtable 0x174 (CMissionScript::OnIntro 0x4cc890 does nothing): the mission's intro, from OnReturnControl

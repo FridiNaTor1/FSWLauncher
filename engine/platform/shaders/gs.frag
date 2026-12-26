@@ -1,4 +1,7 @@
 #version 450
+#ifdef FSW_MULTIVIEW
+#extension GL_EXT_multiview : require
+#endif
 // The GS pixel pipeline for one draw, on 8-bit GS values (0x80 = 1.0): texture function (TEX0.TFX / TCC), fog,
 // alpha test (TEST.ATE / ATST / AREF; the backend runs AFAIL's second pass with `invert`), then the output: colour
 // as UNORM, alpha as min(A, 0x80) / 0x80 (render/draw_state.h; what DstAlpha blending reads), and the whole 8-bit
@@ -8,6 +11,8 @@ layout(location = 0) noperspective in vec4 vColor;
 layout(location = 1) in vec3 vSTQ;
 layout(location = 2) noperspective in float vFog;
 layout(location = 3) in vec2 vSecondUV;
+layout(location = 4) in vec4 vColorNear;  // these two: a triangle that reaches behind the camera (mesh.vert)
+layout(location = 5) in vec2 vFogNear;
 layout(set = 2, binding = 0) uniform sampler2D uSecond;
 layout(set = 0, binding = 0) uniform sampler2D uTex;
 layout(set = 0, binding = 1, std430) readonly buffer Palette0 { uint table0[]; };
@@ -33,6 +38,7 @@ layout(location = 1) out vec4 oAlpha;
 // sampling, region wrap or two-layer functions (tfx 0..3 on an RGBA texture or none).
 layout(constant_id = 0) const bool kTest = true;
 layout(constant_id = 1) const bool kGeneral = true;
+layout(constant_id = 2) const bool kCover = false;  // the colour's alpha is tile.frag's cover (fogcol.w)
 
 const int F_TEXTURED = 1, F_TCC = 2, F_FOG = 4, F_ATEST = 8, F_INVERT = 16, F_REGION_U = 32, F_REGION_V = 64,
           F_REPEAT_U = 128, F_REPEAT_V = 256, F_LOD_FIXED = 512, F_MIPMAP = 1024, F_MIP_NEAREST = 2048, F_GRADIENTS = 4096,
@@ -114,7 +120,7 @@ vec4 sampleLayer(sampler2D tex, vec2 uv, int mode, bool second) {
 }
 
 void main() {
-    vec4 cf = floor(vColor * 255.0 + 0.5);
+    vec4 cf = floor((vFogNear.y > 0.0 ? vColorNear : vColor) * 255.0 + 0.5);
     vec4 c = cf;
     if ((pc.flags & F_TEXTURED) != 0) {
         vec2 uv = vSTQ.xy / vSTQ.z;
@@ -122,6 +128,9 @@ void main() {
             // Scene refraction. Clamp to this view's texel centres, including along a split-screen seam.
             vec2 pixel = gl_FragCoord.xy + uv * pc.region.zw;
             uv = clamp(pixel, pc.region.xy + 0.5, pc.region.xy + pc.region.zw - 0.5) / pc.texSize;
+#ifdef FSW_MULTIVIEW
+            uv.x += float(gl_ViewIndex) * 0.5;  // the eyes' copies lie side by side
+#endif
         }
         if (kGeneral && (pc.flags & F_REGION_U) != 0) uv.x = wrapRegion(uv.x, pc.texSize.x, pc.region.x, pc.region.y, (pc.flags & F_REPEAT_U) != 0);
         if (kGeneral && (pc.flags & F_REGION_V) != 0) uv.y = wrapRegion(uv.y, pc.texSize.y, pc.region.z, pc.region.w, (pc.flags & F_REPEAT_V) != 0);
@@ -158,7 +167,7 @@ void main() {
         c = min(c, vec4(255.0));
     }
     if ((pc.flags & F_FOG) != 0) {
-        float f = floor(vFog * 255.0 + 0.5);
+        float f = floor((vFogNear.y > 0.0 ? vFogNear.x : vFog) * 255.0 + 0.5);
         c.rgb = floor((f * c.rgb + (255.0 - f) * pc.fogcol.rgb) / 256.0);
     }
 #ifdef FSW_MSAA
@@ -182,6 +191,7 @@ void main() {
         if ((pc.flags & F_INVERT) != 0) pass = !pass;
         if (!pass) discard;
     }
-    oColor = vec4(clamp(c.rgb, 0.0, 255.0) / 255.0, min(c.a, 128.0) / 128.0);
+    oColor = vec4(clamp(c.rgb, 0.0, 255.0) / 255.0,
+                  !kCover ? min(c.a, 128.0) / 128.0 : c.a > 254.5 && pc.fogcol.w > 0.0 ? 1.0 : pc.fogcol.w);
     oAlpha = vec4(clamp(c.a, 0.0, 255.0) / 255.0);
 }

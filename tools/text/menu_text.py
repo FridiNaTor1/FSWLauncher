@@ -2,19 +2,22 @@
 """Builds the port's own menu text tables (fsw/data/text/game-<CODE>.txt) from the releases' text tables.
 
 The menus are the same on every install, so their text is the port's (owner's decision 2026-12-15): every
-"menu.*" / "code.*" string of the PC, PS2 PAL and Xbox Europe tables, per language, the PC's wording first (it has
-seven languages), then PAL's, then Xbox's; GameSpy and the translations' Xbox Live become WarriorSpy. Console wording is replaced by
+"menu.*" / "code.*" string of the PC, PS2 and Xbox tables, per language, the PC's wording first (it has seven
+languages), then the PS2 discs' (PAL; Japan and Korea for their languages), then Xbox's (Europe, Asia); GameSpy and the translations' Xbox Live become WarriorSpy. Console wording is replaced by
 fsw/data/text/port-<CODE>.txt (hand written, loaded over these), which also holds the port's own captions.
 
-  menu_text.py --pc <PC folder> --ps2 <PS2 install> --xbox <Xbox folder> --names <names.txt> [--out <dir>]
+  menu_text.py --pc <PC folder> --ps2 <PS2 install>... --xbox <Xbox folder>... --names <names.txt> [--lang JPN KOR]
+               [--out <dir>]
 
 --names: one string name per line (the names the executables, the shell CSVs and the port use; the tables only
-store CRCs). Output lines: <name> TAB <text>, the text with \\n \\r \\t \\\\ escaped, sorted by name.
+store CRCs); game-ENG.txt itself will do. Output lines: <name> TAB <text>, the text with \\n \\r \\t \\\\ escaped, sorted by name.
 """
 import argparse, os, re, struct
 
 LANGS = {'ENG': 'English', 'FRE': 'French', 'GER': 'German', 'SPA': 'Spanish', 'ITA': 'Italian',
          'JPN': 'Japanese', 'KOR': 'Korean'}
+
+PS2_STEM = {'JPN': 'JAP'}  # the disc's 8.3 name where it is not the language code
 
 
 def crc(name):
@@ -45,8 +48,6 @@ def read_lng(path):
 
 
 def find(folder, *names):
-    if not folder:
-        return None
     for root, _, files in os.walk(folder):
         for f in files:
             if f.lower() in [n.lower() for n in names]:
@@ -55,7 +56,7 @@ def find(folder, *names):
 
 
 def brand(text):
-    text = re.sub(r'(?i)fsw gamespy', 'WarriorSpy', text)
+    text = re.sub(r'(?i)fsw(用の| )gamespy', 'WarriorSpy', text)
     text = re.sub(r'(?i)gamespy', 'WarriorSpy', text)
     # The PC's translations kept the Xbox's service name where the PC's English says WarriorSpy / online.
     return re.sub(r'(?i)xbox\s*live', 'WarriorSpy', text)
@@ -72,19 +73,25 @@ def escape(text):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--pc'), ap.add_argument('--ps2'), ap.add_argument('--xbox')
+    ap.add_argument('--pc', nargs='+', default=[])
+    ap.add_argument('--ps2', nargs='+', default=[])
+    ap.add_argument('--xbox', nargs='+', default=[])
+    ap.add_argument('--lang', nargs='+', choices=LANGS, default=list(LANGS))
     ap.add_argument('--names', required=True)
     ap.add_argument('--out', default=os.path.join(os.path.dirname(__file__), '..', '..', 'fsw', 'data', 'text'))
     a = ap.parse_args()
     names = {}
     for n in open(a.names, encoding='latin-1').read().split('\n'):
-        n = n.strip()
+        n = n.split('\t')[0].strip()
         if re.match(r'(?i)(menu|code)\.', n):
             names.setdefault(crc(n), n)
     os.makedirs(a.out, exist_ok=True)
-    for code, full in LANGS.items():
-        ps2 = {k: ps2_glyphs(v) for k, v in read_lng(find(a.ps2, f'TEXT_{code}.LNG')).items()}
-        sources = [read_lng(find(a.pc, f'Text_{full}.lng')), ps2, read_lng(find(a.xbox, f'Text_{full}.lng'))]
+    for code in a.lang:
+        full = LANGS[code]
+        sources = [read_lng(find(d, f'Text_{full}.lng')) for d in a.pc]
+        sources += [{k: ps2_glyphs(v) for k, v in read_lng(find(d, f'TEXT_{PS2_STEM.get(code, code)}.LNG')).items()}
+                    for d in a.ps2]
+        sources += [read_lng(find(d, f'Text_{full}.lng')) for d in a.xbox]
         rows = {}
         for key, name in names.items():
             for table in sources:
@@ -92,7 +99,7 @@ def main():
                     rows[name] = brand(table[key])
                     break
         with open(os.path.join(a.out, f'game-{code}.txt'), 'w', encoding='utf-8', newline='\n') as f:
-            f.write(f'# {full} menu text from the PC, PS2 PAL and Xbox Europe releases (tools/text/menu_text.py).\n')
+            f.write(f'# {full} menu text from the PC, PS2 and Xbox releases (tools/text/menu_text.py).\n')
             for name in sorted(rows, key=str.lower):
                 f.write(f'{name}\t{escape(rows[name])}\n')
         print(code, len(rows))

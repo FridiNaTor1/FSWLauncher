@@ -52,8 +52,16 @@ struct SoundData {
     }
 };
 
-// A sound decoded while it plays. Used only by the thread that owns the mixer's commands (Mixer::PlayStream,
-// Mixer::Feed: the game thread); never by the audio device thread.
+// A loaded sound that is still on the disc or card: the mixer's reader thread (Mixer::StartReader) fetches it, and the
+// voices keyed on it start then.
+class SoundLoader {
+public:
+    virtual ~SoundLoader() = default;
+    virtual std::shared_ptr<const SoundData> Load() = 0;  // null = it does not read (its voices become free)
+};
+
+// A sound decoded while it plays. Used only by the thread that decodes ahead (Mixer::Feed: the game thread, or the
+// mixer's reader thread), never by the audio device thread. A source therefore keeps its own file and decoder.
 class StreamSource {
 public:
     virtual ~StreamSource() = default;

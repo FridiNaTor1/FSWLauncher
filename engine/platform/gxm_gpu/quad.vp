@@ -1,0 +1,5 @@
+// The backend's own rectangles (gxm_gpu.cpp)
+void main(float4 inPlace, float4 inValue, out float4 value : TEXCOORD0, out float4 position : POSITION) {
+    position = inPlace;
+    value = inValue;
+}

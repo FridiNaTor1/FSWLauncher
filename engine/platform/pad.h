@@ -10,8 +10,13 @@
 // Q = Square, E = Triangle, 1 / 3 = L1 / R1, Z / C = L2 / R2, Return = Start, Tab = Select, F / H = L3 / R3.
 #include <SDL.h>
 
+#include <array>
+#include <string>
+#include <vector>
+
 #include "platform/input_frame.h"
 #include "platform/controller_family.h"
+#include "platform/screen_keyboard.h"
 
 namespace fsw::pad {
 bool init();      // SDL_INIT_GAMECONTROLLER + mappings; false: keyboard only
@@ -19,6 +24,13 @@ void shutdown();
 void handleEvent(const SDL_Event& e);  // device added / removed, keys, mouse
 // The input of this VBlank. `keyboardFocus`: keys count (the window has focus; headless: false).
 input::InputFrame poll(bool keyboardFocus);
+// Typing into a menu's text field (typing.h): `field` names the open one, 0 when there is none; call it before a frame's
+// events. The field's keys are missing from poll(). typed(): the text since the last call.
+// `screen`: the field for the system's screen keyboard, which comes up when a finger or the mouse opened the field or
+// asks for it; null: never (VR). With a controller the page's own letters stay.
+void setTyping(uint32_t field, const keyboard::Field* screen = nullptr);
+bool typing();
+std::u32string typed();
 // In local co-op pad motion never changes ownership. Keyboard reserves
 // port zero for keyboard/mouse and puts the first pad on port one.
 enum class Assignment { Active, TwoPads, Keyboard, Swapped };
@@ -30,7 +42,6 @@ int connectedControllers();
 bool controllerLost(int port);
 input::ControllerFamily lastInputFamily();
 bool activeDualSense();
-void noteKeyboardMouse();
 // The touch screen was used (touch_input.h): it is the device in use until a controller, a key or a real mouse is.
 void noteTouch();
 bool touchActive();
@@ -39,11 +50,24 @@ const char* controllerName(int port);  // "" when none
 // mouseY move by the relative motion, unclamped), so the frames keep their format. Leaving it puts the pointer at
 // (x, y) in the window.
 void setCapturedMouse(SDL_Window* window, bool captured, int x, int y);
+// The captured mouse's motion since the last poll(), up to now: takes the motion events waiting in SDL's queue (the
+// next poll() reports them too). Main thread.
+std::array<int, 2> freshMotion();
+// Call it once before each step's reads: from then on a controller's button that went down and up again between two steps
+// (the game stood still for a moment) is down for one of the next steps, in the order they were pressed (press_queue.h).
+void nextPresses();
 // Controller rebinding (every controller; not the keyboard pad): poll's buttons go through the map of their port (a
 // split screen player's own; port 0 the single player's). physicalButtons: a port's buttons before the map in the
 // last poll (the rebinding page waits on them).
 void setButtonMap(const input::ButtonMap& map, int port = 0);
 uint16_t physicalButtons(int port);
+// For more players at one machine than the two ports above: each controller by itself, in the order they were connected.
+// A controller that is plugged in again has a new id; one that is gone reads as not connected. Its buttons go through `map` only.
+std::vector<SDL_JoystickID> controllers();
+SDL_JoystickID controllerOf(int port);  // the one a port above plays with now, -1: none
+input::PadState readController(SDL_JoystickID id, const input::ButtonMap& map = {});
+input::ControllerFamily controllerFamily(SDL_JoystickID id);
+void rumbleController(SDL_JoystickID id, uint16_t low, uint16_t high);  // kept on until changed
 // The pad's motors (the game's PS2PAD_DirectActuators, mmi/controller.h MotorOutput): the DualShock 2's small motor is
 // on / off, the big one 0..255; SDL's high / low frequency motors of the port's controller. Kept on until changed.
 void setMotors(int port, bool small, int big);

@@ -11,12 +11,14 @@ from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
 import argparse
 import os
+import subprocess
+import tempfile
 
 root = Path(__file__).resolve().parents[2]
 build = root / "build/windows-cross"
 src = root / "build/src"
 runtime = [
-    "fsw-launcher.exe", "fsw.exe", "ffmpeg.exe", "SDL2.dll", "libc++.dll", "libunwind.dll",
+    "fsw-launcher.exe", "fsw.exe", "fswth.exe", "ffmpeg.exe", "SDL2.dll", "libc++.dll", "libunwind.dll",
     "avcodec-61.dll", "avformat-61.dll", "avutil-59.dll", "swresample-5.dll", "swscale-8.dll",
 ]
 licenses = {
@@ -25,7 +27,6 @@ licenses = {
     "sdl2.txt": src / "SDL-release-2.32.10/LICENSE.txt",
     "liblzma.txt": src / "xz-5.8.2/COPYING.0BSD",
     "zlib.txt": src / "zlib-1.3.1/LICENSE",
-    "openssl.txt": src / "openssl-openssl-3.5.5/LICENSE.txt",
     "ffmpeg.txt": src / "ffmpeg-7.1.1/COPYING.LGPLv2.1",
 }
 
@@ -41,9 +42,11 @@ building = output.with_name(output.name + ".building")
 encoder = build / "bin/ffmpeg.exe"
 if not encoder.is_file() or not encoder.stat().st_size:
     raise SystemExit(f"Missing Vita encoder {encoder}")
-with ZipFile(building, "w", ZIP_DEFLATED) as package:
+strip = Path(os.environ["FSW_MINGW_ROOT"]) / "bin/llvm-strip"  # (without their symbol tables, as on Linux)
+with ZipFile(building, "w", ZIP_DEFLATED) as package, tempfile.TemporaryDirectory() as stripped:
     for name in runtime:
-        package.write(build / "bin" / name, top + name)
+        subprocess.run([strip, "--strip-unneeded", "-o", Path(stripped) / name, build / "bin" / name], check=True)
+        package.write(Path(stripped) / name, top + name)
     names = ("README.md", "THIRD_PARTY_NOTICES.md") + (("CHANGELOG.md",) if args.release else ())
     for name in names:
         package.write(root / name, top + name)

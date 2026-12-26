@@ -99,7 +99,7 @@ public:
     const Vec3& Heading() const { return m_heading; }
     float Age() const { return m_age; }
     void Trace(std::FILE* out, int tick, size_t index) const {
-        std::fprintf(out, "# fly %d %zu %.9g %.9g %.9g %.9g %.9g %.9g %.9g\n", tick, index,
+        std::fprintf(out, "# fly %d %u %.9g %.9g %.9g %.9g %.9g %.9g %.9g\n", tick, unsigned(index),
                      double(m_pos.x), double(m_pos.y), double(m_pos.z),
                      double(m_heading.x), double(m_heading.y), double(m_heading.z), double(m_speed));
     }

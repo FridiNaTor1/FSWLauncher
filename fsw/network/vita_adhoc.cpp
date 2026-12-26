@@ -1,7 +1,7 @@
-// The Vita's ad hoc mode for network/adhoc.h: the system's ad hoc network
+// The Vita's ad hoc mode for network/adhoc_radio.h: the system's ad hoc network
 // (SceNetCheckDialog, SceNetCtl), sceNetAdhocMatching for discovery and
-// joining, and a peer-to-peer datagram socket for the co-op session.
-#include "network/adhoc.h"
+// joining, and a peer-to-peer datagram socket for the session.
+#include "network/adhoc_radio.h"
 #include "network/net_platform.h"
 #include "platform/vita_platform.h"
 
@@ -51,25 +51,26 @@ void Handler(int, int type, SceNetInAddr* addr, SceSize length, void* opt) {
     notices.push_back(std::move(n));
 }
 
-class Link final : public warriorspy::DatagramPath {
+// The peer-to-peer datagram socket on the game's virtual port
+class Socket final : public Port {
 public:
-    explicit Link(Address peer) : peer(peer) {
+    Socket() {
         fd = sceNetSocket("fsw_adhoc", SCE_NET_AF_INET, SCE_NET_SOCK_DGRAM_P2P, 0);
         if (fd < 0) fail("sceNetSocket P2P", fd);
         SceNetSockaddrIn local{};
         local.sin_len = sizeof local;
         local.sin_family = SCE_NET_AF_INET;
-        local.sin_port = swap16(port);
+        local.sin_port = swap16(number);
         local.sin_vport = swap16(gamePort);
         const int on = 1;
         int rc = sceNetBind(fd, reinterpret_cast<const SceNetSockaddr*>(&local), sizeof local);
         if (rc == addressInUse) {
             // Vita3K carries P2P sockets on plain UDP without virtual ports, and its matching context already holds
             // SCE_NET_ADHOC_PORT: both sides then fall back to the same fixed port (a console never gets here).
-            port = SCE_NET_ADHOC_PORT + gamePort;
-            local.sin_port = swap16(port);
+            number = SCE_NET_ADHOC_PORT + gamePort;
+            local.sin_port = swap16(number);
             rc = sceNetBind(fd, reinterpret_cast<const SceNetSockaddr*>(&local), sizeof local);
-            std::fprintf(stderr, "Ad hoc: game port %u (no virtual ports)\n", unsigned(port));
+            std::fprintf(stderr, "Ad hoc: game port %u (no virtual ports)\n", unsigned(number));
         }
         if (rc >= 0) rc = sceNetSetsockopt(fd, SCE_NET_SOL_SOCKET, SCE_NET_SO_NBIO, &on, sizeof on);
         if (rc < 0) {
@@ -77,7 +78,39 @@ public:
             fail("sceNetBind / NBIO", rc);
         }
     }
-    ~Link() override { sceNetSocketClose(fd); }
+    ~Socket() override { sceNetSocketClose(fd); }
+    Socket(const Socket&) = delete;
+    Socket& operator=(const Socket&) = delete;
+    void send(Address peer, std::string_view bytes) override {
+        SceNetSockaddrIn to{};
+        to.sin_len = sizeof to;
+        to.sin_family = SCE_NET_AF_INET;
+        to.sin_port = swap16(number);
+        to.sin_vport = swap16(gamePort);
+        to.sin_addr = network(peer);
+        // A full send buffer drops the datagram: the session resends.
+        sceNetSendto(fd, bytes.data(), unsigned(bytes.size()), 0, reinterpret_cast<const SceNetSockaddr*>(&to),
+                     sizeof to);
+    }
+    bool receive(std::string& bytes, Address& from) override {
+        char buffer[2048];
+        SceNetSockaddrIn source{};
+        unsigned size = sizeof source;
+        const int n = sceNetRecvfrom(fd, buffer, sizeof buffer, SCE_NET_MSG_DONTWAIT,
+                                     reinterpret_cast<SceNetSockaddr*>(&source), &size);
+        if (n < 0) return false;
+        bytes.assign(buffer, size_t(n));
+        from = host(source.sin_addr);
+        return true;
+    }
+private:
+    int fd = -1;
+    uint16_t number = SCE_NET_ADHOC_PORT;
+};
+
+class Link final : public warriorspy::DatagramPath {
+public:
+    explicit Link(Address peer) : peer(peer) {}
     bool ready(int ms) override {
         const auto until = Clock::now() + std::chrono::milliseconds(ms);
         while (!fetch()) {
@@ -92,35 +125,21 @@ public:
         queue.pop_front();
         return packet;
     }
-    void write(std::string_view bytes) override {
-        SceNetSockaddrIn to{};
-        to.sin_len = sizeof to;
-        to.sin_family = SCE_NET_AF_INET;
-        to.sin_port = swap16(port);
-        to.sin_vport = swap16(gamePort);
-        to.sin_addr = network(peer);
-        // A full send buffer drops the datagram: the session resends.
-        sceNetSendto(fd, bytes.data(), unsigned(bytes.size()), 0, reinterpret_cast<const SceNetSockaddr*>(&to),
-                     sizeof to);
-    }
+    void write(std::string_view bytes) override { socket.send(peer, bytes); }
 private:
     bool fetch() {
         if (!queue.empty()) return true;
-        char buffer[2048];
-        SceNetSockaddrIn from{};
-        unsigned size = sizeof from;
-        while (true) {
-            const int n = sceNetRecvfrom(fd, buffer, sizeof buffer, SCE_NET_MSG_DONTWAIT,
-                                         reinterpret_cast<SceNetSockaddr*>(&from), &size);
-            if (n < 0) return false;
-            if (host(from.sin_addr) != peer) continue;
-            queue.emplace_back(buffer, size_t(n));
-            return true;
-        }
+        std::string packet;
+        Address from;
+        while (socket.receive(packet, from))
+            if (from == peer) {
+                queue.push_back(std::move(packet));
+                return true;
+            }
+        return false;
     }
     Address peer;
-    int fd = -1;
-    uint16_t port = SCE_NET_ADHOC_PORT;
+    Socket socket;
     std::deque<std::string> queue;
 };
 
@@ -235,6 +254,7 @@ public:
         return out;
     }
     std::unique_ptr<warriorspy::DatagramPath> connect(Address peer) override { return std::make_unique<Link>(peer); }
+    std::unique_ptr<Port> port() override { return std::make_unique<Socket>(); }
 private:
     void flush() {
         while (id >= 0 && !sending && !outbox.empty()) {

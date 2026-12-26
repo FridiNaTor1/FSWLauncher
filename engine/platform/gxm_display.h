@@ -35,12 +35,19 @@ public:
     Display& operator=(const Display&) = delete;
     ~Display();
 
-    int init();
+    // Without `scene` there are only the scanout buffers and the context: a renderer that brings its own surfaces
+    // (platform/gxm_gpu.h) draws into scanout() and calls flip().
+    int init(bool scene = true);
     void shutdown();
     int resize(unsigned width, unsigned height);
     // Target 0 has the depth / stencil surface: loadDepth keeps its values
     // from the previous scene, storeDepth writes them back for a later one.
     int begin(bool offscreen, unsigned target = 0, bool loadDepth = false, bool storeDepth = true);
+    // A half-size scene on effect surface 1 or 2 (its memory, rows packed)
+    // with a render target of its own: the GPU visits a quarter of the
+    // tiles. halfTexture() is null when there is no such target.
+    int beginHalf(unsigned target);
+    const SceGxmTexture* halfTexture(unsigned target) const;
     // The last scene of a frame can signal its completion. Ending the
     // display scene (begin(false)) queues the frame for scanout.
     int end(const SceGxmNotification* done = nullptr);
@@ -60,6 +67,14 @@ public:
     // all CPU / GPU overlap, so frame rates drop.
     void setTiming(bool on);
     SceGxmContext* context() const;
+    struct Scanout {
+        const SceGxmColorSurface* colour;
+        SceGxmSyncObject* sync;  // for every scene on it
+        const SceGxmTexture* texture;
+        const void* pixels;
+    };
+    Scanout scanout() const;     // the buffer the next flip shows
+    const void* shown() const;   // the pixels of the last flip
     const SceGxmTexture* depthTexture() const;
     const SceGxmTexture* frameTexture(unsigned target = 0) const;
 

@@ -1,0 +1,24 @@
+// The corner carries four indices into the already skinned positions.
+// All uses of a face read its three points in the same order.
+uniform float4 block[1024] : BUFFER[0];
+void main(float4 corner : POSITION, uniform float4 mapping,
+          out float4 position : POSITION, out float4 col : TEXCOORD0,
+          out float4 stq : TEXCOORD1, out float4 extra : TEXCOORD2) {
+    float3 x = block[int(corner.x)].xyz;
+    float3 p = block[int(corner.y)].xyz;
+    float3 q = block[int(corner.z)].xyz;
+    float3 r = block[int(corner.w)].xyz;
+    float3 n = cross(q-p,r-p);
+    float len2 = dot(n,n);
+    float scale = len2 > 0.0 ? rsqrt(len2) : 0.0;
+    float3 decoded = floor((n * scale + 1.0) * 15.1) * (8.0 / 120.0) - 1.0;
+    float3 light = block[8].xyz;
+    x -= light * (dot(decoded,light) >= 0.0 ? 50.0 : 0.0);
+    float3 v = block[3].xyz + block[0].xyz*x.x + block[1].xyz*x.y + block[2].xyz*x.z;
+    float4 projected = block[7] + block[4]*v.x + block[5]*v.y + block[6]*v.z;
+    projected.xy -= float2(1728.0,1824.0) * projected.w;
+    position = float4(projected.xy*mapping.xy+mapping.zw*projected.w,projected.z*(1.0/16777216.0),projected.w);
+    col = float4(0.5);
+    stq = float4(0,0,1,projected.w);
+    extra = float4(0,0,1,0);
+}

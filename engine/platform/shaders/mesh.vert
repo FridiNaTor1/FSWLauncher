@@ -1,4 +1,7 @@
 #version 450
+#ifdef FSW_MULTIVIEW
+#extension GL_EXT_multiview : require
+#endif
 // Mesh draws (render/display_list.h DrawKind::Mesh): the original's VU1 mesh programs as vertex shading. The math and
 // its sources are documented in engine/scene/mesh_shading.h (whose ShadeVertex is the CPU reference of this shader).
 // Outputs go to gs.frag exactly as 2D vertices do: colour bytes / 255 and fog / 255 interpolated linearly in screen
@@ -28,8 +31,16 @@ struct MeshUniforms {
     ivec4 mode;          // program, pass, flags, bone base
     ivec4 lights;        // directional on, point count
 };
+#ifdef FSW_ROWS
+// Tile GPUs keep small uniform buffers in registers. A storage buffer is read from memory for every vertex, once when the
+// triangles are sorted into tiles and again in the tiles. So a draw sees one object's row and bones.
+layout(constant_id = 3) const int kBones = 1;  // 1: none
+layout(std140, set = 1, binding = 2) uniform Uniforms { MeshUniforms u; };
+layout(std140, set = 1, binding = 3) uniform Bones { mat4 bones[kBones]; };
+#else
 layout(std430, set = 1, binding = 0) readonly buffer Uniforms { MeshUniforms u[]; };
 layout(std430, set = 1, binding = 1) readonly buffer Bones { mat4 bones[]; };
+#endif
 
 layout(push_constant) uniform PC {
     vec4 map;
@@ -42,14 +53,35 @@ layout(push_constant) uniform PC {
     int atst;
     int aref;
     int mesh;
+#ifdef FSW_MULTIVIEW
+    // Both eyes in one pass: the right one's picture from the left one's (vk_gs PushConstants, render/eye_step.h)
+    layout(offset = 96) vec4 eyeScale;
+    vec4 eyeShift;
+#endif
 } pc;
 
 layout(location = 0) noperspective out vec4 vColor;
 // the passes of a mesh draw the same triangles again with an equal-depth test: their positions must match exactly
 invariant gl_Position;
+#ifdef FSW_TILE
+layout(location = 1) out vec2 vUV;  // (tile.frag)
+#else
 layout(location = 1) out vec3 vSTQ;
+#endif
 layout(location = 2) noperspective out float vFog;
+// The same, perspective-correct, for a triangle with a corner behind the camera (vFogNear.y > 0 on it): its corners have no
+// place on the screen to interpolate between, and the hardware's result runs away towards the camera.
+layout(location = 4) out vec4 vColorNear;
+layout(location = 5) out vec2 vFogNear;
+#if !defined(FSW_TILE) || defined(FSW_LIGHTMAP)
 layout(location = 3) out vec2 vSecondUV;
+#endif
+#ifdef FSW_LIGHTMAP
+// The three passes of the lightmap program in one draw (render/lightmap_merge.h): vColor is the first two's colour, this
+// the last one's
+layout(location = 6) noperspective out vec4 vLight;
+layout(location = 7) out vec4 vLightNear;
+#endif
 
 const int PROG_LIT = 0, PROG_DUAL = 1, PROG_LIGHTMAP = 2, PROG_SHADOW = 3;
 const int F_UNLIT = 1, F_LIGHT_ONLY = 2, F_ADDITIVE = 4, F_FOG = 8, F_SKINNED = 16, F_ENV = 32;
@@ -126,17 +158,30 @@ vec3 lightLightmap(MeshUniforms m, vec3 p, vec3 n) {
 }
 
 void main() {
-    // Immutable material batches carry an object offset above the bone flags.
-    MeshUniforms m = u[pc.mesh + int(aFlags >> 10)];
+    // Each object of a draw has a row of its own (vk_gs: the draw's first instance)
+#ifdef FSW_ROWS
+    MeshUniforms m = u;
+    const bool skinned = kBones > 1;
+    const int palette = 0;
+#else
+    MeshUniforms m = u[pc.mesh + gl_InstanceIndex];
+    bool skinned = (m.mode.z & F_SKINNED) != 0;
+    int palette = m.mode.w;
+#endif
+#ifdef FSW_LIGHTMAP
+    const int program = PROG_LIGHTMAP, pass = 0;
+    int fl = m.mode.z;
+#else
     int program = m.mode.x, pass = m.mode.y, fl = m.mode.z;
+#endif
     bool unlit = (fl & F_UNLIT) != 0, lightOnly = (fl & F_LIGHT_ONLY) != 0, additive = (fl & F_ADDITIVE) != 0;
     vec3 p = aPos, n = aNormal;
-    if ((fl & F_SKINNED) != 0) {
+    if (skinned) {
         // one to three bone matrices (row vectors: p * M), then the skinning output's normal precision
         int count = int((aFlags >> 8) & 3u);
         vec3 sp[3], sn[3];
         for (int i = 0; i < count; ++i) {
-            mat4 b = bones[m.mode.w + int(aBones[i])];
+            mat4 b = bones[palette + int(aBones[i])];
             sp[i] = b[3].xyz + b[0].xyz * aPos.x + b[1].xyz * aPos.y + b[2].xyz * aPos.z;
             sn[i] = b[0].xyz * aNormal.x + b[1].xyz * aNormal.y + b[2].xyz * aNormal.z;
         }
@@ -168,7 +213,7 @@ void main() {
         float d = L.x * n.x;
         d = d + L.y * n.y;
         d = d + L.z * n.z;
-        if (floatBitsToInt(d) >= 0) p = p + L * -50.0;
+        if (floatBitsToInt(d) >= 0) p = p + L * -m.material.x;
         rgba = vec4(0.0);
     } else if (program == PROG_LIT) {
         vec3 l = unlit ? vec3(1.0) : lightLit(m, p, n);
@@ -200,8 +245,17 @@ void main() {
         if (pass == 2) rgba = min(vec4(vc.xyz * lightLightmap(m, p, n), vc.w), vec4(255.0));
         else rgba = vc * mat;
     }
+#ifdef FSW_LIGHTMAP
+    vec4 last = min(vec4(vc.xyz * lightLightmap(m, p, n), vc.w), vec4(255.0));
+    vLight = vec4(byteOf(last.x), byteOf(last.y), byteOf(last.z), byteOf(last.w)) / 255.0;
+    vLightNear = vLight;
+#endif
     // the PC build's environment layer (render/mesh_uniforms.h kMeshEnv): the term is t0 x t1, no vertex colour
+#ifdef FSW_TILE
+    const bool env = false;  // (gs.frag draws it)
+#else
     bool env = (fl & F_ENV) != 0 && pass == 1;
+#endif
     if (env) rgba = vec4(128.0);
     vColor = vec4(byteOf(rgba.x), byteOf(rgba.y), byteOf(rgba.z), byteOf(rgba.w)) / 255.0;
 
@@ -215,6 +269,10 @@ void main() {
         uv = m.texMatrix2[2].xy + m.texMatrix2[0].xy * aUV.z + m.texMatrix2[1].xy * aUV.w;
     else if (program == PROG_LIGHTMAP && pass == 1) uv = aUVLightmap;
     else uv = m.texMatrix[2].xy + m.texMatrix[0].xy * aUV.x + m.texMatrix[1].xy * aUV.y;
+#ifdef FSW_LIGHTMAP
+    vSecondUV = aUVLightmap;
+#endif
+#ifndef FSW_TILE
     vSecondUV = program == PROG_LIGHTMAP ? aUVLightmap :
         m.texMatrix2[2].xy + m.texMatrix2[0].xy * aUV.z + m.texMatrix2[1].xy * aUV.w;
     if (env) {
@@ -222,17 +280,29 @@ void main() {
         // normalised, oT1.xy = R.xy x c31.w + c31.w (c31 = (0, 0, 0, 0.5)); here in view space, then to world space
         vec3 nv = normalize(m.modelView[0].xyz * n.x + m.modelView[1].xyz * n.y + m.modelView[2].xyz * n.z);
         vec3 e = normalize(-v);
+#ifdef FSW_MULTIVIEW
+        if (gl_ViewIndex != 0) e = normalize(-vec3(v.xy + pc.eyeShift.zw, v.z));
+#endif
         vec3 r = nv * (2.0 * dot(nv, e)) - e;
         vec3 w = normalize(vec3(dot(r, m.texMatrix2[0].xyz), dot(r, m.texMatrix2[1].xyz), dot(r, m.texMatrix2[2].xyz)));
         vSecondUV = w.xy * 0.5 + 0.5;
     }
     vSTQ = vec3(uv, 1.0);
+#else
+    vUV = uv;
+#endif
 
     float f = 0.0;
     if ((fl & F_FOG) != 0) f = floor(clamp(v.z * m.frame.z + m.frame.w, 0.0, 255.0));
     vFog = f / 255.0;
+    vColorNear = vColor;
+    vFogNear = vec2(vFog, clip.w > 0.0 ? 0.0 : 1.0);
 
     // frame pixels (the 2048-centred offset removed) times w, then the frame -> output mapping as gs.vert
     vec2 xy = clip.xy - m.frame.xy * clip.w;
     gl_Position = vec4(xy * pc.map.xy + pc.map.zw * clip.w, clip.z * (1.0 / 16777216.0), clip.w);
+#ifdef FSW_MULTIVIEW
+    if (gl_ViewIndex != 0)
+        gl_Position.xy = gl_Position.xy * pc.eyeScale.xy + pc.eyeScale.zw * gl_Position.w + pc.eyeShift.xy;
+#endif
 }

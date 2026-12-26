@@ -6,14 +6,20 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <map>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "interface/crc.h"
+#include "utility/zero_file.h"
 #include "game/hud_widgets.h"
 #include "render/display_list.h"
 #include "platform/input_frame.h"
+#include "platform/xr_menu.h"
+#include "render/stereo.h"
 #include "ui/ui_core.h"
+#include "ui/bind_menu.h"
 #include "ui/display_menu.h"
 #include "game/pc_options.h"
 #include "game/kbm_bindings.h"
@@ -21,11 +27,13 @@
 #include "ui/ui_kbm.h"
 #include "ui/ui_menu.h"
 #include "ui/news_ticker.h"
+#include "ui/touch_hints.h"
 #include "ui/touch_ui.h"
 #include "ui/ui_video.h"
 #include "ui/our_art.h"
 #include "ui/discord_menu.h"
 #include "main/menu_text.h"
+#include "script/script_manager.h"
 #include "main/level.h"
 #include "main/location.h"
 #include "platform/vita_controls.h"
@@ -381,6 +389,7 @@ static void testButtonTokens() {
            u"the GPS icon the Report icon the rear touchpad L Start");
     UCHECK(expand(Family::Keyboard, u"{A} {RT} {LS} {DPAD} {INDIRECT_FIRE} {RB}") ==
            u"the left mouse button E the mouse W/A/S/D 4 C");
+    UCHECK(expand(Family::PlayStation, u"{FACE}") == u"Cross" && expand(Family::Keyboard, u"{FACE}") == u"F");
     auto& bindings = fsw::game::kbm::PlayerBindings();
     const auto original = bindings;
     bindings.Bind(fsw::game::kbm::kSoldierView, 0, fsw::game::kbm::KeyFromName("G"));
@@ -454,8 +463,8 @@ static void testControlClones() {
     auto field = edit.Clone();
     auto* e = dynamic_cast<CUITextEditControl*>(field.get());
     UCHECK(e && e->focused && e->col == col && e->row == row);
-    // The account editors' capitals rule (online_menu.cpp AccountEdit): any lower case in the buffer is accepted in
-    // capitals; other editors (profile names) keep what was typed.
+    // The room editors' capitals rule (online_menu.cpp AccountEdit): any lower case in the buffer is accepted in
+    // capitals; other editors (accounts, profile names) keep what was typed.
     char buffer[17] = "pass1Word";
     std::string accepted;
     CUITextEditControl account(0);
@@ -785,6 +794,12 @@ static void testVideoOptions() {
     send("AdvancedButton", kMsgA);
     send("Dynamic lights", kMsgA);
     UCHECK(Options().quality() == Quality::Custom);
+    send("Level fog", kMsgA);
+    send("Draw distance", kMsgRight);
+    UCHECK(!Options().levelFog && Options().drawDistance == DrawDistance::Pc);
+    send("DefaultButton", kMsgA);
+    UCHECK(Options().levelFog && Options().drawDistance == DrawDistance::Ps2 && Options().dynamicLights);
+    send("Dynamic lights", kMsgA);
     send("BackButton", kMsgA);
     auto* quality = dynamic_cast<CUIMultipleFunctionalButton*>(mm->FindControl(CalcStrCRC("Quality")));
     UCHECK(quality && quality->label == u"Custom");
@@ -829,7 +844,7 @@ static void testVideoOptions() {
     UCHECK(std::string(ui::ToneName(0)) == port && std::string(ui::ToneName(1)) == ps2 && std::string(ui::ToneName(2)) == pc);
     UCHECK(settings.screen.modes.size() == 2 && Options() == PcOptions{});
     send("ApplyButton", kMsgA);
-    UCHECK(mm->GetCurrMenu() == parent.get() && applied == 25);
+    UCHECK(mm->GetCurrMenu() == parent.get() && applied == 29);
     for (bool guest : {false, true}) {
         fsw::coop::Configure(fsw::coop::Mode::Online);
         const auto defaults = Gameplay(PcOptions{});
@@ -864,34 +879,270 @@ static void testVideoOptions() {
 }
 
 // Options > Controls > Controller: each split screen player's own button map
-static void testControllerPage() {
+// Options > Controls' mapping tables (ui/bind_menu.h): the cells, the wait for a key, the other command's warning,
+// the defaults question, the mouse and the finger.
+static void testBindPages() {
     namespace kbm = fsw::game::kbm;
+    using namespace fsw::input;
+    using ui::kbm::Family;
+    fsw::menutext::Setup(kLanguageEnglish);
+    kbm::PlayerBindings().Reset();
     auto parent = std::make_shared<CUIMenu>(CalcStrCRC("ControlsMenu"));
     auto* mm = MenuManager();
     mm->LaunchMenu(parent->Crc(), 0, 0, 1, parent);
-    ui::OpenKeyboardMenu();
-    auto send = [&](const char* name, int message) {
-        auto* c = mm->FindControl(CalcStrCRC(name));
-        UCHECK(c && c->ProcessMessage({1, message, 0}));
+    int saved = 0;
+    const auto apply = ui::DisplayOptions().apply;
+    ui::DisplayOptions().apply = [&] { ++saved; };
+    auto send = [&](int message, int times = 1) {
+        while (times--) mm->ProcessMessage({1, message, 0});
     };
-    send("Camera sensitivity", kMsgLeft);
-    send("Cursor sensitivity", kMsgRight);
-    send("Invert mouse Y", kMsgA);
+    static constexpr char box[] =
+        "$Begin\nBEGIN_HEADER\nEND_HEADER\n"
+        "BEGIN_CONTROL\n,TheHeader,NoData,\n,BEGIN_BUTTON,CUIStaticControl,\n,END_BUTTON,\nEND_CONTROL\n"
+        "BEGIN_CONTROL\n,TheText,NoData,\n,BEGIN_BUTTON,CUIStaticControl,\n,END_BUTTON,\nEND_CONTROL\n"
+        "BEGIN_CONTROL\n,TheButton1,NoData,\n,BEGIN_BUTTON,CUIFunctionalButton,\n,END_BUTTON,\nEND_CONTROL\n"
+        "BEGIN_CONTROL\n,TheButton2,NoData,\n,BEGIN_BUTTON,CUIFunctionalButton,\n,END_BUTTON,\nEND_CONTROL\n$End\n";
+    ZeroFile::AddMemFiles({{CalcLowerCRC("MessageBoxMenu.csv"), reinterpret_cast<const uint8_t*>(box), sizeof box}}, box);
+    ui::BindView v;
+    auto view = [&] {
+        UCHECK(ui::BindPage(&v));
+        return v;
+    };
+    InputFrame f;
+    auto frame = [&](uint16_t pad = 0) { return ui::RebindFrame(f, pad, 640, 480, 640, 480); };
+    auto press = [&](int key) {
+        f.kbm.setKey(key, true);
+        const bool owned = frame();
+        f.kbm.setKey(key, false);
+        frame();
+        return owned;
+    };
+    auto keysOf = [](int command) { return kbm::PlayerBindings().keys[size_t(command)]; };
+    const int f9 = kbm::KeyFromName("F9"), tab = kbm::KeyFromName("TAB"), space = kbm::KeyFromName("SPACE");
+    UCHECK(!ui::BindPage(&v) && !frame());
+    ui::OpenKeyboardMenu();
+    ui::kbm::SetFrame({}, 640, 480, 640, 480, Family::Keyboard);
+    frame();
+
+    // the first row is a setting; headings are passed over, the ends wrap round
+    UCHECK(view().row == 1 && v.command == -1 && v.label == u"Camera sensitivity" && v.first == 0 && v.visible == 12);
+    send(kMsgLeft);
+    send(kMsgDown);
+    send(kMsgRight);
+    send(kMsgDown);
+    send(kMsgA);
     UCHECK(kbm::PlayerBindings().cameraSensitivity == 176 && kbm::PlayerBindings().cursorSensitivity == 208);
-    UCHECK(kbm::PlayerBindings().mouseInvertY == 0);
-    send("DefaultButton", kMsgA);
+    UCHECK(kbm::PlayerBindings().mouseInvertY == 0 && view().row == 3);
+    send(kMsgDown);
+    UCHECK(view().row == 5 && v.command == kbm::kActionButton && v.label == u"Action" && v.column == 0);
+    send(kMsgLeft);
+    UCHECK(view().column == 2);
+    send(kMsgRight, 2);
+    UCHECK(view().column == 1);
+    send(kMsgUp, 3);
+    UCHECK(view().row == 1 && v.first == 0);
+    send(kMsgUp);
+    UCHECK(view().row == v.rows - 1 && v.command == kbm::kChat && v.first == v.rows - v.visible);
+    send(kMsgDown);
+    UCHECK(view().row == 1 && v.first == 0);
+    // every command has one row
+    std::vector<int> seen;
+    for (int i = 0; i < v.rows; ++i, send(kMsgDown))
+        if (view().command >= 0 && std::find(seen.begin(), seen.end(), v.command) == seen.end()) seen.push_back(v.command);
+    UCHECK(int(seen.size()) == kbm::kCommandCount);
+    while (view().command != kbm::kTakeCover) send(kMsgDown);
+    // the groups by the shoulder buttons
+    send(kMsgR1);
+    UCHECK(view().command == kbm::kSwitchTeams);
+    send(kMsgL1);
+    UCHECK(view().command == kbm::kActionButton);
+    send(kMsgDown, 3);
+    UCHECK(view().command == kbm::kTakeCover);
+
+    // a free key: no warning, saved at once; the menus get nothing meanwhile
+    UCHECK(!ui::RebindWaiting());
+    send(kMsgRight, 2);  // column 1 -> 0
+    UCHECK(view().column == 0);
+    send(kMsgA);
+    UCHECK(ui::RebindWaiting() == 1 && view().status.starts_with(u"Take Cover: press a key or mouse button."));
+    send(kMsgDown);
+    UCHECK(view().command == kbm::kTakeCover);
+    saved = 0;
+    UCHECK(press(f9) && !ui::RebindWaiting() && saved == 1);
+    UCHECK(keysOf(kbm::kTakeCover)[0] == f9 && !view().warning && v.status == u"Take Cover: F9");
+    UCHECK(!press(space) && keysOf(kbm::kTakeCover)[0] == f9);  // nothing waits any more
+    // another command's key: they change places, and the page names it
+    send(kMsgA);
+    press(tab);
+    UCHECK(keysOf(kbm::kTakeCover)[0] == tab && keysOf(kbm::kSwitchTeams)[1] == f9);
+    UCHECK(view().warning && v.status == u"Tab was bound to Switch Teams.\nSwitch Teams now has F9.");
+    // a command that loses its only key
+    send(kMsgRight, 2);
+    send(kMsgA);
+    press(kbm::KeyFromName("W"));
+    UCHECK(keysOf(kbm::kSelectTL)[0] == kbm::kNoKey && view().warning && v.status == u"W was bound to Team Leader.\nTeam Leader has no key.");
+    // cancel: Esc, a pad's Circle; clear: Delete, the menu's X
+    for (int way = 0; way < 2; ++way) {
+        send(kMsgA);
+        if (way) frame(kCircle), frame();
+        else press(41);
+        UCHECK(!ui::RebindWaiting() && keysOf(kbm::kTakeCover)[2] == kbm::KeyFromName("W"));
+    }
+    send(kMsgA);
+    press(76);
+    UCHECK(keysOf(kbm::kTakeCover)[2] == kbm::kNoKey && keysOf(kbm::kTakeCover)[0] == tab);
+    send(kMsgLeft, 2);
+    send(kMsgX);
+    UCHECK(keysOf(kbm::kTakeCover)[0] == kbm::kNoKey && view().status.starts_with(u"Take Cover: key cleared."));
+    // mouse buttons and the wheel are keys
+    send(kMsgA);
+    f.kbm.mouseButtons = 1u << 5;
+    f.kbm.mouseX = f.kbm.mouseY = 200;
+    frame();
+    f.kbm.mouseButtons = 0;
+    frame();
+    UCHECK(keysOf(kbm::kTakeCover)[0] == kbm::kMouseBase + 5);
+    send(kMsgA);
+    --f.kbm.wheel;
+    frame();
+    UCHECK(keysOf(kbm::kTakeCover)[0] == kbm::kWheelDown && keysOf(kbm::kZoomOut)[0] == kbm::kMouseBase + 5);
+    // ten seconds without a key
+    send(kMsgA);
+    ui::AdvanceClock(9000);
+    UCHECK(frame() && ui::RebindWaiting());
+    ui::AdvanceClock(1100);
+    UCHECK(frame() && !ui::RebindWaiting());
+    // a key that two commands share (a hand-edited file)
+    kbm::PlayerBindings().keys[kbm::kTakeCover][0] = kbm::KeyFromName("E");
+    send(kMsgLeft);
+    send(kMsgRight);
+    UCHECK(view().warning && v.status == u"E is also bound to GPS.");
+    // the defaults ask first
+    send(kMsgY);
+    UCHECK(mm->GetCurrentMenuCRC() == CalcStrCRC("MessageBoxMenu") && !(kbm::PlayerBindings() == kbm::Bindings::Defaults()));
+    UIMB_Button2Pressed();
+    UCHECK(!(kbm::PlayerBindings() == kbm::Bindings::Defaults()));
+    send(kMsgY);
+    UIMB_Button1Pressed();
     UCHECK(kbm::PlayerBindings() == kbm::Bindings::Defaults());
-    send("ApplyButton", kMsgA);
+
+    // a page whose only button lies off it (the lost mission): a click or a tap anywhere presses it. With the button on the page it has to be hit.
+    for (const bool finger : {false, true})
+        for (const bool off : {false, true}) {
+            static int chosen;
+            chosen = 0;
+            ui::kbm::SetTouchMenus(finger);
+            const auto crc = mm->GetCurrentMenuCRC();
+            UIMessageBox(0, CalcStrCRC("menu.warnings.WantSave"), 1, [] { ++chosen; });
+            auto* button = mm->FindControl(CalcStrCRC("TheButton1"));
+            dynamic_cast<CUIFunctionalButton*>(button)->function = CalcStrCRC("MSGBOX_BUTTON1");
+            mm->GetCurrMenu()->SetFocusControl(button);  // (both are in the menu's own file)
+            if (off) button->SetProperty(CalcStrCRC("YPos"), 2.0f);
+            const auto at = ui::ProjectUi(100, 60);
+            fsw::input::InputFrame touch{};
+            touch.kbm.mouseX = int(at.x), touch.kbm.mouseY = int(at.y * 480 / 448);
+            for (const int buttons : {0, 0, 2, 2, 0, 0}) {
+                touch.kbm.mouseButtons = uint8_t(buttons);
+                ui::kbm::SetFrame(touch, 640, 480, 640, 480, Family::Keyboard, false);
+                ui::kbm::Update(mm->GetCurrMenu(), true);
+            }
+            UCHECK(chosen == (off ? 1 : 0));
+            if (!chosen) UIMB_Button1Pressed();
+            UCHECK(chosen == 1 && mm->GetCurrentMenuCRC() == crc);
+        }
+    ui::kbm::SetTouchMenus(false);
+
+    // the mouse: hover, click a cell, the scroll bar, the wheel, a slider
+    f = {};
+    int wheel = 0;
+    auto mouse = [&](float x, float y, bool down) {
+        const auto at = ui::ProjectUi(x, y);
+        f.kbm.mouseX = int(at.x), f.kbm.mouseY = int(at.y * 480 / 448);
+        f.kbm.mouseButtons = down ? 2 : 0;
+        f.kbm.wheel = wheel;
+        const bool owned = ui::RebindFrame(f, 0, 640, 480, 640, 480);
+        ui::kbm::SetFrame(f, 640, 480, 640, 480, Family::Keyboard, owned);
+        ui::kbm::Update(mm->GetCurrMenu(), true);
+    };
+    send(kMsgDown);
+    while (view().row != 1) send(kMsgDown);
+    mouse(320, 460, false);
+    mouse(420, 91 + 21 * 5 + 10, false);
+    UCHECK(view().command == kbm::kActionButton && v.column == 1 && !ui::RebindWaiting());
+    mouse(420, 91 + 21 * 5 + 10, true);
+    UCHECK(ui::RebindWaiting() == 1);
+    mouse(420, 91 + 21 * 5 + 10, false);
+    UCHECK(ui::RebindWaiting() == 1);  // the click that started it is not the key
+    mouse(420, 91 + 21 * 5 + 10, true);
+    UCHECK(!ui::RebindWaiting() && keysOf(kbm::kActionButton)[1] == kbm::kMouseBase + 1);
+    kbm::PlayerBindings().Reset();
+    mouse(420, 91 + 21 * 5 + 10, false);
+    wheel = -3;
+    mouse(420, 91 + 21 * 5 + 10, false);
+    UCHECK(view().first == 3);
+    mouse(582, 340, false);
+    mouse(582, 340, true);
+    UCHECK(view().first == v.rows - v.visible);
+    mouse(582, 95, true);
+    UCHECK(view().first == 0);
+    mouse(582, 95, false);
+    mouse(300, 91 + 21 + 10, false);
+    mouse(300, 91 + 21 + 10, true);
+    const int low = kbm::PlayerBindings().cameraSensitivity;
+    mouse(500, 91 + 21 + 10, true);
+    UCHECK(low < 60 && kbm::PlayerBindings().cameraSensitivity == 254);
+    mouse(500, 91 + 21 + 10, false);
+    kbm::PlayerBindings().Reset();
+
+    // a finger: taller rows, a tap chooses, a swipe scrolls, the Cancel button ends the wait
+    ui::kbm::SetTouchMenus(true);
+    UCHECK(view().visible == 7);
+    mouse(320, 91 + 36 * 5 + 18, true);
+    mouse(320, 91 + 36 * 5 + 18, false);
+    UCHECK(view().command == kbm::kActionButton && ui::RebindWaiting() == 1);
+    mouse(320, 200, true);
+    mouse(320, 200, false);
+    UCHECK(ui::RebindWaiting() == 1 && keysOf(kbm::kActionButton)[0] == kbm::kMouseBase + 1);
+    float x, y, w, h;
+    UCHECK(mm->GetCurrMenu()->LegendRect(1, &x, &y, &w, &h));
+    mouse(x + w / 2, y + h / 2, true);
+    mouse(x + w / 2, y + h / 2, false);
+    UCHECK(!ui::RebindWaiting());
+    mouse(320, 300, true);
+    mouse(320, 300 - 40, true);
+    mouse(320, 300 - 36 * 4, true);
+    mouse(320, 300 - 36 * 4, false);
+    UCHECK(view().first == 4 && !ui::RebindWaiting());
+    ui::kbm::SetTouchMenus(false);
+    send(kMsgBack);
+    UCHECK(!ui::BindPage(&v) && kbm::PlayerBindings() == kbm::Bindings::Defaults());
+
+    // the controllers: a column for each player
+    mm->LaunchMenu(parent->Crc(), 0, 0, 1, parent);
     ui::OpenControllerMenu();
+    ui::kbm::SetFrame({}, 640, 480, 640, 480, Family::PlayStation);
+    f = {};
+    frame();
     kbm::PlayerButtonMap(0) = {};
     kbm::PlayerButtonMap(1) = {};
-    send("PadRow0", kMsgRight);  // player 1: Action from the next button
-    UCHECK(!kbm::PlayerButtonMap(0).identity() && kbm::PlayerButtonMap(1).identity());
-    send("PadPlayer", kMsgA);
-    auto* who = dynamic_cast<CUIMultipleFunctionalButton*>(mm->FindControl(CalcStrCRC("PadPlayer")));
-    UCHECK(who && who->label == u"Player 2");
-    send("PadRow4", kMsgRight);  // player 2: L1
-    UCHECK(!kbm::PlayerButtonMap(1).identity() && kbm::PlayerButtonMap(1).source[0] == fsw::input::kCross);
+    UCHECK(view().row == 1 && v.command == 0 && v.label == u"Action");
+    send(kMsgA);
+    UCHECK(ui::RebindWaiting() == 2);
+    frame(kCircle);
+    frame();
+    UCHECK(!ui::RebindWaiting() && kbm::PlayerButtonMap(0).source[0] == kCircle && kbm::PlayerButtonMap(0).source[1] == kCross);
+    UCHECK(kbm::PlayerButtonMap(1).identity() && view().warning && v.status == u"Circle was bound to Cancel.\nCancel now has Cross.");
+    send(kMsgX);  // (a button cannot be cleared)
+    UCHECK(kbm::PlayerButtonMap(0).source[0] == kCircle);
+    send(kMsgRight);
+    while (view().command != 4) send(kMsgDown);
+    send(kMsgA);
+    frame(kR1);
+    frame();
+    UCHECK(v.column == 1 && kbm::PlayerButtonMap(1).source[4] == kR1 && kbm::PlayerButtonMap(1).source[0] == kCross);
+    send(kMsgA);
+    press(41);
+    UCHECK(!ui::RebindWaiting());
     using P = fsw::input::PadPrompt;
     UCHECK(ui::kbm::BoundPrompt(P::South) == P::East);
     UCHECK(ui::kbm::BoundPrompt(P::LB) == P::LB);
@@ -903,10 +1154,19 @@ static void testControllerPage() {
         UCHECK(ui::kbm::BoundPrompt(P::LS) == P::LS);
     }
     fsw::coop::Configure(fsw::coop::Mode::Solo);
-    send("DefaultButton", kMsgA);  // player 2's defaults only
+    send(kMsgY);
+    UCHECK(!kbm::PlayerButtonMap(1).identity());
+    UIMB_Button1Pressed();  // player 2's defaults only
     UCHECK(kbm::PlayerButtonMap(1).identity() && !kbm::PlayerButtonMap(0).identity());
     kbm::PlayerButtonMap(0) = {};
+    ui::DisplayOptions().apply = apply;
     mm->ClearMenuStack();
+    ui::kbm::SetFrame({}, 640, 480, 640, 480);
+    f = {};
+    f.pad[0].buttons = kCross;  // back to the pad's prompts
+    ui::kbm::SetFrame(f, 640, 480, 640, 480);
+    ui::kbm::SetFrame({}, 640, 480, 640, 480);
+    fsw::menutext::Clear();
 }
 
 static void testAudioOptions() {
@@ -988,6 +1248,120 @@ static void testNewsTicker() {
     UCHECK(line(0) == "menu.port.online.RestartNow:0");
 }
 
+// The lessons' hints on touch (touch_hints.h): the control that does what the step waits for, by the HUD's state
+static void testTouchHints() {
+    using namespace ui::touch;
+    using namespace fsw::script;
+    using G = Hint::Gesture;
+    Situation now;
+    std::vector<int> locks;
+    now.locked = [&](int action) { return std::find(locks.begin(), locks.end(), action) != locks.end(); };
+    const auto want = [&](PlayerGoal::Kind kind, int number = 0) {
+        PlayerGoal goal;
+        goal.kind = kind, goal.number = number;
+        return Choose(goal, now);
+    };
+    const auto is = [](const Hint& h, G gesture, int slot, const char* text) {
+        return h.gesture == gesture && h.slot == slot && h.text && std::string_view(h.text) == text;
+    };
+    // the team's own view
+    UCHECK(is(want(PlayerGoal::Press, kActMoveCursor), G::Tap, kFace, "touch.hint.face"));
+    UCHECK(is(want(PlayerGoal::Press, kActSwitchTeam), G::Tap, kTeam, "touch.hint.team"));
+    UCHECK(is(want(PlayerGoal::Press, kActSwitchTeamRepeat), G::Hold, kTeam, "touch.hint.third"));
+    UCHECK(is(want(PlayerGoal::Press, kActButton10Repeat), G::Hold, kStop, "touch.hint.cover"));
+    UCHECK(is(want(PlayerGoal::Press, kActTargetPress), G::Tap, kAim, "touch.hint.aim"));
+    UCHECK(is(want(PlayerGoal::Press, kActMoveCursorRepeat), G::Tap, kBig, "touch.hint.move"));
+    UCHECK(want(PlayerGoal::Press, kActDPadLeft).arm == fsw::input::kLeft);
+    UCHECK(is(want(PlayerGoal::Look), G::Swipe, -1, "touch.hint.look"));
+    UCHECK(is(want(PlayerGoal::SoldierView), G::Tap, kSoldier, "touch.hint.soldier"));
+    UCHECK(want(PlayerGoal::Wait).gesture == G::None && want(PlayerGoal::None).gesture == G::None);
+    // an order: MOVE, the finger to the place, GO (held: BOUND)
+    UCHECK(is(want(PlayerGoal::Stand), G::Tap, kBig, "touch.hint.move"));
+    now.mode = Mode::Move;
+    UCHECK(is(want(PlayerGoal::Stand), G::Place, -1, "touch.hint.place"));
+    now.placed = true;
+    UCHECK(is(want(PlayerGoal::Stand), G::Tap, kBig, "touch.hint.go"));
+    UCHECK(is(want(PlayerGoal::Press, kActMoveCursorRepeat), G::Hold, kBig, "touch.hint.bound"));
+    now.underway = true;
+    UCHECK(want(PlayerGoal::Stand).gesture == G::None);
+    now.underway = false;
+    // a target: AIM, the sight onto it, fire
+    now.mode = Mode::Aim, now.target = fsw::scene::Vec3{1, 2, 3};
+    UCHECK(is(want(PlayerGoal::Press, kActTargetRepeat), G::Swipe, -1, "touch.hint.sight"));
+    now.aimed = true;
+    UCHECK(is(want(PlayerGoal::Press, kActTargetRepeat), G::Hold, kBig, "touch.hint.suppress"));
+    UCHECK(is(want(PlayerGoal::Press, kActTargetPress), G::Tap, kBig, "touch.hint.fire"));
+    // a special item: SPECIALS, its arm, the aim, the throw
+    now.mode = Mode::Team, now.aimed = false;
+    UCHECK(is(want(PlayerGoal::Press, kActGrenade2), G::Tap, kSpecial, "touch.hint.specials"));
+    now.mode = Mode::Grenade, now.item = 1;
+    UCHECK(want(PlayerGoal::Press, kActGrenade2).arm == fsw::input::kRight);
+    now.item = 2;
+    UCHECK(want(PlayerGoal::Press, kActGrenade2).gesture == G::Swipe);
+    now.aimed = true;
+    UCHECK(is(want(PlayerGoal::Press, kActGrenade2), G::Tap, kBig, "touch.hint.throw"));
+    // the GPS goes away with BACK, where a lesson locks that with its own button
+    now.mode = Mode::Gps;
+    UCHECK(is(want(PlayerGoal::Press, kActR2), G::Tap, kStop, "touch.hint.gpsoff"));
+    locks = {kActButton10};
+    UCHECK(is(want(PlayerGoal::Press, kActR2), G::Tap, kGps, "touch.hint.gps"));
+    locks.clear();
+    // zoomed in, most buttons are gone: the zoom first
+    now.mode = Mode::Team, now.item = 0, now.aimed = false, now.placed = false, now.target.reset();
+    now.zoomed = true;
+    UCHECK(is(want(PlayerGoal::Press, kActSwitchTeam), G::Tap, kZoom, "touch.hint.zoomoff"));
+    UCHECK(is(want(PlayerGoal::Press, kActButton11), G::Tap, kAim, "touch.hint.aim"));
+
+    // what a lesson has locked looks locked: by the action the control has in the HUD's state
+    auto* sm = CScriptManager::Get();
+    std::array<Button, kSlots> buttons{};
+    for (Button& b : buttons) b.shown = true;
+    buttons[kReport].shown = false;
+    Context ctx;
+    ctx.screen = Screen::Hud, ctx.mode = Mode::Team;
+    sm->Reset();
+    UCHECK(LockedControls(ctx, buttons).slots == 0);  // no lesson: no locks
+    sm->LockAll(true);
+    sm->locksOn = true;
+    sm->LockInput(kActMoveCursor, false), sm->LockInput(kActDPadLeft, false);
+    Locks l = LockedControls(ctx, buttons);
+    UCHECK(!(l.slots >> kFace & 1) && (l.slots >> kTeam & 1) && (l.slots >> kZoom & 1) && !(l.slots >> kReport & 1));
+    UCHECK(l.arms == (fsw::input::kUp | fsw::input::kDown | fsw::input::kRight));
+    // one free action of two keeps the button: STOP is also the held take cover, but only where the team can take it
+    sm->LockInput(kActButton10Repeat, false);
+    UCHECK(!(LockedControls(ctx, buttons).slots >> kStop & 1));
+    ctx.mode = Mode::Gps;
+    UCHECK(LockedControls(ctx, buttons).slots >> kStop & 1);
+    UCHECK(!(LockedControls(ctx, buttons).slots >> kBig & 1));
+    ctx.screen = Screen::None;
+    UCHECK(LockedControls(ctx, buttons).slots == 0);
+    sm->Reset();
+
+    // every line has its text in every language, short enough to read at a glance
+    std::map<std::string, int> found;
+    fsw::menutext::ForEachTable([&](std::string_view name, std::string_view data) {
+        if (!name.starts_with("port-")) return;
+        fsw::menutext::ParseTable(data, [&](std::string_view key, std::u16string text) {
+            if (!key.starts_with("touch.")) return;
+            ++found[std::string(key)];
+            UCHECK(!text.empty() && text.size() < 100);
+        });
+    });
+    for (const char* key : {"move", "place", "edge", "drag", "go", "bound", "aim", "sight", "fire", "suppress", "face", "facingoff", "look", "zoom",
+                            "zoomoff", "soldier", "soldieroff", "gps", "gpsoff", "page", "report", "team", "third", "stop", "cover",
+                            "specials", "man", "frag", "smoke", "launcher", "support", "aimitem", "throw", "launch", "call", "back"})
+        UCHECK(found[std::string("touch.hint.") + key] == 8);
+
+    // the text's box: off the taken places, on the screen; or not at all
+    const Area screen{0, 0, 1560, 720};
+    Area box{};
+    const std::vector<Area> taken = {{1100, 300, 1560, 720}, {400, 0, 1160, 180}};
+    UCHECK(PlaceText(1450, 640, 60, 300, 80, screen, taken, &box));
+    UCHECK(box.x0 >= 0 && box.y0 >= 0 && box.x1 <= 1560 && box.y1 <= 720);
+    for (const Area& t : taken) UCHECK(!(box.x0 < t.x1 && box.x1 > t.x0 && box.y0 < t.y1 && box.y1 > t.y0));
+    UCHECK(!PlaceText(780, 360, 60, 300, 80, screen, {screen}, &box));
+}
+
 // The Android touch controls (touch_ui.h): fingers -> the pad bits, sticks, the MOVE command and the menus' mouse
 static void testTouchControls() {
     using namespace ui::touch;
@@ -1006,6 +1380,16 @@ static void testTouchControls() {
         return c.Update(ctx, Events{{Phase::Down, id, x, y}, {Phase::Up, id, x, y}}, dt);
     };
     c.Update(hud, {}, dt);
+    // a narrow side strip (4:3 to 16:9): PAUSE and GPS between the lessons' picture and the distance box, which both
+    // keep to the 4:3 HUD's edge
+    for (const float strip : {0.0f, 80.0f, 160.0f}) {
+        Context narrow = hud;
+        narrow.outW = 960 + 2 * int(strip), narrow.hudLeft = strip, narrow.hudRight = 960 + strip;
+        Controls n;
+        n.Update(narrow, {}, dt);
+        const auto &pause = n.Buttons()[kPause], &gps = n.Buttons()[kGps];
+        UCHECK(pause.x - pause.r > strip + 190 && gps.x - gps.r > pause.x + pause.r && gps.x + gps.r < strip + 415);
+    }
     // team view: MOVE, AIM, SPECIALS, STOP / COVER, TEAM, FACE, SOLDIER, ZOOM, GPS, REPORT, PAUSE
     for (int s = 0; s < kSlots; ++s) UCHECK(c.Buttons()[size_t(s)].shown);
     UCHECK(c.Buttons()[kBig].icon == Icon::Move && c.Buttons()[kSpecial].icon == Icon::Specials);
@@ -1013,6 +1397,8 @@ static void testTouchControls() {
     Output o = tap(hud, kBig, 1);
     UCHECK(o.moveCommand && o.buttons == 0);
     UCHECK(!c.Update(hud, {}, dt).moveCommand);
+    UCHECK(tap(hud, kFace, 20).buttons == in::kR3);
+    c.Update(hud, {}, dt);
     // a tap within one VBlank still reaches the game for that VBlank (AIM: Square), and only then
     o = tap(hud, kAim, 2);
     UCHECK((o.buttons & in::kSquare) && !(c.Update(hud, {}, dt).buttons & in::kSquare));
@@ -1029,6 +1415,12 @@ static void testTouchControls() {
     // move mode: the first free finger places the movement cursor
     o = c.Update(move, Events{{Phase::Down, 4, 700, 400}, {Phase::Move, 4, 720, 380}}, dt);
     UCHECK(o.pointer && o.px == 720 && o.py == 380 && o.rx < 0);
+    // GO takes the place seen when it was pressed: the finger on it moves nothing until the button is let go
+    o = c.Update(move, Events{{Phase::Down, 9, bx, by}, {Phase::Move, 4, 724, 380}}, dt);
+    UCHECK((o.buttons & in::kCross) && !o.pointer);
+    UCHECK(!c.Update(move, Events{{Phase::Up, 9, bx, by}}, dt).pointer);
+    o = c.Update(move, {}, dt);
+    UCHECK(o.pointer && o.px == 724);
     c.Update(move, Events{{Phase::Up, 4, 720, 380}}, dt);
     // team view: a free finger is the right stick (the camera); the D-pad's arms are its directions
     c.Update(hud, {}, dt);
@@ -1074,6 +1466,15 @@ static void testTouchControls() {
     UCHECK(c.Buttons()[kStop].icon == Icon::Back && !c.Buttons()[kAim].shown && !c.Buttons()[kSpecial].shown);
     UCHECK(c.Update(specials, Events{{Phase::Down, 12, 134 + 80, 597}, {Phase::Up, 12, 214, 597}}, dt).buttons ==
            in::kRight);
+    // the support's place: the finger is the pointer, as for the movement cursor; the frags are aimed with the stick
+    o = c.Update(specials, Events{{Phase::Down, 15, 700, 300}, {Phase::Move, 15, 760, 300}}, dt);
+    UCHECK(!o.pointer && o.lx > 128);
+    c.Update(specials, Events{{Phase::Up, 15, 760, 300}}, dt);
+    specials.specialItem = 3;
+    o = c.Update(specials, Events{{Phase::Down, 15, 700, 300}}, dt);
+    UCHECK(o.pointer && o.px == 700 && o.py == 300 && o.lx < 0);
+    UCHECK(c.Update(specials, Events{{Phase::Down, 16, 900, 300}, {Phase::Move, 16, 950, 300}}, dt).rx > 128);
+    c.Update(specials, Events{{Phase::Up, 15, 700, 300}, {Phase::Up, 16, 950, 300}}, dt);
     specials.specialItem = 4;
     c.Update(specials, {}, dt);
     UCHECK(c.Buttons()[kBig].icon == Icon::Fire);
@@ -1250,6 +1651,118 @@ static void testKbmLegendButtons() {
     UCHECK(!ButtonLegend());
 }
 
+// In a headset a hand or a controller is the finger on the menus' screen (xr_menu.h).
+static void testHeadsetPointer() {
+    using namespace ui::kbm;
+    struct Probe : CUIButton {
+        using CUIButton::CUIButton;
+        int pressed = 0;
+        std::unique_ptr<CUIControl> Clone() const override { return std::make_unique<Probe>(*this); }
+        bool ProcessMessage(const CUIMessage& m) override {
+            pressed += m.cls == 1 && m.msg == kMsgA;
+            return CUIButton::ProcessMessage(m);
+        }
+    };
+    auto* mm = MenuManager();
+    auto& ray = fsw::xr::menuRay;
+    ray = {};
+    ray.visible = true;
+    fsw::stereo::enabled = true;
+    SetTouchMenus(true);
+    const ui::Vec2 o = WindowToUi(0, 0, 640, 480, 640, 480), one = WindowToUi(100, 100, 640, 480, 640, 480);
+    const auto window = [&](ui::Vec2 at) { return ui::Vec2{(at.x - o.x) * 100 / (one.x - o.x), (at.y - o.y) * 100 / (one.y - o.y)}; };
+    const auto takes = [&](ui::Vec2 at, bool hand, bool on) { return TakesFinger(window(at).x, window(at).y, 640, 480, 640, 480, hand, on); };
+    fsw::input::InputFrame f;
+    const auto frame = [&](ui::Vec2 at, bool down) {
+        f.kbm.mouseX = int(std::lround(window(at).x)), f.kbm.mouseY = int(std::lround(window(at).y));
+        f.kbm.mouseButtons = down ? 1u << 1 : 0u;
+        ray.down = down;
+        SetFrame(f, 640, 480, 640, 480, Family::Xbox);
+        Update(mm->GetCurrMenu(), true);
+    };
+    auto parent = std::make_shared<CUIMenu>(CalcStrCRC("HeadsetParent"));
+    mm->LaunchMenu(parent->Crc(), 0, 0, 1, parent);
+    // The title page knows Start alone, and films end with any button. So a pinch or a trigger is a finger there wherever it points, and it
+    // counts even if it is drawn along.
+    for (const float along : {0.f, 150.f}) {
+        auto title = std::make_shared<CUIMenu>(CalcStrCRC("HeadsetTitle"));
+        title->backMenu = parent->Crc();
+        title->startFunction = CalcStrCRC("GO_BACK");
+        mm->LaunchMenu(title->Crc(), 0, 0, 1, title);
+        mm->ProcessMessage({1, kMsgA, 0}), mm->ProcessMessage({1, kMsgAUp, 0});
+        UCHECK(mm->GetCurrMenu() == title.get());
+        for (const bool hand : {false, true}) UCHECK(takes({300, 200}, hand, true) && takes({300, 200}, hand, false));
+        frame({300, 200}, false);
+        frame({300, 200}, true);
+        frame({300 + along, 200}, true);
+        UCHECK(mm->GetCurrMenu() == title.get());
+        frame({300 + along, 200}, false);
+        UCHECK(mm->GetCurrMenu() == parent.get());
+    }
+    // A page with something to choose: a hand has to point at the screen, a trigger at something. Beside that it is the button for what
+    // the sticks chose.
+    auto page = std::make_shared<CUIMenu>(CalcStrCRC("HeadsetPage"));
+    page->backMenu = parent->Crc();
+    Probe* button[2];
+    for (int i : {0, 1}) {
+        auto probe = std::make_unique<Probe>(CalcStrCRC("Button"));
+        probe->crc = CalcStrCRC(i ? "Second" : "First");
+        button[i] = probe.get();
+        probe->SetPos(0.2f, i ? 0.4f : 0.2f);
+        probe->width = 200, probe->height = 30;
+        page->controls.emplace_back(probe->crc, std::move(probe));
+    }
+    const auto on = [&](int i) { return ui::Vec2{button[i]->GetPos().x + 100, button[i]->GetPos().y + 15}; };
+    mm->LaunchMenu(page->Crc(), 0, 0, 1, page);
+    page->SetFocusControl(button[0]);
+    const ui::Vec2 beside{on(1).x + 200, on(1).y};
+    UCHECK(takes(on(1), true, true) && takes(on(1), false, true) && !takes(on(1), true, false) && !takes(on(1), false, false));
+    UCHECK(takes(beside, true, true) && !takes(beside, false, true));
+    float x, y, w, h;
+    UCHECK(page->LegendRect(1, &x, &y, &w, &h) && takes({x + w / 2, y + h / 2}, false, true));
+    // What it points at is chosen, a press there presses it, a swipe doesn't. A hand that is lost has pressed nothing.
+    frame(on(1), false);
+    UCHECK(page->Focus() == button[1] && !button[1]->pressed);
+    frame(on(1), true), frame(on(1), false);
+    UCHECK(button[1]->pressed == 1 && !button[0]->pressed);
+    frame(on(0), true), frame({on(0).x + 80, on(0).y}, true), frame({on(0).x + 80, on(0).y}, false);
+    frame(on(0), true), ray.cancel = true, ray.visible = false, frame(on(0), false), ray.cancel = false, ray.visible = true, frame(on(0), false);
+    UCHECK(!button[0]->pressed && button[1]->pressed == 1);
+    // The name that is offered stays while the pointer only crosses the letters: OK takes it, a letter begins another.
+    for (const bool letter : {false, true}) {
+        char name[32] = "default";
+        auto edit = std::make_shared<CUIMenu>(CalcStrCRC(letter ? "HeadsetLetter" : "HeadsetName"));
+        edit->backMenu = parent->Crc();
+        auto own = std::make_unique<CUITextEditControl>(CalcStrCRC("Name"));
+        auto* grid = own.get();
+        grid->text = name;
+        grid->SetPos(0.2f, 0.1f);
+        grid->width = 380, grid->height = 300;
+        const int okCol = grid->col, okRow = grid->row;
+        edit->controls.emplace_back(grid->crc, std::move(own));
+        mm->LaunchMenu(edit->Crc(), 0, 0, 1, edit);
+        edit->SetFocusControl(grid);
+        const auto key = [&](int col, int row) { return grid->CellPoint(col, row, &w, &h); };
+        frame(key(0, 0), false);
+        frame(key(1, 2), false);
+        UCHECK(grid->col == 1 && grid->row == 2 && std::string(name) == "default");
+        const auto at = letter ? key(1, 2) : key(okCol, okRow);
+        frame(at, false);
+        frame(at, true);
+        UCHECK(std::string(name) == (letter ? "" : "default"));
+        frame(at, false);
+        UCHECK(std::string(name) == (letter ? "N" : "default"));
+        if (!letter) continue;
+        frame(key(2, 2), true), frame(key(2, 2), false);
+        UCHECK(std::string(name) == "NO");
+    }
+    fsw::stereo::enabled = false;
+    ray = {};
+    SetTouchMenus(false);
+    mm->ClearMenuStack();
+    SetFrame({}, 640, 480, 640, 480);
+}
+
 // Escape in the mission is Start (game/kbm_input.cpp MapToPad): the pause menu that press opens within
 // CUIInputManager::Update must not take the same press as its Back; the next press is Back.
 static void testKbmEscapeOpensPause() {
@@ -1367,12 +1880,14 @@ static void testPromptAccountNestedFrames() {
 int UiTests(int* checks) {
     testPromptAccountNestedFrames();
     testTouchControls();
+    testTouchHints();
     testKbmLegendButtons();
+    testHeadsetPointer();
     testKbmEscapeOpensPause();
     testNewsTicker();
     testAudioOptions();
     testVideoOptions();
-    testControllerPage();
+    testBindPages();
     testMenuExtensions();
     testMultiplayer();
     testDiscordScreen();

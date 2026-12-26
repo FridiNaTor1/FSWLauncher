@@ -73,6 +73,7 @@ PackResult pack(const fs::path& dest, const PackOptions& options = {}, const Pro
 // leave the shared library + per-level packages unless the user asked to keep the plain files.
 struct InstallOptions {
     bool keepPlain = false;  // the Install page's "Keep plain files" (launcher.ini [launcher] keep_plain_files)
+    bool prepareGraphics = true;  // Android defers this until the temporary image is gone
     PackOptions pack;
 };
 // After `done` (the result of install() or importEpilogue3() into `dest`): packs `dest` unless `done` failed, keepPlain

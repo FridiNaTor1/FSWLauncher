@@ -57,6 +57,8 @@ public:
     struct ReplayInput {
         std::array<short, kAxes> axes{};
         std::array<bool, kButtons> buttons{};
+        uint32_t rifle = 0;
+        uint64_t point = 0;  // platform/point_input.h
     };
     struct CameraInversion { bool horizontal, vertical; };
     static CameraInversion CameraSettings();

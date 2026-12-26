@@ -1,6 +1,7 @@
 #pragma once
 
 #include "render/compact_texture.h"
+#include "platform/vita_formats.h"
 #include <algorithm>
 #include <bit>
 #include <cstring>
@@ -87,6 +88,89 @@ inline void SwizzleLevel(const uint8_t* src, uint8_t* dst, unsigned w, unsigned 
     case 8: SwizzleLevel<8>(src, dst, w, h); break;
     case 16: SwizzleLevel<16>(src, dst, w, h); break;
     case 32: SwizzleLevel<32>(src, dst, w, h); break;
+    }
+}
+
+// Read the coverage used to compare an outline font with its original
+// bitmap. The texture may already be in GXM order when the CPU visits it.
+inline bool TextureCoverage(const render::PreparedTexture& data, unsigned w, unsigned h,
+                            std::vector<uint8_t>& out) {
+    vita::Texture t;
+    t.width = w;
+    t.height = h;
+    t.levels = 1;
+    t.bits = data.bits;
+    t.swizzled = data.swizzled;
+    t.minAlpha = data.minAlpha;
+    const auto n = t.bytes();
+    if (data.format || !n || n > data.bytes.size() || data.offset != t.paletteBytes()) return false;
+    const auto* palette = data.bytes.data();
+    const auto* pixels = palette + data.offset;
+    out.resize(size_t(w) * h);
+    auto sample = [&](unsigned x, unsigned y, size_t i) {
+        uint8_t alpha = 0;
+        if (t.bits == 32) alpha = pixels[4 * i + 3];
+        else if (t.bits == 16) alpha = (pixels[2 * i + 1] & 128) ? 128 : 0;
+        else if (t.bits == 8) alpha = palette[pixels[i] * 4 + 3];
+        else alpha = palette[((pixels[i / 2] >> ((i & 1) * 4)) & 15) * 4 + 3];
+        out[y * w + x] = alpha;
+    };
+    if (data.swizzled) {
+        vita::walkSwizzled(w, h, sample);
+    } else {
+        const unsigned pitch = (w + 7) & ~7u;
+        for (unsigned y = 0; y < h; ++y)
+            for (unsigned x = 0; x < w; ++x) sample(x, y, y * pitch + x);
+    }
+    return true;
+}
+
+// Smallest alpha over the texels of every level (palette entries the
+// pixels use), in draw.fp units. Rows are padded to eight pixels.
+inline unsigned MinAlpha(const render::PreparedTexture& data, unsigned width, unsigned height, size_t levels) {
+    const uint8_t* palette = data.bytes.data();
+    const uint8_t* p = data.bytes.data() + data.offset;
+    const uint8_t* end = data.bytes.data() + data.bytes.size();
+    unsigned lowest = 255;
+    unsigned w = width, h = height;
+    for (size_t level = 0; level < levels && lowest; ++level) {
+        const size_t row = size_t((w + 7) & ~7u) * data.bits / 8;
+        if (p + row * h > end) return 0;
+        for (unsigned y = 0; y < h && lowest; ++y, p += row) {
+            for (unsigned x = 0; x < w; ++x) {
+                unsigned a;
+                if (data.bits == 4) a = palette[((p[x / 2] >> ((x & 1) * 4)) & 15) * 4 + 3];
+                else if (data.bits == 8) a = palette[p[x] * 4 + 3];
+                else if (data.bits == 16) a = (p[x * 2 + 1] & 0x80) ? 128 : 0;
+                else a = p[x * 4 + 3];
+                lowest = std::min(lowest, a);
+            }
+        }
+        w = std::max(1u, w / 2);
+        h = std::max(1u, h / 2);
+    }
+    return lowest;
+}
+
+// Linear rows (padded to eight pixels) to the swizzled layout: Morton
+// order over the square part with y in the even bits and x in the odd
+// ones, the longer side's extra bits above it, levels in sequence (the
+// order Vita3K decodes commercial games' textures with; same order as the
+// self-test's layout check).
+inline size_t SwizzledBytes(unsigned width, unsigned height, size_t levels, unsigned bits) {
+    size_t n = 0;
+    for (size_t l = 0; l < levels; ++l)
+        n += (size_t(std::max(1u, width >> l)) * std::max(1u, height >> l) * bits + 7) / 8;
+    return n;
+}
+inline void Swizzle(const uint8_t* src, uint8_t* dst, unsigned width, unsigned height, size_t levels, unsigned bits) {
+    unsigned w = width, h = height;
+    for (size_t level = 0; level < levels; ++level) {
+        SwizzleLevel(src, dst, w, h, bits);
+        src += size_t((w + 7) & ~7u) * h * bits / 8;
+        dst += (size_t(w) * h * bits + 7) / 8;
+        w = std::max(1u, w / 2);
+        h = std::max(1u, h / 2);
     }
 }
 

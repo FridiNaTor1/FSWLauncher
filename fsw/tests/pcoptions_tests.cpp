@@ -6,7 +6,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
+#include <random>
 #include <sstream>
 #include <string>
 
@@ -14,10 +16,14 @@
 #include "game/hud_cmd.h"
 #include "game/kbm_bindings.h"
 #include "game/kbm_input.h"
+#include "game/late_camera.h"
 #include "game/pc_art.h"
 #include "game/pc_options.h"
 #include "platform/settings_ini.h"
 #include "render/frame_layout.h"
+#include "script/script_manager.h"
+#include "ui/display_menu.h"
+#include "ui/settings_file.h"
 #include "ui/ui_kbm.h"
 #include "ui/profile.h"
 
@@ -111,6 +117,67 @@ static void testRebind() {
     CHECK(c.Conflicts().size() == 1 && c.Conflicts()[0] == 5);
 }
 
+// The port's own keys (F9 the debug menu, F12, Alt+Enter): a key the player bound only does its command.
+static void testPortKeys() {
+    using kbm::PortKey;
+    constexpr int f1 = 58, f9 = 66, f12 = 69, enter = 40, alt = 226, rightAlt = 230;
+    auto& b = kbm::PlayerBindings(0);
+    b.Reset();
+    CHECK(b.CommandOf(f1) == kbm::kReporting && kbm::PortKeyFor(f1, 0, false) == PortKey::None);
+    CHECK(kbm::PortKeyFor(f9, 0, false) == PortKey::DebugMenu);
+    CHECK(kbm::PortKeyFor(f12, 0, false) == PortKey::Screenshot);
+    CHECK(kbm::PortKeyFor(enter, 0, false) == PortKey::None);
+    CHECK(kbm::PortKeyFor(enter, alt, false) == PortKey::Fullscreen);
+    CHECK(kbm::PortKeyFor(enter, rightAlt, false) == PortKey::Fullscreen);
+    // the mapping page waits: the key is the player's choice
+    for (int key : {f9, f12, enter}) CHECK(kbm::PortKeyFor(key, alt, true) == PortKey::None);
+    b.Bind(kbm::kGps, 1, f9);
+    CHECK(kbm::PortKeyFor(f9, 0, false) == PortKey::None && kbm::PortKeyFor(f12, 0, false) == PortKey::Screenshot);
+    b.Clear(kbm::kGps, 1);
+    CHECK(kbm::PortKeyFor(f9, 0, false) == PortKey::DebugMenu);
+    b.Bind(kbm::kGps, 1, f12);
+    CHECK(kbm::PortKeyFor(f12, 0, false) == PortKey::None);
+    b.Bind(kbm::kGps, 1, alt);
+    CHECK(kbm::PortKeyFor(enter, alt, false) == PortKey::None && kbm::PortKeyFor(enter, rightAlt, false) == PortKey::Fullscreen);
+    b.Bind(kbm::kChat, 0, enter);
+    CHECK(kbm::PortKeyFor(enter, rightAlt, false) == PortKey::None);
+    CHECK(kbm::FreeKey(kbm::KeyFromName("V")) && !kbm::FreeKey(enter));  // V: the co-op voice key
+    b.Reset();
+}
+
+// fsw.ini as the menus write it (ui/settings_file.h): each section, with everything else kept.
+static void testSettingsFile() {
+    const auto file = std::filesystem::temp_directory_path() / ("fsw-settings-" + std::to_string(std::random_device{}()) + ".ini");
+    std::ofstream(file) << "; mine\n[display]\ncatch_up = 0\nvsync = 1\n[developer]\ninfinite_downs = 1\n[extra]\nkept = a b\n";
+    kbm::PlayerBindings(0).Reset();
+    kbm::PlayerBindings(0).Bind(kbm::kGps, 2, 66);
+    kbm::PlayerButtonMap(1).bind(4, fsw::input::kR1);
+    const auto options = fsw::game::Options();
+    fsw::game::Options().levelFog = false;
+    CHECK(!ui::SaveSettings({}, "windowed"));
+    CHECK(ui::SaveSettings(file, "borderless"));
+    std::string text;
+    CHECK(fsw::ini::readFile(file, text));
+    const auto doc = fsw::ini::parse(text);
+    auto is = [&](const char* section, const char* key, const char* value) {
+        const auto* found = doc.find(section, key);
+        return found && *found == value;
+    };
+    CHECK(is("display", "catch_up", "0") && is("developer", "infinite_downs", "1") && is("extra", "kept", "a b"));
+    CHECK(is("display", "window_mode", "borderless") && is("display", "colours", "pc") && is("display", "brightness", "100"));
+    CHECK(is("graphics", "level_fog", "0") && is("graphics", "draw_distance", "ps2") && is("extras", "pc_art", "auto"));
+    CHECK(is("controls", "GPS", "E none F9") && is("controls", "CANCEL", "` X MOUSE3") && is("controls", "mouse_invert_y", "-1"));
+    CHECK(is("pad", "l1", "l1") && is("pad2", "l1", "r1") && is("pad2", "r1", "l1") && is("audio", "quality", "3"));
+    CHECK(kbm::ReadBindings(doc) == kbm::PlayerBindings(0) && kbm::ReadButtonMap(doc, 1) == kbm::PlayerButtonMap(1));
+    CHECK(ui::SaveSettings(file, "borderless"));  // written again: the same file
+    std::string again;
+    CHECK(fsw::ini::readFile(file, again) && again == text);
+    std::filesystem::remove(file);
+    kbm::PlayerBindings(0).Reset();
+    kbm::PlayerButtonMap(1) = {};
+    fsw::game::Options() = options;
+}
+
 static void testIni() {
     kbm::Bindings b = kbm::Bindings::Defaults();
     CHECK(b.cameraSensitivity == 192 && b.cursorSensitivity == 192 && b.mouseInvertY == -1);
@@ -145,6 +212,7 @@ static void testIni() {
     CHECK(o.quality() == Quality::Custom);
     o.levelFog = false, o.drawDistance = fsw::game::DrawDistance::Pc, o.shadows = fsw::game::ShadowDetail::Off;
     o.characterDetail = fsw::game::CharacterDetail::Highest, o.bloom = false;
+    o.touchHints = false;
     CHECK(o.hudAspect == fsw::game::PcOptions{}.hudAspect);
     for (int i = 0; i < 4; ++i) {
         o.hudAspect = fsw::game::HudAspect(i);
@@ -180,6 +248,12 @@ static void testIni() {
         CHECK(fsw::game::ReadOptions(fsw::ini::parse(fsw::ini::serialize(doc, "test"))).pcArt == o.pcArt);
     }
     CHECK(fsw::game::PcArtOn(o, true) == false);
+    CHECK(q.startFilm == fsw::StartFilm::New);
+    for (const auto film : {fsw::StartFilm::Off, fsw::StartFilm::New, fsw::StartFilm::Original}) {
+        o.startFilm = film;
+        fsw::game::WriteOptions(o, doc);
+        CHECK(fsw::game::ReadOptions(fsw::ini::parse(fsw::ini::serialize(doc, "test"))) == o);
+    }
     o.pcArt = fsw::game::PcArt::On;
     CHECK(fsw::game::PcArtOn(o, false));
     CHECK(fsw::game::ReadOptions(fsw::ini::parse("[extras]\npc_art = 0\n")).pcArt == fsw::game::PcArt::Off);
@@ -295,6 +369,18 @@ static void testPad() {
         kbm::MapToPad(fresh, b, esc, 640, 480, pad);
         CHECK(pad.buttons & kStart);
     }
+    // The same for the mouse's button or the ACTION key that answered a question in the mission: no order until the next press.
+    for (const bool mouse : {true, false}) {
+        kbm::PlayerInput fresh;
+        KbmState held;
+        if (mouse) held.mouseButtons = 1u << 1;
+        else held.setKey(b.keys[kbm::kActionButton][0] < kbm::kMouseBase ? b.keys[kbm::kActionButton][0] : b.keys[kbm::kActionButton][1], true);
+        for (const auto& [state, action] : {std::pair{held, false}, {held, false}, {KbmState{}, false}, {held, true}, {held, true}}) {
+            pad = PadState{};
+            kbm::MapToPad(fresh, b, state, 640, 480, pad);
+            CHECK(bool(pad.buttons & kCross) == action);
+        }
+    }
     // the arrows: the held MOVE_* directions
     k = KbmState{};
     k.setKey(80, true);  // left
@@ -320,8 +406,17 @@ static void testPad() {
     CHECK(pad.lx == 180 && pad.ly == 0x80);
     CHECK(p.pointerX == 325 * 16384 / 640 && p.pointerMoved && p.movementCursorHeld);
     CHECK(!p.movementCursorReleased);
-    // A stationary right click in the first mission HUD frame still provides a pick position.
+    // The right click that closed the pause menu as its Back does not open the cursor when it is let go.
+    kbm::PlayerInput back;
+    for (int frame = 0; frame < 4; ++frame) {
+        k.mouseButtons = frame < 2 ? 1u << 3 : 0;
+        kbm::MapToPad(back, b, k, 640, 480, pad);
+        CHECK(!back.movementCursorHeld && !back.movementCursorReleased);
+    }
+    // A stationary right click after it provides a pick position.
     kbm::PlayerInput fresh;
+    kbm::MapToPad(fresh, b, KbmState{}, 640, 480, pad);
+    k.mouseButtons = 1u << 3;
     k.mouseX = 480;
     k.mouseY = 120;
     k.hasMousePosition = true;
@@ -341,6 +436,7 @@ static void testPad() {
     // A button-only replay can activate the command without claiming a screen position.
     kbm::PlayerInput buttonOnly;
     k = KbmState{};
+    kbm::MapToPad(buttonOnly, b, k, 640, 480, pad);
     k.mouseButtons = 1u << 3;
     kbm::MapToPad(buttonOnly, b, k, 640, 480, pad);
     CHECK(buttonOnly.movementCursorHeld && !buttonOnly.pointerMoved);
@@ -416,6 +512,11 @@ static void testEdgeScroll() {
     kbm::HudTick(0.02f);
     CHECK(mainCamera->azimuth == 0.5f);
     kbm::Player(0).lookMode = true;
+    auto* mission = fsw::game::CHUDCmd::Get();
+    auto* before = mission->state;
+    const uint32_t beforeFlags = mission->flags;
+    mission->state = &fsw::game::CHUDInactiveState::s_Instance;
+    mission->flags |= 1;
     CHECK(kbm::MouseLooks());
     // the PC's camera axes (CInputMapManager::Update 0x1032f1f0 -> CMainCamera::HandleAxes 0x101ffe50): 100 counts
     // at the default sensitivity 0xc0: (144 + 64) x 100 / 256 = 81, x 0.0091552455 the turn; y steps the inclination
@@ -424,14 +525,50 @@ static void testEdgeScroll() {
     kbm::Player(0).lookY = -40;  // up: -32 scaled
     mainCamera->state = 1;
     mainCamera->inclination = 0.0f;
-    kbm::HudTick(0.02f);
-    CHECK(near(mainCamera->stick, 81 * 0.0091552455f, 1e-6f));
-    CHECK(near(mainCamera->inclination, 0.4f * 32 * 0.0091552455f, 1e-6f));
-    CHECK(mainCamera->azimuth == 0.5f);  // the turn is the camera's own (UpdateAngularMotion)
-    const float turn = 81 * 0.0091552455f * 0.75f;  // PC 0x10200450, +0x334 x DAT_106dc784
-    mainCamera->UpdateAngularMotion(.02f);
+    const float turn = 81.25f * 0.0091552455f * 0.75f;  // PC 0x10200450, +0x334 x DAT_106dc784
+    float pendingTurn, pendingTilt;
+    kbm::PendingLook(0, 0, &pendingTurn, &pendingTilt);
+    kbm::CameraTick(0.02f);
     CHECK(near(mainCamera->azimuth, .5f + turn, 1e-6f));
-    CHECK(mainCamera->stick == 0);
+    CHECK(near(mainCamera->inclination, 0.4f * 32.5f * 0.0091552455f, 1e-6f));
+    // what the pictures before the tick showed is what the tick did
+    CHECK(near(pendingTurn, turn, 1e-6f) && near(pendingTilt, mainCamera->inclination, 1e-6f));
+    CHECK(kbm::Look().open && near(kbm::Look().turn, turn, 1e-6f) && near(kbm::Look().tilt, pendingTilt, 1e-6f));
+    // nothing runs on after the counts: no speed left, no pull
+    mainCamera->mouse = true;
+    mainCamera->UpdateAngularMotion(.02f);
+    CHECK(near(mainCamera->azimuth, .5f + turn, 1e-6f) && mainCamera->azimuthVel == 0);
+    mainCamera->mouse = false;
+    // single counts add up (the PC's own division drops them)
+    mainCamera->azimuth = .5f;
+    for (int i = 0; i < 100; ++i) {
+        kbm::Player(0).lookX = 1;
+        kbm::CameraTick(0.02f);
+    }
+    CHECK(near(mainCamera->azimuth, .5f + turn, 1e-5f));
+    {
+        // a lesson's lock on the camera stick holds the mouse too (CHUDCmd::HandleMsg 0x102fda50)
+        auto* scripts = fsw::script::CScriptManager::Get();
+        scripts->LockInput(fsw::script::kActRightStick, true);
+        mainCamera->azimuth = .5f;
+        kbm::Player(0).lookX = 100;
+        kbm::CameraTick(0.02f);
+        CHECK(mainCamera->azimuth == .5f && !kbm::Look().open && kbm::Player(0).lookX == 0);
+        scripts->LockAll(false);
+        // a picture between ticks: the soldiers blended, the mouse's own turn as new as it is
+        fsw::game::OrbitPose a, b;
+        a.radius = b.radius = 2, a.vertical = b.vertical = a.lookHeight = b.lookHeight = .6f;
+        a.lookatDist = b.lookatDist = a.lookatDist2 = b.lookatDist2 = 3;
+        a.minInclination = b.minInclination = -.8f, a.maxInclination = b.maxInclination = .54f;
+        b.reference = b.viewed = {1, 0, 0};
+        a.azimuth = 3.1f, b.azimuth = -3.1f;  // across the seam: .0832 on
+        fsw::game::OrbitPose want = b;
+        want.reference = want.viewed = {.5f, 0, 0};
+        want.azimuth = 3.1f + .0415927f + .2f, want.inclination = .54f;
+        const auto got = fsw::game::late::Place(a, b, .5f, .2f, 5), exact = want.Matrix();
+        for (int i = 0; i < 4; ++i)
+            for (int j = 0; j < 3; ++j) CHECK(near(got.m[i][j], exact.m[i][j], 1e-5f));
+    }
     mainCamera->PostUpdate();
     mainCamera->azimuth = .5f;
     mainCamera->inclination = 0;
@@ -444,11 +581,13 @@ static void testEdgeScroll() {
         kbm::Player(0).lookX = 100;
         kbm::Player(0).lookY = -40;
         mainCamera->inclination = 0;
-        kbm::HudTick(.02f);
-        CHECK(mainCamera->stick < 0);
+        mainCamera->azimuth = .5f;
+        kbm::CameraTick(.02f);
+        CHECK(mainCamera->azimuth < .5f);
         CHECK(overrideY == 0 ? mainCamera->inclination > 0 : mainCamera->inclination < 0);
     }
     SetGameOptions(savedOptions);
+    mainCamera->azimuth = .5f;
     mainCamera->inclination = 0;
     kbm::PlayerBindings().mouseInvertY = 1;
     fsw::input::KbmState mouse;
@@ -459,23 +598,25 @@ static void testEdgeScroll() {
         mouse.mouseY = -count * 2 / 5;
         kbm::MapToPad(kbm::Player(), kbm::PlayerBindings(), mouse, 5120, 1440, lookPad);
     }
-    kbm::HudTick(1.f / 60);
-    mainCamera->UpdateAngularMotion(1.f / 60);
+    kbm::CameraTick(1.f / 60);
     CHECK(near(mainCamera->azimuth, .5f + turn, 1e-6f));
-    CHECK(near(mainCamera->inclination, -.4f * 32 * .0091552455f, 1e-6f));
+    CHECK(near(mainCamera->inclination, -.4f * 32.5f * .0091552455f, 1e-6f));
     CHECK(kbm::Player().lookX == 0 && kbm::Player().lookY == 0);
     kbm::Player().lookX = 100;
     kbm::PlayerBindings().cameraSensitivity = 0;
-    kbm::HudTick(.02f);
-    CHECK(near(mainCamera->stick, 25 * .0091552455f, 1e-6f));
+    mainCamera->azimuth = .5f;
+    kbm::CameraTick(.02f);
+    CHECK(near(mainCamera->azimuth, .5f + .75f * 25 * .0091552455f, 1e-6f));
     kbm::PlayerBindings().Reset();
     kbm::Player(0).lookX = kbm::Player(0).lookY = 0;
     kbm::Player(0).moveH = -1;  // a held arrow key: int(450 x dt) = 9 counts, scaled 7
-    kbm::HudTick(0.02f);
-    CHECK(near(mainCamera->stick, -7 * 0.0091552455f, 1e-6f));
+    mainCamera->azimuth = .5f;
+    kbm::CameraTick(0.02f);
+    CHECK(near(mainCamera->azimuth, .5f - .75f * 7 * 0.0091552455f, 1e-6f));
+    CHECK(kbm::Look().open && kbm::Look().turn == 0);  // (blended between the ticks, not the mouse's)
     kbm::Player(0).moveH = 0;
-    kbm::HudTick(0.02f);
-    CHECK(mainCamera->stick == 0.0f);
+    kbm::CameraTick(0.02f);
+    CHECK(near(mainCamera->azimuth, .5f - .75f * 7 * 0.0091552455f, 1e-6f));
     mainCamera->state = 0;
     kbm::Player(0).lookMode = false;
     {
@@ -539,7 +680,7 @@ static void testEdgeScroll() {
                     if (!kind) hud->state = &fsw::game::CHUDTeamTargetingState::s_Instance;
                     mainCamera->inclination = 0;
                     kbm::Player().lookY = dy;
-                    kbm::HudTick(.02f);
+                    kbm::CameraTick(.02f);
                     CHECK(mainCamera->inclination * rise > 0);
                 }
                 tc->active = false;
@@ -557,13 +698,20 @@ static void testEdgeScroll() {
     mainCamera->physics.matrix.m[0][1] = 0.6f;
     mainCamera->physics.matrix.m[0][2] = 0.8f;
     tc->Update(.02f);
-    // Zero_atan2 uses the engine's rational approximation, so pitch is .75 / (1 + .28 * .75^2).
-    CHECK(near(tc->box.dir.z, .797324f, .00001f) && near(tc->box.dir.y, .603552f, .00001f));
+    CHECK(near(tc->box.dir.z, .8f, .00001f) && near(tc->box.dir.y, .6f, .00001f));
+    // the soldier's own aim too, without a nudge back
+    hud->state = &fsw::game::CHUDSoldierTargetingState::s_Instance;
+    tc->kind = 3;
+    mainCamera->physics.matrix.m[0][2] = -0.8f;
+    const float held = mainCamera->azimuth;
+    tc->Update(.02f);
+    CHECK(near(tc->box.dir.z, -.8f, .00001f) && mainCamera->azimuth == held);
+    mainCamera->physics.matrix.m[0][2] = 0.8f;
     hud->state = &fsw::game::CHUDTeamTargetingState::s_Instance;
     tc->kind = 0;
     mainCamera->physics.matrix.m[0][2] = -0.8f;
     tc->Update(.02f);
-    CHECK(near(tc->box.dir.z, -.797324f, .00001f));
+    CHECK(near(tc->box.dir.z, -.8f, .00001f));
     hud->state = &fsw::game::CHUDGrenadeState::s_Instance;
     tc->active = false;
     tc->kind = 0;
@@ -588,7 +736,21 @@ static void testEdgeScroll() {
         kbm::MapToPad(q, b, k, width, 480, pad);
         CHECK(q.pointerX == (width / 2 + 75) * 16384 / width);
     }
+    // FACING turns the team in team view (R3) and sets the facing at the destination with the cursor open (L3)
+    for (const bool cursor : {false, true}) {
+        hud->state = &fsw::game::CHUDInactiveState::s_Instance;
+        if (cursor) hud->state = &fsw::game::CHUDMoveCursorState::s_Instance;
+        kbm::PlayerInput q;
+        fsw::input::KbmState k;
+        fsw::input::PadState pad;
+        kbm::MapToPad(q, kbm::Bindings::Defaults(), k, 640, 480, pad);
+        k.setKey(kbm::KeyFromName("F"), true);
+        kbm::MapToPad(q, kbm::Bindings::Defaults(), k, 640, 480, pad);
+        CHECK(pad.buttons == (cursor ? fsw::input::kL3 : fsw::input::kR3));
+    }
     hud->state = saved;
+    mission->state = before;
+    mission->flags = beforeFlags;
     kbm::SetMissionHud(false);
 }
 
@@ -668,6 +830,8 @@ int main(int argc, char** argv) {
         testDefaults();
         testRebind();
         testIni();
+    testPortKeys();
+    testSettingsFile();
         testPad();
         testPointerDirection();
         testEdgeScroll();

@@ -40,6 +40,7 @@ class CAISoldier;
 class CProp;
 class CCoverZone;
 struct CSceneLight;
+namespace rifle { struct Shown; }
 class CAnimProp;
 
 class CWeapon {
@@ -96,6 +97,7 @@ public:
         CSceneLight* Get() const;
         void Drop();  // the held reference released (~CWeapon 0x136e28, FireBulletFX on a hidden / culled weapon)
     } muzzleLight;
+    const rifle::Shown* ShownInHands() const;  // (a headset's player holds it himself)
     // FireBulletFX 0x138338 after FireGun: a hidden or culled weapon (ZeroObject +0x18 bits 32 / 33 / 35) lets its
     // light go; otherwise the held light is put at the muzzle and started again (time 0, placed once), or a new
     // CreateDynamicLight at the muzzle is held: soldiers (GetVehiclePtr 0) colour (1, 0.6, 0.2) radius 1.75 life
@@ -103,6 +105,12 @@ public:
     static void MuzzleLight(LightHandle& held, const scene::Vec3& muzzle, bool vehicle, bool hiddenOrCulled);
     // the weapon object hidden (flag 2 / 11) or outside the last drawn view (UpdateObjects' cull bits)
     static bool HiddenOrCulled(ZeroWorld* w, int node);
+    // CHumanScript::AddWound 0x2e18b0: a script kills a man of the other sides, who counts as his own shooter
+    static void ScriptedHit(CAISoldier& target);
+    // BulletHit 0x1395f8 after the damage message: outside the lessons blood at the hit body part, away from `from`
+    // (the shooter's muzzle; nullptr, an explosion: the camera). `impact` (flag 2): with the round's sound and effect.
+    static void Bleed(const CAISoldier& target, int part, int damage, const scene::Vec3* from = nullptr,
+                      bool impact = false);
     // 0x1399b8. The caller supplies whether the undistorted ray crosses smoke.
     scene::Vec3 DistortBullet(const scene::Vec3& from, const scene::Vec3& to, float variance,
                               bool throughSmoke) const;
@@ -177,7 +185,7 @@ private:
     void HitSoldier(const scene::Vec3& origin, const scene::Vec3& aim, CAISoldier& target,
                     CAISoldier* shooter, bool tracers, bool playEffects);
     // BulletHit 0x1395f8 (the wound and body part rolls, the damage state); the body part (+0x174)
-    int BulletHit(CAISoldier& target, CAISoldier* shooter);
+    int BulletHit(CAISoldier& target, CAISoldier* shooter, const scene::Vec3& origin);
     // FireBulletFX 0x138338 for a hit soldier: the round ends at the hit bone
     void HitSoldierEffects(const scene::Vec3& origin, const scene::Vec3& aim, CAISoldier& target, int part,
                            bool tracers);

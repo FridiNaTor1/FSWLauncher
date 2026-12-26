@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "assets/vfs.h"
+#include "assets/fallback.h"
 #include "assets/writer.h"
 #include "bolt/mmifile.h"
 #include "platform/iso9660.h"
@@ -153,7 +154,18 @@ int main() {
         CHECK(std::find(names.begin(), names.end(), "assets") != names.end());
         uint8_t key[32] = {0xab};
         CHECK(assets::HasAssets(assets::kTextureOverride) && assets::FindAsset(assets::kTextureOverride, key).size() == 8);
-        key[0] = 0;
+        {
+            assets::ScopedAssetFallback local(assets::kTextureOverride, [](const uint8_t* id) {
+                return std::vector<uint8_t>{id[0]};
+            });
+            CHECK(assets::FindAsset(assets::kTextureOverride, key).size() == 8);
+            key[0] = 0;
+            CHECK(assets::FindAsset(assets::kTextureOverride, key) == std::vector<uint8_t>{0});
+            CHECK(assets::FindAsset(assets::kSoundOverride, key).empty());
+            assets::SetOverridesEnabled(false);
+            CHECK(assets::FindAsset(assets::kTextureOverride, key).empty());
+            assets::SetOverridesEnabled(true);
+        }
         CHECK(assets::FindAsset(assets::kTextureOverride, key).empty());
         // A damaged override build: the base packages alone (the game keeps running on the original assets).
         {

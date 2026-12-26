@@ -3,7 +3,7 @@
 // A small INI document for the settings files (launcher/launcher_settings.h): sections, "key = value" lines,
 // whole-line comments (";" or "#"), case-insensitive section and key lookup, the order of the file kept. Reading never
 // fails: a line that is not a section, a key or a comment is skipped. Text is UTF-8 (a BOM is skipped); line ends are
-// LF or CRLF. Writing goes through a temporary file and an atomic replace (fs_util.h atomicReplace).
+// LF or CRLF. Writing goes through a temporary file and an atomic replace (whole_file.h).
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -14,10 +14,7 @@
 #include <string_view>
 #include <system_error>
 #include <vector>
-#include "fs_util.h"
-#ifdef __vita__
-#include "platform/vita_storage.h"
-#endif
+#include "whole_file.h"
 
 namespace fsw::ini {
 namespace fs = std::filesystem;
@@ -207,32 +204,11 @@ inline bool readFile(const fs::path& file, std::string& out) {
     return !in.bad();
 }
 
-// Writes <file>.tmp, flushes it, then replaces <file>. Creates the parent folder.
+// Whole or not at all (whole_file.h). Creates the parent folder.
 inline bool writeFileAtomic(const fs::path& file, std::string_view text) {
     std::error_code ec;
     if (file.has_parent_path()) fs::create_directories(file.parent_path(), ec);
     if (ec) return false;
-    fs::path temporary = file;
-    temporary += ".tmp";
-    {
-        std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
-        if (!out) return false;
-        out.write(text.data(), std::streamsize(text.size()));
-        out.flush();
-        if (!out) {
-            out.close();
-            fs::remove(temporary, ec);
-            return false;
-        }
-    }
-#ifdef __vita__
-    if (!vita::replace(temporary, file)) {
-#else
-    if (!atomicReplace(temporary, file)) {
-#endif
-        fs::remove(temporary, ec);
-        return false;
-    }
-    return true;
+    return writeWholeFile(file, text.data(), text.size());
 }
 } // namespace fsw::ini

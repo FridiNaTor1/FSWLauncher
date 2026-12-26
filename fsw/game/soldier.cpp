@@ -1,3 +1,4 @@
+#include "dev_switch.h"
 #include "platform/frame_profile.h"
 // The humans' animation runtime (C:/FSW/FSW/Objects/Soldiers/CHuman.cpp, CSoldier.cpp; SLES_531.14): the animation
 // queue (CHuman::CAnim nodes), the root motion, and CSoldier's state machine (SkipIdles / ProcessIdle /
@@ -256,6 +257,7 @@ void CHuman::ApplyAnimation(float time) {
     HumanAnim& h = queue.front();
     if (h.time == 0.0f) {
         if (0.0f < h.inBlend) {
+            EvaluateVisualPose();
             oldPose = pose;
             oldVisualPose = visualPose;
         }
@@ -524,8 +526,8 @@ void CSoldier::PlayDamage() {
     CreateTransition(idle, idle, 0, 0, 0.0f, 0.0f);
 }
 
-void CSoldier::ApplyDamageState(int damageState) {
-    if (invincible || ProtectedByDeveloper(aiSoldier) || damageState == bodyState) return;
+void CSoldier::ApplyDamageState(int damageState, bool scripted) {
+    if ((!scripted && (invincible || ProtectedByDeveloper(aiSoldier))) || damageState == bodyState) return;
     if (damageState == 4 || damageState == 6) {
         SoldierUnEqipCrewServe();
         ReleaseRadio();
@@ -606,7 +608,7 @@ bool CSoldier::QueueCustomAnim(const char* name, int from, int to, bool blendIn,
 // 0x11cb70: schedule the burst from the live weapon rate, then discharge the first round immediately.
 bool CSoldier::FireGun(float pause, const Vec3& aim, int burst, int firing, CAISoldier* target, bool blind,
                        const CVehicle* vehicleTarget) {
-    static const bool devRounds = std::getenv("FSW_DEV_ROUNDS") != nullptr;  // dev only: each call (firehook.py's G)
+    static const bool devRounds = fsw::DevSwitch("FSW_DEV_ROUNDS") != nullptr;  // dev only: each call (firehook.py's G)
     if (devRounds && aiSoldier)
         MMI::BootLog("fire: v=%u shooter %08x burst %d firing %d target %08x blind %d bullet %d", unsigned(MMI::BOLTVBlankCount),
                      aiSoldier->name, burst, firing,
@@ -764,6 +766,14 @@ void CSoldier::SetTweakDirection(int point, const Vec3& dir, float speed) {
 
 void CSoldier::ClearTweakDirection() {
     if (!bTurnTweak) bClearTweaks = true;
+}
+
+// Where the weapon points: the body's angle and the aim tweak (a turned head stays level).
+Vec3 CSoldier::GetCurTweakDirection() const {
+    const float yaw = curAngle + hTweak * kQuarterPi;
+    const float pitch = bHead ? 0.0f : vTweak * kQuarterPi;
+    const float level = Cos(pitch);
+    return {Sin(yaw) * level, Sin(pitch), Cos(yaw) * level};
 }
 
 bool CSoldier::IsTweakCleared() const {
@@ -934,15 +944,16 @@ int CSoldier::GrabRPGRound(int parent, int* model) const {
     return round;
 }
 
-static void DropRound(ZeroWorld* world, int& round, int& model) {
-    if (world && round >= 0) CSceneManager::Get()->ReturnClone(*world, model, round);
+// `goesOn`: the next one is this one still (CSceneManager::ReturnClone)
+static void DropRound(ZeroWorld* world, int& round, int& model, bool goesOn = false) {
+    if (world && round >= 0) CSceneManager::Get()->ReturnClone(*world, model, round, goesOn);
     round = model = -1;
 }
 
 // 0x11e1b0. The RPG reload (FireGun's firing 0) grabs a round into the left hand; a round still held goes first.
 void CSoldier::GrabGrenade() {
     if (!world) return;
-    DropRound(world, held, heldModel);
+    DropRound(world, held, heldModel, true);
     held = GrabRPGRound(world->Find(node, CalcStrCRC("Left_Grab_Bone")), &heldModel);
 }
 
@@ -955,7 +966,7 @@ void CSoldier::GrabHandGrenade() {
     if (!master || master->node < 0 || effectors[2] < 0) return;
     if (heldGrenade >= 0) {
         const auto at = world->World(heldGrenade).Translation();
-        CSceneManager::Get()->ReturnClone(*world, heldGrenadeModel, heldGrenade);
+        CSceneManager::Get()->ReturnClone(*world, heldGrenadeModel, heldGrenade, true);
         CAIManager::Get()->ReleaseGrenade(at, heldGrenadeItem, {}, world, -1, {}, aiSoldier);
     }
     heldGrenade = CSceneManager::Get()->AcquireClone(*world, master->node);
@@ -1022,7 +1033,7 @@ void CSoldier::UseRPG() {
     if (weapon.loaded < 0 || !world) return;
     const Vec3 origin = world->World(weapon.loaded).Translation();
     const int model = weapon.loadedModel;
-    DropRound(world, weapon.loaded, weapon.loadedModel);
+    DropRound(world, weapon.loaded, weapon.loadedModel, true);
     CAIManager::Get()->ReleaseRPG(origin, weapon.target * 5.0f, world, model, aiSoldier);
 }
 
@@ -1070,7 +1081,7 @@ void CSoldier::HandleEvent(uint32_t id, uint32_t arg) {
     }
     if (id == 0xd556a2cau && pendingToss) {  // Grenade_Toss
         // the grabbed grenade leaves the hand: the projectile below is the one in flight
-        if (heldGrenade >= 0 && world) CSceneManager::Get()->ReturnClone(*world, heldGrenadeModel, heldGrenade);
+        if (heldGrenade >= 0 && world) CSceneManager::Get()->ReturnClone(*world, heldGrenadeModel, heldGrenade, true);
         heldGrenade = heldGrenadeModel = -1;
         heldGrenadeItem = 0;
         const auto origin = tossFromHand && world && effectors[2] >= 0 ? world->World(effectors[2]).Translation()
@@ -1102,6 +1113,7 @@ void CSoldier::HandleEvent(uint32_t id, uint32_t arg) {
         PlaceGrenade();
         return;
     case 0x654d5405u:  // SoldierReload 0x11e4e0: the reload's sound on the soldier's own source
+        if (weapons[0] && weapons[0]->ShownInHands()) return;  // (his player hears what his own hands do)
         if (CSoundEngine::Get()->IsSetUp()) CSoundEngine::Get()->PlayOn(GetSoundSource(), 0x4adb0951u);
         return;
     }
@@ -2108,6 +2120,223 @@ bool CSoldier::TriggerAnimation(int trigger, const Vec3* secondaryTarget) {
     return true;
 }
 
+void CSoldier::EvaluateBones(const PoseInputs& in, std::vector<BonePose>& pose, std::vector<BonePose>& oldPose) const {
+    const SoldierTables& T = *tables;
+    const HumanAnim& h = in.head;
+    const HumanAnim* next = in.next.anim ? &in.next : nullptr;
+    const scene::Animation *tweakA = in.tweakA, *tweakB = in.tweakB, *shootAnim = in.shoot, *hitAnim = in.hit;
+    const float tweakT = in.tweakT, tweakBW = in.tweakBW, shootT = in.shootT, hitT = in.hitT;
+    const int n = int(set->bones.size());
+    if (pose.size() != size_t(n)) pose.resize(size_t(n));
+    if (oldPose.size() != size_t(n)) oldPose.resize(size_t(n), BonePose{{0, 0, 0}, {0, 0, 0, 1}});
+    for (int i = 1; i < n; ++i) {
+        if (in.far && T.lodBones[size_t(i)]) {
+            pose[size_t(i)].pos = set->bones[size_t(i)].pos;
+            pose[size_t(i)].rot = set->bones[size_t(i)].rot;
+            continue;
+        }
+        Vec3 P;
+        Quat R;
+        Sample(h, i, h.time / h.duration, &P, &R);
+        const int bone = size_t(i) < bones.size() ? bones[size_t(i)] : -1;
+        const uint32_t bname = bone >= 0 && world ? set->bones[size_t(i)].nameCrc : 0;  // (SetupBones found it by this)
+        const bool grab = bone >= 0 && (bname == kRightGrabBone || bname == kLeftGrabBone);
+        if (!grab) {
+            if (!in.headTweak && h.mode != HumanAnim::MOVE) {
+                if (tweakA) {
+                    const scene::AnimTrack& ta = tweakA->tracks[size_t(i)];
+                    Vec3 tp = scene::TrackPosition(ta, tweakT);
+                    Quat tr = scene::TrackRotation(ta, tweakT);
+                    if (tweakB) {
+                        const scene::AnimTrack& tb = tweakB->tracks[size_t(i)];
+                        const Vec3 bp = scene::TrackPosition(tb, tweakT);
+                        const Quat br = scene::TrackRotation(tb, tweakT);
+                        tp = Lerp(tp, bp, tweakBW);
+                        tr = scene::Interpolate(tr, br, tweakBW);
+                    }
+                    Vec3 rp;
+                    Quat rr;
+                    Sample(h, i, 0.0f, &rp, &rr);
+                    if (i == 1 && h.mode == HumanAnim::IDLE && 0.0f < h.blend) {
+                        const Vec3 p2 = scene::TrackPosition(h.anim2.anim->tracks[size_t(i)], 0.0f);
+                        const Vec3 p1 = scene::TrackPosition(h.anim.anim->tracks[size_t(i)], 0.0f);
+                        tp.z = tp.z + (p2.z - p1.z) * h.blend;
+                        tp.x = tp.x + (p2.x - p1.x) * h.blend;
+                        tp.y = tp.y + (p2.y - p1.y) * h.blend;
+                    }
+                    AddLayer(&P, &R, rp, rr, tp, tr);
+                }
+            } else if (tweakA) {
+                const scene::AnimTrack& ta = tweakA->tracks[size_t(i)];
+                AddLayer(&P, &R, scene::TrackPosition(ta, 0.5f), scene::TrackRotation(ta, 0.5f),
+                         scene::TrackPosition(ta, tweakT), scene::TrackRotation(ta, tweakT));
+            }
+        }
+        if (shootAnim) {
+            const scene::AnimTrack& o = shootAnim->tracks[size_t(i)];
+            AddLayer(&P, &R, scene::TrackPosition(o, 0.0f), scene::TrackRotation(o, 0.0f),
+                     scene::TrackPosition(o, shootT), scene::TrackRotation(o, shootT));
+        }
+        if (hitAnim) {
+            const scene::AnimTrack& o = hitAnim->tracks[size_t(i)];
+            AddLayer(&P, &R, scene::TrackPosition(o, 0.0f), scene::TrackRotation(o, 0.0f),
+                     scene::TrackPosition(o, hitT), scene::TrackRotation(o, hitT));
+        }
+        // the fade in from the saved pose over a quarter of the blend time (or the saved pose follows)
+        if (h.inBlend <= 0.0f) {
+            oldPose[size_t(i)] = {P, R};
+        } else {
+            const float f = h.time / (h.inBlend * 0.25f);
+            if (f < 1.0f) {
+                const BonePose& o = oldPose[size_t(i)];
+                const float u = 1.0f - f;
+                P = {P.x * f + o.pos.x * u, P.y * f + o.pos.y * u, P.z * f + o.pos.z * u};
+                R = scene::Interpolate(o.rot, R, f);
+            }
+        }
+        // the fade out into the next node's first frame
+        if (0.0f < h.outBlend && next) {
+            const float f = (h.duration - h.time) / (h.outBlend * 0.25f);
+            if (f < 1.0f) {
+                const scene::AnimTrack& na = next->anim.anim->tracks[size_t(i)];
+                Vec3 np;
+                Quat nr;
+                if (!next->anim2 || next->blend <= 0.0f) {
+                    np = scene::TrackPosition(na, 0.0f);
+                    nr = scene::TrackRotation(na, 0.0f);
+                } else {
+                    const scene::AnimTrack& nb = next->anim2.anim->tracks[size_t(i)];
+                    const float w = next->blend;
+                    const Vec3 a0 = scene::TrackPosition(na, 0.0f);
+                    const Vec3 b0 = scene::TrackPosition(nb, 0.0f);
+                    np = {a0.x * (1.0f - w) + b0.x * w, a0.y * (1.0f - w) + b0.y * w, a0.z * (1.0f - w) + b0.z * w};
+                    nr = scene::Interpolate(scene::TrackRotation(na, 0.0f), scene::TrackRotation(nb, 0.0f), w);
+                }
+                const float u = 1.0f - f;
+                P = {P.x * f + np.x * u, P.y * f + np.y * u, P.z * f + np.z * u};
+                R = scene::Interpolate(nr, R, f);
+            }
+        }
+        pose[size_t(i)] = {P, R};
+    }
+
+    // ---- the left arm onto the gun: "sld1_lf_wrist_IK" (a child of the gun joint) is the wrist's target; the
+    // shoulder and elbow turn in the arm's plane (the law of cosines), then the shoulder turns the plane onto it
+    if (T.iIK > 0 && T.iGun > 0 && T.iClav > 0 && T.iShoulder > 0 && T.iElbow > 0 && T.iWrist > 0) {
+        Vec3 ik = pose[size_t(T.iIK)].pos;
+        if (in.lowGrip) {
+            ik.z = ik.z + -0.002f;
+            ik = {ik.x + 0.0f, ik.y + -0.035f, ik.z};
+        }
+        const scene::Mat4 mg = scene::PoseMatrix(pose[size_t(T.iGun)].rot, pose[size_t(T.iGun)].pos);
+        const Vec3 w = scene::TransformPoint(ik, mg);
+        // into the clavicle's frame: conj(q) v q
+        const Quat qc = pose[size_t(T.iClav)].rot;
+        const Vec3 v = w - pose[size_t(T.iClav)].pos;
+        const Quat tq = Mul(Mul(Conj(qc), Quat{v.x, v.y, v.z, 0.0f}), qc);
+        const Vec3 target{tq.x, tq.y, tq.z};
+        const scene::Mat4 ms = scene::PoseMatrix(pose[size_t(T.iShoulder)].rot, pose[size_t(T.iShoulder)].pos);
+        const scene::Mat4 me = scene::PoseMatrix(pose[size_t(T.iElbow)].rot, pose[size_t(T.iElbow)].pos);
+        const scene::Mat4 mes = scene::Mul(me, ms);
+        const Vec3 wrist = scene::TransformPoint(pose[size_t(T.iWrist)].pos, mes);
+        const Vec3 dw = target - wrist;
+        if (0.001f < Len(dw)) {
+            const Vec3 S = ms.Row(3), E = mes.Row(3);
+            const Vec3 upper = E - S;      // shoulder -> elbow
+            const Vec3 fore = wrist - E;   // elbow -> wrist
+            const Vec3 reach = wrist - S;  // shoulder -> wrist
+            Vec3 nrm{upper.y * fore.z - upper.z * fore.y, upper.z * fore.x - upper.x * fore.z,
+                     upper.x * fore.y - upper.y * fore.x};
+            {
+                const float l = Len(nrm);
+                const float inv = l != 0.0f ? 1.0f / l : 0.0f;
+                nrm = nrm * inv;
+            }
+            const float pr = Dot(dw, nrm);
+            const Vec3 tPlane = target - nrm * pr;  // the target in the arm's plane
+            const Vec3 toT = target - S;
+            Vec3 u = tPlane - S;
+            {
+                const float l = Len(u);
+                const float inv = l != 0.0f ? 1.0f / l : 0.0f;
+                u = u * inv;
+            }
+            const float lc = Len(reach);
+            float swing = SafeAcos(Dot(reach, u) / lc);
+            const float la = Len(upper), lb = Len(fore), lt = Len(toT);
+            const float la2 = la * la, lb2 = lb * lb, la2x = la + la, lc2 = lc * lc;
+            const float sum = la2 + lb2, den = la2x * lb;
+            const float elbowNow = SafeAcos((sum - lc2) / den);
+            const float elbowNew = SafeAcos((sum - lt * lt) / den);
+            const float shNow = SafeAcos(((la2 + lc2) - lb2) / (la2x * lc));
+            const float shNew = SafeAcos(((la2 + lt * lt) - lb2) / (la2x * lt));
+            if ((reach.y * u.z - reach.z * u.y) * nrm.x + (reach.z * u.x - reach.x * u.z) * nrm.y +
+                    (reach.x * u.y - reach.y * u.x) * nrm.z <
+                0.0f)
+                swing = -swing;
+            // the plane's normal in the shoulder's frame (its matrix's rows)
+            const Vec3 nl{Dot(nrm, ms.Row(0)), Dot(nrm, ms.Row(1)), Dot(nrm, ms.Row(2))};
+            const float as = ((swing + shNow) - shNew) * 0.5f;
+            const float ss = Sin(as), cs = Cos(as);
+            Quat& rs = pose[size_t(T.iShoulder)].rot;
+            rs = Mul(rs, Quat{nl.x * ss, nl.y * ss, nl.z * ss, cs});
+            const float ae = (elbowNow - elbowNew) * 0.5f;
+            const float se = Sin(ae), ce = Cos(ae);
+            Quat& re = pose[size_t(T.iElbow)].rot;
+            re = Mul(re, Quat{nl.x * se, nl.y * se, nl.z * se, ce});
+            // out of the plane: the shoulder turns the reach from the in-plane target to the target
+            const float off = SafeAcos(Dot(toT, u) / lt);
+            if (0.0001f < std::fabs(-off)) {
+                Vec3 ax{toT.y * u.z - toT.z * u.y, toT.z * u.x - toT.x * u.z, toT.x * u.y - toT.y * u.x};
+                const float l = Len(ax);
+                const float inv = l != 0.0f ? 1.0f / l : 0.0f;
+                ax = ax * inv;
+                const Vec3 al{Dot(ax, ms.Row(0)), Dot(ax, ms.Row(1)), Dot(ax, ms.Row(2))};
+                const float ao = -off * 0.5f;
+                const float so = Sin(ao), co = Cos(ao);
+                rs = Mul(rs, Quat{al.x * so, al.y * so, al.z * so, co});
+            }
+        }
+    }
+}
+
+void CSoldier::EvaluateVisualPose() {
+    if (!visualDue) return;
+    visualDue = false;
+    PoseInputs& in = visualInputs;
+    for (const scene::Animation** clip : {&in.head.anim.anim, &in.head.anim2.anim, &in.next.anim.anim,
+                                          &in.next.anim2.anim, &in.tweakA, &in.tweakB, &in.shoot, &in.hit})
+        *clip = set->Visual(*clip);
+    EvaluateBones(in, visualPose, oldVisualPose);
+}
+
+void CHuman::PrepareDrawing() {
+    if (animHead) animHead->PrepareDrawing();
+}
+
+// The update has put the simulation's pose into the bones and measured the box around it (UpdateBound), and the scene
+// culls the human by that box. One who hangs on another object is drawn with that object.
+bool CHuman::OutOfView(scene::Scene& sc) const {
+    if (node < 0 || sc.nodes[size_t(node)].parent >= 0) return false;
+    scene::SceneObject own;
+    own.node = node;
+    return !sc.ObjectVisible(own);
+}
+
+void CSoldier::PrepareDrawing() {
+    EvaluateVisualPose();
+    CHuman::PrepareDrawing();
+}
+
+void CHuman::EvaluateDrawing() {
+    if (animHead) animHead->EvaluateDrawing();
+}
+
+void CSoldier::EvaluateDrawing() {
+    EvaluateVisualPose();
+    CHuman::EvaluateDrawing();
+}
+
 void CSoldier::Tick(float dtIn) {
     fsw::profile::Scope timer(fsw::profile::Soldier);
     if (!tables || queue.empty()) return;
@@ -2235,196 +2464,19 @@ void CSoldier::Tick(float dtIn) {
     }
 
     // ---- the bones (1 .. n - 1; bone 0 is the root motion)
-    const HumanAnim* next = queue.size() > 1 ? &*std::next(queue.begin()) : nullptr;
-    // Both poses share the queue clock, tweak weights and overlay timing. Only
-    // the sampled clips and the previous pose used for the fade differ.
-    auto evaluate = [&](std::vector<BonePose>& pose, std::vector<BonePose>& oldPose,
-                        const HumanAnim& h, const HumanAnim* next, const scene::Animation* tweakA,
-                        const scene::Animation* tweakB, const scene::Animation* shootAnim,
-                        const scene::Animation* hitAnim) {
-        const int n = int(set->bones.size());
-        if (pose.size() != size_t(n)) pose.resize(size_t(n));
-        if (oldPose.size() != size_t(n)) oldPose.resize(size_t(n), BonePose{{0, 0, 0}, {0, 0, 0, 1}});
-        for (int i = 1; i < n; ++i) {
-            if (far && T.lodBones[size_t(i)]) {
-                pose[size_t(i)].pos = set->bones[size_t(i)].pos;
-                pose[size_t(i)].rot = set->bones[size_t(i)].rot;
-                continue;
-            }
-            Vec3 P;
-            Quat R;
-            Sample(h, i, h.time / h.duration, &P, &R);
-            const int bone = size_t(i) < bones.size() ? bones[size_t(i)] : -1;
-            const uint32_t bname = bone >= 0 && world ? world->NodeAt(bone).nameCrc : 0;
-            const bool grab = bone >= 0 && (bname == kRightGrabBone || bname == kLeftGrabBone);
-            if (!grab) {
-                if (!bHead && h.mode != HumanAnim::MOVE) {
-                    if (tweakA) {
-                        const scene::AnimTrack& ta = tweakA->tracks[size_t(i)];
-                        Vec3 tp = scene::TrackPosition(ta, tweakT);
-                        Quat tr = scene::TrackRotation(ta, tweakT);
-                        if (tweakB) {
-                            const scene::AnimTrack& tb = tweakB->tracks[size_t(i)];
-                            const Vec3 bp = scene::TrackPosition(tb, tweakT);
-                            const Quat br = scene::TrackRotation(tb, tweakT);
-                            tp = Lerp(tp, bp, tweakBW);
-                            tr = scene::Interpolate(tr, br, tweakBW);
-                        }
-                        Vec3 rp;
-                        Quat rr;
-                        Sample(h, i, 0.0f, &rp, &rr);
-                        if (i == 1 && h.mode == HumanAnim::IDLE && 0.0f < h.blend) {
-                            const Vec3 p2 = scene::TrackPosition(h.anim2.anim->tracks[size_t(i)], 0.0f);
-                            const Vec3 p1 = scene::TrackPosition(h.anim.anim->tracks[size_t(i)], 0.0f);
-                            tp.z = tp.z + (p2.z - p1.z) * h.blend;
-                            tp.x = tp.x + (p2.x - p1.x) * h.blend;
-                            tp.y = tp.y + (p2.y - p1.y) * h.blend;
-                        }
-                        AddLayer(&P, &R, rp, rr, tp, tr);
-                    }
-                } else if (tweakA) {
-                    const scene::AnimTrack& ta = tweakA->tracks[size_t(i)];
-                    AddLayer(&P, &R, scene::TrackPosition(ta, 0.5f), scene::TrackRotation(ta, 0.5f),
-                             scene::TrackPosition(ta, tweakT), scene::TrackRotation(ta, tweakT));
-                }
-            }
-            if (shootAnim) {
-                const scene::AnimTrack& o = shootAnim->tracks[size_t(i)];
-                AddLayer(&P, &R, scene::TrackPosition(o, 0.0f), scene::TrackRotation(o, 0.0f),
-                         scene::TrackPosition(o, shootT), scene::TrackRotation(o, shootT));
-            }
-            if (hitAnim) {
-                const scene::AnimTrack& o = hitAnim->tracks[size_t(i)];
-                AddLayer(&P, &R, scene::TrackPosition(o, 0.0f), scene::TrackRotation(o, 0.0f),
-                         scene::TrackPosition(o, hitT), scene::TrackRotation(o, hitT));
-            }
-            // the fade in from the saved pose over a quarter of the blend time (or the saved pose follows)
-            if (h.inBlend <= 0.0f) {
-                oldPose[size_t(i)] = {P, R};
-            } else {
-                const float f = h.time / (h.inBlend * 0.25f);
-                if (f < 1.0f) {
-                    const BonePose& o = oldPose[size_t(i)];
-                    const float u = 1.0f - f;
-                    P = {P.x * f + o.pos.x * u, P.y * f + o.pos.y * u, P.z * f + o.pos.z * u};
-                    R = scene::Interpolate(o.rot, R, f);
-                }
-            }
-            // the fade out into the next node's first frame
-            if (0.0f < h.outBlend && next) {
-                const float f = (h.duration - h.time) / (h.outBlend * 0.25f);
-                if (f < 1.0f) {
-                    const scene::AnimTrack& na = next->anim.anim->tracks[size_t(i)];
-                    Vec3 np;
-                    Quat nr;
-                    if (!next->anim2 || next->blend <= 0.0f) {
-                        np = scene::TrackPosition(na, 0.0f);
-                        nr = scene::TrackRotation(na, 0.0f);
-                    } else {
-                        const scene::AnimTrack& nb = next->anim2.anim->tracks[size_t(i)];
-                        const float w = next->blend;
-                        const Vec3 a0 = scene::TrackPosition(na, 0.0f);
-                        const Vec3 b0 = scene::TrackPosition(nb, 0.0f);
-                        np = {a0.x * (1.0f - w) + b0.x * w, a0.y * (1.0f - w) + b0.y * w, a0.z * (1.0f - w) + b0.z * w};
-                        nr = scene::Interpolate(scene::TrackRotation(na, 0.0f), scene::TrackRotation(nb, 0.0f), w);
-                    }
-                    const float u = 1.0f - f;
-                    P = {P.x * f + np.x * u, P.y * f + np.y * u, P.z * f + np.z * u};
-                    R = scene::Interpolate(nr, R, f);
-                }
-            }
-            pose[size_t(i)] = {P, R};
-        }
-
-        // ---- the left arm onto the gun: "sld1_lf_wrist_IK" (a child of the gun joint) is the wrist's target; the
-        // shoulder and elbow turn in the arm's plane (the law of cosines), then the shoulder turns the plane onto it
-        if (T.iIK > 0 && T.iGun > 0 && T.iClav > 0 && T.iShoulder > 0 && T.iElbow > 0 && T.iWrist > 0) {
-            Vec3 ik = pose[size_t(T.iIK)].pos;
-            if (weapons[0] && (weapons[0]->typeCrc == kWeaponLowGrip1 || weapons[0]->typeCrc == kWeaponLowGrip2)) {
-                ik.z = ik.z + -0.002f;
-                ik = {ik.x + 0.0f, ik.y + -0.035f, ik.z};
-            }
-            const scene::Mat4 mg = scene::PoseMatrix(pose[size_t(T.iGun)].rot, pose[size_t(T.iGun)].pos);
-            const Vec3 w = scene::TransformPoint(ik, mg);
-            // into the clavicle's frame: conj(q) v q
-            const Quat qc = pose[size_t(T.iClav)].rot;
-            const Vec3 v = w - pose[size_t(T.iClav)].pos;
-            const Quat tq = Mul(Mul(Conj(qc), Quat{v.x, v.y, v.z, 0.0f}), qc);
-            const Vec3 target{tq.x, tq.y, tq.z};
-            const scene::Mat4 ms = scene::PoseMatrix(pose[size_t(T.iShoulder)].rot, pose[size_t(T.iShoulder)].pos);
-            const scene::Mat4 me = scene::PoseMatrix(pose[size_t(T.iElbow)].rot, pose[size_t(T.iElbow)].pos);
-            const scene::Mat4 mes = scene::Mul(me, ms);
-            const Vec3 wrist = scene::TransformPoint(pose[size_t(T.iWrist)].pos, mes);
-            const Vec3 dw = target - wrist;
-            if (0.001f < Len(dw)) {
-                const Vec3 S = ms.Row(3), E = mes.Row(3);
-                const Vec3 upper = E - S;      // shoulder -> elbow
-                const Vec3 fore = wrist - E;   // elbow -> wrist
-                const Vec3 reach = wrist - S;  // shoulder -> wrist
-                Vec3 nrm{upper.y * fore.z - upper.z * fore.y, upper.z * fore.x - upper.x * fore.z,
-                         upper.x * fore.y - upper.y * fore.x};
-                {
-                    const float l = Len(nrm);
-                    const float inv = l != 0.0f ? 1.0f / l : 0.0f;
-                    nrm = nrm * inv;
-                }
-                const float pr = Dot(dw, nrm);
-                const Vec3 tPlane = target - nrm * pr;  // the target in the arm's plane
-                const Vec3 toT = target - S;
-                Vec3 u = tPlane - S;
-                {
-                    const float l = Len(u);
-                    const float inv = l != 0.0f ? 1.0f / l : 0.0f;
-                    u = u * inv;
-                }
-                const float lc = Len(reach);
-                float swing = SafeAcos(Dot(reach, u) / lc);
-                const float la = Len(upper), lb = Len(fore), lt = Len(toT);
-                const float la2 = la * la, lb2 = lb * lb, la2x = la + la, lc2 = lc * lc;
-                const float sum = la2 + lb2, den = la2x * lb;
-                const float elbowNow = SafeAcos((sum - lc2) / den);
-                const float elbowNew = SafeAcos((sum - lt * lt) / den);
-                const float shNow = SafeAcos(((la2 + lc2) - lb2) / (la2x * lc));
-                const float shNew = SafeAcos(((la2 + lt * lt) - lb2) / (la2x * lt));
-                if ((reach.y * u.z - reach.z * u.y) * nrm.x + (reach.z * u.x - reach.x * u.z) * nrm.y +
-                        (reach.x * u.y - reach.y * u.x) * nrm.z <
-                    0.0f)
-                    swing = -swing;
-                // the plane's normal in the shoulder's frame (its matrix's rows)
-                const Vec3 nl{Dot(nrm, ms.Row(0)), Dot(nrm, ms.Row(1)), Dot(nrm, ms.Row(2))};
-                const float as = ((swing + shNow) - shNew) * 0.5f;
-                const float ss = Sin(as), cs = Cos(as);
-                Quat& rs = pose[size_t(T.iShoulder)].rot;
-                rs = Mul(rs, Quat{nl.x * ss, nl.y * ss, nl.z * ss, cs});
-                const float ae = (elbowNow - elbowNew) * 0.5f;
-                const float se = Sin(ae), ce = Cos(ae);
-                Quat& re = pose[size_t(T.iElbow)].rot;
-                re = Mul(re, Quat{nl.x * se, nl.y * se, nl.z * se, ce});
-                // out of the plane: the shoulder turns the reach from the in-plane target to the target
-                const float off = SafeAcos(Dot(toT, u) / lt);
-                if (0.0001f < std::fabs(-off)) {
-                    Vec3 ax{toT.y * u.z - toT.z * u.y, toT.z * u.x - toT.x * u.z, toT.x * u.y - toT.y * u.x};
-                    const float l = Len(ax);
-                    const float inv = l != 0.0f ? 1.0f / l : 0.0f;
-                    ax = ax * inv;
-                    const Vec3 al{Dot(ax, ms.Row(0)), Dot(ax, ms.Row(1)), Dot(ax, ms.Row(2))};
-                    const float ao = -off * 0.5f;
-                    const float so = Sin(ao), co = Cos(ao);
-                    rs = Mul(rs, Quat{al.x * so, al.y * so, al.z * so, co});
-                }
-            }
-        }
-    };
-    evaluate(pose, oldPose, h, next, tweakA, tweakB, shootAnim, hitAnim);
+    PoseInputs in;
+    in.head = h;
+    if (queue.size() > 1) in.next = *std::next(queue.begin());
+    in.tweakA = tweakA, in.tweakB = tweakB, in.shoot = shootAnim, in.hit = hitAnim;
+    in.tweakT = tweakT, in.tweakBW = tweakBW, in.shootT = shootT, in.hitT = hitT;
+    in.far = far, in.headTweak = bHead;
+    in.lowGrip = weapons[0] && (weapons[0]->typeCrc == kWeaponLowGrip1 || weapons[0]->typeCrc == kWeaponLowGrip2);
+    EvaluateBones(in, pose, oldPose);
+    // The installed clips' pose shares the queue clock, the tweak weights and the overlays' timing. Only a picture reads
+    // it, or a fade, which starts from it (ApplyAnimation). So one that nobody asked for gives way to the next.
     if (!set->visualClips.empty()) {
-        auto visual = [&](HumanAnim node) {
-            node.anim.anim = set->Visual(node.anim.anim);
-            node.anim2.anim = set->Visual(node.anim2.anim);
-            return node;
-        };
-        const auto following = next ? visual(*next) : HumanAnim{};
-        evaluate(visualPose, oldVisualPose, visual(h), next ? &following : nullptr,
-                 set->Visual(tweakA), set->Visual(tweakB), set->Visual(shootAnim), set->Visual(hitAnim));
+        visualInputs = in;
+        visualDue = true;
     }
 
     // ---- the overlays' time
@@ -2717,13 +2769,14 @@ namespace {
 // types (s_BoneTypes: 1 mouth, 2 expression, 3 eyes, 4 lids, else 0: the base pose), s_EyeBones (the eyes, the lids),
 // s_Animations (the visemes MM OO FF TT SH EE EH AH OH, basepose twice, happy angry scared left / right spock), the
 // eye tweaks up / down and the blink. The original builds them once per program run (gp-0x7fd8); a level is a new
-// run there (the reboot between levels), the port rebuilds them when the head set changes.
+// run there (the reboot between levels), the port builds them for the first head of a level (SetHeadTablesDirty).
 struct HeadTables {
     const scene::AnimationSet* set = nullptr;
     std::vector<int> boneTypes;
     int eyeBones[4] = {-1, -1, -1, -1};
     const scene::Animation* anims[16] = {};
     const scene::Animation *eyeUp = nullptr, *eyeDown = nullptr, *blink = nullptr;
+    bool complete = false;  // each of these clips is there and moves every bone
 };
 HeadTables gHead;
 
@@ -2762,6 +2815,10 @@ void InitHeadTables(const scene::AnimationSet& set) {
     T.eyeUp = anim("sld1_head_eyes_tweakUP");
     T.eyeDown = anim("sld1_head_eyes_tweakDOWN");
     T.blink = anim("sld1_head_eyelid_tweak");
+    T.complete = true;
+    auto moves = [&](const scene::Animation* a) { return a && a->tracks.size() >= set.bones.size(); };
+    for (const auto* a : T.anims) T.complete = T.complete && moves(a);
+    for (const auto* a : {T.eyeUp, T.eyeDown, T.blink}) T.complete = T.complete && moves(a);
 }
 
 // the lip data (LoadLipData 0x105158: "<language>.lip" copied into the level's buffer): s32 count, count records of
@@ -2769,6 +2826,8 @@ void InitHeadTables(const scene::AnimationSet& set) {
 // keyframes (4 bytes: s8 the s_Animations index (-1 ends a list), s8 the animation's time in 1/100, s16 the key's
 // time in 1/100 s): the mouth keys, the expression keys, then the subtitle text
 std::vector<uint8_t> gLip;
+int gLipLanguage = 0;
+bool gLipXbox = false;
 uint32_t Rd16(const uint8_t* p) { return uint32_t(p[0] | p[1] << 8); }
 uint32_t Rd32(const uint8_t* p) { return uint32_t(p[0] | p[1] << 8 | p[2] << 16) | uint32_t(p[3]) << 24; }
 
@@ -2778,27 +2837,42 @@ const uint8_t* LipKeys() { return gLip.data() + 4 + size_t(LipCount()) * 0xc; }
 
 }  // namespace
 
-void LoadLipData(const uint8_t* data, size_t size) {
-    gLip.assign(data, data + size);
+void SetHeadTablesDirty() { gHead = {}; }
+
+int SubtitleLanguage() { return gLipLanguage; }
+bool SubtitlesXbox() { return gLipXbox; }
+
+void LoadLipData(const uint8_t* data, size_t size, int language, bool xbox) {
+    gLipLanguage = language, gLipXbox = xbox;
+    gLip = std::vector<uint8_t>(data, data + size);
     if (size < 4 || size < 4 + size_t(LipCount()) * 0xc) gLip.clear();
 }
 
 // 0x106000. The UTF-16 string follows both key lists within a lip record.
 std::u16string GetSubtitleText(int soundIndex) {
-    for (int i = 0; i < LipCount(); ++i) {
-        const auto* record = LipRecord(i);
-        if (Rd16(record) != uint32_t(soundIndex)) continue;
-        const size_t base = size_t(LipKeys() - gLip.data());
-        const size_t start = base + Rd32(record + 8);
-        size_t offset = start + 4 * (Rd16(record + 4) + Rd16(record + 6));
-        size_t end = gLip.size();
-        if (i + 1 < LipCount()) {
-            const size_t next = base + Rd32(LipRecord(i + 1) + 8);
-            if (next > start) end = std::min(end, next);
+    return SubtitleFromLip(gLip.data(),gLip.size(),soundIndex);
+}
+
+std::u16string SubtitleFromLip(const uint8_t* data,size_t size,int soundIndex) {
+    if (!data || size<4) return {};
+    size_t count=Rd32(data);
+    if (count>(size-4)/12) return {};
+    size_t base=4+12*count;
+    for (size_t i=0;i<count;++i) {
+        auto record=data+4+12*i;
+        if (Rd16(record)!=uint32_t(soundIndex)) continue;
+        size_t start=Rd32(record+8);
+        size_t keys=4*(Rd16(record+4)+Rd16(record+6));
+        if (start>size-base || keys>size-base-start) return {};
+        size_t offset=base+start+keys;
+        size_t end=size;
+        if (i+1<count) {
+            size_t next=Rd32(record+20);
+            if (next>start && next<size-base) end=base+next;
         }
         std::u16string text;
         for (; offset + 2 <= end; offset += 2) {
-            const auto c = char16_t(Rd16(gLip.data() + offset));
+            const auto c = char16_t(Rd16(data + offset));
             if (!c) return text;
             text.push_back(c);
         }
@@ -2863,20 +2937,16 @@ float CAnimHead::PlayAnimation(int id) {
 void CAnimHead::Update(float dt, bool hideEyes) {
     if (!set) return;
     if (gHead.set != set) InitHeadTables(*set);
-    const HeadTables& T = gHead;
-    auto anim = [&](int i) { return i >= 0 && i < 16 ? T.anims[i] : nullptr; };
-    HeadKey mouth, expr;
+    // A bone that a clip leaves out keeps its last pose, so then no update may be passed over.
+    if (due && !gHead.complete) PrepareDrawing();
+    lipDrawn = -1;
     if (lipAnim >= 0) {
         lipTime = lipTime + dt;
         const int cs = int(lipTime * 100.0f);
-        const uint8_t* r = LipRecord(lipAnim);
-        if (cs < int(Rd16(r + 2))) {
-            const uint8_t* k = LipKeys() + Rd32(r + 8);
-            mouth = EvalHeadKeys(k, cs);
-            expr = EvalHeadKeys(k + size_t(Rd16(r + 4)) * 4, cs);
-        } else {
+        if (cs < int(Rd16(LipRecord(lipAnim) + 2)))
+            lipDrawn = lipAnim, lipTick = cs;
+        else
             lipAnim = -1;
-        }
     }
     blinkTimer = blinkTimer - dt;
     float bt = 0.0f;
@@ -2888,6 +2958,25 @@ void CAnimHead::Update(float dt, bool hideEyes) {
         bt = 1.0f;
     else if (blinkTimer < 0.0f)
         bt = -blinkTimer / 0.05f;
+    lids = bt;
+    eyesHidden = hideEyes;
+    due = true;
+}
+
+void CAnimHead::EvaluateDrawing() {
+    if (!due || gHead.set != set) return;
+    due = false;
+    evaluated = true;
+    const HeadTables& T = gHead;
+    auto anim = [&](int i) { return i >= 0 && i < 16 ? T.anims[i] : nullptr; };
+    HeadKey mouth, expr;
+    if (lipDrawn >= 0 && lipDrawn < LipCount()) {
+        const uint8_t* r = LipRecord(lipDrawn);
+        const uint8_t* k = LipKeys() + Rd32(r + 8);
+        mouth = EvalHeadKeys(k, lipTick);
+        expr = EvalHeadKeys(k + size_t(Rd16(r + 4)) * 4, lipTick);
+    }
+    const float bt = lids;
     constexpr float kEyeLook = 0.5f;  // the eyes' blend between the up / down tweaks (fixed in this build)
     const int n = int(set->bones.size());
     if (pose.size() != size_t(n)) pose.resize(size_t(n));
@@ -2923,11 +3012,21 @@ void CAnimHead::Update(float dt, bool hideEyes) {
         pose[size_t(i)] = p;
     }
     // drawn transparent (alpha below 1): the eyes and lids far below
-    if (hideEyes)
+    if (eyesHidden)
         for (int b : T.eyeBones)
             if (b >= 0 && b < n) pose[size_t(b)].pos.y = -1000000.0f;
-    for (int i = 0; i < n && size_t(i) < bones.size(); ++i)
-        if (bones[size_t(i)] >= 0) world->SetLocal(bones[size_t(i)], scene::PoseMatrix(pose[size_t(i)].rot, pose[size_t(i)].pos));
+}
+
+void CAnimHead::PrepareDrawing() {
+    if (due && gHead.set != set) InitHeadTables(*set);
+    EvaluateDrawing();
+    if (!std::exchange(evaluated, false)) return;
+    // (Scene::ApplyPose leaves out bone 0, and those that have not moved)
+    if (!pose.empty() && !bones.empty() && bones[0] >= 0) {
+        const scene::Mat4 root = scene::PoseMatrix(pose[0].rot, pose[0].pos);
+        if (std::memcmp(&world->NodeAt(bones[0]).local, &root, sizeof root)) world->SetLocal(bones[0], root);
+    }
+    world->Scene().ApplyPose(bones, pose);
 }
 
 }  // namespace fsw::game

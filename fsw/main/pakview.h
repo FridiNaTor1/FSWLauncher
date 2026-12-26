@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "import/ps2/texture.h"
+#include "platform/file_bytes.h"
 #include "import/pc/pak.h"
 #include <optional>
 
@@ -25,10 +26,10 @@ namespace fsw {
 class PakView {
 public:
     // Takes the whole .pak file. False (and Error()) when the header's blocks do not fit.
-    bool Load(std::vector<uint8_t> pak);
+    bool Load(FileBytes pak);
     // The level owns the PC / Xbox header and main block until FreeLevel.
     // The view owns the shorter-lived texture block until ReleaseTextureBlock.
-    bool LoadPcBorrowedHead(std::span<const uint8_t> head, std::vector<uint8_t> textures);
+    bool LoadPcBorrowedHead(std::span<const uint8_t> head, FileBytes textures);
     // Borrow just the header and main block, with the remaining file length for validation.
     bool LoadPcMain(std::span<const uint8_t> head, size_t remaining);
     void ReleaseTextureBlock();
@@ -68,7 +69,7 @@ public:
 private:
     const uint8_t* MainAt(uint32_t off, size_t bytes) const;
     std::vector<std::pair<uint32_t, int>> m_surfaceNames;
-    std::vector<uint8_t> m_pak, m_texBlock;
+    FileBytes m_pak, m_texBlock;
     std::optional<pc::Pak> m_pc;
     const uint8_t* m_main = nullptr;
     size_t m_mainSize = 0;
@@ -78,7 +79,7 @@ private:
 };
 
 // Reads a whole game file through FSWFILE (FSW.BLT member or plain file). Empty if missing.
-std::vector<uint8_t> ReadFSWFile(const char* path);
+FileBytes ReadFSWFile(const char* path);
 // The names of every .pak in FSW.BLT's name list (member 0), in archive order (Shell.pak first).
 std::vector<std::string> ListFSWPaks();
 

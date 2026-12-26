@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "dev_switch.h"
 #include "effects/effects_manager.h"
 #include "game/zero_world.h"
 #include "interface/crc.h"
@@ -181,10 +182,11 @@ void COriMassParticle::UpdateVisualObj(const Mat4* world) {
     row2 = Unit(row2 - row0 * k);
     const Vec3 row1 = {row2.y * row0.z - row2.z * row0.y, row2.z * row0.x - row2.x * row0.z,
                        row2.x * row0.y - row2.y * row0.x};
+    const Vec3* const rows[3] = {&row0, &row1, &row2};
     for (int i = 0; i < 3; ++i) {
-        rotation.m[0][i] = (&row0.x)[i];
-        rotation.m[1][i] = (&row1.x)[i];
-        rotation.m[2][i] = (&row2.x)[i];
+        rotation.m[i][0] = rows[i]->x;
+        rotation.m[i][1] = rows[i]->y;
+        rotation.m[i][2] = rows[i]->z;
     }
     const Vec3 t = rotation.Row(3);
     Vec3* out[3] = {&p0, &p1, &p2};
@@ -432,7 +434,7 @@ void CWindowObject::Render(scene::Scene& scene, const Mat4&,
         v.v = m_verts[i].v;
     }
     const uint32_t alpha = m_alpha < 1.0f ? uint32_t(int(m_alpha * 255.0f)) & 0xffu : 0xffu;
-    scene.SubmitDynamic(m_object, scene.World(m_object), alpha << 24 | 0x00ffffffu, 0);
+    scene.SubmitDynamic(m_object, scene.World(m_object), alpha << 24 | 0x00ffffffu, 0, m_which);
 }
 
 // ---- CWindows
@@ -459,7 +461,7 @@ void CWindows::SetupBreakable(ZeroWorld& w, int n) {
         win.max = {win.max.x + 0.1f, win.max.y + 0.1f, win.max.z + 0.1f};
         panes.push_back(win);
         // dev only: FSW_DEV_WINDOWS=1 logs each pane (its box's centre in the world)
-        static const bool trace = [] { const char* e = std::getenv("FSW_DEV_WINDOWS"); return e && *e == '1'; }();
+        static const bool trace = [] { const char* e = fsw::DevSwitch("FSW_DEV_WINDOWS"); return e && *e == '1'; }();
         if (trace) {
             const Vec3 at = scene::TransformPoint((win.min + win.max) * 0.5f, w.World(c));
             MMI::BootLog("CWindows %d: pane %d (%s) centre %.3f %.3f %.3f", n, win.pane,

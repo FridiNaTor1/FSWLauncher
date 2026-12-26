@@ -1,4 +1,5 @@
 #include "game/objects.h"
+#include "dev_switch.h"
 #include "game/prop_occlusion.h"
 #include "platform/vita_parts.h"
 #include "render/workers.h"
@@ -55,7 +56,15 @@ constexpr uint32_t kWorldHiddenName = 0x31bb6fafu;  // CBuilding::InitInstance s
 scene::Mat4 Identity() { return scene::Mat4(); }
 }  // namespace
 
-void SetAnimationSets(const std::vector<scene::AnimationSet>* sets) { gSets = sets; }
+void SetAnimationSets(const std::vector<scene::AnimationSet>* sets) {
+    gSets = sets;
+    SetSoldierTablesDirty();
+    SetHeadTablesDirty();
+}
+
+void ForgetAnimationSets(const std::vector<scene::AnimationSet>* sets) {
+    if (gSets == sets) SetAnimationSets(nullptr);
+}
 
 const scene::AnimationSet* GetAnimationSet(uint32_t id) {
     if (!gSets) return nullptr;
@@ -102,7 +111,7 @@ void CBuilding::InitInstance(ZeroWorld& w, const LevelWorld& r, const std::vecto
         auto part = std::make_unique<CProp>();
         part->InitBuildingPart(w, c);
         // dev only: FSW_DEV_WINDOWS=1 logs each part (health, the world position)
-        static const bool trace = [] { const char* e = std::getenv("FSW_DEV_WINDOWS"); return e && *e == '1'; }();
+        static const bool trace = [] { const char* e = fsw::DevSwitch("FSW_DEV_WINDOWS"); return e && *e == '1'; }();
         if (trace) {
             const scene::Vec3 at = w.World(c).Translation();
             MMI::BootLog("CBuilding part %d %s health %d / %d at %.3f %.3f %.3f", c, name, part->health,
@@ -235,7 +244,7 @@ void CProp::SetupStaticProp(ZeroWorld& w, const LevelStaticProp& s, CAIDynamicCe
         cell->prop = this;
     }
     // dev only: FSW_DEV_WINDOWS=1 logs each static prop's part
-    static const bool trace = [] { const char* e = std::getenv("FSW_DEV_WINDOWS"); return e && *e == '1'; }();
+    static const bool trace = [] { const char* e = fsw::DevSwitch("FSW_DEV_WINDOWS"); return e && *e == '1'; }();
     if (trace)
         MMI::BootLog("static prop %d %s %.1f%% degradable %d: health %d / %d", node, name.c_str(),
                      double(s.healthPercent), int(s.degradable), health, maxHealth);
@@ -625,7 +634,7 @@ void CVehicle::SetupSuspension(float chassisMass) {
         cinfo.wheelInertia[wheel.axle] += wheel.radius * wheel.mass;
     }
     vehiclekit::InitValues(cinfo, friction);
-    if (std::getenv("FSW_DEV_SUSPENSION"))
+    if (fsw::DevSwitch("FSW_DEV_SUSPENSION"))
         MMI::BootLog("vehicle friction %08x distance %.5f ratio %.6g %.6g start %.6g %.6g step %.6g %.6g sum %.6g %.6g",
                      world->NodeAt(node).nameCrc, friction.wheelDistance, friction.axle[0].wheelChassisMassRatio,
                      friction.axle[1].wheelChassisMassRatio, friction.axle[0].xStart, friction.axle[1].xStart,
@@ -718,7 +727,7 @@ void CVehicle::SuspensionStep(float dt) {
         // class, buildVehicle's override of the blueprints): (strength (length - current) clipped - damping
         // closing) x the chassis mass
         w.force = (10 * (wheel.length - current) * clippedInverse - 1 * closing) * part.mass;
-        if (std::getenv("FSW_DEV_SUSPENSION"))
+        if (fsw::DevSwitch("FSW_DEV_SUSPENSION"))
             MMI::BootLog("suspension %08x hp %.4f %.4f %.4f r %.4f len %.3f cur %.4f n %.4f %.4f %.4f inv %.4f vel %.4f"
                          " f %.1f",
                          world->NodeAt(node).nameCrc, w.hardpoint.x, w.hardpoint.y, w.hardpoint.z, wheel.radius,
@@ -840,7 +849,7 @@ void CVehicle::RestoreChassis(bool released) {
         repin = true;
     }
     physics.SetSolverOwned(physicsBody, !body.motion.empty());
-    if (std::getenv("FSW_DEV_SUSPENSION"))
+    if (fsw::DevSwitch("FSW_DEV_SUSPENSION"))
         MMI::BootLog("restore chassis %08x descriptor %d shapes %zu mass %.1f friction %.2f restitution %.2f",
                      world->NodeAt(node).nameCrc, bodyDescriptor, physics.Bodies()[size_t(physicsBody)].shapes.size(),
                      body.parts.front().mass, body.parts.front().friction, body.parts.front().restitution);
@@ -893,7 +902,7 @@ void CVehicle::Update(float dt) {
                 FSW_VITA_TICK(Suspension, SuspensionStep(step));
                 FSW_VITA_TICK(Chassis, vehicleBody->Step(physics, step));
                 // dev only: FSW_DEV_SUSPENSION=1 logs each step's wheels and the body's height and tilt
-                if (std::getenv("FSW_DEV_SUSPENSION"))
+                if (fsw::DevSwitch("FSW_DEV_SUSPENSION"))
                     MMI::BootLog("vehicle body %08x y %.6f r0y %.6f r1y %.6f%s axles %.4g %.4g %.4g %.4g | %.4g %.4g"
                                  " %.4g %.4g spin %.4g brake %.4g",
                                  world->NodeAt(node).nameCrc, vehicleBody->motion.front().world.m[3][1],
@@ -1090,6 +1099,7 @@ void CAnimObject::SetupBones(ZeroWorld& w) {
 
 // CAnimObject::Update 0x3055b0: bone i (1..n-1) local = PoseMatrix(rotation, position)
 void CAnimObject::ApplyPose(ZeroWorld& w, bool drawing) {
+    if (drawing) PrepareDrawing();
     w.Scene().ApplyPose(bones, drawing && !visualPose.empty() ? visualPose : pose);
 }
 
@@ -1208,7 +1218,10 @@ void CAnimProp::SetupClips() {
 // three facing planes and six silhouette edges. Classify faces relative to
 // the eye and store the resulting planes in world space.
 struct PropOcclusion::Hull {
-    using Plane = scene::DrawOccluder::Plane;
+    struct Plane {
+        scene::Vec3 normal;
+        float distance;
+    };
     Plane planes[9]{};
     int count = 0;
 
@@ -1323,18 +1336,23 @@ bool PropOcclusion::Needed(const GameSimWorld& sim) {
 }
 
 void PropOcclusion::Build(const scene::Scene& sc, const LevelData& data, const scene::Vec3& eye, bool parallel) {
+    Build(sc, data.occluders, eye, parallel);
+}
+
+void PropOcclusion::Build(const scene::Scene& sc, std::span<const LevelOccluder> boxes,
+                          const scene::Vec3& eye, bool parallel) {
     hulls.clear();
     volumes.clear();
     // BuildOccluderVolume depends only on the current view and its source
     // box. Give each source an independent slot. Collect in authored order
     // because OccluderCompare can tie even when projected areas differ.
-    if (sc.cull && !data.occluders.empty()) {
-        const size_t n = data.occluders.size();
+    if (sc.cull && !boxes.empty()) {
+        const size_t n = boxes.size();
         volumes.resize(n);
         const unsigned lanes = parallel && n >= 32 ? render::threadCount() : 1;
         auto project = [&](unsigned lane) {
             for (size_t i = lane; i < n; i += lanes) {
-                const auto& box = data.occluders[i];
+                const auto& box = boxes[i];
                 if (!(box.halfExtent.x > 0 && box.halfExtent.y > 0 && box.halfExtent.z > 0)) continue;
                 if (sc.BoxVisible(box.transform, box.halfExtent)) volumes[i].emplace(box, eye, sc.Camera());
             }
@@ -1362,25 +1380,17 @@ void PropOcclusion::Build(const scene::Scene& sc, const LevelData& data, const s
 }
 
 // SoftwareOcclusionCulling (0x1a51f8) also covers the interior of
-// its boxes. Keep walls and fixtures that overlap a box by requiring
-// the entire draw to lie past its far support plane along the eye ray.
-void PropOcclusion::CollectDrawOccluders(scene::Scene& sc, const scene::Vec3& eye) const {
+// its boxes. OcclusionBuffer::block keeps the walls and fixtures that
+// overlap one: it hides only what lies past the box's far end.
+void PropOcclusion::CollectDrawOccluders(scene::Scene& sc) const {
     auto& out = sc.drawOccluders;
     out.clear();
     out.reserve(hulls.size());
     for (const auto* hull : hulls) {
         const auto& box = *hull->source;
-        auto centre = box.transform.Translation();
-        centre.y = 0;  // same vertical extension as BuildOccluderVolume
-        const auto axis = Normalize(eye - centre);
-        const auto& h = box.halfExtent;
-        const float r = h.x * std::fabs(Dot(axis, box.transform.Row(0))) +
-                        h.y * 2 * std::fabs(Dot(axis, box.transform.Row(1))) +
-                        h.z * std::fabs(Dot(axis, box.transform.Row(2)));
-        auto& volume = out.emplace_back();
-        volume.planes[0] = {axis, Dot(axis, centre) - r};
-        std::copy_n(hull->planes, hull->count, volume.planes + 1);
-        volume.count = hull->count + 1;
+        auto& block = out.emplace_back(scene::Vec3{}, scene::Vec3{box.halfExtent.x, box.halfExtent.y * 2, box.halfExtent.z},
+                                       box.transform);
+        block.centre.y = 0;  // same vertical extension as BuildOccluderVolume
     }
 }
 
@@ -1614,6 +1624,13 @@ bool CHuman::InitInstance(ZeroWorld& w, uint32_t name, uint32_t mesh, uint32_t s
     bodyLods[0] = w.Find(node, CalcStrID("us01_body_lod1"));
     bodyLods[1] = w.Find(node, CalcStrID("us01_body_lod2"));
     bodyLods[2] = w.Find(node, CalcStrID("us01_body_lod3"));
+#ifndef __vita__
+    // Keep the original uniform ID when the head setup clones this skin.
+    for (int lod:bodyLods) if (lod>=0) {
+        auto it=w.fingers.find(w.NodeAt(lod).mesh);
+        if (it!=w.fingers.end()) it->second.uniform=mesh;
+    }
+#endif
     hasBodyLods = bodyLods[0] >= 0 || bodyLods[1] >= 0 || bodyLods[2] >= 0;
     shadowLods[0] = w.Find(node, CalcStrID("lod1_shadow"));
     shadowLods[1] = w.Find(node, CalcStrID("lod2_shadow"));
@@ -1677,7 +1694,30 @@ void CHuman::SetAnimHead(ZeroWorld& w, uint32_t headCrc) {
     head = h->node;
     animHead = std::move(h);
     w.Attach(head, w.Find(node, CalcStrID("sld1_ct_cervB")));
+    int original[3];
+    for (int i=0;i<3;++i) original[i]=bodyLods[i]<0 ? -1 : w.NodeAt(bodyLods[i]).mesh;
     SetupHeadSkin(w, head, node);
+    // ReplaceTexture clones shared body meshes for the head's skin tone.
+    // Keep the clone's materials and share the imported weighted streams.
+    for (int i=0;i<3;++i) {
+        auto src=w.fingers.find(original[i]);
+        if (src==w.fingers.end()) continue;
+        auto& meshes=w.Scene().meshes;
+        int clone=w.NodeAt(bodyLods[i]).mesh;
+        auto rig=src->second;
+        if (clone==original[i]) {
+            auto& dst=meshes[rig.mesh];
+            for (size_t j=0;j<dst.prims.size();++j) dst.prims[j].material=meshes[clone].prims[j].material;
+            w.Scene().TablesChanged();
+        } else {
+            auto variant=meshes[clone];
+            for (size_t j=0;j<variant.prims.size();++j)
+                variant.prims[j].geometry=meshes[rig.mesh].prims[j].geometry;
+            rig.mesh=int(meshes.size());
+            meshes.push_back(std::move(variant));
+            w.fingers.emplace(clone,rig);
+        }
+    }
     // 0x106160 then names the voice set by the head model.
     if (headCrc == CalcStrCRC("OP_ch_Militia_02_Head") || headCrc == CalcStrCRC("OP_ch_OF_02_Head"))
         voiceName = "opfor2";
@@ -1870,7 +1910,7 @@ void CSoldier::ActivateRagdoll() {
             body->bodyBlendTime = -1;
             body->bodyReleased = true;
             body->ActivateRagdoll();
-            body->visualPose.clear();
+            body->DropVisualPose();
         }
         if (body->aiSoldier) body->aiSoldier->flags98 &= ~uint64_t(0x80);
     }
@@ -1887,7 +1927,7 @@ void CSoldier::Down() {
     QueueAnim(HumanAnim::IDLE, IDLE_KNL, 0, 0, tables ? tables->transitions[IDLE_KNL][IDLE_KNL][0] : AnimRef{},
               {}, 0, 1, 1);
     ActivateRagdoll();
-    visualPose.clear();
+    DropVisualPose();
     bodyState = 4;
 }
 
@@ -2090,6 +2130,7 @@ void CSoldier::UpdateBody(float dt) {
             }
             const float phase = h.duration > 0 ? h.time / h.duration : 0;
             scene::EvaluatePose(*set, *clip, bodyClip(h.anim2), phase, h.blend, &oldPose, bodyBlendTime * 4, &pose);
+            EvaluateVisualPose();
             if (!set->visualClips.empty())
                 scene::EvaluatePose(*set, *set->Visual(clip), set->Visual(bodyClip(h.anim2)), phase, h.blend,
                                     &oldPose, bodyBlendTime * 4, &visualPose);
@@ -2128,7 +2169,7 @@ void CSoldier::UpdateCasualty(float dt) {
         ragdollStepDue = true;
         if (ragdollSeen != ragdoll.Activation()) CaptureRagdollState();  // (activated outside ActivateRagdoll)
         if (RagdollDrivesBones()) {
-            visualPose.clear();
+            DropVisualPose();
             UpdateHuman(dt, false);
             return;
         }
@@ -2143,25 +2184,37 @@ void CHuman::CaptureRagdollState() {
     ragdollHead = world && effectors[0] >= 0 ? world->World(effectors[0]).Translation() : curPos;
 }
 
+static bool longRagdollSteps = false;  // (this tick's, UpdateCosmeticRagdolls)
+static void StepRagdoll(CRagdoll& ragdoll, float dt) {
+    const auto& level = *CHavokManager::Get();
+    if (longRagdollSteps) return ragdoll.Step(level, dt);
+    for (int i = 0, n = CRagdoll::Steps(); i < n; ++i) ragdoll.Step(level, CRagdoll::StepTime(dt));
+}
+
 // The cosmetic step of a civilian's ragdoll (CCivilian::Update 0x102f10's ragdoll branch without its synced half)
 void CHuman::UpdateRagdoll(float dt) {
     if (!std::exchange(ragdollStepDue, false) || !world || ragdoll.motion.empty()) return;
-    for (int i = 0, n = CRagdoll::Steps(); i < n; ++i) ragdoll.Step(*CHavokManager::Get(), CRagdoll::StepTime(dt));
+    StepRagdoll(ragdoll, dt);
     ragdoll.UpdateDeathShapes(*CHavokManager::Get(), dt);
-    if (RagdollDrivesBones() && ragdoll.SetBonesToRB(*world, nullptr, &curPos)) ReadBodyPose(*this, pose);
+    if (!RagdollDrivesBones() || ragdoll.BonesInPlace(*world, curPos) || !ragdoll.SetBonesToRB(*world, nullptr, &curPos))
+        return;
+    ReadBodyPose(*this, pose);
+    if (ragdoll.Sleeping()) ragdoll.NoteBones(*world, curPos);
 }
 
 // CSoldier::Update 0x11b680's ragdoll step, death shapes, first impulse and SetBonesToRB 0x14f0a8 (the bones the
 // camera sees; the origin stays at the synced position)
 void CSoldier::UpdateRagdoll(float dt) {
     if (!std::exchange(ragdollStepDue, false) || !world || ragdoll.motion.empty()) return;
-    for (int i = 0, n = CRagdoll::Steps(); i < n; ++i) ragdoll.Step(*CHavokManager::Get(), CRagdoll::StepTime(dt));
+    StepRagdoll(ragdoll, dt);
     ragdoll.UpdateDeathShapes(*CHavokManager::Get(), dt);
     if (!bodyReleased) ragdoll.ApplyInitialImpulse(*world);
-    if (RagdollDrivesBones() && ragdoll.SetBonesToRB(*world, nullptr, &curPos)) {
-        ReadBodyPose(*this, pose);  // (the locals the draw applies)
-        UpdateBound();
-    }
+    // A body at rest keeps its bones, which also lets the view keep what it has prepared of them.
+    if (!RagdollDrivesBones() || ragdoll.BonesInPlace(*world, curPos) || !ragdoll.SetBonesToRB(*world, nullptr, &curPos))
+        return;
+    ReadBodyPose(*this, pose);  // (the locals the draw applies)
+    UpdateBound();
+    if (ragdoll.Sleeping()) ragdoll.NoteBones(*world, curPos);
 }
 
 bool CHuman::ApplyRagdollPose(const std::vector<scene::Mat4>& bodies, uint32_t activation, bool carryReady) {
@@ -2196,7 +2249,8 @@ bool ApplyRagdollPoseOrder(uint32_t human, uint32_t activation, bool carryReady,
     return true;  // (a stale pose is no error: both machines drop it on the same turn)
 }
 
-void UpdateCosmeticRagdolls(const std::vector<CHuman*>& humans, float dt) {
+void UpdateCosmeticRagdolls(const std::vector<CHuman*>& humans, float dt, bool longSteps) {
+    longRagdollSteps = longSteps;
     for (CHuman* human : humans) human->UpdateRagdoll(dt);
     // Online the host publishes for both machines (the guest's own bodies only show); a replay of an online
     // mission is the host's stream, so the replaying machine publishes as the host did.
@@ -2237,8 +2291,8 @@ void CSoldier::UpdateCharacterBox() {
     havok->SetCharacterBoxPosition(characterBox, (head + curPos) * .5f);
 }
 
-void CSoldier::ResolveClosedEdges() {
-    if (!aiSoldier || !groundSnap) return;
+bool CSoldier::ResolveClosedEdges() {
+    if (!aiSoldier || !groundSnap) return false;
     constexpr float radius = 0.3f;
     auto* map = CAICellmap::Get();
     CAICellmap::Normals normals;
@@ -2257,7 +2311,31 @@ void CSoldier::ResolveClosedEdges() {
         const auto delta = neck - pos;
         if (delta.x * delta.x + delta.z * delta.z > radius * radius) resolve(neck, radius * 0.5f);
     }
-    if (pos.x != curPos.x || pos.z != curPos.z) SetCurrPosition(pos);
+    if (pos.x == curPos.x && pos.z == curPos.z) return false;
+    SetCurrPosition(pos);
+    return true;
+}
+
+// The path search leaves gaps open that are narrower than the circle (0.3 between two crates of Chapter 11). A frame of
+// the original is two to four fields (1/50 s): the man goes to and fro at such a gap until one of these long steps ends
+// far enough in for the edges to push him out on the other side. Steps at 60 a second never do. So for a man whom the
+// edges have held for half a second they count as rarely as in the original, every 1/15 s.
+void CSoldier::StepPastEdges(float dt) {
+    constexpr float step = 1 / 15.f;
+    const float x = curPos.x - heldAt.x, z = curPos.z - heldAt.z;
+    const bool moved = x * x + z * z > 0.3f * 0.3f;
+    if (moved) heldAt = curPos;
+    if (longSteps) {
+        edgeTime += dt;
+        if (edgeTime < step - 0.0001f) return;
+        edgeTime = 0;
+        const bool pushed = ResolveClosedEdges();
+        if ((moved && !pushed) || curWaypoint < 0) longSteps = false, heldFor = 0;
+        return;
+    }
+    const bool pushed = ResolveClosedEdges();
+    heldFor = moved || !pushed || curWaypoint < 0 ? 0 : heldFor + dt;
+    if (heldFor > 0.5f && dt < step - 0.0001f) longSteps = true, edgeTime = 0;
 }
 
 void CSoldier::EvolveCharacter(float dt) {
@@ -2304,7 +2382,7 @@ void CSoldier::EvolveCharacter(float dt) {
     const auto step = physicsPosition - pos;
     if (!sEvolveEveryStep && scene::Dot(step, step) < 0.001f * 0.001f) return;
     SetCurrPosition(pos);
-    ResolveClosedEdges();
+    StepPastEdges(dt);
     if (!ground && groundMisses++ > 2) {
         grounded = false;
         groundMisses = 0;
@@ -2786,8 +2864,6 @@ void GameSimWorld::LoadAll(ZeroWorld& w, const LevelData& d, const std::vector<s
     ambient.clear();
     musicStarted = false;
     SetAnimationSets(sets);
-    // The transition tables point into this level's animation sets, even on a training-to-training reboot.
-    SetSoldierTablesDirty();
     CHavokManager::Get()->Setup(d.collision);  // (LoadAll's first step: CHavokManager::Setup 0x184110)
     CHavokManager::Get()->SetDescriptors(&d.havokBodies, &d.havokShapes);
     // (PerMissionInit's CEffectsManager::Setup: its world objects, the shell mesh and the scorch decals)

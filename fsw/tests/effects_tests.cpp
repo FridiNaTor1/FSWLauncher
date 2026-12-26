@@ -10,6 +10,8 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #include "bolt/mmifile.h"
@@ -24,6 +26,8 @@
 #include "effects/particles.h"
 #include "effects/projector.h"
 #include "game/ai.h"
+#include "game/ai_cellmap.h"
+#include "game/ai_fire.h"
 #include "game/camera.h"
 #include "game/input_map.h"
 #include "game/players.h"
@@ -400,6 +404,92 @@ static void MissionReload() {
     }
 }
 
+// CAISoldierCornerFireAction::Update 0x258e90, watching: the eye sees the contact but something is in the muzzle's
+// way (here the cloud at `block`): out from the corner once. With a free muzzle he stays and fires with the round,
+// only while the weapon points at the contact.
+static void CornerMuzzle(const Vec3& block) {
+    using Corner = game::CAISoldierCornerFireAction;
+    auto& rules = *game::CRulesManager::Get();
+    const auto savedRules = rules;
+    auto* projectile = CRandomManager::Get()->GetProjectileRand();
+    const auto seed = projectile->Seed();
+    rules.rangeShort = 1;
+    rules.firingPointBurstsize = 3;
+    game::ZeroWorld world;
+    game::CSoldier body, other;
+    game::CAISoldier shooter, target;
+    game::CWeapon gun;
+    shooter.body = shooter.human = &body;
+    target.body = target.human = &other;
+    shooter.SetSide(1);
+    shooter.hostileSides = 1;
+    target.SetSide(0);
+    target.actorFlags |= 2;
+    body.world = &world;
+    body.node = world.NewObject();
+    body.weapons[0] = &gun;
+    gun.owner = &body;
+    gun.node = world.NewObject();
+    gun.muzzle = world.NewObject();
+    gun.clip = gun.clipSize = 30;  // (OPFOR never empty theirs: the shot is seen by its clip of the body)
+    gun.typeCrc = 0x2b2b4a49u;
+    const Vec3 feet = block + Vec3{0, -1.9f, 30}, away = block + Vec3{20, -1.9f, 0};
+    const Vec3 up{0, 1, 0};  // (the body's centre)
+    body.curPos = feet, body.lodPos = feet + up;
+    other.curPos = away, other.lodPos = away + up;
+    const Vec3 dir = away - feet;
+    body.curAngle = std::atan2(dir.x, dir.z);
+    body.physicsActive = true;
+    scene::Mat4 barrel;  // the weapon's first row is its barrel
+    const Vec3 ahead = scene::Normalize(dir);
+    barrel.m[0][0] = ahead.x, barrel.m[0][1] = ahead.y, barrel.m[0][2] = ahead.z;
+    barrel.m[3][0] = feet.x, barrel.m[3][1] = feet.y + 1.5f, barrel.m[3][2] = feet.z;
+    world.SetLocal(gun.node, barrel);
+    scene::Animation ready;
+    auto tables = std::make_unique<game::SoldierTables>();
+    for (int idle : {game::IDLE_STD_SIGHT, game::IDLE_STD_SIGHT_SHIFT_L}) tables->shoot[idle].anim = &ready;
+    body.tables = tables.get();
+    body.SetIdlePosture(game::IDLE_STD_SIGHT);
+    body.QueueAnim(game::HumanAnim::IDLE, game::IDLE_STD_SIGHT, 0, 0, {}, {}, 0, 1, 1);
+    shooter.scanDir = scene::Normalize(dir);
+    shooter.scanFov = 100;
+    shooter.threatTracker.Search(shooter, {&target});
+    const auto* threat = shooter.threatTracker.ChooseThreat();
+    CHECK(threat && threat->Visible());
+    if (!threat) return;
+    game::CAICellEdge edge{};
+    edge.v2 = {1, 0, 0};
+    game::CornerFormation corner;
+    corner.edge = &edge;
+    const auto watch = [&](const Vec3& muzzle, float turn, int idle) {
+        scene::Mat4 at;
+        at.m[3][0] = muzzle.x, at.m[3][1] = muzzle.y, at.m[3][2] = muzzle.z;
+        world.SetLocal(gun.muzzle, at);
+        body.hTweak = turn;
+        body.SetIdlePosture(idle);
+        body.queue.front().idle = idle;
+        Corner action;
+        CHECK(action.Setup(shooter, threat->lastKnown, &corner));
+        action.waitUpdates = 0;
+        action.flags |= game::CAIAction::kLateSetupDone;
+        action.phase = Corner::Watch;
+        action.window = 10;
+        action.delay = 0;
+        rules.AdvanceRoundClock(rules.roundTime);
+        CHECK(action.Update(0.02f) && action.targetShift);
+        const int phase = action.phase;
+        action.Finish(true);
+        return phase;
+    };
+    const Vec3 blocked = block - Vec3{4, 0, 0}, open = feet + Vec3{0, 1.5f, 0};
+    CHECK(watch(blocked, 0, game::IDLE_STD_SIGHT) == Corner::BeginRaise && !body.shootAnim);
+    CHECK(watch(blocked, 0, game::IDLE_STD_SIGHT_SHIFT_L) == Corner::Watch && !body.shootAnim);
+    CHECK(watch(open, 0.2f, game::IDLE_STD_SIGHT) == Corner::Watch && !body.shootAnim);
+    CHECK(watch(open, 0, game::IDLE_STD_SIGHT) == Corner::Watch && body.shootAnim);
+    projectile->SetSeed(seed);
+    rules = savedRules;
+}
+
 static void Manager() {
     CRandomManager::Destroy();
     ParticleManager::Destroy();
@@ -526,6 +616,7 @@ static void Manager() {
     CHECK(game::CPhysicsManager::TraceLineNoDyn(center, center, nullptr, nullptr, true));
     CHECK(!game::CPhysicsManager::TraceLineNoDyn(from, center - Vec3{2, 0, 0}, nullptr, nullptr, true));
     CHECK(game::CPhysicsManager::TraceLineNoDyn(from, center - Vec3{1, 0, 0}, nullptr, nullptr, true));
+    CornerMuzzle(center);
     // Staged Lesson 5, tick 192. The PAL particle trace returned
     // this centre. Reuse the Lesson 3 size for an overlapping sphere.
     auto& emitter = *pm->PhysicalEffects().front()->Emitters().front();
@@ -725,6 +816,56 @@ static void RenderPath() {
     ParticleRenderer r2;
     r2.Setup(&sc, lib);
     CHECK(r2.Material(ParticleManager::KeyOf(lib.descs[0])) == -1);
+}
+
+// A flash that lasts one tick leaves its place in the pool to the next gun's, whose particle has the same running number
+// and is just as old. In the pictures between the two ticks it doesn't come from the other muzzle.
+static void FlashesBetweenTicks() {
+    scene::Scene sc;
+    sc.shadows = sc.bloomEnabled = false;
+    scene::ZeroCameraView camera;
+    camera.proj.m[2][0] = camera.proj.m[1][1] = 1.2f;
+    sc.SetCamera(camera);
+    ParticleLibrary lib = EmitterLib();
+    lib.descs[0].nParticles = 1.0f;
+    lib.descs[0].birthRate = 0.01f;
+    lib.states[0].lifetime = 0.05f;
+    ParticleRenderer r;
+    r.Setup(&sc, lib);
+    ParticleManager pm;
+    pm.Setup(std::make_shared<ParticleLibrary>(lib));
+    sc.preSubmit = [&] { r.Submit(sc, pm); };
+    auto& pool = ParticlePool::Get();
+    pool.Reset();
+    render::DisplayList flash[2], moved;
+    std::vector<std::shared_ptr<ParticleEffect>> guns;
+    std::vector<std::tuple<int, uint32_t, float>> seen;  // the place in the pool, the running number, the age
+    for (int i = 0; i < 2; ++i) {
+        guns.push_back(pm.CreateEffect(0xa, Vec3{10, 0, float(i)}));
+        for (const auto& gun : guns) gun->Update(Mat4{}, 0.04f, false, false);
+        const auto& list = guns.back()->RenderList();
+        CHECK(pool.Used() == 1 && !list.empty() && list[0]->alive == 1);
+        if (list.empty() || list[0]->alive != 1) return;
+        auto& p = pool[list[0]->first];
+        seen.emplace_back(list[0]->first, p.index, p.time);
+        sc.Render(flash[i], {}, nullptr);
+        if (!i) continue;
+        p.pos.z += 1.0f;
+        sc.Render(moved, {}, nullptr);
+    }
+    CHECK(seen[0] == seen[1]);
+    // Half way between two ticks: how far from where it was, and from where it is
+    const auto way = [](const render::DisplayList& before, const render::DisplayList& now) {
+        CHECK(before.vertices().size() == 6 && now.vertices().size() == 6);
+        auto v = now.vertices();
+        now.writePose(nullptr, nullptr, &before, 0.5f, v.data());
+        const auto x = [](const std::vector<render::Vertex>& at) { return at.empty() ? 0.0f : at[0].x / at[0].w; };
+        return std::pair{std::fabs(x(v) - x(before.vertices())), std::fabs(x(v) - x(now.vertices()))};
+    };
+    const auto other = way(flash[0], flash[1]), same = way(flash[1], moved);
+    CHECK(other.first > 10 && other.second == 0);
+    CHECK(same.first > 10 && Near(same.first, same.second, 0.01f));
+    pool.Reset();
 }
 
 static void DevSpec() {
@@ -1345,6 +1486,31 @@ static void Marks() {
         CHECK(skip.skipped == 0 && skip.pos.x == once.pos.x && skip.pos.y == once.pos.y && skip.pos.z == once.pos.z);
         c.Update(1.0f / 60.0f, false);
         CHECK(c.pos.y != rest.y || c.pos.x != rest.x);
+        // (the port: one ray for eight updates of the flight) the same way with its bounces in the same updates; on a
+        // slope the last hops, of millimetres, may differ
+        for (float slope : {0.0f, 0.4f}) {
+            game::LevelCollision tilted = lc;
+            for (auto& v : tilted.vertices) v.y = v.x * slope;
+            game::CHavokManager::Get()->Setup(tilted);
+            er->SetSeed(7);
+            ShellCase every(Vec3{0, 1.3f, 0}, Vec3{1, 0, 0}, Vec3{0.3f, 0.2f, 1}, 1.0f), ahead = every;
+            const float room = slope == 0 ? 1e-4f : 2e-2f;
+            uint32_t seeds[2] = {er->Seed(), er->Seed()};
+            for (int i = 0; i < 90 && !every.resting; ++i) {
+                for (int k = 0; k < 2; ++k) {
+                    er->SetSeed(seeds[k]);
+                    ShellCase::updatesPerRay = k ? 8 : 1;
+                    (k ? ahead : every).Update(1.0f / 30.0f, false);
+                    seeds[k] = er->Seed();
+                }
+                CHECK(slope != 0 || (seeds[0] == seeds[1] && every.airborne == ahead.airborne && every.resting == ahead.resting));
+                CHECK(Near(every.pos.x, ahead.pos.x, room) && Near(every.pos.y, ahead.pos.y, room) &&
+                      Near(every.pos.z, ahead.pos.z, room));
+            }
+            CHECK(!every.airborne && !ahead.airborne);
+            ShellCase::updatesPerRay = 1;
+        }
+        game::CHavokManager::Get()->Setup(lc);
         // ageing: a bounced shell loses life; under 1 s its alpha falls
         ShellCase d = c;
         CHECK(d.Update(0.5f, true) && Near(d.life, 1.5f) && d.Alpha() == 255);
@@ -1629,6 +1795,7 @@ int main(int argc, char** argv) {
     MissionReload();
     Quads();
     RenderPath();
+    FlashesBetweenTicks();
     DevSpec();
     EffectsMgr();
     Ambient();

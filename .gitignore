@@ -24,35 +24,24 @@ SLES_*
 __pycache__/
 *.pyc
 /dist/android/
+/dist/quest/
 # release packages (RELEASING.md)
 /dist/FSWLauncher*
+# Local prepared level graphics
+*.fswl
+*.fswl.part
+prepared/levels.txt
+prepared/levels.txt.part
 
 # Development-only folders and files that are not part of the public repository
 /notes
-/tools/ghidra
-/tools/pcsx2
-/tools/pc-ref
-/tools/routes
-/tools/gsmem-view
-/tools/vu
-/tools/assets
-/tools/lan
-/tools/bolt-dump
-/tools/lng-dump
-/tools/level-dump
-/tools/movie-dump
-/tools/snd-dump
-/tools/tex-dump
-/tools/audio-compare
-/tools/model-view
-/tools/ui-view
-/tools/campaign_trace.py
-/tools/check_lesson.py
-/tools/lesson_port_probe.py
-/tools/test_campaign_trace.py
-/tools/test_check_lesson.py
-/tools/vita/hwtest.md
-/tools/vita/hwtest.py
+/RELEASING.md
+/fsw/tests/data
+/fsw/tests/menu_msaa.cpp
+/fsw/tests/menu_msaa.cmake
+/fsw/tests/pipelines.cmake
+/fsw/tests/lesson_hands.cmake
+/fsw/tests/lesson_install.cmake
 /fsw/tests/frontend_route.cmake
 /fsw/tests/lesson_route.cmake
 /fsw/tests/lesson2_route.cmake
@@ -61,9 +50,12 @@ __pycache__/
 /fsw/tests/lesson5_route.cmake
 /fsw/tests/orders_route.cmake
 /fsw/tests/pc_boot.cmake
-/fsw/tests/pc_lesson1.cmake
-/fsw/tests/pc_route.cmake
-/fsw/tests/pc_steps.cmake
 /fsw/tests/ps2_route.cmake
 /fsw/tests/route60.cmake
-/fsw/tests/xbox_route.cmake
+/tools/*
+!/tools/collision-patch/
+!/tools/release/
+!/tools/text/
+!/tools/th-simulation/
+!/tools/vita/
+!/tools/windows/

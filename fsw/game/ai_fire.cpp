@@ -1,5 +1,6 @@
 #include "game/ai_fire.h"
 
+#include "dev_switch.h"
 #include "scene/det_math.h"
 
 #include <algorithm>
@@ -608,6 +609,24 @@ void CAITeamFireAction::LogFriendliesInFrustum() {
     }
 }
 
+// 0x272db0, contacts in the team's sector, then the friendlies
+void CAITeamFireAction::LogAttacksInFrustum() {
+    if (team->leader) {
+        for (const auto* member : team->soldiers) {
+            for (const auto& contact : member->threatTracker.Contacts()) {
+                auto* target = const_cast<CAISoldier*>(contact.target);
+                if (!target || !(target->actorFlags & 2) || target->IsDeadOrKnockedOut()) continue;
+                // (GetTargetPos(null) 0x24a938: the eye and the +0x114 aim offset)
+                auto delta = SoldierEyePos(target) + target->aimOffset - box.pos;
+                delta.y = 0;
+                if (scene::Dot(scene::Normalize(delta), box.dir) > cosine)
+                    target->threatTracker.Incoming(*target, *team->leader, 2);
+            }
+        }
+    }
+    LogFriendliesInFrustum();
+}
+
 bool CAITeamFireAction::Update(float dt) {
     if (!CAISequenceAction::Update(dt)) return false;
     // 0x273540 advances existing children first. A pending hand signal
@@ -620,24 +639,19 @@ bool CAITeamFireAction::Update(float dt) {
     if (IsSuppress() || bulletType == 2) {
         if (timer <= 0.0f || (timer -= dt) <= 0.0f) {
             timer = 1.0f;
-            // LogAttacksInFrustum 0x272db0, contacts in the team's sector.
-            if (team->leader) {
-                for (const auto* member : team->soldiers) {
-                    for (const auto& contact : member->threatTracker.Contacts()) {
-                        auto* target = const_cast<CAISoldier*>(contact.target);
-                        if (!target || !(target->actorFlags & 2) || target->IsDeadOrKnockedOut()) continue;
-                        // (GetTargetPos(null) 0x24a938: the eye and the +0x114 aim offset)
-                        auto delta = SoldierEyePos(target) + target->aimOffset - box.pos;
-                        delta.y = 0;
-                        if (scene::Dot(scene::Normalize(delta), box.dir) > cosine)
-                            target->threatTracker.Incoming(*target, *team->leader, 2);
-                    }
+            // 0x273540: only once every man stands in his place with ammunition left somewhere in the team (IsOutOfAmmoDeep
+            // 0x253438, IsIdleDeep 0x252cf8: any man still running, turning or changing posture holds it back)
+            const auto& men = team->soldiers;
+            const bool empty = std::all_of(men.begin(), men.end(), [](const CAISoldier* s) {
+                return !s->human || !s->human->weapons[0] || s->human->weapons[0]->OutOfAmmo();
+            });
+            const bool idle = std::all_of(men.begin(), men.end(), [](const CAISoldier* s) { return s->human && s->human->IsIdle(); });
+            if (!empty && idle && InPosition()) {
+                LogAttacksInFrustum();
+                if (!(bits & 0x200)) {
+                    for (CAISoldier* s : men) s->flags98 &= ~uint64_t(0x20000000);
+                    bits |= 0x200;
                 }
-            }
-            LogFriendliesInFrustum();
-            if (!(bits & 0x200) && InPosition()) {
-                for (CAISoldier* s : team->soldiers) s->flags98 &= ~uint64_t(0x20000000);
-                bits |= 0x200;
             }
         }
     }
@@ -977,7 +991,7 @@ void CAISoldierPointFireAction::Finish(bool cancelled) {
     soldier->CancelFireSectorCone();
     CAIThreatTracker::RemoveFromAllAttackerLists(*soldier);
     if (bits & 0x8000) {
-        soldier->flags98 &= ~uint64_t(0x20000);
+        soldier->UnlockReactions();
         soldier->flags98 |= uint64_t(0x10000);
     }
 }
@@ -1104,8 +1118,10 @@ bool CAISoldierCoverFireAction::Update(float dt) {
         }
         inPosition = true;
     }
-    Vec3 point = threat && !fireAtPoint ? threat->lastKnown : target;
-    CAIScannerScan(s, scene::Normalize(point - s.GetWorldPos()), false, true, false, false);
+    Vec3 point = threat && !suppressOrder && !fireAtPoint ? threat->lastKnown : target;
+    // 0x25aab8, before the states: rushing with no contact, the scanner follows the run
+    if (!threat && s.IsSpecialRushing()) s.ScanNone();
+    else CAIScannerScan(s, scene::Normalize(point - s.GetWorldPos()), false, true, false, false);
     if (movingOrder) edge = s.cacheEdge;
     const bool moving = movingOrder && body->IsMoving();
     const bool synced = rules.Synced(sync);
@@ -1120,26 +1136,26 @@ bool CAISoldierCoverFireAction::Update(float dt) {
     const auto& modifiers = heavy ? body->coverModifiers.engaged : body->coverModifiers.underFire;
     const float baseWindow = heavy ? rules.attackwindowEngaged : rules.attackwindowUnderfire;
     const float duration = permitted ? baseWindow + modifiers.attackWindow : 1.0f;
+    // 0x25aab8: the contact sees most of him: down there is no use
+    const int coverage = threat ? CoverageAgainst(s, *threat) : 0;
+    const bool open = coverage == 1 || coverage == 2;
     switch (phase) {
     case Down:
         window -= dt;
-        if (threat) {
-            const auto coverage = CoverageAgainst(s, *threat);
-            if (coverage == 1 || coverage == 2) {
-                window = 0;
-                holdFire = false;
-            }
+        if (open) {
+            window = 0;
+            holdFire = false;
         }
         if (moving) {
             phase = StartWindow;
             break;
         }
-        if (weapon->OutOfAmmo()) break;
+        if (!inPosition || weapon->OutOfAmmo()) break;  // (he stays down until he is at his wall)
         if (suppressed && !wasSuppressed) phase = WaitToDuck;
         else if (window <= 0 && body->IsIdle() && !suppressed) {
             if (wasSuppressed) phase = Recover;
             else {
-                if (s.team) s.team->flags200 |= 0x200;
+                if (s.ActiveTeam()) s.ActiveTeam()->flags200 |= 0x200;
                 phase = holdFire || (pressure && (s.flags98 & 0x400000)) ? WaitToDuck : Wait;
             }
         }
@@ -1150,7 +1166,7 @@ bool CAISoldierCoverFireAction::Update(float dt) {
             delay = s.CalcDesyncTime();
             if (phase == Recover) {
                 window = 2.0f;
-                if (s.team) s.team->flags200 &= ~0x200u;
+                if (s.ActiveTeam()) s.ActiveTeam()->flags200 &= ~0x200u;
             } else {
                 const float base = heavy ? rules.ducktimeEngaged : rules.ducktimeUnderfire;
                 window = pressure ? base + modifiers.duckTime : 0;
@@ -1162,19 +1178,20 @@ bool CAISoldierCoverFireAction::Update(float dt) {
         delay -= dt;
         if (delay <= 0) {
             if (moving) {
-                if (s.team) s.team->flags200 |= 0x200;
+                if (s.ActiveTeam()) s.ActiveTeam()->flags200 |= 0x200;
                 phase = StartWindow;
                 break;
             }
-            // ChooseDuckingPosture (0x24a128).
-            const bool stand = StandingCover(s, edge);
+            // ChooseDuckingPosture (0x24a128); without an edge the plain kneeling posture.
+            const bool stand = edge && StandingCover(s, edge);
             const bool special = weapon->typeCrc == 0xb9e462c8u;
-            const int posture = stand ? (special ? IDLE_STD_SIGHT_OC_RPG :
+            const int posture = !edge ? IDLE_KNL :
+                                stand ? (special ? IDLE_STD_SIGHT_OC_RPG :
                                          suppressed ? IDLE_STD_SIGHT_PIN : IDLE_STD_SIGHT_OC)
                                       : (special ? IDLE_KNL_SIGHT_OC_RPG :
                                          suppressed ? IDLE_KNL_SIGHT_PIN : IDLE_KNL_SIGHT_OC);
             if (!s.IsDucking() || body->GetIdlePosture() != posture) {
-                CAIVOManager::Get()->Send({0xfaa68e30u, s.team, &s, nullptr, {}});
+                CAIVOManager::Get()->Send({0xfaa68e30u, s.ActiveTeam(), &s, nullptr, {}});
                 if (body->GetIdlePosture() != posture) s.SetStopPosture(posture, false, true);
             } else if (body->IsIdle()) phase = Down;
         }
@@ -1183,6 +1200,8 @@ bool CAISoldierCoverFireAction::Update(float dt) {
         if (synced) {
             window = duration;
             delay = s.CalcDesyncTime();
+            decayArmed = false;
+            decay = 0;
             phase = Raise;
         }
         break;
@@ -1198,7 +1217,11 @@ bool CAISoldierCoverFireAction::Update(float dt) {
                 break;
             }
             const bool stand = !ShortWall(edge) || !LowViewClear(s, point);
-            const int posture = ChooseFiringPosture(s, stand, false, false, 0, hasItem ? &item : nullptr);
+            int posture = ChooseFiringPosture(s, stand, false, false, 0, hasItem ? &item : nullptr);
+            // 0x25aab8 state 2: already up with a wall in front of him: the weapon down
+            if (((IsStanding(s) && posture == IDLE_STD_SIGHT) || (s.IsKneeling() && posture == IDLE_KNL_SIGHT)) &&
+                s.FacingIntoWall())
+                posture = posture == IDLE_STD_SIGHT ? IDLE_STD : IDLE_KNL;
             if (body->GetIdlePosture() != posture) s.SetStopPosture(posture, false, true);
             else if (weapon->OutOfAmmo() || suppressed || holdFire) phase = WaitToDuck;
             else if (body->IsSighted()) phase = StartWindow;
@@ -1207,45 +1230,52 @@ bool CAISoldierCoverFireAction::Update(float dt) {
     case StartWindow:
         window = duration;
         phase = Watch;
+        body->timeScale = 1;
         refire = CRandomManager::Get()->GetAIRand()->GetRandFloat() * 0.25f;
         break;
     case Watch: {
         window -= dt;
-        if (holdFire) {
-            phase = WaitToDuck;
-            break;
-        }
-        if (edge && edge->typeParm > 1.0f && !IsStanding(s)) {
-            phase = Wait;
-            break;
-        }
-        if (suppressed || weapon->OutOfAmmo()) {
-            phase = WaitToDuck;
-            break;
-        }
-        if (ShortWall(edge) && !LowViewClear(s, point)) {
-            phase = Wait;
-            break;
-        }
-        if (inPosition && !moving && window <= 0 && (!threat || CoverageAgainst(s, *threat) >= 3)) {
-            if (s.threatTracker.HasActiveAttacker()) {
+        // (down from the next update on; this one still counts)
+        if (holdFire) phase = WaitToDuck;
+        // The end of the attack window before everything else. (Setup's first argument, +0x18: the least time to stay up,
+        // copied to +0x1c by the state before. Every caller passes 0)
+        if (inPosition && !moving && window <= 0 && !open) {
+            // NeedToDuck 0x19cf40: at once when suppressed or out of ammunition
+            bool duck = suppressed || weapon->OutOfAmmo();
+            if (!duck && s.threatTracker.HasActiveAttacker()) {
                 const float base = heavy ? rules.duckchanceEngaged : rules.duckchanceUnderfire;
                 const float chance = pressure ? base + modifiers.duckChance : 0;
-                if ((pressure && (s.flags98 & 0x400000)) ||
-                    CRandomManager::Get()->GetAIRand()->GetRandFloat() * 100.0f < chance) {
-                    phase = WaitToDuck;
-                    break;
-                }
+                duck = (pressure && (s.flags98 & 0x400000)) ||
+                       CRandomManager::Get()->GetAIRand()->GetRandFloat() * 100.0f < chance;
             }
-            window = duration;
+            if (duck) phase = WaitToDuck;
+            else window = duration;
             break;
         }
+        if (edge) {
+            if ((edge->typeBits & 0x40) && edge->typeParm > 1.0f && edge->typeParm < 9.9f && !IsStanding(s)) {
+                phase = Wait;
+                break;
+            }
+            if (suppressed || weapon->OutOfAmmo()) {
+                phase = WaitToDuck;
+                break;
+            }
+            if (ShortWall(edge) && !LowViewClear(s, point)) {
+                phase = Wait;
+                break;
+            }
+        }
         // (a vehicle contact has no soldier: the threat itself, CAIThreat +0x4c is any actor)
-        if ((!threat && !fireAtPoint) || s.FratricideRisk(false)) break;
+        if ((!threat && !fireAtPoint && !suppressOrder) || s.FratricideRisk(false)) break;
         const bool hidden = threat && (!threat->Visible() ||
                                        (contact && contact->IsDucking() && rules.GetCoverage(*contact, s) >= 2));
-        const bool allowed = fireAtPoint || s.side == 1 || !hidden || decay > 0;
-        if (synced && permitted && allowed && body->IsSighted() && body->world && weapon->muzzle >= 0 &&
+        // 0x25aab8 state 7: a US soldier's fire at a lost or covered ducking contact lasts as long as his shot decay
+        // (not with a suppressing order, a suppressive bullet type, +0x98 bit 21 or a fixed point)
+        const bool allowed = fireAtPoint || s.side == 1 || suppressOrder || bullet == 2 || ((s.flags98 >> 21) & 1) ||
+                             !hidden || decay > 0;
+        // (not at ease, and at his wall or on a moving order: +0x6c bits 0 and 3)
+        if (synced && permitted && allowed && !s.IsAtEase() && (inPosition || movingOrder) && body->IsSighted() && body->world && weapon->muzzle >= 0 &&
             s.HaveLOS(point, body->world->World(weapon->muzzle).Translation(), false, true)) {
             if (weapon->typeCrc == 0xbdf93bb2u) {
                 refire -= dt;
@@ -1266,9 +1296,12 @@ bool CAISoldierCoverFireAction::Update(float dt) {
                 return false;
             }
         }
-        if (hadSight && hidden) decay = s.ChooseShotDecayTime();
-        hadSight = !hidden;
+        if (decayArmed && hidden) {
+            decay = s.ChooseShotDecayTime();
+            decayArmed = false;
+        }
         if (decay > 0) decay -= dt;
+        if (threat && !hidden) decayArmed = true;
         break;
     }
     }
@@ -1287,7 +1320,7 @@ void CAISoldierCoverFireAction::Finish(bool cancelled) {
     s.flags98 &= ~uint64_t(0x4000000);
     CAIThreatTracker::RemoveFromAllAttackerLists(s);
     s.CancelFireSectorCone();
-    if (s.team) s.team->flags200 |= 0x200;
+    if (s.ActiveTeam()) s.ActiveTeam()->flags200 |= 0x200;
 }
 
 // CAISoldierCornerFireAction::LateSetup 0x257540 and the no-contact
@@ -1354,6 +1387,7 @@ bool CAISoldierCornerFireAction::Setup(CAISoldier& s, const Vec3& point, const C
         }
     }
     if (!CAICompoundAction::Setup({&s, nullptr}, 0, 0)) return false;
+    round = CRulesManager::Get()->Round();  // +0xd0
     lastContact = target = point;
     waitUpdates = 5;
     delay = 2 * s.CalcDesyncTime();
@@ -1446,9 +1480,9 @@ void CAISoldierCornerFireAction::LateSetup() {
     s.scanLimitLo = half;
     s.scanLimitHi = 6.2831855f - half;
     // MoveIntoFiringPosition 0x256538 uses the slot flag (+0xec bit 0)
-    // for both animation and path arrivals. The first member kneels.
+    // for both animation and path arrivals. The first member kneels, and has clips of his own.
     const int arrival = second ? IDLE_STD_SIGHT : IDLE_KNL_SIGHT;
-    if (CanUseCornerFireAnimation(s, d.vertex, *d.edge, target) && s.human->CornerFire(left ? 3 : 2)) {
+    if (CanUseCornerFireAnimation(s, d.vertex, *d.edge, target) && s.human->CornerFire((second ? 2 : 0) + left)) {
         position.destination = origin;
         CAIScannerScan(s, s.cacheEdge->InwardNormal() * -1.0f, false, true, true, false);
         s.SetStopPosture(arrival, false, true);
@@ -1458,9 +1492,12 @@ void CAISoldierCornerFireAction::LateSetup() {
     }
     auto path = std::make_unique<CAISoldierPathAction>();
     const auto feet = s.GetFeetPos();
-    if (const auto* contact = s.threatTracker.ChooseThreatInArcFromPool(cosine, s, s.side != 0 || !s.ActiveTeam())) {
-        ChooseCornerPos(*d.edge, contact->lastKnown);
-    }
+    const Vec3 sector = scene::Normalize(target - origin);
+    const auto* contact =
+        s.threatTracker.ChooseThreatInArcFromPool(cosine, s, s.side != 0 || !s.ActiveTeam(), &sector, &origin);
+    // MoveIntoFiringPosition 0x256538: without a contact (or a ray through the corner) the corner's own slot becomes
+    // the origin (+0x58) too
+    if (!contact || !ChooseCornerPos(*d.edge, contact->lastKnown)) origin = position.destination;
     const int move = ApproachPosture(feet, position.destination, target - feet);
     if (!path->Setup(0, s, position.destination, position.facing, move, arrival, 0, 0, false, nullptr, 0)) {
         Finish(true);
@@ -1520,14 +1557,33 @@ bool CAISoldierCornerFireAction::Update(float dt) {
         if (Finished()) return false;
     }
     if (targetShift && cornerEdge) SetTargetShift();  // 0x259098
-    const auto* threat = s.threatTracker.ChooseThreatInArcFromPool(cosine, s, s.side != 0 || !s.ActiveTeam());
-    const bool synced = CRulesManager::Get()->Synced(sync);
+    const auto& rules = *CRulesManager::Get();
+    // 0x259098..0x2591a8: the contact in the sector from the held point (+0x58) towards the order's target
+    const Vec3 sector = scene::Normalize(target - origin);
+    const auto* threat =
+        s.threatTracker.ChooseThreatInArcFromPool(cosine, s, s.side != 0 || !s.ActiveTeam(), &sector, &origin);
+    s.SetFireSectorCone(cosine, sector);
+    CAISoldier* contact = threat ? const_cast<CAISoldier*>(threat->target) : nullptr;
+    const CVehicle* vehicle = threat ? threat->vehicle : nullptr;
+    if (contact != lastActor || vehicle != lastVehicle) {
+        lastActor = contact;
+        lastVehicle = vehicle;
+        CAIThreatTracker::RemoveFromAllAttackerLists(s);
+    }
+    // 0x259148: the contact a ducking soldier in cover (coverage 2 and more against this one)
+    const bool coveredDucker = contact && contact->IsDucking() && rules.GetCoverage(*contact, s) > 1;
+    const bool visible = threat && threat->Visible();
+    // (before 0x25932c) a corner fires with the rounds (NextRound 0x19c750, staggered), not with the cover's SYNC_TIME
+    const bool roundDue = rules.NextRound(round, dt, s, true, *CRandomManager::Get()->GetAIRand());
     const auto pressure = s.threatTracker.GetPressure();
     const bool wasSuppressed = suppressed;
-    suppressed = pressure.suppressed || (pressure.score && (s.flags98 & 0x200000));
-    const auto& rules = *CRulesManager::Get();
+    suppressed = s.UnderSuppression();
     const bool heavy = s.side != 0 && pressure.score >= 3;
     const auto& mods = heavy ? body->coverModifiers.engaged : body->coverModifiers.underFire;
+    // HasShootPermission 0x24e318 and GetAttackWindow 0x19ce98
+    const bool permitted = !(pressure.score && (s.flags98 & 0x100000)) && !(heavy && (s.flags98 & 0x1000000));
+    const float attackWindow =
+        permitted ? (heavy ? rules.attackwindowEngaged : rules.attackwindowUnderfire) + mods.attackWindow : 1.0f;
     // A queued corner clip still has its leading idle until SkipIdles runs.
     const bool idle = body->IsIdle() && (!subs.empty() || body->queue.size() == 1);
     // 0x25932c. Paired orders (+0xec bit 6) compare each axis of
@@ -1558,14 +1614,18 @@ bool CAISoldierCornerFireAction::Update(float dt) {
             return false;
         }
         break;
+    case Recover:
     case BeginDuck:
         if (s.side == 0 && IsStanding(s)) delay = 2 * s.CalcDesyncTime();
-        window = pressure.score ? (heavy ? rules.ducktimeEngaged : rules.ducktimeUnderfire) + mods.duckTime : 0;
+        if (phase == Recover) window = 2.0f;
+        else window = pressure.score ? (heavy ? rules.ducktimeEngaged : rules.ducktimeUnderfire) + mods.duckTime : 0;
+        shotDecay = 0;
         phase = Duck;
         break;
     case Duck:
         delay -= dt;
         if (delay <= 0) {
+            CAIVOManager::Get()->Send({0xfaa68e30u, s.ActiveTeam(), &s, nullptr, {}});
             const int pinned = second ? (left ? IDLE_STD_SIGHT_PIN_L : IDLE_STD_SIGHT_PIN_R) : IDLE_KNL_SIGHT_PIN;
             const int duck = second ? (left ? IDLE_STD_SIGHT_OC_L : IDLE_STD_SIGHT_OC_R)
                                     : (left ? IDLE_KNL_SIGHT_OC_L : IDLE_KNL_SIGHT_OC_R);
@@ -1578,33 +1638,51 @@ bool CAISoldierCornerFireAction::Update(float dt) {
         window -= dt;
         if (body->weapons[0]->OutOfAmmo()) break;
         if (suppressed && !wasSuppressed) phase = BeginDuck;
-        else if (!suppressed && window <= 0 && idle) phase = BeginRaise;
+        else if (!suppressed && window <= 0 && idle) {
+            // State 2: two seconds more once the suppression ends; down again with +0x98 bit 22; up to watch a
+            // contact in sight, out from the corner for any other
+            if (wasSuppressed) phase = Recover;
+            else if (s.flags98 & 0x400000) phase = BeginDuck;
+            else phase = visible ? BeginWatch : BeginRaise;
+        }
         break;
     case BeginRaise:
     case BeginWatch:
         if (s.side == 0 && IsStanding(s)) delay = CRandomManager::Get()->GetAIRand()->GetRandFloat() * 0.5f;
-        window = (heavy ? rules.attackwindowEngaged : rules.attackwindowUnderfire) + mods.attackWindow;
-        if (phase == BeginWatch && cornerEdge) {
-            // Update 0x258e90 state 8: the soldier's cover point (+0xc4) moves half a metre along the corner edge
-            // (towards v1; towards v2 on the left side)
+        window = attackWindow;
+        decayArmed = false;
+        if (phase == BeginRaise) {
+            shotDecay = 0;
+            phase = Raise;
+            break;
+        }
+        if (cornerEdge) {
+            // the soldier's cover point (+0xc4) moves half a metre along the corner edge (towards v1; towards v2 on
+            // the left side)
             const Vec3 run = cornerEdge->v2 - cornerEdge->v1;
             const float length = std::sqrt(scene::Dot(run, run));
             const Vec3 offset = run * (length != 0.0f ? 1.0f / length : 0.0f) * -0.5f;
             s.coverOffset = left ? offset * -1.0f : offset;
         }
-        phase = phase == BeginRaise ? Raise : Watch;
+        phase = Watch;
         break;
     case Raise:
         delay -= dt;
         if (delay <= 0) {
             const int posture = second ? (left ? IDLE_STD_SIGHT_SHIFT_L : IDLE_STD_SIGHT_SHIFT_R)
                                        : (left ? IDLE_KNL_SIGHT_SHIFT_L : IDLE_KNL_SIGHT_SHIFT_R);
-            if (body->GetIdlePosture() != posture) s.SetStopPosture(posture, false, true);
-            else if (suppressed) phase = BeginDuck;
-            else if (idle) phase = BeginWatch;
+            if (body->GetIdlePosture() != posture) {
+                s.SetStopPosture(posture, false, true);
+                break;
+            }
+            // 0x259908: ready to shoot (ReadyToShoot 0x11daa0) wins over the way down
+            if (suppressed || body->weapons[0]->OutOfAmmo()) phase = BeginDuck;
+            if (body->IsSighted()) phase = BeginWatch;
         }
         break;
     case Watch: {
+        // (Setup's seventh argument, +0x34: the least time to hold the corner, copied to +0x38 on the way here. Every
+        // caller passes 0)
         delay -= dt;
         if (delay > 0) break;
         window -= dt;
@@ -1625,40 +1703,46 @@ bool CAISoldierCornerFireAction::Update(float dt) {
                     break;
                 }
             }
-            window = (heavy ? rules.attackwindowEngaged : rules.attackwindowUnderfire) + mods.attackWindow;
+            window = attackWindow;
             break;
         }
         if (s.FratricideRisk(false)) break;
         const bool shifted = unsigned(body->GetIdlePosture() - IDLE_KNL_SIGHT_SHIFT_L) <= 3u;
         if (!shifted) s.SetStopPosture(IsStanding(s) ? IDLE_STD_SIGHT : IDLE_KNL_SIGHT, false, true);
         Vec3 point = threat ? threat->lastKnown : target;
-        CAIScannerScan(s, scene::Normalize(point - s.GetWorldPos()), false, !shifted, false, false);
-        // Update 0x25a518. Without a contact, move out from the corner
-        // once. A shifted idle stays in Watch.
-        if (!threat && !shifted) phase = BeginRaise;
-        if ((!threat && !suppressOrder) || !synced || !body->IsSighted() || !body->world || weapon.muzzle < 0) break;
-        if ((pressure.score && (s.flags98 & 0x100000)) || (heavy && (s.flags98 & 0x1000000))) break;
-        // 0x259148: the contact a ducking soldier in cover (coverage 2 and more against this one)
-        CAISoldier* contact = threat ? const_cast<CAISoldier*>(threat->target) : nullptr;
-        const bool coveredDucker = contact && contact->IsDucking() && rules.GetCoverage(*contact, s) > 1;
-        const bool lostSight = threat && (!threat->Visible() || coveredDucker);
+        Vec3 aim;
+        if (!threat && s.IsSpecialRushing()) {
+            s.ScanNone();
+            aim = s.GetCurrFacing();
+        } else {
+            aim = scene::Normalize(point - s.GetWorldPos());
+            CAIScannerScan(s, aim, false, !shifted, false, false);
+        }
+        const bool lostSight = threat && (!visible || coveredDucker);
         // 0x25a0b0: a US soldier keeps firing at a lost or covered ducking contact only while his shot decay lasts
         // (not with a suppressing order, a suppressive bullet type or +0x98 bit 21)
         const bool allowed = s.side == 1 || suppressOrder || bullet == 2 || !threat ||
                              ((s.flags98 >> 21) & 1) || !lostSight || shotDecay > 0;
-        // 0x25a150..0x25a1c8: a suppressing order fires wherever the muzzle has a line to the point (HaveLOS, vtable
-        // 0xa4), otherwise the contact must be visible from the muzzle
-        const Vec3 muzzle = body->world->World(weapon.muzzle).Translation();
-        if (allowed && ((suppressOrder && s.HaveLOS(point, muzzle, false, true)) ||
-                        (threat && threat->VisibleFromPos(muzzle)))) {
-            if (contact) contact->TweakShootPos(point, &s);
-            else if (threat && threat->vehicle) TweakShootPos(*threat->vehicle, point);
-            // 0x25a33c: the suppression burst with +0xec bit 8 or a suppressive bullet type (+0xc0 == 2), else the
-            // point burst
-            const int burst =
-                !suppressOrder && bullet != 2 ? rules.firingPointBurstsize : rules.firingSuppressionBurstsize;
-            body->FireGun(s.ChooseROF(), point, burst, 0, contact, threat && !threat->Visible(),
-                          threat ? threat->vehicle : nullptr);
+        if (allowed && roundDue && permitted && targetShift && !s.IsAtEase() && body->world && weapon.muzzle >= 0) {
+            // 0x25a150..0x25a1c8: a suppressing order fires wherever the muzzle has a line to the point (HaveLOS,
+            // vtable 0xa4), otherwise the contact must be visible from the muzzle
+            const Vec3 muzzle = body->world->World(weapon.muzzle).Translation();
+            if ((suppressOrder && s.HaveLOS(point, muzzle, false, true)) ||
+                (threat && threat->VisibleFromPos(muzzle))) {
+                // 0x25a234: the round is lost while the weapon does not point there yet
+                const Vec3 off = body->GetCurTweakDirection() - aim;
+                if (!(std::fabs(off.x) <= 0.05f && std::fabs(off.y) <= 0.05f && std::fabs(off.z) <= 0.05f)) break;
+                if (contact) contact->TweakShootPos(point, &s);
+                else if (vehicle) TweakShootPos(*vehicle, point);
+                // 0x25a33c: the suppression burst with +0xec bit 8 or a suppressive bullet type (+0xc0 == 2), else
+                // the point burst
+                const int burst =
+                    !suppressOrder && bullet != 2 ? rules.firingPointBurstsize : rules.firingSuppressionBurstsize;
+                body->FireGun(s.ChooseROF(), point, burst, 0, contact, threat && !visible, vehicle);
+            } else if (!shifted) {
+                phase = BeginRaise;  // 0x25a51c: the wall is in the muzzle's way: out from the corner
+                break;
+            }
         }
         // 0x25a3d0: losing sight after having it starts the decay
         if (decayArmed && lostSight) {
@@ -1667,6 +1751,8 @@ bool CAISoldierCornerFireAction::Update(float dt) {
         }
         if (shotDecay > 0) shotDecay -= dt;
         if (threat && !lostSight) decayArmed = true;
+        // 0x25a4d0: no contact, or none with a line from the eye: out from the corner, once
+        if ((!threat || !s.HaveLOS(threat->lastKnown, SoldierEyePos(&s), false, true)) && !shifted) phase = BeginRaise;
         break;
     }
     }
@@ -1773,7 +1859,7 @@ bool CAISoldierUseCoverAction::Update(float dt) {
         const Vec3 point = contact ? contact->lastKnown : target;
         const int coverage = CRulesManager::Get()->GetCoverage(s.GetFeetPos(), point, &s, nullptr);
         const bool covered = coverage >= 2;
-        static const bool devRounds = std::getenv("FSW_DEV_ROUNDS") != nullptr;  // dev only (firehook.py --cover's C)
+        static const bool devRounds = fsw::DevSwitch("FSW_DEV_ROUNDS") != nullptr;  // dev only (firehook.py --cover's C)
         if (devRounds)
             MMI::BootLog("cover: v=%u soldier %08x coverage %d feet %.2f %.2f target %.2f %.2f",
                          unsigned(MMI::BOLTVBlankCount), s.name, coverage, s.GetFeetPos().x, s.GetFeetPos().z, point.x,

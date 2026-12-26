@@ -31,6 +31,7 @@ const KnownLanguage* fromStem(std::string_view stem) {
         {"eng", "English"}, {"english", "English"}, {"fre", "French"},    {"french", "French"},
         {"ger", "German"},  {"german", "German"},   {"ita", "Italian"},   {"italian", "Italian"},
         {"spa", "Spanish"}, {"spanish", "Spanish"}, {"japanese", "Japanese"}, {"korean", "Korean"},
+        {"jap", "Japanese"}, {"kor", "Korean"},  // the PS2 discs' 8.3 names (TEXT_JAP.LNG)
     };
     for (const auto& [s, folder] : kStems)
         if (stem == s) return knownLanguage(folder);
@@ -114,8 +115,8 @@ std::vector<ReleaseLanguage> releaseLanguages(const Manifest& m) {
         if (const KnownLanguage* k = fromStem(stemOf(f)); k && seen.insert(f->sha256).second) entry(k).text = f->path;
     for (const ManifestFile& f : m.files) {
         const std::string p = lowerStr(f.path);
-        if (p.starts_with("language/") && p.ends_with(".font")) {
-            const KnownLanguage* k = fromStem(p.substr(9, p.size() - 14));
+        if (p.starts_with("language/") && (p.ends_with(".font") || p.ends_with(".fon"))) {
+            const KnownLanguage* k = fromStem(p.substr(9, p.rfind('.') - 9));
             for (auto& l : out)
                 if (k && l.folder == k->folder) l.font = f.path;
         }
@@ -334,6 +335,11 @@ Status writeLanguageParts(const fs::path& from, const std::vector<assets::Langua
             if (!copy(h->text, target)) return fail("Cannot keep the " + h->folder + " text (" + h->text + ").");
             kept.text = target;
             kept.sources.push_back({"text", part.textSource});
+            if (!h->font.empty()) {
+                const std::string font = dir + "/Font" + lowerStr(h->font.substr(h->font.rfind('.')));
+                if (!copy(h->font, font)) return fail("Cannot keep the " + h->folder + " font (" + h->font + ").");
+                kept.font = font;
+            }
             if (h->folder != "English") kept.fallback = "English";  // (keys of the new primary's menus and levels)
         } else if (kept.text.empty()) {
             kept.fallback = "English";

@@ -1,6 +1,8 @@
 #include "main/menu_text.h"
 
+#include <algorithm>
 #include <map>
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -25,6 +27,14 @@
 #include "text_port_JPN.h"
 #include "text_port_KOR.h"
 #include "text_port_RUS.h"
+#include "text_say_ENG.h"
+#include "text_say_FRE.h"
+#include "text_say_GER.h"
+#include "text_say_SPA.h"
+#include "text_say_ITA.h"
+#include "text_say_JPN.h"
+#include "text_say_KOR.h"
+#include "text_say_RUS.h"
 #include "text_ui_ENG.h"
 #include "text_ui_FRE.h"
 #include "text_ui_GER.h"
@@ -40,14 +50,15 @@ namespace {
 struct Embedded {
     const char* name;
     int language;
-    int kind;  // 0 game, 1 port, 2 ui
+    int kind;  // 0 game, 1 port, 2 ui, 3 say
     const unsigned char* data;
     size_t size;
 };
 #define FSW_TEXT(kind, index, code, language) \
     {#kind "-" #code, language, index, text_##kind##_##code, sizeof text_##kind##_##code}
 #define FSW_TEXTS(code, language) \
-    FSW_TEXT(game, 0, code, language), FSW_TEXT(port, 1, code, language), FSW_TEXT(ui, 2, code, language)
+    FSW_TEXT(game, 0, code, language), FSW_TEXT(port, 1, code, language), FSW_TEXT(ui, 2, code, language), \
+    FSW_TEXT(say, 3, code, language)
 const Embedded kTables[] = {
     FSW_TEXTS(ENG, kLanguageEnglish), FSW_TEXTS(FRE, kLanguageFrench), FSW_TEXTS(GER, kLanguageGerman),
     FSW_TEXTS(SPA, kLanguageSpanish), FSW_TEXTS(ITA, kLanguageItalian), FSW_TEXTS(JPN, kLanguageJapanese),
@@ -62,6 +73,8 @@ std::unordered_map<uint32_t, std::u16string> sKeyboard;     // "<name>@kbm" rows
 bool sKeyboardVariant = false;
 std::unordered_map<uint32_t, std::u16string> sTouch;        // "<name>@touch" rows: the wording on the touch screen
 bool sTouchVariant = false;
+std::unordered_map<uint32_t, std::u16string> sWorn[2];      // "<name>@vr", "<name>@hands": a headset's controllers, bare hands
+Headset sHeadset = Headset::None;
 std::unordered_map<std::u16string, std::u16string> sNative;  // English caption -> translation
 // Expanded copies of texts with tokens, per label state; node-based so pointers stay valid until Clear.
 std::map<std::pair<uint32_t, uint32_t>, std::u16string> sExpanded;
@@ -131,6 +144,7 @@ void Clear() {
     sKeys.clear();
     sKeyboard.clear();
     sTouch.clear();
+    for (auto& rows : sWorn) rows.clear();
     sNative.clear();
     sExpanded.clear();
 }
@@ -147,10 +161,11 @@ void Setup(int language) {
                                sNative[Unescape(first)] = std::move(text);
                            } else {
                                bool keyboard = false;
-                               const bool touch = first.size() > 6 && first.substr(first.size() - 6) == "@touch";
-                               if (touch) first.remove_suffix(6);
+                               auto* rows = &sKeys;
+                               for (const auto& [end, own] : {std::pair{"@touch", &sTouch}, {"@vr", &sWorn[0]}, {"@hands", &sWorn[1]}})
+                                   if (first.ends_with(end)) first.remove_suffix(std::string_view(end).size()), rows = own;
                                const uint32_t key = KeyOf(first, &keyboard);
-                               (touch ? sTouch : keyboard ? sKeyboard : sKeys)[key] = std::move(text);  // (port wins)
+                               (keyboard ? sKeyboard : *rows)[key] = std::move(text);  // (port wins)
                            }
                        });
         }
@@ -163,6 +178,8 @@ void SetLabeler(Labeler labeler) { sLabeler = std::move(labeler); }
 void SetLabelState(uint32_t state) { sLabelState = state; }
 void SetKeyboard(bool keyboard) { sKeyboardVariant = keyboard; }
 void SetTouch(bool touch) { sTouchVariant = touch; }
+void SetHeadset(Headset headset) { sHeadset = headset; }
+Headset InHeadset() { return sHeadset; }
 
 std::u16string Expand(std::u16string_view text) {
     std::u16string out;
@@ -184,19 +201,52 @@ std::u16string Expand(std::u16string_view text) {
     return out;
 }
 
-const char16_t* Find(uint32_t key) {
-    auto it = sKeys.find(key);
-    if (it == sKeys.end()) return nullptr;
-    // the keyboard wording when the player uses keyboard and mouse (the label state differs per device, so the
-    // cached expansions keep apart)
-    unsigned variant = 0;
-    if (sTouchVariant) {
-        if (const auto t = sTouch.find(key); t != sTouch.end()) it = t, variant = 2;
-    } else if (sKeyboardVariant) {
-        if (const auto kb = sKeyboard.find(key); kb != sKeyboard.end()) it = kb, variant = 1;
+std::u16string Spoken(int language, bool xbox, std::u16string line) {
+    // (a headset has its own words, which know one pad's names: game/lesson_vr.h, wording)
+    const bool worn = sHeadset != Headset::None;
+    if (worn ? !xbox || language != kLanguageEnglish : !sTouchVariant && !sKeyboardVariant) return line;
+    std::string spoken = LocationToUtf8(line.c_str());  // as the rows after the @xbox ones look for their words
+    const auto meant = [&](std::string_view words) {
+        if (words == "*") return true;
+        if (words == "@xbox") return xbox;
+        for (size_t at = 0; at < words.size();) {
+            const size_t end = std::min(words.size(), words.find(';', at));
+            if (spoken.find(words.substr(at, end - at)) != spoken.npos) return true;
+            at = end + 1;
+        }
+        return false;
+    };
+    for (const Embedded& t : kTables) {
+        if (t.language != language || t.kind != 3) continue;
+        ParseTable(std::string_view(reinterpret_cast<const char*>(t.data), t.size), [&](std::string_view words, std::u16string row) {
+            if (!meant(words) || (worn && words != "@xbox")) return;
+            const size_t touch = row.find(u'|');
+            if (touch == 0 || touch == row.npos) return;
+            const size_t keys = std::min(row.size(), row.find(u'|', touch + 1));
+            std::u16string to = sTouchVariant || keys == row.size() ? row.substr(touch + 1, keys - touch - 1) : row.substr(keys + 1);
+            if (to == u"-") return;
+            to = Expand(to);
+            row.resize(touch);
+            for (size_t i = line.find(row); i != line.npos; i = line.find(row, i + to.size())) line.replace(i, row.size(), to);
+            if (words == "@xbox") spoken = LocationToUtf8(line.c_str());
+        });
     }
+    return line;
+}
+
+const char16_t* Find(uint32_t key) {
+    // The wording for what the player has in hand, also of a line that is the install's own otherwise (nullptr: that one answers). The label state
+    // differs per device, so the cached expansions keep apart.
+    const auto* rows = &sKeys;
+    unsigned variant = 0;
+    const auto* worn = sHeadset == Headset::None ? nullptr : &sWorn[sHeadset == Headset::Hands];
+    if (worn && worn->contains(key)) rows = worn, variant = 2 + unsigned(sHeadset);
+    else if (sTouchVariant && sTouch.contains(key)) rows = &sTouch, variant = 2;
+    else if (!sTouchVariant && sKeyboardVariant && sKeyboard.contains(key)) rows = &sKeyboard, variant = 1;
+    const auto it = rows->find(key);
+    if (it == rows->end()) return nullptr;
     if (!HasToken(it->second)) return it->second.c_str();
-    auto& expanded = sExpanded[{key, sLabelState * 3u + variant}];
+    auto& expanded = sExpanded[{key, sLabelState * 5u + variant}];
     if (expanded.empty()) expanded = Expand(it->second);
     return expanded.c_str();
 }

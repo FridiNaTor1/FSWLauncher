@@ -27,7 +27,8 @@ enum MeshProgram : int32_t {
     kMeshDual = 1,      // "vu1dualfsw": one or two layers
     kMeshLightmap = 2,  // "vu1lightmapfsw": base, lightmap, base again
     kMeshShadow = 3,    // "vu1shadowvolume" program 0: a static shadow volume; a vertex whose normal faces the first
-                        // directional light (dot >= 0 with dirAxis lane 0) moves 50 units away from it; no colour
+                        // directional light (dot >= 0 with dirAxis lane 0) moves material[0] units (the original:
+                        // 50) away from it; no colour
 };
 
 struct MeshUniforms {

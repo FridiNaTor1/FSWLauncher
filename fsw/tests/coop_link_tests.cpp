@@ -2,6 +2,8 @@
 // runs two, on loopback or behind emulated NATs): guest login, host or join
 // a staging room, NAT negotiation, then `seconds` of frame-locked turns at
 // the game's pace with open-mic voice and one 100 KB replay trade from the host.
+// FSW_LINK_STALL=<ms>: every three seconds this player stands still that long.
+// FSW_LINK_ROOM=<text>: only a partner with the same text is met, for several pairs on one server.
 // Prints the route (Direct / UPnP / Relay) and the traffic it saw.
 #include "network/peer.h"
 #include "network/socket.h"
@@ -46,7 +48,8 @@ int main(int argc, char** argv) try {
     const int seconds = std::atoi(argv[4]);
     Peer peer(argv[2], server);
     peer.login("", "");
-    const std::string map = "-123,0,1,0,linktest";
+    const char* room = std::getenv("FSW_LINK_ROOM");
+    const std::string map = std::string("-123,0,1,0,linktest") + (room ? room : "");
     if (hosting) {
         peer.hostGame(map);
         if (!wait(peer, [&] { return peer.players().size() == 2; }, 60s)) throw std::runtime_error("No guest");
@@ -84,9 +87,15 @@ int main(int argc, char** argv) try {
     const auto file = replayFile();
     uint32_t simMs = 0, executed = 0, orders = 0, received = 0;
     bool offered = false;
+    const char* stallText = std::getenv("FSW_LINK_STALL");
+    const std::chrono::milliseconds stall(stallText ? std::atoi(stallText) : 0);
     const auto begin = Clock::now();
-    auto lastTick = begin;
+    auto lastTick = begin, lastStall = begin;
     while (Clock::now() - begin < std::chrono::seconds(seconds)) {
+        if (stall.count() && Clock::now() - lastStall >= 3s) {
+            std::this_thread::sleep_for(stall);
+            lastStall = Clock::now();
+        }
         const auto now = Clock::now();
         if (voice.testInput.size() < 4800)
             for (int i = 0; i < 48000; ++i)

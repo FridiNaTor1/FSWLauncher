@@ -109,7 +109,7 @@ struct Layout {
     }
 
     void option(const char* name, const char* key, float y) {
-        auto& c = label(name, .19f, y, .1f, key);
+        auto& c = label(name, .19f, y + .012f, .1f, key);  // (level with the row's box)
         c.justify = ui::kJustifyLeft;
         c.height = ui::ConvertHeight(.07f);
     }
@@ -307,40 +307,55 @@ void CUIMenu::ApplyShellLayout() {
             layout.selector("ReplaysButton", "SaveReplays", .05f, .51f, .91f, "ADJUST_REPLAYS");
         } else {
             controls.clear();
+#ifdef __vita__
             layout.panel(.32f, .45f);
+            constexpr float rowY[] = {.35f, .43f, .51f, .59f, .67f};
+#else
+            layout.panel(.30f, .47f);
+            constexpr float rowY[] = {.315f, .39f, .465f, .54f, .615f, .69f};
+#endif
             layout.header("menu.Shell.Options.ControlsMenu.ControlOptions");
-            layout.option("VibrationStatic", "menu.Shell.Options.ControlsMenu.Vibration", .35f);
-            layout.option("CameraYStatic", "menu.Shell.Options.ControlsMenu.CameraYAxis", .43f);
-            layout.option("CameraXStatic", "menu.Shell.Options.ControlsMenu.CameraXAxis", .51f);
-            layout.selector("RumbleButton", "RumbleData", .52f, .35f, .35f, "ADJUST_RUMBLE");
-            layout.selector("CameraVButton", "CameraVData", .52f, .43f, .35f);
-            layout.selector("CameraHButton", "CameraHData", .52f, .51f, .35f);
+            layout.option("VibrationStatic", "menu.Shell.Options.ControlsMenu.Vibration", rowY[0]);
+            layout.option("CameraYStatic", "menu.Shell.Options.ControlsMenu.CameraYAxis", rowY[1]);
+            layout.option("CameraXStatic", "menu.Shell.Options.ControlsMenu.CameraXAxis", rowY[2]);
+            layout.selector("RumbleButton", "RumbleData", .52f, rowY[0], .35f, "ADJUST_RUMBLE");
+            layout.selector("CameraVButton", "CameraVData", .52f, rowY[1], .35f);
+            layout.selector("CameraHButton", "CameraHData", .52f, rowY[2], .35f);
             auto& help = layout.control<CUILaunchMenuButton>("ControllerButton", "CUILaunchMenuButton");
             help.menuCRC = id("ControllerHelp");
             help.textCRC = id("menu.Shell.Options.ControlsMenu.ViewController");
 #ifndef __vita__
             // QoL (owner item 26): the rebinding pages (ui/display_menu.h) in the free left column, beside View
             // Controls and Restore Defaults
-            auto rebind = [&](const char* name, const char* function, const char16_t* caption, float y) {
+            auto rebind = [&](const char* name, const char* function, const char16_t* caption, float y, float x=.15f) {
                 auto& b = layout.control<CUIFunctionalButton>(name, "CUIFunctionalButton");
                 b.function = id(function);
                 b.caption = caption;
                 style(b);
-                layout.row(b, .15f, y, .35f);
+                layout.row(b, x, y, .35f);
                 return &b;
             };
-            auto* keyboard = rebind("KeyboardButton", "SETUP_KEYBOARD_MENU", u"Keyboard / mouse", .59f);
+            auto* keyboard = rebind("KeyboardButton", "SETUP_KEYBOARD_MENU", u"Keyboard / mouse", rowY[3]);
 #endif
-            layout.button("ControllerButton", .52f, .59f, .35f);
+            layout.button("ControllerButton", .52f, rowY[3], .35f);
 #ifndef __vita__
-            auto* pad = rebind("PadButton", "SETUP_PAD_MENU", u"Controller", .67f);
+            auto* pad = rebind("PadButton", "SETUP_PAD_MENU", u"Controller", rowY[4]);
 #endif
             auto& reset = layout.control<CUIFunctionalButton>("DefaultButton", "CUIFunctionalButton");
             reset.function = id("RESTORE_CONTROLS_DEFAULTS");
-            reset.textCRC = id("menu.Globals.RestoreDefaults");
-            layout.button("DefaultButton", .52f, .67f, .35f);
+            reset.textCRC = id("menu.port.bind.defaults");
+            layout.button("DefaultButton", .52f, rowY[4], .35f);
 #ifndef __vita__
-            for (auto [left, right] : {std::pair{keyboard, FindControl(id("ControllerButton"))},
+            // (with the touch screen in place of the two for the headset: SetupControlsMenu)
+            auto& hints = layout.control<CUIFunctionalButton>("TouchHintsButton", "CUIFunctionalButton");
+            hints.function = id("TOGGLE_TOUCH_HINTS");
+            style(hints);
+            place(hints, .15f, rowY[5], .72f);
+            hints.hidden = true;
+            auto* hands = rebind("VRHandsButton", "SETUP_VR_SIGNALS", u"VR hand signals", rowY[5]);
+            rebind("VRPadButton", "SETUP_VR_CONTROLLERS", u"VR controllers", rowY[5], .52f);
+            for (auto [left, right] : {std::pair{hands, FindControl(id("VRPadButton"))},
+                                       std::pair{keyboard, FindControl(id("ControllerButton"))},
                                        std::pair{pad, FindControl(id("DefaultButton"))}}) {
                 if (!right) continue;
                 left->leftControl = left->rightControl = right->crc;

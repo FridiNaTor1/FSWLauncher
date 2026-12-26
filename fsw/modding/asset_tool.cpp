@@ -35,7 +35,7 @@
 #include "platform/iso9660.h"
 #include "platform/sha256.h"
 #include "render/display_list.h"
-#include "sound/mma.h"
+#include "import/ps2/mma.h"
 #include "sound/sound_engine.h"
 
 #if defined(__GNUC__)

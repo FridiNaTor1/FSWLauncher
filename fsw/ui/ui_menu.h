@@ -92,6 +92,12 @@ public:
     virtual void SetValueInt(int) {}
     virtual void SetValueFloat(float) {}
     virtual void SetValueBool(bool) {}
+    // QoL (ui_kbm.h): a control with places of its own under the mouse / finger answers these itself: the pointer over
+    // it, its press (a tap: the release), a drag since `from`, the wheel's notches (up > 0). False: the usual way.
+    virtual bool PointerOver(ui::Vec2) { return false; }
+    virtual bool PointerDown(ui::Vec2) { return false; }
+    virtual bool PointerDrag(ui::Vec2 from, ui::Vec2 to) { (void)from, (void)to; return false; }
+    virtual bool PointerScroll(int) { return false; }
 
     bool HiddenOrBlinkOff() const;  // the test every Render starts with
     ui::Vec2 GetPos() const { return pos; }
@@ -323,8 +329,8 @@ public:
     CUIIcon3D highlight, cursor, highlightCursor, upArrow, downArrow;  // +0x1c0 / +0x2b0 / +0x3a0 / +0x490 / +0x580
     std::vector<std::string> items;  // +0x678 per 0x18-byte item
     struct Match {
-        std::u16string chapter;
-        uint32_t connection, color;  // +0x680, +0x684
+        std::u16string chapter, connection;  // the word itself, with its mark (network/way.h); +0x680 was its text key
+        uint32_t color;                      // +0x684
         bool privateRoom, headset;
     };
     CUIIcon3D headsetIcon, lockIcon, voiceOffIcon;
@@ -355,10 +361,25 @@ public:
     // QoL: a masked field shown in clear while set (the password editors' "Show password", the legend's Y: cbY
     // toggles it); hidden again whenever an editor opens
     bool reveal = false;
-    // QoL: the WarriorSpy account / room editors keep the buffer in capitals whatever writes it (the grid types
-    // only capitals, like the original's StdGrid; a system keyboard, IME or paste must not add lower case the
-    // server's capitals-only passwords and names would not match). Shown and accepted in capitals.
+    // QoL: the room editors keep the buffer in capitals whatever writes it (the grid types only capitals, like the
+    // original's StdGrid; a system keyboard, IME or paste must not add lower case). Shown and accepted in capitals.
     bool capitals = false;
+    // QoL: account names and passwords have small letters too. The key after OK ("abc" / "ABC"), L1 or Caps Lock
+    // changes the grid's letters, Shift does while it is held. The grid opens with capitals, as in the original.
+    bool caseKey = false;
+    bool small = false, shift = false;
+    bool Small() const { return caseKey && small != shift; }
+    void ToggleCase();
+    void HoldShift(bool held) { shift = held; }
+    // QoL: a keyboard types what the grid has, its letters as capitals without the case key. `anyText`: every
+    // printable ASCII character but `refused` (profile and replay names, as the Vita's system keyboard).
+    bool anyText = false;
+    std::string_view refused;
+    void Type(char32_t c);     // a character or Backspace: written, and its key in the grid lit
+    // QoL: the page's title in its empty text line while a screen keyboard hides the page above it (ui_kbm.h SetScreenKeyboard)
+    void RenderPrompt(const FontRef& f, ui::Vec2 at) const;
+    static constexpr char kCaseKey = 1;
+    char KeyAt(int c, int r) const;  // the character the cell types now (kCaseKey: the case key), 0 = no key
     bool edited = false;       // +0x19c
     uint32_t activatedSound, focusSound;  // +0x1a0 / +0x1a4
     uint32_t textColor = 0, textHighlight = 0;  // +0x1a8 / +0x1ac
@@ -438,6 +459,9 @@ public:
     // QoL (touch, mouse): the legend's Select button on a text entry page that is not a CUITextEditControl (the
     // WarriorSpy chat's key page): finishes the entry (its OK) instead of pressing the focused key again
     std::function<void()> touchAccept;
+    // QoL: that page's keyboard typing (ui_kbm.h): a character, Backspace ('\b') or 0 (clear)
+    std::function<void(char32_t)> typeKey;
+    uint32_t typeLine = 0;  // the control that shows what was typed on it
     void AddQuitButton();
     void ApplyShellLayout();
 
@@ -468,6 +492,8 @@ private:
 
 // Port: the message boxes' darkening overlay, SHELL_popup_bg over the whole 4:3 frame (drawn across a wide output)
 bool IsPopupOverlayImage(const CUIImageControl& image);
+// Port: a picture over the whole frame that has a wide one (ui/our_art.h WidePicture): the deploy menus' map.
+bool IsWideBackdrop(const CUIImageControl& image);
 
 class CUIMenuManager {
 public:
@@ -500,6 +526,7 @@ public:
     void Submit();  // Render: the active menus bottom-up
     // Port: whether a shown menu has the message boxes' darkening overlay (SHELL_popup_bg over the whole frame)
     bool PopupOverlayShown() const;
+    bool WideBackdropShown() const;  // the wide picture covers the sides: no side bars
     void Hide(uint32_t controlCrc, bool on);
 
 private:
@@ -536,6 +563,7 @@ class CUIInputManager {
 public:
     void Update(float dt, bool mapZoomActive = false);
     void FocusChange();
+    bool Held(int msg) const;  // whether the direction that sent kMsgUp .. kMsgRight is still held
     bool enabled = true;
 
 private:

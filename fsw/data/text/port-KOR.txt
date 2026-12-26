@@ -34,8 +34,16 @@ menu.warnings.FormatFailedB	저장 데이터 초기화를 다시 시도하시겠
 menu.Globals.DontTurnOffConsole	게임을 종료하거나 전원을 끄지 마십시오.
 menu.ingame.loseoption2	임무 실패! 임무를 다시 시작하려면 {OK}을(를) 누르십시오.
 menu.ingame.loseoption3	임무 실패! 마지막 저장 지점에서 불러오려면 {OK}을(를) 누르십시오.
+menu.ingame.loseoption@touch	임무 실패! 화면을 터치하여 임무를 다시 시작하십시오.
+menu.ingame.loseoption2@touch	임무 실패! 화면을 터치하여 임무를 다시 시작하십시오.
+menu.ingame.loseoption3@touch	임무 실패! 화면을 터치하여 마지막 저장 지점에서 불러오십시오.
+menu.ingame.loseoption@hands	임무 실패! 엄지와 검지를 맞대어 임무를 다시 시작하십시오.
+menu.ingame.loseoption2@hands	임무 실패! 엄지와 검지를 맞대어 임무를 다시 시작하십시오.
+menu.ingame.loseoption3@hands	임무 실패! 엄지와 검지를 맞대어 마지막 저장 지점에서 불러오십시오.
 menu.Intro.StartMenu.PressStartBegin	{START}을(를) 눌러 시작하십시오
 menu.Intro.StartMenu.PressStartBegin@touch	화면을 터치하여 시작하십시오
+menu.Intro.StartMenu.PressStartBegin@vr	트리거를 당겨 시작하십시오
+menu.Intro.StartMenu.PressStartBegin@hands	엄지와 검지를 맞대어 시작하십시오
 menu.Profile.NoMore	저장 데이터를 위한 여유 공간(%1KB)이 부족하여 프로필을 하나만 유지할 수 있습니다. 지금 새 프로필을 만들면 현재 프로필이 삭제됩니다.
 menu.Shell.Memcard.Checking	저장 데이터를 확인하는 중입니다.
 menu.warnings.Autosave	Full Spectrum Warrior는 자동 저장 기능을 사용합니다. 저장 아이콘이 표시되는 동안에는 게임을 종료하거나 전원을 끄지 마십시오.
@@ -73,8 +81,8 @@ menu.Shell.Options.OptionsMenu.XboxLive	온라인
 menu.xboxLive.General.XboxLive	온라인
 menu.XBoxLive.XBoxLiveLogin.LogonLiveMenu.XBoxLive	WarriorSpy 계정
 menu.XBoxLive.XBoxLiveLogin.ConfirmAcctCreationMenu.CreateNewAccount	새 계정 만들기
-menu.XBoxLive.XBoxLiveLogin.AuthenticatingProcess.ConnectingXboxLive	연결 중입니다. 잠시만 기다리십시오.
-menu.Shell.Options.ControlsMenu.ViewController	조작 방법 보기
+menu.XBoxLive.XBoxLiveLogin.AuthenticatingProcess.ConnectingXboxLive	연결 중....기다려 주십시오
+menu.Shell.Options.ControlsMenu.ViewController	조작법 보기
 port.button.cross	× 버튼
 port.button.circle	○ 버튼
 port.button.square	□ 버튼
@@ -83,6 +91,30 @@ port.key.enter	Enter 키
 port.key.escape	Esc 키
 menu.port.adhoc.Unavailable	애드혹 모드를 시작할 수 없습니다. Wi-Fi가 켜져 있고 비행기 모드가 해제되어 있는지 확인한 후 다시 시도하십시오.
 menu.port.friends.SignIn	친구 목록을 사용하려면 계정으로 WarriorSpy에 로그인하십시오.
+menu.port.friends.NewInvite	%1 님이 게임에 초대했습니다.
+menu.port.friends.NewRequest	%1 님이 친구가 되고 싶어 합니다.
+menu.port.friends.WhereMenu	멀티플레이어, 온라인, 친구 목록
+menu.port.friends.WherePause	{START}: 친구 목록
+menu.port.friends.WherePause@touch	일시 정지 메뉴: 친구 목록
+menu.port.accounts.Title	계정
+menu.port.accounts.Header	계정
+menu.port.accounts.Add	계정 추가
+menu.port.accounts.New	새 계정
+menu.port.accounts.AutomaticOn	자동 로그인: 켜짐
+menu.port.accounts.AutomaticOff	자동 로그인: 꺼짐
+menu.port.accounts.Remove	제거
+menu.port.accounts.ConfirmRemove	이 기기에서 %1을(를) 제거하시겠습니까? 계정은 그대로 유지됩니다.
+menu.port.accounts.SignedIn	로그인됨
+menu.port.accounts.LastUsed	최근 사용
+menu.port.accounts.NeedsPassword	비밀번호 필요
+menu.port.accounts.As	%1(으)로 로그인됨
+menu.port.accounts.SigningIn	%1(으)로 로그인하는 중...
+menu.port.accounts.NoServer	WarriorSpy에 연결할 수 없습니다. 다시 시도합니다...
+menu.port.accounts.Password	%1의 비밀번호를 다시 입력하십시오.
+menu.port.accounts.InUse	%1은(는) 다른 기기에서 사용 중입니다.
+menu.port.accounts.Elsewhere	%1이(가) 이 기기에서 다시 로그인했습니다.
+menu.port.accounts.Update	온라인으로 플레이하려면 게임을 업데이트하십시오.
+menu.port.accounts.Unreachable	계정을 읽을 수 없습니다. 삭제되지는 않았습니다.
 menu.port.adhoc.Lost	애드혹 연결이 끊어졌습니다.
 menu.port.adhoc.NoAnswer	호스트와 연결할 수 없습니다. 두 기기를 가까이 두고 다시 시도하십시오.
 menu.port.adhoc.Full	이 게임은 더 이상 참가할 수 없습니다.
@@ -134,14 +166,15 @@ port.key.wheelup	마우스 휠(위)
 port.key.wheeldown	마우스 휠(아래)
 port.key.space	스페이스
 # Lesson objectives and hints that name buttons
-script.training1_0.L1_OBJ_FaceEast	{RS}(으)로 카메라의 시점을 동쪽으로 변환시킨 후, {A}을(를) 눌러 알파팀의 시야를 전환시킨다.
-script.training1_0.L1_OBJ_Short_FaceEast	동쪽으로 향한 후 {A}을(를) 눌러라.
-script.training1_0.L1_OBJ_FaceNorth	{RS}(으)로 카메라의 시점을 북쪽으로 변환시킨 후, {A}을(를) 눌러 알파팀의 시야를 전환시킨다.
-script.training1_0.L1_OBJ_Short_FaceNorth	북쪽으로 향한 후 {A}을(를) 눌러라.
-script.training1_0.L1_OBJ_FaceWest	{RS}(으)로 카메라의 시점을 서쪽으로 변환시킨 후, {A}을(를) 눌러 알파팀의 시야를 전환시킨다.
-script.training1_0.L1_OBJ_Short_FaceWest	서쪽으로 향한 후 {A}을(를) 눌러라.
-script.training1_0.L1_OBJ_FaceSouth	{RS}(으)로 카메라의 시점을 남쪽으로 변환시킨 후, {A}을(를) 눌러 알파팀의 시야를 전환시킨다.
-script.training1_0.L1_OBJ_Short_FaceSouth	남쪽으로 향한 후 {A}을(를) 눌러라.
+script.training1_0.L1_OBJ_FaceEast	{RS}(으)로 카메라의 시점을 동쪽으로 변환시킨 후, {FACE}을(를) 눌러 알파팀의 시야를 전환시킨다.
+script.training1_0.L1_OBJ_Short_FaceEast	동쪽으로 향한 후 {FACE}을(를) 눌러라.
+script.training1_0.L1_OBJ_FaceNorth	{RS}(으)로 카메라의 시점을 북쪽으로 변환시킨 후, {FACE}을(를) 눌러 알파팀의 시야를 전환시킨다.
+script.training1_0.L1_OBJ_Short_FaceNorth	북쪽으로 향한 후 {FACE}을(를) 눌러라.
+script.training1_0.L1_OBJ_FaceWest	{RS}(으)로 카메라의 시점을 서쪽으로 변환시킨 후, {FACE}을(를) 눌러 알파팀의 시야를 전환시킨다.
+script.training1_0.L1_OBJ_Short_FaceWest	서쪽으로 향한 후 {FACE}을(를) 눌러라.
+script.training1_0.L1_OBJ_FaceSouth	{RS}(으)로 카메라의 시점을 남쪽으로 변환시킨 후, {FACE}을(를) 눌러 알파팀의 시야를 전환시킨다.
+script.training1_0.L1_OBJ_Short_FaceSouth	남쪽으로 향한 후 {FACE}을(를) 눌러라.
+script.training1_0.L1_OBJ_WP@kbm	알파팀을 목표 지점으로 이동시켜라. 개활지에서는 쐐기 대형을 취한다. {FACING}을(를) 누르고 마우스를 움직이면 도착 후 바라볼 방향을 고를 수 있다.
 script.training1_0.L1_OBJ_MoveCancel	알파팀을 목표 지점으로 이동시켜라. 알파팀이 목표 지점에 도착하기 전에 {B}을(를) 누르면 명령을 취소할 수 있다.
 script.training1_0.L1_OBJ_Short_MoveCancel	알파팀을 이동시켜라. 취소하려면 {B}을(를) 누른다.
 script.training1_1.L2_OBJ_FireSector	{X}을(를) 누르고, {LS}(으)로 커서를 적에게 가져다 놓은 후에 {A}을(를) 눌러 명령을 확정하라.
@@ -185,6 +218,7 @@ menu.port.cloud.Downloaded	프로필 %1을(를) WarriorSpy에서 다운로드했
 menu.port.cloud.Empty	이 계정으로 WarriorSpy에 저장된 프로필이 없습니다.
 menu.port.cloud.Denied	사용자 이름 또는 비밀번호가 올바르지 않습니다.
 menu.port.online.PasswordLength	비밀번호의 글자 수가 부족합니다. 비밀번호는 8~16자로 입력해 주십시오.
+menu.port.online.NameRule	새 이름은 3~16자의 영문자와 숫자로, 첫 글자는 영문자로 입력해 주십시오.
 menu.port.online.ShowPassword	비밀번호 표시
 menu.port.online.HidePassword	비밀번호 숨기기
 menu.port.cloud.Limited	요청이 너무 많습니다. 잠시 후 다시 시도하십시오.
@@ -195,5 +229,193 @@ menu.port.cloud.Failed	프로필을 전송하지 못했습니다. 네트워크 �
 menu.port.cloud.Damaged	WarriorSpy의 프로필이 손상되어 설치하지 않았습니다.
 menu.port.cloud.NoRoom	프로필을 더 만들 공간이 없습니다. 프로필을 삭제한 후 다시 시도하십시오.
 menu.port.replay.Full	이 프로필에는 리플레이를 더 저장할 공간이 없습니다. 리플레이를 삭제하거나 같은 이름의 리플레이에 덮어쓰십시오.
+menu.port.NoMemory	이 레벨에 필요한 메모리가 부족하여 메뉴로 돌아왔습니다. 저장된 게임은 그대로 남아 있습니다.
 # the Online menu's Discord screen (ui/discord_menu.h): Open Link failed
 port.discord.openFailed	링크를 열 수 없습니다.
+# Options > Controls: the two mapping tables (ui/bind_menu.h), and the names of the keys there
+menu.port.bind.titlekeys	키보드 및 마우스
+menu.port.bind.titlepad	컨트롤러
+menu.port.bind.command	동작
+menu.port.bind.key	키 %1
+menu.port.bind.group.mouse	마우스
+menu.port.bind.group.team	팀
+menu.port.bind.group.weapons	무기
+menu.port.bind.group.radio	지도와 무전
+menu.port.bind.group.menus	메뉴
+menu.port.bind.cameraspeed	카메라 감도
+menu.port.bind.cursorspeed	커서 감도
+menu.port.bind.invert	마우스 상하 반전
+menu.port.bind.useprofile	프로필 설정
+menu.port.bind.ar	자동 소총수
+menu.port.bind.viewup	시점 위로
+menu.port.bind.viewdown	시점 아래로
+menu.port.bind.viewleft	시점 왼쪽
+menu.port.bind.viewright	시점 오른쪽
+menu.port.bind.zoomin	확대
+menu.port.bind.zoomout	축소
+menu.port.bind.target	조준 커서
+menu.port.bind.formation	대형 회전
+menu.port.bind.select	Select
+menu.port.bind.clear	해제
+menu.port.bind.defaults	기본 설정
+menu.port.bind.waiting	입력...
+menu.port.bind.presskey	%1: 키나 마우스 버튼을 누르십시오.
+menu.port.bind.pressbutton	%1: 컨트롤러 버튼을 누르십시오.
+menu.port.bind.timeout	%1초 후 취소됩니다
+menu.port.bind.hintkeys	변경할 키 칸을 선택하십시오.
+menu.port.bind.hintpad	변경할 버튼 칸을 선택하십시오.
+menu.port.bind.hintvalue	왼쪽과 오른쪽으로 값을 변경합니다.
+menu.port.bind.taken	%1: '%2'에 지정되어 있었습니다.
+menu.port.bind.now	'%1': 이제 %2입니다.
+menu.port.bind.nokey	'%1'에 지정된 키가 없습니다.
+menu.port.bind.shared	%1: '%2'에도 지정되어 있습니다.
+menu.port.bind.cleared	'%1' 키를 해제했습니다.
+menu.port.bind.restored	기본 설정으로 되돌렸습니다.
+menu.port.bind.resetkeys	키와 마우스 설정을 기본 설정으로 되돌리시겠습니까?
+menu.port.bind.resetpad1	플레이어 1의 버튼을 기본 설정으로 되돌리시겠습니까?
+menu.port.bind.resetpad2	플레이어 2의 버튼을 기본 설정으로 되돌리시겠습니까?
+menu.port.key.LMOUSE	마우스 왼쪽
+menu.port.key.MMOUSE	마우스 가운데
+menu.port.key.RMOUSE	마우스 오른쪽
+menu.port.key.mouse	마우스 %1
+menu.port.key.WHEELUP	휠 위로
+menu.port.key.WHEELDOWN	휠 아래로
+menu.port.key.short.left	왼쪽
+menu.port.key.short.middle	가운데
+menu.port.key.short.right	오른쪽
+menu.port.key.short.up	위로
+menu.port.key.short.down	아래로
+menu.port.key.SPACE	스페이스
+menu.port.key.ENTER	Enter
+menu.port.key.LSHIFT	왼쪽 Shift
+menu.port.key.RSHIFT	오른쪽 Shift
+menu.port.key.LCTRL	왼쪽 Ctrl
+menu.port.key.RCTRL	오른쪽 Ctrl
+menu.port.key.LALT	왼쪽 Alt
+menu.port.key.RALT	오른쪽 Alt
+menu.port.key.INSERT	Insert
+menu.port.key.DEL	Delete
+menu.port.key.HOME	Home
+menu.port.key.END	End
+menu.port.key.PAGEUP	Page Up
+menu.port.key.PAGEDOWN	Page Down
+menu.port.key.CAPSLOCK	Caps Lock
+menu.port.key.UP	위쪽 화살표
+menu.port.key.DOWN	아래쪽 화살표
+menu.port.key.LEFT	왼쪽 화살표
+menu.port.key.RIGHT	오른쪽 화살표
+menu.port.key.num	숫자패드 %1
+# The touch screen's hints in the lessons (ui/touch_hints.h). [NAME]: the picture of a button without letters
+touch.hint.move	MOVE를 눌러 팀을 보내세요.
+touch.hint.place	표시에 손가락을 올리세요.
+touch.hint.edge	손가락을 화면 가장자리로 끌어 시점을 돌리세요.
+touch.hint.drag	여기서 표시까지 손가락으로 끄세요.
+touch.hint.way	장애물이 있습니다. 먼저 여기로 손가락을 끄세요.
+touch.hint.go	GO를 눌러 명령하세요.
+touch.hint.bound	GO/BOUND를 길게 눌러 두 명씩 전진하세요.
+touch.hint.aim	AIM을 눌러 사격 구역을 정하세요.
+touch.hint.sight	화면을 밀어 조준점을 목표에 맞추세요.
+touch.hint.fire	[FIRE] 버튼을 눌러 명령하세요.
+touch.hint.suppress	[FIRE] 버튼을 길게 눌러 제압 사격하세요.
+touch.hint.face	[FACE] 버튼을 눌러 팀을 이쪽으로 돌리세요.
+touch.hint.facingoff	[FACING] 버튼을 다시 눌러 커서를 놓으세요.
+touch.hint.look	화면을 밀어 그쪽을 보세요.
+touch.hint.zoom	[ZOOM] 버튼을 눌러 확대하세요.
+touch.hint.zoomoff	[ZOOM] 버튼을 다시 눌러 원래 시점으로 돌아가세요.
+touch.hint.soldier	[SOLDIER] 버튼을 눌러 병사의 눈으로 보세요.
+touch.hint.soldieroff	[SOLDIER] 버튼을 다시 눌러 팀으로 돌아가세요.
+touch.hint.gps	GPS를 누르세요.
+touch.hint.gpsoff	[BACK] 버튼을 눌러 GPS를 넣으세요.
+touch.hint.page	OBJ를 눌러 목표를 보세요.
+touch.hint.report	[REPORT] 버튼을 눌러 보고하세요.
+touch.hint.team	[TEAM] 버튼을 눌러 다른 팀으로 바꾸세요.
+touch.hint.third	[TEAM] 버튼을 길게 눌러 세 번째 팀으로 바꾸세요.
+touch.hint.stop	[STOP] 버튼을 눌러 명령을 취소하세요.
+touch.hint.cover	팀이 엄폐할 때까지 [STOP] 버튼을 길게 누르세요.
+touch.hint.specials	SPECIALS를 누르세요.
+touch.hint.man	여기를 눌러 이 병사를 고르세요.
+touch.hint.frag	여기를 눌러 세열 수류탄을 고르세요.
+touch.hint.smoke	여기를 눌러 연막탄을 고르세요.
+touch.hint.launcher	여기를 눌러 유탄 발사기를 고르세요.
+touch.hint.support	여기를 눌러 지원을 요청하세요.
+touch.hint.aimitem	화면을 밀어 조준하세요.
+touch.hint.throw	[THROW] 버튼을 눌러 던지세요.
+touch.hint.launch	FIRE를 눌러 유탄을 발사하세요.
+touch.hint.call	FIRE를 눌러 공격을 요청하세요.
+touch.hint.back	먼저 [BACK] 버튼을 누르세요.
+# Lesson text on the touch screen: the buttons' own names
+script.training1_0.L1_OBJ_FaceEast@touch	화면을 밀어 카메라를 동쪽으로 돌린 다음 알파 팀을 그쪽으로 돌리세요.
+script.training1_0.L1_OBJ_Short_FaceEast@touch	알파 팀을 동쪽으로 돌리세요.
+script.training1_0.L1_OBJ_FaceNorth@touch	화면을 밀어 카메라를 북쪽으로 돌린 다음 알파 팀을 그쪽으로 돌리세요.
+script.training1_0.L1_OBJ_Short_FaceNorth@touch	알파 팀을 북쪽으로 돌리세요.
+script.training1_0.L1_OBJ_FaceWest@touch	화면을 밀어 카메라를 서쪽으로 돌린 다음 알파 팀을 그쪽으로 돌리세요.
+script.training1_0.L1_OBJ_Short_FaceWest@touch	알파 팀을 서쪽으로 돌리세요.
+script.training1_0.L1_OBJ_FaceSouth@touch	화면을 밀어 카메라를 남쪽으로 돌린 다음 알파 팀을 그쪽으로 돌리세요.
+script.training1_0.L1_OBJ_Short_FaceSouth@touch	알파 팀을 남쪽으로 돌리세요.
+script.training1_0.L1_OBJ_MoveCancel@touch	알파 팀을 목표로 보내고, 도착하기 전에 명령을 취소하세요.
+script.training1_0.L1_OBJ_Short_MoveCancel@touch	알파 팀을 보낸 다음 명령을 취소하세요.
+script.training1_1.L2_OBJ_FireSector@touch	AIM을 누르고 화면을 밀어 커서를 OPFOR에 맞춘 다음 사격 버튼을 눌러 명령을 확정하세요.
+script.training1_3.L4_OBJ_BoundWall@touch	브라보 팀을 교대 약진으로 목표까지 보내세요. 위치에 손가락을 올리고 GO/BOUND를 길게 누르세요. 사격 구역을 남쪽으로 정하고 사격 버튼을 누르세요.
+script.training1_3.L4_OBJ_BoundCorner@touch	알파 팀을 교대 약진으로 목표까지 보내세요. 위치에 손가락을 올리고 GO/BOUND를 길게 누르세요. 사격 구역을 서쪽으로 정하고 사격 버튼을 누르세요.
+script.training1_3.L4_OBJ_FireSectorEast@touch	동쪽을 엄호할 사격 구역을 정하세요. AIM을 누르고 화면을 밀어 구역을 옮긴 다음 사격 버튼을 눌러 확정하세요.
+script.training1_3.L4_OBJ_FireSector@touch	북쪽을 엄호할 사격 구역을 정하세요. AIM을 누르고 화면을 밀어 구역을 옮긴 다음 사격 버튼을 눌러 확정하세요.
+script.training1_3.L4_OBJ_Suppress@touch	사격 구역을 OPFOR에 맞추고 사격 버튼을 길게 눌러 제압하세요.
+script.training1_4.L5_OBJ_Mortar@touch	장갑 차량에 박격포를 요청하세요. SPECIALS와 십자 위쪽을 누르고, 장갑 차량에 손가락을 올린 다음 FIRE를 누르세요.
+script.trainingAll.OBJ_ZoomHere@touch	목표 표시가 있는 곳을 확대하세요.
+0x75f92a91@touch	브라보 팀의 목표에 손가락을 올리고 GO/BOUND를 길게 누르세요. 사격 구역을 목표에 맞추고 사격 버튼을 길게 누르세요.
+0x80b1b352@touch	AIM을 눌러 사격 구역 커서를 표시하세요.
+0xb2a18a2f@touch	부상병을 옮기는 팀을 CASEVAC으로 보내세요. 화면 오른쪽 아래에 십자 아이콘이 보이면 GO를 누르세요.
+0xfafee1cc@touch	화면을 밀어 흐릿한 곳을 조준하고 큰 버튼을 누르세요.
+0xbb26e6b2@touch	먼저 병사 시점으로 바꾸세요.
+0x1e65f063@touch	화면을 밀어 모퉁이 너머를 살피며\n적을 찾으세요.
+0xafebfa3e@touch	화면을 밀어 모퉁이 \n너머를 보세요.
+0x204e90c4@touch	GPS를 누르면 미니맵이 열립니다.\nOBJ로 지도와 임무 목표를 전환합니다.
+0xfd2ec9bc@touch	무전기의 빨간 불이 깜박이면\n무전기를 눌러 보고하고 새 명령을 받으세요.
+0x77345530@touch	다음으로 십자에서 병사의 위치를 누르세요.
+code.info.pressAndHoldA@touch	버튼을 길게 눌러야 합니다.
+code.info.pressAndHoldB@touch	버튼을 길게 눌러야 합니다.
+code.info.pressAndHoldY@touch	버튼을 길게 눌러야 합니다.
+code.info.pressAndHoldX@touch	SPECIALS를 눌러야 합니다.
+# Lesson text for bare hands in the headset: the signs
+script.training1_0.L1_OBJ_FaceEast@hands	동쪽을 보고 손을 편 채 팔을 그쪽으로 펴세요. 알파 팀이 돌 때까지 유지하세요.
+script.training1_0.L1_OBJ_Short_FaceEast@hands	동쪽을 보고 팔을 그쪽으로 펴세요.
+script.training1_0.L1_OBJ_FaceNorth@hands	북쪽을 보고 손을 편 채 팔을 그쪽으로 펴세요. 알파 팀이 돌 때까지 유지하세요.
+script.training1_0.L1_OBJ_Short_FaceNorth@hands	북쪽을 보고 팔을 그쪽으로 펴세요.
+script.training1_0.L1_OBJ_FaceWest@hands	서쪽을 보고 손을 편 채 팔을 그쪽으로 펴세요. 알파 팀이 돌 때까지 유지하세요.
+script.training1_0.L1_OBJ_Short_FaceWest@hands	서쪽을 보고 팔을 그쪽으로 펴세요.
+script.training1_0.L1_OBJ_FaceSouth@hands	남쪽을 보고 손을 편 채 팔을 그쪽으로 펴세요. 알파 팀이 돌 때까지 유지하세요.
+script.training1_0.L1_OBJ_Short_FaceSouth@hands	남쪽을 보고 팔을 그쪽으로 펴세요.
+script.training1_0.L1_OBJ_MoveCancel@hands	알파 팀을 목표로 보내고, 도착하기 전에 편 손을 들어 멈추세요.
+script.training1_0.L1_OBJ_Short_MoveCancel@hands	알파 팀을 보낸 다음 편 손으로 멈추세요.
+script.training1_1.L2_OBJ_FireSector@hands	OPFOR를 가리킨 뒤 집고, 팔을 수평으로 펴서 좌우로 흔들어 사격을 명령하세요.
+script.training1_0.L1_OBJ_ZoomSniper@hands	목표 표시를 따라 저격병을 찾은 다음, 쌍안경을 가슴에서 눈으로 올리고 그를 보세요. 힌트: 지붕 위에 있을 수 있습니다!
+script.training1_0.L1_OBJ_Short_ZoomSniper@hands	저격병을 찾은 다음 쌍안경을 올리세요.
+script.training1_0.L1_OBJ_WPCorner@hands	알파 팀을 모퉁이의 목표로 보내세요. 대형 원을 정확히 맞추고, 그 위치 위에 나타나는 모퉁이 아이콘을 확인하세요.
+script.training1_0.L1_OBJ_CornerIcon@hands	모퉁이를 가리키고, 그 위치 위에 나타나는 모퉁이 아이콘을 확인하세요.
+script.training1_0.L1_OBJ_Short_CornerIcon@hands	모퉁이를 가리키고, 그 위치 위에 나타나는 모퉁이 아이콘을 확인하세요.
+script.trainingAll.OBJ_ZoomHere@hands	쌍안경을 가슴에서 눈으로 올리고 목표 표시를 보세요.
+script.trainingAll.OBJ_Short_ZoomHere@hands	쌍안경으로 목표 표시를 보세요.
+0x80b1b352@hands	OPFOR를 가리킨 뒤 집으세요.
+0xbb26e6b2@hands	먼저 손목의 ONE을 누르세요.
+0x1e65f063@hands	고개를 돌려 모퉁이 너머를 살피며\n적을 찾으세요.
+0xafebfa3e@hands	고개를 돌려 모퉁이 \n너머를 보세요.
+0x204e90c4@hands	왼쪽 허리의 GPS를 잡아 들어 올리세요.\nPAGE로 지도와 임무 목표를 전환합니다.
+0xfd2ec9bc@hands	무전기의 빨간 불이 깜박이면 왼손 주먹을\n귀에 대고 보고하고 새 명령을 받으세요.
+0x77345530@hands	다음으로 손목에서 병사의 키를 누르세요.
+code.info.pressAndHoldB@hands	팔을 옆으로 높이 들었다가 내려야 합니다.
+# Controls > View Controls on the touch screen
+menu.port.touchhints	터치 도움말
+touch.page.look	끌기: 둘러보기
+touch.page.move	이동 후 손가락 올리기
+touch.page.go	전진 (길게: 교대 약진)
+touch.page.aim	사격 구역
+touch.page.fire	사격 (길게: 제압)
+touch.page.specials	수류탄, 지원
+touch.page.stop	정지 (길게: 엄폐)
+touch.page.team	다른 팀 (길게: 세 번째)
+touch.page.face	팀 방향
+touch.page.soldier	병사 시점 켜기 / 끄기
+touch.page.zoom	확대 켜기 / 끄기
+touch.page.gps	GPS 지도
+touch.page.report	보고
+page.shaders	셰이더를 준비하고 있습니다

@@ -1,3 +1,5 @@
+#include "dev_switch.h"
+#include "game/rifle.h"
 #include "game/weapon.h"
 
 #include "effects/laser_aim.h"
@@ -417,6 +419,7 @@ CWeapon::RoundUse CWeapon::UseBulletAmmoAt(const scene::Vec3* targetPos) {
         if (!closeOpponentShot) --clip;
         return RoundUse::fired;
     }
+    if (rifle::manualReload(*this)) return RoundUse::empty;
     return ReloadForUse() ? RoundUse::reloaded : RoundUse::empty;
 }
 
@@ -472,8 +475,9 @@ CWeapon::BulletTrace CWeapon::FireWorldRoundEffects(const scene::Vec3& origin, c
     if (laser) laser->SetTarget(target);  // FireBulletFX 0x138338: CLaserAim::SetTarget(the round's target)
     const BulletTrace trace = TraceBullet(origin, aim, variance, throughSmoke);
     effects::EffectsManager& fx = *effects::EffectsManager::Get();
-    fx.FireGun(origin, trace.end, tracers, typeCrc);
-    if (owner) MuzzleLight(muzzleLight, origin, false, HiddenOrCulled(owner->world, node));
+    const rifle::Shown* held = ShownInHands();
+    fx.FireGun(origin, trace.end, tracers, typeCrc, held ? &held->muzzle : nullptr, held ? &held->ahead : nullptr);
+    if (owner) MuzzleLight(muzzleLight, held ? held->muzzle : origin, false, !held && HiddenOrCulled(owner->world, node));
     if (trace.hit && trace.material != 0xffffffffu) {
         const int material = int((trace.material & 0xffffu) >> 12);
         // Flesh effects take a resolved character hit with a body part. World casts only supply surface effects.
@@ -530,7 +534,7 @@ CWeapon::RoundUse CWeapon::UseCharacterRound(const scene::Vec3& origin, const sc
     if (result != CRulesManager::CharacterRound::targetOut) m_round.soldier = &target;
     if (result == CRulesManager::CharacterRound::hit && (target.actorFlags & 2)) {
         m_round.hit = true;
-        m_round.part = BulletHit(target, shooter);
+        m_round.part = BulletHit(target, shooter, origin);
     }
     if (playEffects) FireBulletFX(origin, aim, variance, throughSmoke, tracers, &target, true);
     return use;
@@ -556,7 +560,7 @@ void CWeapon::RoundVO() {
     m_round = {};
     CAISoldier* shooter = owner ? owner->aiSoldier : nullptr;
     if (!shooter || (!round.soldier && !round.vehicle)) return;
-    static const bool devRounds = std::getenv("FSW_DEV_ROUNDS") != nullptr;  // dev only
+    static const bool devRounds = fsw::DevSwitch("FSW_DEV_ROUNDS") != nullptr;  // dev only
     if (devRounds)
         MMI::BootLog("round vo: v=%u shooter %08x target %08x hit %d", unsigned(MMI::BOLTVBlankCount), shooter->name,
                      round.soldier ? round.soldier->name : round.vehicle ? round.vehicle->actorName : 0u,
@@ -655,7 +659,7 @@ void CWeapon::UseVehicleRound(const scene::Vec3& origin, const scene::Vec3& aim,
                                                                    {CRulesManager::CurrentDifficulty()}, bulletType,
                                                                    *CRandomManager::Get()->GetProjectileRand(), &cover);
         if (cover) DamageCover(*cover, root, nullptr);
-        static const bool devRounds = std::getenv("FSW_DEV_ROUNDS") != nullptr;  // dev only: each burst's roll
+        static const bool devRounds = fsw::DevSwitch("FSW_DEV_ROUNDS") != nullptr;  // dev only: each burst's roll
         if (devRounds)
             MMI::BootLog("vehicle round: v=%u unit %08x target %08x at %.2f %.2f %.2f result %d cover %d",
                          unsigned(MMI::BOLTVBlankCount), vehicle.actorName, target ? target->name : 0u,
@@ -683,11 +687,11 @@ void CWeapon::DamageCover(CCoverZone& cover, const scene::Vec3& from, CAISoldier
 void CWeapon::HitSoldier(const scene::Vec3& origin, const scene::Vec3& aim, CAISoldier& target,
                          CAISoldier* shooter, bool tracers, bool playEffects) {
     if (!(target.actorFlags & 2)) return;
-    const int part = BulletHit(target, shooter);
+    const int part = BulletHit(target, shooter, origin);
     if (playEffects) HitSoldierEffects(origin, aim, target, part, tracers);
 }
 
-int CWeapon::BulletHit(CAISoldier& target, CAISoldier* shooter) {
+int CWeapon::BulletHit(CAISoldier& target, CAISoldier* shooter, const scene::Vec3& origin) {
     const auto& rules = *CRulesManager::Get();
     auto& random = *CRandomManager::Get();
     // BulletHit 0x1395f8 skips the wound roll above world Y 3.
@@ -695,15 +699,48 @@ int CWeapon::BulletHit(CAISoldier& target, CAISoldier* shooter) {
         : rules.ChooseWound(target, shooter, CRulesManager::CurrentDifficulty(), *random.GetAIRand());
     const int part = rules.ChooseBodyPart(damage, *random.GetAIRand());
     target.QueueDamageState(damage, shooter, 1);
+    Bleed(target, part, damage, &origin);
     return part;
+}
+
+// CHuman::GetBoneFromBodyPart maps the result to a collision segment's first joint.
+static int BodyPartJoint(const CHuman& human, int part) {
+    constexpr int segments[] = {10, 5, 8, 6, 9, 7, 3, 1, 4};
+    return human.collBones[segments[part]].a;
+}
+
+// AddWound 0x2e18b0 calls BulletHit 0x1395f8 with the man as target and shooter, his own weapon and flag 1: no wound
+// roll, the body part's draw from the AI's stream, MCharacterBulletHit, whose damage state the next Idle applies and
+// tells the squads, and outside the lessons blood at the bone, away from his weapon (without one from the camera).
+// Only an active man; seen or not makes no difference. One who is down already bleeds and draws again, but
+// SetDamageState 0x2462b8 leaves him as he lies.
+void CWeapon::ScriptedHit(CAISoldier& target) {
+    if (!(target.actorFlags & 2) || !target.body) return;
+    const int part = CRulesManager::ChooseBodyPart(6, *CRandomManager::Get()->GetAIRand());
+    if (target.body->bodyState < 4) target.QueueDamageState(6, &target, 1, true);
+    const auto* weapon = target.human ? target.human->weapons[0] : nullptr;
+    auto* world = weapon && weapon->owner ? weapon->owner->world : nullptr;
+    const int end = weapon ? (weapon->muzzle >= 0 ? weapon->muzzle : weapon->node) : -1;
+    const scene::Vec3 from = world && end >= 0 ? world->World(end).Translation() : scene::Vec3{};
+    Bleed(target, part, 6, world && end >= 0 ? &from : nullptr);
+}
+
+void CWeapon::Bleed(const CAISoldier& target, int part, int damage, const scene::Vec3* from, bool impact) {
+    if (CSettings::Get()->missionIndex >= 0 || !target.body || !target.body->world) return;
+    const int joint = BodyPartJoint(*target.body, part);
+    if (joint < 0) return;
+    const auto world = [w = target.body->world, joint] { return w->World(joint); };
+    const scene::Vec3 bone = world().Translation();
+    const scene::Vec3 source = from ? *from : CCameraManager::Get()->CurrentMatrix().Translation();
+    auto& effects = *effects::EffectsManager::Get();
+    if (impact) effects.BulletHit(source, bone, 0, true, world, {}, 0xf, false, -1, part, damage > 3);
+    else effects.CreateBloodSplash(bone, scene::Normalize(bone - source), part, damage > 3, world);
 }
 
 void CWeapon::HitSoldierEffects(const scene::Vec3& origin, const scene::Vec3& aim, CAISoldier& target, int part,
                                 bool tracers) {
     if (laser) laser->SetTarget(&target);  // FireBulletFX 0x138338
-    // CHuman::GetBoneFromBodyPart maps the result to a collision segment's first joint.
-    constexpr int segments[] = {10, 5, 8, 6, 9, 7, 3, 1, 4};
-    const int joint = target.human->collBones[segments[part]].a;
+    const int joint = BodyPartJoint(*target.human, part);
     const scene::Vec3 end = joint >= 0 && target.human->world ?
         target.human->world->World(joint).Translation() : aim;
     // FireBulletFX 0x138338 (a hit soldier): blood on the lens at the hit bone (CCameraGFX::AddBlood with the
@@ -722,8 +759,10 @@ void CWeapon::HitSoldierEffects(const scene::Vec3& origin, const scene::Vec3& ai
     }
     target.human->ragdoll.SetInitialImpulse(end, push);
     CInputMapManager::SoldierHitRumble(target);
-    effects::EffectsManager::Get()->FireGun(origin, end, tracers, typeCrc);
-    if (owner) MuzzleLight(muzzleLight, origin, false, HiddenOrCulled(owner->world, node));
+    const rifle::Shown* held = ShownInHands();
+    effects::EffectsManager::Get()->FireGun(origin, end, tracers, typeCrc, held ? &held->muzzle : nullptr, held ? &held->ahead : nullptr);
+    if (owner) MuzzleLight(muzzleLight, held ? held->muzzle : origin, false, !held && HiddenOrCulled(owner->world, node));
+    Bleed(target, part, 0, &origin, true);  // (0x138dfc: BulletHit 0x180df8 with material 15, no kill)
     FinishRoundEffects();
 }
 
@@ -827,7 +866,15 @@ void CWeapon::StopFireSound(bool playTail) {
     fireTail = 0;
 }
 
+const rifle::Shown* CWeapon::ShownInHands() const { return rifle::shown.weapon == this ? &rifle::shown : nullptr; }
+
 void CWeapon::ReleaseShell(ZeroWorld& world) const {
+    if (rifle::shown.weapon == this) {
+        ++rifle::shown.rounds;
+        if (fsw::DevSwitch("FSW_DEV_XR_LOG")) std::fprintf(stderr,"XR round, v %u, %d left\n",unsigned(MMI::BOLTVBlankCount),clip);
+        effects::EffectsManager::Get()->CreateShell(rifle::shown.port, rifle::shown.ahead, rifle::shown.side, 1.0f);
+        return;
+    }
     const scene::Mat4& muzzleMatrix = world.World(muzzle);
     const scene::Vec3 direction = muzzleMatrix.Row(0);
     if (shell >= 0) {
@@ -847,6 +894,7 @@ float CWeapon::GetBulletRate() const {
 }
 
 bool CWeapon::OutOfAmmo() const {
+    if (clip<=0 && rifle::manualReload(*this) && !HasUnlimitedAmmo()) return true;
     if (!clipEmpty || HasUnlimitedAmmo()) return false;
     return ReserveAmmo() < 1;
 }

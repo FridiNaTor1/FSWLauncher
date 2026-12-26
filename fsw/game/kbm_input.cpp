@@ -9,6 +9,8 @@
 #include "game/kbm_bindings.h"
 #include "main/settings.h"
 #include "script/script_manager.h"
+#include "main/mission_handler.h"
+#include "render/stereo.h"
 #include "render/frame_layout.h"
 #include "scene/viewport.h"
 #include "ui/ui_kbm.h"
@@ -18,6 +20,8 @@ namespace {
 
 bool gMissionHud = false;
 bool gTouch = false;
+bool gSending = false;
+LookStep gLook;
 
 bool RawDown(const input::KbmState& s, int key) {
     if (key < 0) return false;
@@ -60,6 +64,8 @@ void MapToPad(PlayerInput& p, const Bindings& b, const input::KbmState& now, int
         p.have = true;
         p.pointerMoved = false;
         p.escapeFromMenu = now.key(41);
+        p.actionFromMenu = CommandDown(b, kActionButton, now, now);
+        p.cursorFromMenu = CommandDown(b, kMovementCursor, now, now);
     }
     const KbmState& prev = p.prev;
     const bool keyboard = KeyboardPointer();
@@ -68,9 +74,12 @@ void MapToPad(PlayerInput& p, const Bindings& b, const input::KbmState& now, int
     uint16_t bits = 0;
     // ACTION is the PS2's Cross in every HUD state; the team state's own PC meaning (the target cursor) is
     // CHUDInactiveState's. FACING is the PC's HUD command 8, the PS2's R3 (CHUDTeamState::DefaultHandleButton: the
-    // reorient).
-    if (down(kActionButton)) bits |= kCross;
-    if (down(kFacing)) bits |= kR3;
+    // reorient). With the movement cursor open it is the PS2's L3, the facing at the destination, which the PC release
+    // has no key for: the pointer then says where the men look (CMovementCursor::UpdatePointer).
+    if (!down(kActionButton)) p.actionFromMenu = false;
+    else if (!p.actionFromMenu) bits |= kCross;
+    if (down(kFacing))
+        bits |= keyboard && CHUDCmd::Get()->State() == &CHUDMoveCursorState::s_Instance ? kL3 : kR3;
     if (down(kSoldierView)) bits |= kR1; // CHUDTeamState 0x1f9ce8, release returns to team view
     if (down(kCancel)) bits |= kCircle;
     if (down(kSwitchTeams)) bits |= kTriangle;
@@ -146,7 +155,8 @@ void MapToPad(PlayerInput& p, const Bindings& b, const input::KbmState& now, int
     }
     // TouchPointer supplies its own MOVEMENT_CURSOR edges.
     if (!gTouch) {
-        const bool cursorHeld = down(kMovementCursor);
+        if (!down(kMovementCursor)) p.cursorFromMenu = false;
+        const bool cursorHeld = down(kMovementCursor) && !p.cursorFromMenu;
         p.movementCursorReleased = (keyboard && p.movementCursorReleased) || (p.movementCursorHeld && !cursorHeld);
         p.movementCursorHeld = cursorHeld;
     }
@@ -215,6 +225,19 @@ int EdgeScroll(PlayerInput& p, CMainCamera& cam, float dt, int cursorSensitivity
     return shape;
 }
 
+std::optional<std::array<float, 2>> PointAt(const scene::Vec3& world, const ZeroCamera& camera,
+                                            const render::FrameLayout& layout) {
+    const scene::Vec3 d = world - camera.local.Translation();
+    const float ahead = scene::Dot(d, camera.local.Row(0));
+    if (ahead < 0.1f) return std::nullopt;
+    scene::ViewportState viewport;
+    scene::XbSetCamera(&viewport, camera.View(camera.farZ));
+    const scene::Mat4& proj = viewport.proj;
+    const float up = scene::Dot(d, camera.local.Row(1)) / ahead, side = scene::Dot(d, camera.local.Row(2)) / ahead;
+    return std::array<float, 2>{(side * proj.m[0][0] + proj.m[2][0] - 2048.0f) * layout.scaleX + layout.centreX,
+                                (up * proj.m[1][1] + proj.m[2][1] - 2048.0f) * layout.scaleY + layout.centreY};
+}
+
 PlayerInput& Player(int player) {
     static PlayerInput p[2];
     return p[player <= 0 ? 0 : 1];
@@ -229,6 +252,12 @@ bool KeyboardPointer() {
     return (!coop::Split() || coop::Index() == 0) && gMissionHud && !gTouch &&
            ui::kbm::LastDevice() == ui::kbm::Device::Keyboard;
 }
+bool MouseCamera() {
+    return (!coop::Split() || coop::Index() == 0) && !gTouch && !stereo::enabled && !MissionHandler::PlayingReplay() &&
+           ui::kbm::LastDevice() == ui::kbm::Device::Keyboard;
+}
+bool SendingAxes() { return gSending; }
+const LookStep& Look() { return gLook; }
 bool UsingPointer() { return KeyboardPointer() || ((!coop::Split() || coop::Index() == 0) && gMissionHud && gTouch); }
 void SetTouch(bool on) { gTouch = on; }
 bool Touch() { return gTouch; }
@@ -268,6 +297,10 @@ void CentrePointer() {
 // camera sensitivity (CSettings +0x248, 0xc0 from DefaultControlsMenu 0x101a14f0):
 // (((256 - 64) x s / 256 + 64) x v) / 256, both divisions truncating; FUN_1032ef20 sends each as v x 0.0091552455
 // (MAxisMove) to the camera: CMainCamera::HandleAxes 0x101ffe50 (HandlePcAxes).
+// The mouse keeps the fraction the second division drops: it costs a slow drag of one count a frame the whole
+// motion, and more the higher the PC's frame rate.
+constexpr float kAxisScale = 0.0091552455f;
+float PcMouseScale(int v, int sensitivity) { return float((0x100 - 64) * sensitivity / 256 + 64) * float(v) / 256.0f; }
 int PcAxisScale(int v, int sensitivity) {
     int s = (0x100 - 64) * sensitivity;
     s = (s + ((s >> 31) & 0xff)) >> 8;
@@ -275,6 +308,63 @@ int PcAxisScale(int v, int sensitivity) {
     return (r + ((r >> 31) & 0xff)) >> 8;
 }
 int PcAxisInvert(int v) { return v == -0x8000 ? 0x7fff : -v; }
+
+bool MouseInvertY() {
+    const auto& b = PlayerBindings();
+    const CSettings* st = CSettings::Get();
+    return b.mouseInvertY < 0 ? st && st->cameraV : b.mouseInvertY != 0;
+}
+
+// The camera axes the counts make
+void MouseAxes(int countsX, int countsY, float* x, float* y) {
+    const auto& b = PlayerBindings();
+    const CSettings* st = CSettings::Get();
+    *x = kAxisScale * PcMouseScale(st && st->cameraH ? -countsX : countsX, b.cameraSensitivity);
+    *y = kAxisScale * PcMouseScale(MouseInvertY() ? -countsY : countsY, b.cameraSensitivity);
+}
+
+void PendingLook(int countsX, int countsY, float* turn, float* tilt) {
+    const PlayerInput& p = Player(0);
+    *turn = *tilt = 0;
+    if (!MouseLooks()) return;
+    float x, y;
+    MouseAxes(p.lookX + countsX, p.lookY + countsY, &x, &y);
+    CCameraManager::Get()->Main()->PcTurn(p.moveH ? 0 : x, p.moveV ? 0 : y, turn, tilt);
+}
+
+void CameraTick(float dt) {
+    if (coop::Split() && coop::Index()) return;
+    gLook = {};
+    if (dt <= 0.0f) return;
+    PlayerInput& p = Player();
+    if (!MouseLooks() || !CCameraManager::Get()) return;
+    const auto& b = PlayerBindings();
+    const CSettings* st = CSettings::Get();
+    // the camera axes every tick, as FUN_1032ef20 sends them (zero included)
+    float x, y;
+    MouseAxes(p.lookX, p.lookY, &x, &y);
+    p.lookX = p.lookY = 0;
+    const int step = int(450.0f * dt);
+    auto key = [&](int held, bool invert) {
+        return kAxisScale * float(PcAxisScale(invert ? -held * step : held * step, b.cameraSensitivity));
+    };
+    if (p.moveH) x = key(p.moveH, st && st->cameraH);
+    if (p.moveV) y = key(p.moveV, st && st->cameraV);
+    // CHUDCmd::HandleMsg(MAxisMove) 0x102fda50: the lesson scripts' locks, then the state's axes
+    CHUDCmd* h = CHUDCmd::Get();
+    if (!h->State() || !(h->flags & 1)) return;
+    if (script::CScriptManager::Get()->GetAnalogIsLocked(2, 0.55f < std::fabs(x) || 0.55f < std::fabs(y))) return;
+    const CMainCamera& cam = *CCameraManager::Get()->Main();
+    const float azimuth = cam.azimuth, inclination = cam.inclination;
+    const uint32_t cuts = cameraCuts;
+    gSending = true;
+    h->State()->HandleAxes(*h, 2, x, y, dt);
+    gSending = false;
+    // (a flight's end cuts to the soldier: nothing to carry over)
+    gLook.open = cuts == cameraCuts && cam.state == 1;
+    if (gLook.open && !p.moveH) gLook.turn = SubtractAngles(cam.azimuth, azimuth);
+    if (gLook.open && !p.moveV) gLook.tilt = cam.inclination - inclination;
+}
 
 void HudTick(float dt) {
     if (coop::Split() && coop::Index()) return;
@@ -296,28 +386,14 @@ void HudTick(float dt) {
         EdgeScroll(p, *m->Main(), dt, PlayerBindings().cursorSensitivity);
         return;
     }
-    const auto& b = PlayerBindings();
-    const CSettings* st = CSettings::Get();
-    const bool mouseInvertY = b.mouseInvertY < 0 ? st && st->cameraV : b.mouseInvertY != 0;
     // the grenade state (CHUDGrenadeState::Enter 0x103058a0 each tick): the held arrow keys (BaseHandleButton's
     // MOVE_* counts) aim the grenade arc as the PS2's left stick
     CHUDCmd* h = CHUDCmd::Get();
     if (h->State() == &CHUDGrenadeState::s_Instance && !CTargetCursor::Get()->active) {
         if (p.moveH || p.moveV) h->State()->HandleAxes(*h, 1, float(p.moveH), float(p.moveV), dt);
         if ((x || y) && KeyboardPointer() && !script::CScriptManager::Get()->GetAnalogIsLocked(1, true))
-            h->grenade.HandleMouse(x, mouseInvertY ? PcAxisInvert(y) : y);
-        return;
+            h->grenade.HandleMouse(x, MouseInvertY() ? PcAxisInvert(y) : y);
     }
-    if (!MouseLooks()) return;
-    // the camera axes every tick, as FUN_1032ef20 sends them (zero included)
-    const int step = int(450.0f * dt);
-    if (p.moveH) x = int16_t(p.moveH * step);
-    if (p.moveV) y = int16_t(p.moveV * step);
-    if (st && st->cameraH) x = PcAxisInvert(x);
-    if (p.moveV ? st && st->cameraV : mouseInvertY) y = PcAxisInvert(y);
-    x = PcAxisScale(x, b.cameraSensitivity);
-    y = PcAxisScale(y, b.cameraSensitivity);
-    m->Main()->HandlePcAxes(float(x) * 0.0091552455f, float(y) * 0.0091552455f);
 }
 
 bool MouseLooks() {

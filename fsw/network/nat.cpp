@@ -1,7 +1,9 @@
 #include "network/nat.h"
+#include "dev_switch.h"
 #include "network/link.h"
 #include "network/upnp.h"
 #include "network/warriorspy.h"
+#include "network/way.h"
 #include <array>
 #include <cstdio>
 #include <cstdlib>
@@ -23,11 +25,12 @@ std::string peerAddress(const std::string& server, const std::string& reported) 
 // punching fails (symmetric or carrier-grade NAT), or the partner reports
 // that it failed, both join the server's encrypted relay (network/link.h).
 std::unique_ptr<Socket> negotiateUdp(const std::string& address, const std::string& game,
-                                     const std::string& cookie, bool hosting) {
+                                     const std::string& cookie, bool hosting, unsigned short at,
+                                     const std::function<void()>& askAgain) {
     auto play = std::make_unique<Socket>(SOCK_DGRAM);
-    Socket control(address, port(Service::NatNeg), SOCK_DGRAM);
+    Socket control(address, at, SOCK_DGRAM);
     auto link = std::make_unique<Link>();
-    link->server = ipv4Address(address, port(Service::NatNeg));
+    link->server = ipv4Address(address, at);
     link->game = game;
     link->cookie = cookie;
     link->hosting = hosting;
@@ -36,7 +39,7 @@ std::unique_ptr<Socket> negotiateUdp(const std::string& address, const std::stri
     auto local = control.local();
     local.sin_port = play->local().sin_port;
     const bool internet = !privateAddress(ntohl(link->server.sin_addr.s_addr));
-    const char* force = std::getenv("FSW_WARRIORSPY_RELAY");  // dev: skip punching
+    const char* force = fsw::DevSwitch("FSW_WARRIORSPY_RELAY");  // dev: skip punching
     const bool forceRelay = force && std::string_view(force) == "1";
     std::string mapped;
     if (hosting && internet && upnpEnabled && !forceRelay) {
@@ -47,17 +50,24 @@ std::unique_ptr<Socket> negotiateUdp(const std::string& address, const std::stri
                      game + '\0';
         }
     }
+    // The answer to INIT 1 is where the partner is. The server says it once to each INIT 1, and it can be lost: so that one is
+    // repeated until then, acknowledged or not. So is the guest's word to the host, which may never have heard of it.
     std::array<bool,3> ack{};
-    int attempts = 0;
-    auto retry = Clock::now();
-    auto deadline = retry + 60s;
+    const auto start = Clock::now();
+    auto retry = start, wordRetry = start + 2s;
+    std::chrono::milliseconds gap = 500ms, wordGap = 4s;
     std::string target;
-    while (Clock::now() < deadline && target.empty()) {
-        if (Clock::now() >= retry && (!ack[0] || !ack[1] || !ack[2])) {
-            if (++attempts > 30) break;
+    while (Clock::now() < start + 60s && target.empty()) {
+        if (askAgain && Clock::now() >= wordRetry && wordGap <= 16s) {
+            askAgain();
+            wordRetry += wordGap;
+            wordGap *= 2;
+        }
+        if (Clock::now() >= retry) {
+            if (Clock::now() - start > 15s && !ack[0] && !ack[1] && !ack[2]) break;  // no server
             if (!mapped.empty() && !ack[0]) play->sendTo(link->server, mapped);
             for (int i = 0; i < 3; ++i) {
-                if (ack[i]) continue;
+                if (ack[i] && i != 1) continue;
                 auto request = header(0, cookie) + char(i) + char(hosting) + char(1);
                 request.append(reinterpret_cast<const char*>(&local.sin_addr), 4);
                 request.append(reinterpret_cast<const char*>(&local.sin_port), 2);
@@ -65,7 +75,8 @@ std::unique_ptr<Socket> negotiateUdp(const std::string& address, const std::stri
                 if (i == 0) play->sendTo(link->server, request + game + '\0');
                 else control.write(request + game + '\0');
             }
-            retry = Clock::now() + 500ms;
+            retry = Clock::now() + gap;
+            if (Clock::now() - start > 2s) gap = std::min(gap * 3 / 2, 4000ms);
         }
         for (auto* sock : {play.get(), &control}) {
             if (!sock->poll(5)) continue;
@@ -106,7 +117,7 @@ std::unique_ptr<Socket> negotiateUdp(const std::string& address, const std::stri
             if (ms <= 0 || !play->poll(int(ms))) break;
             sockaddr_in from{};
             auto packet = play->receiveFrom(from);
-            if (trace) std::fprintf(stderr, "punch: %zu bytes from %s:%u\n", packet.size(), addressText(from).c_str(), ntohs(from.sin_port));
+            if (trace) std::fprintf(stderr, "punch: %u bytes from %s:%u\n", unsigned(packet.size()), addressText(from).c_str(), ntohs(from.sin_port));
             if (sameEndpoint(from, link->server)) serverPacket(*play, *link, packet, Clock::now());
             else if (from.sin_addr.s_addr == link->peer.sin_addr.s_addr &&
                      packet.size() == 20 && packet.starts_with(header(7, cookie))) {
@@ -121,6 +132,7 @@ std::unique_ptr<Socket> negotiateUdp(const std::string& address, const std::stri
         if (ping[18]) {
             if (!seen) play->sendTo(link->peer, header(7, cookie) + target + char(1) + char(1));
             link->upnp = bool(link->mapping);
+            connectedOver(false);
             play->attach(link.release());
             return play;
         }

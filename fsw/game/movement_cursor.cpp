@@ -1,10 +1,12 @@
 #include "game/players.h"
+#include "game/spatial_hud.h"
 #include "scene/det_math.h"
 
 #include "mmi/system.h"
 #include "game/movement_cursor.h"
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <numbers>
 
@@ -16,12 +18,14 @@
 #include "game/kbm_input.h"
 #include "game/objects.h"
 #include "game/physics.h"
+#include "game/point.h"
 #include "game/rules_manager.h"
 #include "game/ui_config.h"
 #include "script/triggers.h"
 #include "script/script.h"
 #include "game/zero_world.h"
 #include "interface/crc.h"
+#include "platform/xr_pointer.h"
 #include "render/frame_layout.h"
 #include "scene/anim.h"
 #include "script/script_manager.h"
@@ -196,7 +200,7 @@ void CMovementCursor::SetupCylinder() {
 // CEffectsManager::RenderCylinder 0x183918 expands 21 pairs into a closed strip. The last pair
 // repeats the first exactly despite the slightly oversized angular step.
 void CMovementCursor::RenderCylinder(const Vec3& centre, uint32_t baseColour, float radius, uint32_t topColour,
-                                     float rim, float height, render::DisplayList& list,
+                                     float rim, float height, uint32_t which, render::DisplayList& list,
                                      scene::RenderStats* stats) const {
     if (!m_world || m_saveMaterial < 0) return;
     constexpr size_t sides = 20;
@@ -215,6 +219,7 @@ void CMovementCursor::RenderCylinder(const Vec3& centre, uint32_t baseColour, fl
             quads[i * 4 + 1] = top;
         }
     }
+    const render::MovingScope moving(list, which, centre);
     m_world->Scene().RenderQuadList(m_saveMaterial, quads.data(), quads.size(), list, stats);
 }
 
@@ -258,12 +263,17 @@ void CMovementCursor::SetFrameTarget(float time) {
     HUDLinearSetup(m_frame.alpha, show ? 1.0f : 0.0f, m_frame.alphaTarget, m_frame.alphaSpeed, time);
 }
 
-void CMovementCursor::SubmitCameraRelative(render::DisplayList& list) const {
+void CMovementCursor::SubmitCameraRelative(render::DisplayList& list, bool frame) const {
     const HUDCanvas canvas{&list, HUDConfig().busy.anchor};
-    m_frame.SubmitDefault(canvas);
+    if (frame) {
+        const render::MarkerScope opening(list, m_marks, 0);
+        m_frame.SubmitDefault(canvas);
+    }
     const float flash = GetHUDAlpha(1);
-    for (const TypeIcon& icon : m_typeIcons) {
+    for (size_t i = 0; i < m_typeIcons.size(); ++i) {
+        const TypeIcon& icon = m_typeIcons[i];
         if (icon.scale <= 0.0f) continue;
+        const render::MarkerScope growing(list, m_marks, 1 + int(i));
         scene::Mat4 transform = m_iconTransform;
         for (int row = 0; row < 3; ++row)
             for (int column = 0; column < 3; ++column)
@@ -280,6 +290,12 @@ void CMovementCursor::UpdateTypeIcons(float dt) {
         if (!icon.Loaded()) continue;
         const bool selected = i == size_t(type) && mode == kModeMove && state != kStateOff;
         const float opacity = state == kStateActive ? 1.0f : config.cursorInactiveAlpha;
+        // Where a hand points it is gone at once: it would go along to a place that it says nothing of. (It comes in the
+        // game's tenth of a second. Less would flash at all that the hand passes.)
+        if (m_pointed && state == kStateActive && !selected) {
+            icon.opacity = icon.scale = 0.0f;
+            continue;
+        }
         HUDLinearUpdate(icon.opacity, selected ? opacity : 0.0f, config.meshIconFadeSpeed, dt);
         HUDLinearUpdate(icon.scale, selected ? config.meshIconSize : 0.0f,
                         config.meshIconFadeSpeed * config.meshIconSize, dt);
@@ -342,7 +358,7 @@ void CMovementCursor::SubmitSavePoint(render::DisplayList& list, scene::RenderSt
     const float height = (0.4f + 0.08f * pulse) * strength;
     const uint32_t baseColour = (uint32_t((56 + 20 * pulse) * strength) << 24) | 0x00fff560;
 
-    RenderCylinder(m_saveCenter, baseColour, radius, 0x00fffe60, rim, height, list, stats);
+    RenderCylinder(m_saveCenter, baseColour, radius, 0x00fffe60, rim, height, m_saveRing, list, stats);
     auto& scene = m_world->Scene();
     if (m_saveMesh < 0) return;
     Vec3 pos = m_saveCenter;
@@ -359,19 +375,20 @@ void CMovementCursor::Submit(render::DisplayList& list, scene::RenderStats* stat
     const bool markers = m_world && CRulesManager::CurrentDifficulty() != CRulesManager::Difficulty::iron;
     if (markers && m_saveBox) SubmitSavePoint(list, stats);
     // CHUDCASEVACManager::Submit 0x20f658.
-    auto stationIcon = [&](uint32_t id, float age) {
+    // (The icons, the slots' marks and the cursor with its trail are the same objects drawn at several places: `which`.)
+    auto stationIcon = [&](uint32_t id, float age, uint32_t which) {
         if (const auto* box = script::CScriptManager::Get()->GetTriggerBox(id)) {
             auto pos = box->transform.Translation();
             const float fade = std::min(age, 1.0f);
             pos.y += 2.5f * scene::det::Sin(fade * std::numbers::pi_v<float> * 0.5f);
             m_world->SetLocal(m_casevacMesh, CursorTransform(pos, 0.7f * age));
             const uint32_t color = uint32_t(255 * fade * fade) << 24 | 0x00ffffff;
-            m_world->Scene().RenderNow(m_casevacMesh, list, stats, 0xf, nullptr, color);
+            m_world->Scene().RenderNow(m_casevacMesh, list, stats, 0xf, nullptr, color, which);
         }
     };
     // CHUDCASEVACManager::Render 0x20f3b8 (MissionHandler::ProcessGame): a red cylinder around every
     // registered box, shrinking from 15 m to the box over the first second of the manager's clock.
-    auto stationRing = [&](uint32_t id) {
+    auto stationRing = [&](uint32_t id, uint32_t which) {
         const auto* box = script::CScriptManager::Get()->GetTriggerBox(id);
         if (!box) return;
         const float fade = std::clamp(m_casevacClock, 0.0f, 1.0f);
@@ -380,25 +397,35 @@ void CMovementCursor::Submit(render::DisplayList& list, scene::RenderStats* stat
         radius += (15 - radius) * (1 - fade);
         const auto alpha = uint32_t(int((pulse * 16 + 64) * fade));
         RenderCylinder(box->transform.Translation(), alpha << 24 | 0x00ff0000u, radius, 0x00ff0000u,
-                       radius + 0.07f + pulse * 0.07f, (pulse * 0.08f + 0.4f) * fade, list, stats);
+                       radius + 0.07f + pulse * 0.07f, (pulse * 0.08f + 0.4f) * fade, which, list, stats);
     };
     if (markers && !script::CScript::BordersVisible()) {
-        for (const auto& station : stations) stationRing(station.box);
+        for (const auto& station : stations) stationRing(station.box, station.ring);
     }
     if (markers && m_casevacMesh >= 0) {
-        for (const auto& station : stations) stationIcon(station.box, station.age);
+        for (const auto& station : stations) stationIcon(station.box, station.age, station.ring);
     }
     if (!m_world || m_alpha < 1.0f / 255.0f) return;
+    // (the hand in the headset points at an enemy: the order goes to him, not to the ground beside)
+    if (spatial::active() && mode == kModeMove && xr::pointer.mark == xr::Pointer::Mark::Enemy) return;
     const UIConfig& config = *UIConfig::Get();
     scene::Scene& worldScene = m_world->Scene();
     const auto fade = [](uint32_t colour, float factor) {
         const auto alpha = uint32_t(float(colour >> 24) * factor);
         return (colour & 0xffffffu) | (alpha << 24);
     };
-    const auto draw = [&](int node, const scene::Mat4& transform, uint32_t colour, float alpha) {
+    // (another thing than in the tick before is on its way from nowhere)
+    const uint32_t fresh = m_pointed ? 16 + 16 * (m_drawn & 63) : 0;
+    const auto draw = [&](int node, const scene::Mat4& transform, uint32_t colour, float alpha, uint32_t which) {
         if (node < 0) return;
+        // The original cone and its trail can surround the observer on
+        // activation. Keep the floor marks, omit cones within arm's reach.
+        if (spatial::active()) {
+            auto delta=transform.Translation()-spatial::head().Translation();
+            if (delta.x*delta.x+delta.z*delta.z<.64f) return;
+        }
         m_world->SetLocal(node, transform);
-        worldScene.RenderNow(node, list, stats, 0xf, nullptr, fade(colour, alpha));
+        worldScene.RenderNow(node, list, stats, 0xf, nullptr, fade(colour, alpha), which + fresh);
     };
     if (mode == kModeMove && valid) {
         constexpr size_t sides = 12;
@@ -409,6 +436,30 @@ void CMovementCursor::Submit(render::DisplayList& list, scene::RenderStats* stat
             if (!m_slots[i].visible) continue;
             const Vec3& pos = m_slots[i].pos;
             const uint32_t colour = fade(i == 3 ? config.liveMarkTLColor : config.cursorFgColor, m_alpha);
+            // The flat slot mesh has a translucent column that draws over
+            // soldiers and cover. Lay a narrow annulus on the actual floor.
+            if (spatial::active()) {
+                render::Vertex ring[(sides+1)*2];
+                int n=0;
+                for (size_t k=0;k<=sides;++k) {
+                    float angle=2*std::numbers::pi_v<float>*float(k)/sides;
+                    for (float r:{radius*.89f,radius*1.11f}) {
+                        auto v=pos+Vec3{r*std::cos(angle),.025f,r*std::sin(angle)};
+                        ring[n++]={v.x,v.y,v.z,uint8_t(colour>>16),uint8_t(colour>>8),
+                                   uint8_t(colour),uint8_t(colour>>25)};
+                    }
+                }
+                render::DrawState state;
+                state.depthTest=render::CompareOp::GreaterOrEqual;
+                state.wide=true;
+                state.blend=render::Material2D{}.blend;
+                const render::MarkerScope moving(list, pos.x, pos.y, pos.z, m_pointed ? 0 : uint32_t(m_marks), 32 + int(i));
+                auto camera=list.vertexCamera();
+                list.setVertexCamera(stereo::worldCamera);
+                list.add(state,render::PrimType::TriangleStrip,ring,n);
+                list.setVertexCamera(camera);
+                continue;
+            }
             Vec3 previous{pos.x + radius, pos.y, pos.z};
             for (size_t side = 1; side <= sides; ++side) {
                 const float angle = 2.0f * std::numbers::pi_v<float> * float(side) / float(sides);
@@ -418,8 +469,11 @@ void CMovementCursor::Submit(render::DisplayList& list, scene::RenderStats* stat
                 previous = next;
             }
         }
-        if (count) worldScene.RenderLineList(lines.data(), count, true, list, stats);
-        for (size_t i = 0; i < m_slots.size(); ++i) {
+        if (count) {
+            const render::MovingScope moving(list, m_pointed ? 0 : uint32_t(m_rings), loc.pos);
+            worldScene.RenderLineList(lines.data(), count, true, list, stats);
+        }
+        if (!spatial::active()) for (size_t i = 0; i < m_slots.size(); ++i) {
             if (!m_slots[i].visible) continue;
             scene::Mat4 transform;
             transform.m[0][0] = transform.m[2][2] = config.liveMarkWidth * 0.5f;
@@ -430,7 +484,7 @@ void CMovementCursor::Submit(render::DisplayList& list, scene::RenderStats* stat
             transform.m[3][2] = pos.z;
             const bool leader = i == 3;
             draw(leader ? m_leaderMesh : m_slotMesh, transform, leader ? config.liveMarkTLColor : config.liveMarkColor,
-                 m_alpha);
+                 m_alpha, uint32_t(i) + 1);
         }
     }
 
@@ -443,11 +497,14 @@ void CMovementCursor::Submit(render::DisplayList& list, scene::RenderStats* stat
             colour = 0xffff0000;  // s_TempNoGoColor and s_PermNoGoColor
         }
     }
-    draw(mesh, CursorTransform(loc.pos, m_angle), colour, m_alpha);
-    for (size_t i = m_trail.size(); --i > 0;) {
+    {
+        const render::PointedScope pointed(list, FollowsHand());
+        draw(mesh, CursorTransform(loc.pos, m_angle), colour, m_alpha, 1);
+    }
+    if (!m_pointed) for (size_t i = m_trail.size(); --i > 0;) {
         const TrailSample& sample = m_trail[i];
         if (sample.alpha >= 1.0f / 255.0f)
-            draw(mesh, CursorTransform(sample.pos, sample.angle), colour, sample.alpha);
+            draw(mesh, CursorTransform(sample.pos, sample.angle), colour, sample.alpha, uint32_t(i) + 1);
     }
 }
 
@@ -744,12 +801,21 @@ void CMovementCursor::Station::RefillTeam(int uiTeam, int item, int most) {
     CInvenManager::Get()->GetTeamInven(uiTeam)->RefillFrom(&inven, caps, item, most);
 }
 
+int CMovementCursor::NextCasevacId() { return s_casevacIds; }
+
+// LoadSave 0x20fe50 replaces the list in order. Unregister can leave gaps in the IDs.
+void CMovementCursor::RestoreCasevacs(int next, const std::vector<Station>& saved) {
+    MissionAreas()->stations = saved;
+    s_casevacIds = next;
+}
+
 // Register 0x20f8d0: at most 8; the stock is the rounds only. (The supply crate GB_prp_casevacsupply_01 also gets a
 // Havok prop box 0.5 x 1.9 x 0.72: the port's crate collision comes with its prop.)
 void CMovementCursor::RegisterCasevac(uint32_t box, CAISoldier* medic, CProp* prop, bool autoHeal, bool autoRefill,
                                       int ammo) {
     auto& list = MissionAreas()->stations;
-    if (list.size() > 7 || !box || !script::CScriptManager::Get()->GetTriggerBox(box)) return;
+    if (list.size() >= kMaxStations || s_casevacIds == INT_MAX ||
+        !box || !script::CScriptManager::Get()->GetTriggerBox(box)) return;
     Station station;
     station.box = box;
     station.medic = medic;
@@ -857,12 +923,82 @@ bool CMovementCursor::IsAtValidPos() const {
     return valid && script::CScriptManager::Get()->GetMovementIsValid(loc.pos, type);
 }
 
-void CMovementCursor::UpdatePointer(const ZeroCamera& camera, int outputWidth, int outputHeight) {
+// Touch only (notes/TOUCH.md). A finger crosses all that lies between, where a mouse pointer jumps over it: the roof of a
+// car, say, pulls the cursor along to the wrong side of the car, and it stays there. When the place under the finger can't
+// be reached from there, but straight from the last place that the finger did reach, the cursor goes from that one.
+void CMovementCursor::DragTo(const Vec3& target) {
+    if (!m_dragFrom.cell || loc.pos.x != m_dragEnd.x || loc.pos.z != m_dragEnd.z) m_dragFrom = loc;  // (moved otherwise)
+    m_dragTarget = target;
+    AttemptMoveTo(target);
+    if (!At(target, 0.3f)) {
+        const LocationData stopped = loc;
+        loc = m_dragFrom;
+        AttemptMoveTo(target);
+        if (!At(target, 0.3f)) loc = stopped;
+    }
+    if (At(target, 0.3f)) m_dragFrom = loc;
+    m_dragRest = At(target, 0.8f) ? -1.0f : 0.0f;  // (0.5 m is the cursor's distance from a wall)
+    m_dragEnd = loc.pos;
+}
+
+bool CMovementCursor::At(const Vec3& place, float near) const {
+    return std::hypot(loc.pos.x - place.x, loc.pos.z - place.z) < near && std::fabs(loc.pos.y - place.y) < 0.8f;
+}
+
+// A place where the hand points is mostly nearer to a wall than the cursor gets. It has got there if it stands where the wall lets it, and not at the
+// corner before it or on the wall's other side: the team would take other places there.
+bool CMovementCursor::Reaches(const Vec3& place) const {
+    if (At(place, 0.3f)) return true;
+    if (!At(place, 0.8f)) return false;
+    auto* cells = CAICellmap::Get();
+    Vec3 freed;
+    CAICellmap::Normals normals;
+    return cells->FreeCircleFromClosedEdges(place, 0.5f, &freed, cells->GetCell(place), &normals, true, true) && At({freed.x, place.y, freed.z}, 0.3f);
+}
+
+// The finger rests behind something: the cursor goes round it, over the one place beside the straight line that makes the
+// shortest way, by the same steps as if the finger had been drawn round there.
+bool CMovementCursor::DragRound() {
+    const LocationData stopped = loc;
+    const Vec3 way{m_dragTarget.x - loc.pos.x, 0.0f, m_dragTarget.z - loc.pos.z};
+    const float length = std::hypot(way.x, way.z);
+    if (length < 0.5f) return false;
+    struct Way { float total; Vec3 over; };
+    std::array<Way, 30> ways;
+    size_t count = 0;
+    for (const float along : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f})
+        for (const float side : {2.0f, -2.0f, 3.5f, -3.5f, 5.0f, -5.0f})
+            ways[count++] = {std::hypot(length * along, side) + std::hypot(length * (1.0f - along), side),
+                             {stopped.pos.x + way.x * along - way.z / length * side, stopped.pos.y,
+                              stopped.pos.z + way.z * along + way.x / length * side}};
+    // (the shortest first, so the first that gets there is it)
+    std::ranges::stable_sort(ways, {}, &Way::total);
+    for (const Way& w : ways) {
+        loc = stopped;
+        AttemptMoveTo(w.over);
+        if (!At(w.over, 0.6f)) continue;
+        AttemptMoveTo(m_dragTarget);
+        if (!At(m_dragTarget, 0.6f)) continue;
+        m_dragOver = w.over;
+        m_dragFrom = loc;
+        m_dragEnd = loc.pos;
+        return true;
+    }
+    loc = stopped;
+    m_dragEnd = loc.pos;
+    return false;
+}
+
+void CMovementCursor::UpdatePointer(float dt, const ZeroCamera& camera, int outputWidth, int outputHeight) {
     const kbm::PlayerInput& pointer = kbm::Player();
-    if (!pointer.pointerMoved || (CHUDCmd::Get()->flags & 0x400) || formOrient) return;
+    if (!pointer.pointerMoved || (CHUDCmd::Get()->flags & 0x400) || (formOrient && kbm::Touch())) return;
     if (pointer.pointerX == m_lastPointerX && pointer.pointerY == m_lastPointerY &&
-        outputWidth == m_lastPointerWidth && outputHeight == m_lastPointerHeight)
+        outputWidth == m_lastPointerWidth && outputHeight == m_lastPointerHeight) {
+        if (m_dragRest < 0 || !kbm::Touch()) return;
+        if (loc.pos.x != m_dragEnd.x || loc.pos.z != m_dragEnd.z) m_dragRest = -1.0f;  // (moved otherwise)
+        else if ((m_dragRest += dt) > 0.1f) m_dragRest = -1.0f, DragRound();
         return;
+    }
     if (script::CScriptManager::Get()->GetAnalogIsLocked(1, true)) return;
 
     ZeroCamera view = camera;
@@ -876,11 +1012,124 @@ void CMovementCursor::UpdatePointer(const ZeroCamera& camera, int outputWidth, i
     // The view can hit a vertical surface. Start the ground trace just in front of it.
     const Vec3 above = hit - *direction * 0.5f;
     if (!CPhysicsManager::TraceLine(above, above - Vec3{0.0f, 5.0f, 0.0f}, &ground, nullptr, false, false)) return;
-    AttemptMoveTo(ground);
+    if (formOrient) {
+        // the pointer in place of HandleFormOrient's stick; on the cursor itself it says nothing yet
+        const Vec3 to{ground.x - loc.pos.x, 0.0f, ground.z - loc.pos.z};
+        if (scene::Dot(to, to) > 0.25f) facing = scene::Normalize(to), formOrientSet = true;
+    } else if (kbm::Touch()) DragTo(ground);
+    else AttemptMoveTo(ground);
     m_lastPointerX = pointer.pointerX;
     m_lastPointerY = pointer.pointerY;
     m_lastPointerWidth = outputWidth;
     m_lastPointerHeight = outputHeight;
+}
+
+// A headset (game/point.h, notes/VR.md): the place that the hand points at, by the finger's way (DragTo, DragRound), with
+// the limits that every movement of the cursor has. The camera keeps to the cursor as it does with the stick.
+void CMovementCursor::UpdatePlace(const Vec3& place) {
+    if (CHUDCmd::Get()->flags & 0x400) return;  // (Action is down)
+    if (formOrient) {
+        const Vec3 to{place.x - loc.pos.x, 0.0f, place.z - loc.pos.z};
+        if (scene::Dot(to, to) > 0.25f) facing = scene::Normalize(to), formOrientSet = true;
+        return;
+    }
+    if (m_dragFrom.cell && place.x == m_dragTarget.x && place.y == m_dragTarget.y && place.z == m_dragTarget.z &&
+        loc.pos.x == m_dragEnd.x && loc.pos.z == m_dragEnd.z) {
+        if (m_dragPause > 0) --m_dragPause;
+        else if (m_dragRest >= 0) {
+            DragTo(place);
+            if (!Reaches(place)) m_dragRest = 0;
+            TryRound(place);
+        }
+        return;
+    }
+    if (state == kStateResting) SetActiveState(kStateActive, GetSoldierPos());
+    DragTo(place);
+    if (m_dragRest < 0 && !Reaches(place)) m_dragRest = 0;
+    TryRound(place);
+}
+
+void CMovementCursor::TryRound(const Vec3& place) {
+    // A mouse pointer jumps over what lies between, and so does the hand: the way round is looked for in the same tick. While
+    // the hand goes on behind the same thing, over the same place first. A new search waits for a tick, for three if there
+    // was no way.
+    if (m_dragPause > 0) --m_dragPause;
+    if (m_dragRest < 0) return;
+    if (m_dragWent) {
+        const LocationData stopped = loc;
+        AttemptMoveTo(m_dragOver);
+        if (At(m_dragOver, 0.6f)) AttemptMoveTo(place);
+        if (Reaches(place)) {
+            m_dragFrom = loc, m_dragEnd = loc.pos, m_dragRest = -1.0f;
+            return;
+        }
+        loc = stopped;
+    }
+    m_dragWent = false;
+    // (a roof, a place out of bounds: no way leads there)
+    if (!CAICellmap::Get()->GetCell(place) || !IsAcceptable(place, place.y)) {
+        m_dragRest = -1.0f;
+        return;
+    }
+    // What the team sees it mostly gets to straight from where it stands, as the cursor does that has just been opened.
+    {
+        const LocationData stopped = loc;
+        const Vec3 seen = lastVisible, p = GetSoldierPos();
+        LocationData team;
+        if (CPhysicsManager::TraceLineNoDyn({p.x, p.y + 0.5f, p.z}, {p.x, p.y - 3.0f, p.z}, &team.pos, &team.normal, false) &&
+            (team.cell = CAICellmap::Get()->GetCell(team.pos))) {
+            loc = team;
+            AttemptMoveTo(place);
+            if (Reaches(place)) {
+                m_dragFrom = loc, m_dragEnd = loc.pos, m_dragRest = -1.0f;
+                return;
+            }
+            loc = stopped, lastVisible = seen;
+        }
+    }
+    if (m_dragPause) return;
+    m_dragRest = -1.0f;
+    if (DragAlong(place)) {
+        m_dragPause = 2;
+        return;
+    }
+    m_dragWent = DragRound();
+    m_dragPause = m_dragWent ? 2 : 4;
+}
+
+// The way that the team would walk there, in steps from where it stands, as a stick leads the cursor round the corners: the
+// place that was reached once is reached again when the cursor is opened anew.
+bool CMovementCursor::DragAlong(const Vec3& place) {
+    const CAITeam* t = CAIManager::Get()->GetTeamFromUI(team);
+    if (!t || !t->leader) return false;
+    const LocationData stopped = loc;
+    const Vec3 seen = lastVisible, p = GetSoldierPos();
+    LocationData at;
+    std::vector<Vec3> way;
+    if (CPhysicsManager::TraceLineNoDyn({p.x, p.y + 0.5f, p.z}, {p.x, p.y - 3.0f, p.z}, &at.pos, &at.normal, false) &&
+        (at.cell = CAICellmap::Get()->GetCell(at.pos)) && Pathfind(at.pos, place, t->leader, true, &way, true)) {
+        loc = at, lastVisible = at.pos;
+        bool goes = true;
+        for (size_t i = 1; goes && i < way.size(); ++i) {
+            const Vec3 corner = way[i];
+            for (float left = 1e9f; goes;) {
+                const Vec3 to{corner.x - loc.pos.x, 0.0f, corner.z - loc.pos.z};
+                const float far = std::hypot(to.x, to.z);
+                if (far < 0.3f) break;
+                // (the cursor keeps farther from the walls than a man does: what is left at a corner is not made up for)
+                if (far > left - 0.1f) { goes = far < 0.9f; break; }
+                left = far;
+                AttemptMoveTo(far > 1.0f ? loc.pos + to * (1.0f / far) : corner);
+            }
+        }
+        if (goes && Reaches(place)) {
+            m_dragFrom = loc, m_dragEnd = loc.pos;
+            m_dragWent = false;
+            return true;
+        }
+    }
+    loc = stopped, lastVisible = seen;
+    return false;
 }
 
 void CMovementCursor::Update(float dt, const ZeroCamera& camera, int outputWidth, int outputHeight) {
@@ -917,16 +1166,25 @@ void CMovementCursor::Update(float dt, const ZeroCamera& camera, int outputWidth
     float targetAlpha = config.cursorInactiveAlpha;
     if (state == kStateOff) targetAlpha = 0.0f;
     if (state == kStateActive) targetAlpha = 1.0f;
+    if (m_pointed && targetAlpha == 1.0f) m_alpha = 1.0f;
     if (m_alpha < targetAlpha)
         m_alpha = std::min(targetAlpha, m_alpha + config.cursorFadeInSpeed * dt);
     else
         m_alpha = std::max(targetAlpha, m_alpha - config.cursorFadeOutSpeed * dt);
     m_alpha = std::clamp(m_alpha, 0.0f, 1.0f);
     if (!UpdateCameraInfo()) return;
+#ifndef __vita__
+    DevJumps();
+#endif
     const bool usingPointer = kbm::UsingPointer() && state != kStateOff && kbm::PointerState();
-    if (usingPointer) UpdatePointer(camera, outputWidth, outputHeight);
-    else m_lastPointerX = m_lastPointerY = -1;
-    Step(dt, usingPointer);
+    const auto place = state == kStateOff ? std::nullopt : point::place();
+    m_pointed = place.has_value();
+    ++m_drawn;
+    if (place) UpdatePlace(*place);
+    else if (usingPointer) UpdatePointer(dt, camera, outputWidth, outputHeight);
+    else m_lastPointerX = m_lastPointerY = -1, m_dragFrom = {}, m_dragRest = -1.0f, m_dragWent = false, m_dragPause = 0;
+    Step(dt, usingPointer || place);
+    if (place) PushCamera(dt);
     UpdateTypeIcons(dt);
     if (state != kStateOff) UpdatePreview();
     const float decay = std::clamp(1.0f - config.cursorTrailDecay * dt, 0.0f, 1.0f);

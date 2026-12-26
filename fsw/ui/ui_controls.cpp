@@ -13,7 +13,10 @@
 #include "network/session.h"
 #include "script/script.h"
 #include "sound/sound_engine.h"
+#include "platform/xr_menu.h"
+#include "ui/display_menu.h"
 #include "ui/shell.h"
+#include "ui/ui_kbm.h"
 #include "ui/ui_menu.h"
 #include "main/controller_reconnect.h"
 #include "ui/ui_video.h"
@@ -298,8 +301,11 @@ void CUIStaticControl::Render() {
     if (w.size() > 400) w.resize(400);
     // word wrap (+0x760): text wider than 510 pixels by the 'A' advance is cut into lines by HUDWordWrap,
     // each one font line height (Font[5]) below the previous
+    // (the Japanese disc, 0x1bc728: the text's own width, as its characters are not all as wide as an 'A')
     constexpr int kWrapWidth = 510;  // gp-0x78d4
-    if (!wordWrap || int(w.size()) * f.font->Width('A') <= kWrapWidth) {
+    const bool wide = std::ranges::any_of(w, [](char16_t c) { return c >= 0x1100; });
+    const int whole = wide ? int(ui::TextWidth(*f.font, w.c_str())) : int(w.size()) * f.font->Width('A');
+    if (!wordWrap || whole <= kWrapWidth) {
         const float x = ui::PadWideText(p.x, width, ui::TextWidth(*f.font, w.c_str()), justify, CUIIcon::_bHDTVCorrectAR, fontScaleX);
         ui::DrawText(f, xs, ys, ol, x, p.y, w.c_str(), w.size(), textColor);
         return;
@@ -327,6 +333,7 @@ std::vector<std::u16string> HUDWordWrap(const Font& font, const std::u16string& 
         for (; i < text.size(); ++i) {
             const char16_t c = text[i];
             if ((c == u' ' || c == u'\t') && prev != u' ' && prev != u'\t') cut = i;
+            if (i > at && LocationBreaksBefore(c)) cut = i;
             prev = c;
             sum += font.Width(int(c));
             if (sum > width) break;
@@ -363,7 +370,7 @@ void CUIImageControl::Render() {
     icon.SetPos(GetPos());
     icon.width = width, icon.height = height;
     // Port (owner 2026-12-17): the message boxes' darkening overlay covers a wide output's whole width
-    icon.fillOutput = IsPopupOverlayImage(*this);
+    icon.fillOutput = IsPopupOverlayImage(*this) || IsWideBackdrop(*this);
     icon.Submit(false, false, false);
     if (overrideHDTV) CUIIcon::_bHDTVCorrectAR = saved;
 }
@@ -538,7 +545,9 @@ bool CUILaunchMenuButton::ProcessMessage(const CUIMessage& m) {
             return true;
         }
         if (menuCRC == 0xc21f7bc2u) return true;
-        if (menuCRC) MenuManager()->LaunchMenu(menuCRC, 0, 0, 1);
+        if (fsw::stereo::enabled && menuCRC==CalcStrCRC("ControllerHelp"))
+            ui::OpenVrReference(!fsw::xr::handMenu);
+        else if (menuCRC) MenuManager()->LaunchMenu(menuCRC, 0, 0, 1);
         if (cbA.active && cbA.fn) cbA.fn();
         return true;
     }
@@ -1018,10 +1027,10 @@ void CUIListBoxControl::Render() {
                 if (match.headset) drawIcon(headsetIcon, "VoiceOn_listbox", host - 2 * unit);
                 if (match.privateRoom) drawIcon(lockIcon, "GameInviteSent", host - unit);
             }
-            const std::u16string_view rating = LocationGetString(match.connection);
             ui::DrawText(f, xs * .9f, ys, 0, host, ty, s.data(), s.size(), color);
             ui::DrawText(f, xs * .9f, ys, 0, chapter, ty, match.chapter.data(), match.chapter.size(), color);
-            ui::DrawText(f, xs * .9f, ys, blink ? 0 : 2 * xs, connection, ty, rating.data(), rating.size(), match.color);
+            ui::DrawText(f, xs * .9f, ys, blink ? 0 : 2 * xs, connection, ty, match.connection.data(), match.connection.size(),
+                         match.color);
         } else {
             if (size_t(i) < icons.size() && !blink)
                 for (int k = 0; k < 2; ++k) {
@@ -1110,6 +1119,49 @@ void CUITextEditControl::Capitalize() {
         if (*c >= 'a' && *c <= 'z') *c = char(*c - 'a' + 'A');
 }
 
+void CUITextEditControl::ToggleCase() {
+    if (caseKey) small = !small;
+}
+
+char CUITextEditControl::KeyAt(int c, int r) const {
+    using namespace CTextEditGrid;
+    if (caseKey && r == Height() - 1 && c == s_Width - s_LastRowMissing) return kCaseKey;
+    const char ch = GetChar(c, r);
+    return Small() && ch >= 'A' && ch <= 'Z' ? char(ch - 'A' + 'a') : ch;
+}
+
+void CUITextEditControl::Type(char32_t c) {
+    using namespace CTextEditGrid;
+    if (!text) return;
+    const auto choose = [&](char key) {
+        const char* at = std::strchr(s_Charlist, key);
+        if (key && at) col = int(at - s_Charlist) % s_Width, row = int(at - s_Charlist) / s_Width;
+    };
+    const size_t n = std::strlen(text);
+    if (c == U'\b') {
+        edited = true;
+        choose('!');
+        if (!n) return;
+        text[n - 1] = 0;
+        CUIButton::PlaySound(activatedSound);
+        return;
+    }
+    if (c < U' ' || c > U'~') return;
+    char ch = char(c);
+    const bool lower = ch >= 'a' && ch <= 'z', upper = ch >= 'A' && ch <= 'Z';
+    if (anyText ? refused.find(ch) != refused.npos : !lower && !upper && !(ch >= '0' && ch <= '9')) return;
+    if (lower && !anyText && !caseKey) ch = char(ch - 'a' + 'A');
+    // the first character replaces the default text, as the first move in the grid does
+    const size_t length = edited ? n : 0;
+    if ((ch == ' ' && !length) || int(length) >= (capacity ? capacity : MAX_TEXT_SIZE) - 1) return;
+    edited = true;
+    text[length] = ch;
+    text[length + 1] = 0;
+    if (caseKey && (lower || upper)) small = lower != shift;  // the grid shows the case being typed
+    if (lower || upper || (ch >= '0' && ch <= '9')) choose(lower ? char(c - U'a' + U'A') : ch);
+    CUIButton::PlaySound(activatedSound);
+}
+
 void CUITextEditControl::Accept() {
     if (!text || !*text) return;
     Capitalize();
@@ -1118,13 +1170,15 @@ void CUITextEditControl::Accept() {
 
 void CUITextEditControl::ProcessAButtonMsg() {
     const size_t n = std::strlen(text);
-    const char ch = CTextEditGrid::GetChar(col, row);
+    const char ch = KeyAt(col, row);
     if (ch == '!') {
         if (n) text[n - 1] = 0;
     } else if (ch == ',') {
         Clear();
     } else if (uint8_t(ch) == 0xbd) {
         Accept();
+    } else if (ch == kCaseKey) {
+        ToggleCase();
     } else if (ch == ' ' && n == 0) {
     } else if (int(n) < (capacity ? capacity : MAX_TEXT_SIZE) - 1) {
         text[n] = ch;
@@ -1145,9 +1199,9 @@ bool CUITextEditControl::ProcessMessage(const CUIMessage& m) {
     case kMsgUp:
         CUIButton::PlaySound(focusSound);
         firstEdit();
-        if (!IsValidPos(col, row - 1)) {
+        if (!KeyAt(col, row - 1)) {
             row = Height() - 1;
-            if (col >= s_Width - s_LastRowMissing) row = Height() - 2;
+            if (!KeyAt(col, row)) row = Height() - 2;
         } else {
             --row;
         }
@@ -1155,18 +1209,18 @@ bool CUITextEditControl::ProcessMessage(const CUIMessage& m) {
     case kMsgDown:
         CUIButton::PlaySound(focusSound);
         firstEdit();
-        row = IsValidPos(col, row + 1) ? row + 1 : 0;
+        row = KeyAt(col, row + 1) ? row + 1 : 0;
         break;
     case kMsgLeft:
         CUIButton::PlaySound(focusSound);
         firstEdit();
-        if (!IsValidPos(col - 1, row)) col = (row == Height() - 1 ? s_Width - s_LastRowMissing : s_Width) - 1;
-        else --col;
+        if (KeyAt(col - 1, row)) --col;
+        else for (col = s_Width - 1; !KeyAt(col, row);) --col;
         break;
     case kMsgRight:
         CUIButton::PlaySound(focusSound);
         firstEdit();
-        col = IsValidPos(col + 1, row) ? col + 1 : 0;
+        col = KeyAt(col + 1, row) ? col + 1 : 0;
         break;
     case kMsgA:
         CUIButton::PlaySound(activatedSound);
@@ -1185,6 +1239,14 @@ bool CUITextEditControl::ProcessMessage(const CUIMessage& m) {
             r = CUIControl::ProcessMessage(m);
         }
         break;
+    case kMsgL1:
+        if (caseKey) {
+            CUIButton::PlaySound(focusSound);
+            ToggleCase();
+        } else {
+            r = CUIControl::ProcessMessage(m);
+        }
+        break;
     default: r = CUIControl::ProcessMessage(m); break;
     }
     focused = true;
@@ -1199,6 +1261,20 @@ ui::Vec2 CUITextEditControl::CellPoint(int c, int r, float* cellW, float* cellH)
     return {p.x + 0.14f * width + *cellW * float(c), p.y + 0.13f * height + *cellH * float(r)};
 }
 
+void CUITextEditControl::RenderPrompt(const FontRef& f, ui::Vec2 at) const {
+    const auto* title = dynamic_cast<CUIStaticControl*>(MenuManager()->FindControl(CalcStrCRC("Header")));
+    if (!title) return;
+    std::u16string s = !title->wtext.empty() ? fsw::menutext::Tr(title->wtext) : std::u16string();
+    if (s.empty() && title->textCRC)
+        if (const char16_t* t = ui::ShellString(title->textCRC)) s = t;
+    if (s.empty()) return;
+    // (the line ends as far from the right edge as it begins from the left one)
+    const float room = ui::ConvertWidth(2 * (0.5f - boxX)) / ui::ConvertPixelWidth(1);
+    const float fit = std::min(0.8f, room / float(std::max(1, ui::TextWidth(*f.font, s.c_str()))));
+    ui::DrawText(f, ui::ConvertPixelWidth(1) * fit, ui::ConvertPixelHeight(1) * fit, 0, at.x, at.y, s.c_str(), s.size(),
+                 (textHighlight & 0xffffffu) | 0x80000000u);
+}
+
 void CUITextEditControl::Render() {
     Capitalize();
     if (HiddenOrBlinkOff() || !text) return;
@@ -1211,16 +1287,17 @@ void CUITextEditControl::Render() {
     const std::string s = ((masked && !reveal) || gbHidePassword) ? std::string(std::strlen(text), '*') : std::string(text);
     tp.x = ui::PadText(tp.x, textWidth, ui::TextWidth(*f.font, s.c_str()), justify, false);
     ui::DrawText(f, xs, ys, 0, tp.x, tp.y, s.c_str(), s.size(), textHighlight);
+    if (s.empty() && ui::kbm::ScreenKeyboard()) RenderPrompt(f, tp);
     for (int r = 0; r < CTextEditGrid::Height(); ++r)
         for (int c = 0; c < CTextEditGrid::s_Width; ++c) {
-            const char ch = CTextEditGrid::GetChar(c, r);
+            const char ch = KeyAt(c, r);
             if (!ch) return;
             if (!focused || c != col || r != row) continue;
             float cw, chh;
             ui::Vec2 cp = CellPoint(c, r, &cw, &chh);
             cp.x -= cw * 0.25f;
             cp.y -= chh * 0.25f;
-            if (ch == ' ' || ch == '!' || ch == ',' || uint8_t(ch) == 0xbd) cw += cw, chh *= 1.5f;
+            if (ch == ' ' || ch == '!' || ch == ',' || ch == kCaseKey || uint8_t(ch) == 0xbd) cw += cw, chh *= 1.5f;
             selectedImage.SetPos(cp);
             selectedImage.colour = uint32_t(int(alpha * 255.0f) & 0xff) << 24 | 0xffffffu;
             selectedImage.width = cw * 0.5f, selectedImage.height = chh * 0.5f;

@@ -1,0 +1,74 @@
+# How a lesson's spoken line names the touch screen's buttons or the bound keys (main/menu_text.h, Spoken).
+# <a word of the line it is for, several with ;, * every line> TAB <what is written>|<on touch>|<on the keyboard>, "-": not
+# there; one text after the | is for both. @xbox: only for the lines of the Xbox and PC releases, whose pad has other names; the rows after it know one pad.
+@xbox	X 단추|네모 버튼
+@xbox	A 단추|X 버튼
+@xbox	B 단추|동그란 버튼
+@xbox	Y 단추|세모 버튼
+@xbox	검은색 단추|R2 버튼
+@xbox	검정색 단추|R2 버튼
+@xbox	흰색 단추|L2 버튼
+@xbox	왼쪽 트리거로|L1 버튼으로
+@xbox	오른쪽 트리거로|R1 버튼으로
+@xbox	왼쪽 트리거를|L1 버튼을
+@xbox	오른쪽 트리거를|R1 버튼을
+@xbox	이제 트리거를 놓|이제 R1 버튼을 놓
+@xbox	엄지스틱|스틱
+@xbox	방향 패드을|방향키를
+@xbox	방향 패드|방향키
+경계할;팀에게 성공적으로 경계	X 버튼을 누르고 있|GO 버튼을 누르고 있|-
+경계할;팀에게 성공적으로 경계	X 버튼을 계속|GO 버튼을 계속|-
+*	왼쪽 스틱을 움직여서 이동 커서를 호출|MOVE 버튼을 눌러서 이동 커서를 호출|{MOVEMENT_CURSOR}을 눌러서 이동 커서를 호출
+*	오른쪽 스틱을 사용|손가락을 사용|마우스를 사용
+*	왼쪽 스틱을 사용|손가락을 사용|마우스를 사용
+*	오른쪽 스틱을|손가락을|마우스를
+*	왼쪽 스틱을|손가락을|마우스를
+*	왼쪽 스틱으로|손가락으로|마우스로
+*	스틱을 |손가락을 |마우스를 
+*	스틱으로 |손가락으로 |마우스로 
+*	네모 버튼을 누르고 있어라|SPECIALS 버튼을 눌러라|{FRAG_GRENADE} 키를 눌러라
+*	네모 버튼을 누르고 있으면|SPECIALS 버튼을 누르면|{FRAG_GRENADE} 키를 누르면
+이 섹션에서는 연막탄을	동그란 버튼을 누르고 있다가|SPECIALS 버튼을 누르고|{FRAG_GRENADE} 키를 누르고
+*	L1 버튼을 당기고 있으면|확대 버튼을 누르면|{ZOOM} 키를 누르고 있으면
+*	L1 버튼을 당겨|확대 버튼을 눌러|{ZOOM} 키를 눌러
+*	L1 버튼을 놓으면|확대 버튼을 다시 누르면|{ZOOM} 키를 놓으면
+*	R1 버튼을 당기고 있는 동안은|병사의 눈으로 보는 동안은|{SOLDIER_VIEW} 키를 누르고 있는 동안은
+*	R1 버튼을 당기고 네모|그대로 네모|{SOLDIER_VIEW} 키를 누른 채 네모
+*	R1 버튼을 당기고 있어라|병사 버튼을 눌러라|{SOLDIER_VIEW} 키를 누르고 있어라
+*	R1 버튼을 누르고 있어라|병사 버튼을 눌러라|-
+*	R1 버튼을 당겨라|병사 버튼을 눌러라|{SOLDIER_VIEW} 키를 눌러라
+*	R1 버튼을 당겨서|병사 버튼을 눌러서|{SOLDIER_VIEW} 키를 눌러서
+*	R1 버튼을 놓고|병사 버튼을 다시 누르고|-
+대원들을 선택할 수	방향키|왼쪽 아래의 십자 버튼|{SELECT_TL}/{SELECT_AR}/{SELECT_G}/{SELECT_R} 키
+선택해서 측면을 엄호할	방향키로|십자 버튼으로|{SELECT_R} 키로
+선택해서 측면을 엄호할	방향키에서|십자 버튼에서|{SELECT_R} 키로
+*	방향키를 왼쪽으로 눌러|십자 버튼의 왼쪽을 눌러|{SELECT_AR} 키를 눌러
+*	방향키를 아래로 눌러|십자 버튼의 아래를 눌러|{M4203_GRENADE} 키를 눌러
+*	방향키의 오른쪽을|십자 버튼의 오른쪽을|{SMOKE_GRENADE} 키를
+*	방향키를 위로|십자 버튼의 위를|{INDIRECT_FIRE} 키를
+*	방향키를 위쪽으로|십자 버튼의 위를|{INDIRECT_FIRE} 키를
+*	방향키로 무기|십자 버튼으로 무기|{FRAG_GRENADE}, {M4203_GRENADE}, {SMOKE_GRENADE}, {INDIRECT_FIRE} 키로 무기
+*	방향키 게임|대원 선택
+*	방향키|대원 선택 아이콘
+시야를	X 버튼|방향 전환 버튼|{FACING} 키
+목표를 보려면	X 버튼|OBJ 버튼|{ACTION_BUTTON}
+투척 커서를	X 버튼|던지기 버튼|{ACTION_BUTTON}
+왼쪽 스틱을;사격을;눌러서 공격하라;확대하면 좀더 정확하게;커서 안쪽에 위치하도록;사격 명령을 내리려면;전운이 표시된 상태에서	X 버튼|사격 버튼|{ACTION_BUTTON}
+경계할;팀에게 성공적으로 경계	X 버튼|사격 버튼|{ACTION_BUTTON}
+*	X 버튼|GO 버튼|{ACTION_BUTTON}
+위치 추적 장치를	동그란 버튼|뒤로 버튼|{CANCEL} 키
+하더라도 즉시 엄폐해야	동그란 버튼|정지 버튼|{TAKE_COVER} 키
+이 섹션에서는 연막탄을	동그란 버튼|SPECIALS 버튼|{FRAG_GRENADE} 키
+*	동그란 버튼|정지 버튼|{CANCEL} 키
+투척 커서가;횡단해야만 하는 상황도;커서를 호출해라. 네모;처리하자. 먼저 박격포;있는 목표물이나 경장갑;뭐하고 있나? 어서	네모 버튼|SPECIALS 버튼|{FRAG_GRENADE} 키
+추적 장치를 열고	네모 버튼|RECON 버튼|{MOVEMENT_CURSOR}
+*	네모 버튼|AIM 버튼|{ACTION_BUTTON}
+*	세모 버튼|팀 버튼|{SWITCH_TEAMS} 키
+*	L1 버튼|확대 버튼|{ZOOM} 키
+*	R1 버튼|병사 버튼|{SOLDIER_VIEW} 키
+*	L2 버튼|무전기 버튼|{REPORTING} 키
+*	R2 버튼|GPS 버튼|{GPS} 키
+*	십자 버튼를|십자 버튼을|-
+*	키을 |-|키를 
+*	키을|-|키를
+*	키으로|-|키로

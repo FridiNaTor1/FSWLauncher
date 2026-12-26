@@ -69,8 +69,10 @@ public:
     // False releases the decoder and retries that frame from the archive.
     using FrameDecoder = std::function<bool(int, uint8_t*)>;
     bool SetFrameDecoder(FrameDecoder decoder, int bytesPerPixel = 4);
+    // The same for a decoder that delivers a picture's 4:2:0 planes instead of pixels (Planar).
+    bool SetPlaneDecoder(FrameDecoder decoder);
     // A prepared movie without a BOLT member uses the same playback clock and ranges.
-    bool OpenFrames(int width, int height, int frames, float fps, FrameDecoder decoder);
+    bool OpenFrames(int width, int height, int frames, float fps, FrameDecoder decoder, bool planes = false);
     bool IsOpen() const { return m_status & kOpen; }
     // IsReady: true once the header is read and the next frame is buffered (always, once open, here); like the
     // original it sets the ready status again after a movie ended, so the following Play reports the end.
@@ -91,7 +93,9 @@ public:
 
     // The frame buffer (TEXTURE data): width * height pixels, raster order, RGBA8 (BytesPerPixel 4) or little-endian
     // A1B5G5R5 (2). Alpha is the IPU's: 0x80 / 1 = opaque.
+    // Planar: width * height luma bytes, then the quarter-size Cb and Cr planes.
     const uint8_t* Pixels() const { return m_pixels.data(); }
+    bool Planar() const { return m_planar; }
     int Width() const { return m_width; }
     int Height() const { return m_height; }
     int BytesPerPixel() const { return m_bpp; }
@@ -116,6 +120,7 @@ public:
 
 private:
     void SetupFrames();
+    void SetupPixels(bool planes);
     void DecodeFrame(int frame);  // DecodeFrame + the IPU work it queues
     void DoneWithCurFrame();
     void DumpFramesUntil(int frame);
@@ -135,6 +140,7 @@ private:
     float m_time = 0;    // +0x374
     uint32_t m_status = 0;  // +0x3b0
     FrameDecoder m_decoder;
+    bool m_planar = false;
     bool m_failed = false;
     std::vector<uint8_t> m_pixels;
     std::vector<uint8_t> m_frameData;

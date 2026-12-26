@@ -15,7 +15,7 @@ def compile_table(paths):
             if not line or line.startswith('#'):
                 continue
             name, value = line.split('\t', 1)
-            if name.endswith('@kbm'):  # runtime variant selected by menu_text
+            if name.endswith(('@kbm', '@touch', '@vr', '@hands')):  # runtime variants selected by menu_text
                 continue
             key = int(name, 16) if name.startswith('0x') else crc(name)
             entries[key] = re.sub(r'\\(.)', lambda m: escapes[m[1]], value)

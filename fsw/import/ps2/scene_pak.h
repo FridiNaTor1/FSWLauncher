@@ -18,6 +18,7 @@
 //   lightmap/<level>.LM (Main 0x16e380 formats the name; ZeroSurface loads it, 0x1c bytes before the file in the
 //     buffer): CLUT at file offset 0xe4 (256 x 32 bit), 512 x 512 T8H indices at 0x4e4, not pre-swizzled
 #include <cstdint>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -72,7 +73,7 @@ bool MakeSurfaceTexture(const PakView& pak, int surface, scene::Scene* scene, st
 bool MakeSurfaceClutOpaque(const PakView& pak, int surface, scene::Scene* scene, float* brightness, std::string* error);
 
 // Loads lightmap/<name>.LM (CLUT + T8H) into scene->lightmap. `file`: its bytes.
-bool LoadSceneLightmap(const std::vector<uint8_t>& file, scene::Scene* scene, std::string* error);
+bool LoadSceneLightmap(std::span<const uint8_t> file, scene::Scene* scene, std::string* error);
 
 // The level's AnimationSets (header+0xdc, 0x18 each, count +0x154; scene/anim.h has the layout) as FUN_0016b538
 // prepares them: rotation keys in the main block, or in the texture block for a negative track scale

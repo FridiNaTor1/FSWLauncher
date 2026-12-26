@@ -1,0 +1,30 @@
+#pragma once
+#include "fswth/fwd.h"
+
+namespace fswth {
+
+class CFeat {
+public:
+    enum TFeatType : int {
+        FEAT_FINISH_AUTHENTIC, FEAT_HALF_KILLS_WITH_PRECISION, FEAT_LEVEL_WON_AUTHENTIC_NO_LOSSES,
+        FEAT_TANK_KILL_GRENADES, FEAT_MULTIKILL_8, FEAT_KILLSTREAK_10, FEAT_HALF_CHARACTERS_NEVER_FIRE,
+        FEAT_LEVEL_WON_NO_LOADS, FEAT_KILL_TANK_SOLO, FEAT_MULTIPLAYER_OWNAGE, FEAT_FINISH_SGTMAJOR, FEAT_MULTIKILL_4,
+        FEAT_KILLSTREAK_6, FEAT_CASEVAC_ALL_WOUNDED, FEAT_TANK_KILL_RPG, FEAT_FINISH_SGT,
+        FEAT_LEVEL_WON_SINGLE_SURVIVOR, FEAT_MULTIKILL_3, FEAT_KILLSTREAK_4, FEAT_NO_CIV_DEATHS,
+        FEAT_LEVEL_WON_NO_SPECIAL, FEAT_TANK_KILL_AIRSTRIKE, FEAT_ENEMY_KILL_CRUSH, FEAT_LEVEL_WON, FEAT_OWN_FSW1,
+        FEAT_WIN_LDR, FEAT_MULTIKILL_2, FEAT_KILLSTREAK_2, FEAT_CIV_OVERKILL, FEAT_TEAMKILL, FEAT_LEVEL_LOST_NO_KILLS,
+        FEAT_UNKNOWN, FEAT_COUNT,
+    };
+
+    CFeat(const CFeat &) = default;
+    CFeat();
+    virtual ~CFeat();
+    virtual void SearchForFeat(CScoreTarget *pTarget);
+    void SetFeatIndex(CFeat::TFeatType);
+    void RecordFeat(CScoreTarget *pScoreTarget);
+    CFeat &operator=(const CFeat &) = default;
+
+    CFeat::TFeatType _featType;
+};
+
+}  // namespace fswth

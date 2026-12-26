@@ -57,6 +57,9 @@ private:
 // MMI::PlayMovie 0x3d5ce0 for a PSS file (game path "cdrom0:\VIDEO\THQ.PSS;1"): blocks, one picture per movie frame
 // through Display::LoadImage, until the end or a button. False when the file does not open.
 bool PlayMovie(const char* gamePath);
+// QoL: the port's own start-up film, blocking like PlayMovie (runtime/start_film.h). It takes the place of the three before the
+// title (fsw.ini [extras] start_film). Null: this program has none, the original's are shown.
+extern void (*gStartFilm)();
 // The video panels' shared IPU stream is released and CVideoManager::RemoveAll 0x1ec6c8 drops every decoder (when
 // the menu's video controls are freed).
 void FreeVideoStreams();
@@ -68,4 +71,6 @@ int VideoDecoderCount();
 // Whether a movie covered the whole picture in the frame drawn last (CVideoPlayer::Submit's full-screen quad, opaque,
 // with the wide sides blacked out), cleared by the call and when a player releases its movie: the mission's paused 3D
 // view behind it cannot be seen, so the Vita leaves it undrawn.
+// Any button held on any controller (mmivCheckForButton).
+bool AnyControllerButton();
 bool TakeFullScreenVideo();

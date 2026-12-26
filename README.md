@@ -1,28 +1,28 @@
 # FSW Launcher
 
-A native port of **Full Spectrum Warrior** for Linux, Windows, macOS (Apple Silicon), Android and the PlayStation Vita, with a
-launcher that installs the game from your own copy.
+Native ports of **Full Spectrum Warrior** and **Full Spectrum Warrior: Ten Hammers** for Linux, Windows, macOS (Apple Silicon),
+Android and the PlayStation Vita, with a launcher that installs the games from your own copies. The first game can also be
+played in VR on the Meta Quest 3 and 3S.
 
 The game code is ported by hand to C++ and draws through its own Vulkan renderer (GXM on the Vita); it is not an
-emulator. The repository contains no game content: **you need your own copy of Full Spectrum Warrior**. The
+emulator. The repository contains no game content: **you need your own copy of each game**. The
 launcher reads it, checks every file against known checksums and installs the data into a private folder.
 
 ## Supported game versions
 
-The launcher imports these retail releases:
+| Platform | Full Spectrum Warrior | Ten Hammers |
+|---|---|---|
+| PlayStation 2 | Europe, USA, Japan, Korea | Europe, Germany, USA, Japan, Korea |
+| Xbox (disc image, XISO) | Europe 1.0 and 1.1, USA, Asia | Europe, Germany, USA |
+| PC | Steam, GOG (offline installer 2.1.0.7 or an installed folder), matching retail folders | Steam, GOG (offline installer 2.1.0.6 with its `.bin` files) |
 
-| Platform | Release |
-|---|---|
-| PlayStation 2 | PAL release (Europe) |
-| PlayStation 2 | NTSC-U release (USA, SLUS-21145) |
-| Xbox | Europe 1.0 and 1.1, USA (disc image, XISO) |
-| PC | Steam, GOG (the 2.1.0.7 offline installer or an installed folder), matching retail folders |
-
-One install folder holds the game. If you own more than one release, **UPGRADE WITH...** on the game page adds what
+One install folder holds a game. If you own more than one release, **UPGRADE WITH...** on the game page adds what
 the other release does better, and the levels the install lacks (for example the PS2 version's Epilogue 3 in a PC
 or Xbox install).
 
-## Improvements over the original
+## Improvements over the originals
+
+Most of these are in both games.
 
 - **High refresh rates without a faster game**: the simulation keeps its 60 Hz (or 50 Hz PAL) rate; smooth motion
   draws the frames in between. V-Sync, a frame rate cap, internal resolution, dynamic resolution and optional
@@ -34,37 +34,45 @@ or Xbox install).
 - **The PC version's options on every release**: draw distance, shadows, character detail, bloom, level fog, the PC
   art, stressed voices, visible flies, plus extras such as lasting bullet holes, burning buildings, faster AI
   awareness and a body limit for slow devices.
-- **Keyboard and mouse** in the menus and in play, with rebindable keys (F2 opens the in-game PC options), and
+- **Keyboard and mouse** in the menus and in play, with rebindable keys (Options > Controls), and
   controller prompts for Xbox, PlayStation, Nintendo and Steam Deck layouts.
 - **Touch controls** on Android, and front / rear touch on the Vita.
 - **Crisp remade menu art** and outline fonts at any resolution (the original textures stay selectable).
-- **Languages**: English, French, German, Italian, Spanish and Russian in the game; the launcher also in Japanese and
-  Korean.
-- **Small things**: a "Show password" switch for the online account, controller reconnect handling, rumble.
+- **Languages**: the menus and the launcher in English, French, German, Italian, Spanish, Russian, Japanese and Korean.
+  Lessons, objectives and subtitles come from the installed release (Japanese and Korean: the PC, Xbox Asia and the
+  PS2 disc of the country; other releases show them in English). Every release has English speech.
 - **Mods**: the launcher extracts the game's assets into editable files and rebuilds the mods folder; mods load on
   every platform, the Vita included.
 
 ## PlayStation Vita
 
-The Vita port runs natively on the console (HENkaku / Enso). The launcher on PC prepares the game data for the Vita
-from your install and downloads the matching `FSWPORT01.vpk` from GitHub Releases; install the VPK with VitaShell.
+Both games run natively on the console (HENkaku / Enso), each as an application of its own. The launcher on a computer prepares
+the game data from your install and downloads the package from GitHub Releases; install it with VitaShell. The data goes to
+`ux0:data/FSW` and `ux0:data/FSWTH`.
+
+## Virtual reality
+
+Full Spectrum Warrior runs on the Meta Quest 3 and 3S alone, without a computer. You look through the team leader's eyes and command
+with your bare hands or the controllers: point and pinch to mark a place, then give the Army's hand signals. The lessons teach
+them. Install `FSWLauncher-Quest.apk` with developer mode on (sideloading), copy your disc image or GOG installer to the headset and
+choose it in the app. OpenXR on a computer (Settings > Display) is experimental. Ten Hammers has no VR mode yet.
 
 ## Multiplayer
 
-- **Online co-op with full cross-play** between Linux, Windows, Android and the Vita through the WarriorSpy server:
+- **Online co-op with full cross-play** between Linux, Windows, Android, Quest and the Vita through the WarriorSpy server:
   accounts, friends, game browser, cross-save, and an encrypted relay for players behind strict NATs.
 - **LAN** co-op without a server.
-- **Ad hoc** co-op between two Vitas.
-- **Split screen** co-op on one screen (not on the Vita).
+- **Ad hoc** between Vitas near each other, without an access point: co-op, in Ten Hammers also the team games.
+- **Split screen** on one screen (not on the Vita): co-op, in Ten Hammers also the team games for up to four.
 
-<p align="center"><img src="tools/brand/png/warriorspy-poweredby.png" alt="Powered by WarriorSpy" width="560"></p>
+<p align="center"><img src=".github/pictures/warriorspy-poweredby.png" alt="Powered by WarriorSpy" width="560"></p>
 
-The WarriorSpy server is part of this repository (`tools/warriorspy`, Python 3, MIT licence). You can run your own,
-for example for a LAN party: see [tools/warriorspy/README.md](tools/warriorspy/README.md).
+The WarriorSpy server has a repository of its own, [WarriorSpy](https://github.com/FridiNaTor1/WarriorSpy) (MIT licence).
+You can run your own, for example for a LAN party.
 
 ## Discord
 
-<p align="center"><img src="tools/brand/png/discord-qr.png" alt="Discord QR code" width="280"></p>
+<p align="center"><img src=".github/pictures/discord-qr.png" alt="Discord QR code" width="280"></p>
 
 <p align="center"><a href="https://discord.gg/yAqEFXQV2f">https://discord.gg/yAqEFXQV2f</a></p>
 
@@ -78,10 +86,13 @@ Download the latest release from the [GitHub Releases](https://github.com/FridiN
 | `FSWLauncher-Windows-x64-Portable.zip` | Windows 10 / 11 x64 (extract the whole folder) |
 | `FSWLauncher-macOS-arm64.zip` | Apple Silicon with macOS 15 or later |
 | `FSWLauncher-Android.apk` | Android 9+ with Vulkan 1.1 (arm64-v8a, x86_64) |
-| `FSWPORT01.vpk` | PlayStation Vita (VitaShell) |
+| `FSWLauncher-Quest.apk` | Meta Quest 3 and 3S, Full Spectrum Warrior in VR |
+| `FSWPORT01.vpk` | PlayStation Vita (VitaShell), Full Spectrum Warrior |
+| `FSWPORT02.vpk` | PlayStation Vita, Ten Hammers |
 
-The desktop launchers check for a new release at start and update themselves after you
-confirm (Settings > Updates; the check can be turned off). The APK and the VPK are plain downloads.
+The launchers for computers and Android check for a new release at start and update themselves after you
+confirm (Settings > Updates; the check can be turned off). The Android app of 0.1.3 and older has no check: install the
+new APK once over it, your game and saves stay. The Vita and Quest packages are plain downloads.
 
 Start the launcher, choose your disc image, game folder or GOG installer on the Install page, then press **Play**.
 
@@ -108,18 +119,24 @@ ctest --test-dir build/rel
 build/rel/bin/fsw-launcher
 ```
 
-For the Apple Silicon build, follow the [Mac build and testing instructions](RELEASING.md#macos-arm64).
+On Apple Silicon, with macOS 15, Xcode 26 and Python 3.10+:
+
+```sh
+brew install cmake ninja pkgconf xz openssl@3 shaderc vulkan-loader molten-vk
+bash tools/release/build_macos.sh
+bash tools/release/check_macos.sh
+```
 
 Windows packages are cross-built from Linux with LLVM/MinGW (`tools/windows/deps.sh`, `cmake --preset
 windows-cross`), the Android APK with `python3 android/build.py`, the Vita VPK with the VitaSDK (`cmake --preset
-vita`). The release builds run in GitHub Actions (`.github/workflows/release.yml`, [RELEASING.md](RELEASING.md)).
+vita`), the Quest APK with `python3 android/build.py --quest`.
+The release builds run in GitHub Actions (`.github/workflows/release.yml`).
 The launcher's command line, install layout and the runtime's options: [launcher/README.md](launcher/README.md).
 
 ## Future goals
 
 - ARM builds for Windows and Linux
-- An immersive VR mode and a Meta Quest 3 port
-- **Full Spectrum Warrior: Ten Hammers** support
+- Ten Hammers in VR
 
 ## Licence
 

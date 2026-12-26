@@ -1,5 +1,6 @@
 #include "import/pc/scene.h"
 #include "import/pc/mesh.h"
+#include "game/level_data.h"
 #include "import/pc/handheld.h"
 #include "scene/shadow_volume.h"
 #ifdef __vita__
@@ -97,45 +98,53 @@ bool bindSkeletons(scene::Scene& sc, const std::vector<std::vector<int>>& bones)
     }
     return true;
 }
-// InitInstance 0x1068f0 binds the three body slots. The PS2 export
-// has the middle PC skin in the near slot and no separate middle
-// skin. Keep the actual nodes, radii, visibility and distance choices.
-// A skin's bone order is local to that mesh, even between siblings.
-unsigned bodySkins(scene::Scene& sc) {
+}  // namespace
+
+// InitInstance 0x1068f0 binds the three body slots. The middle skin
+// matches the disc's near skin. Move a whole mesh with its own bone
+// order and material assignments. Never reorder individual draws.
+std::vector<BodySlot> bodySlots(const scene::Scene& sc, std::span<const uint32_t> omitted, bool matchMaterials) {
+    if (!omitted.empty() && omitted.size() != sc.meshes.size()) return {};
     const auto first = CalcLowerCRC("us01_body_lod1"), second = CalcLowerCRC("us01_body_lod2");
     const auto third = CalcLowerCRC("us01_body_lod3");
-    unsigned count = 0;
-    for (auto& near : sc.nodes) {
+    std::vector<BodySlot> slots;
+    for (size_t i = 0; i < sc.nodes.size(); ++i) {
+        const auto& near = sc.nodes[i];
         if (near.nameCrc != first || near.parent < 0 || near.mesh < 0) continue;
-        const scene::Node* middle = nullptr;
+        int middle = -1;
         bool distant = false;
         for (int j = sc.nodes[near.parent].child; j >= 0; j = sc.nodes[j].sibling) {
             const auto& n = sc.nodes[j];
             if (n.parent != near.parent || n.mesh < 0) continue;
-            if (n.nameCrc == second) middle = &n;
+            if (n.nameCrc == second) {
+                if (middle >= 0) { middle = -1; break; }
+                middle = j;
+            }
             if (n.nameCrc == third) distant = true;
         }
-        if (!middle || !distant || middle->bones.empty() ||
-            std::memcmp(&near.local, &middle->local, sizeof near.local)) continue;
+        if (middle < 0 || !distant) continue;
+        const auto& other = sc.nodes[middle];
+        if (other.bones.empty() || std::memcmp(&near.local, &other.local, sizeof near.local)) continue;
         const auto& a = sc.meshes[near.mesh];
-        const auto& b = sc.meshes[middle->mesh];
+        const auto& b = sc.meshes[other.mesh];
         if (!a.skin || !b.skin || a.palette || b.palette || a.prims.size() != b.prims.size()) continue;
-        size_t high = 0, mid = 0;
+        const auto same = [](const auto& x, const auto& y) { return x.material == y.material; };
+        const uint32_t saved = omitted.empty() ? 0 : omitted[near.mesh];
+        if (!std::equal(a.prims.begin(), a.prims.end(), b.prims.begin(), same) &&
+            (!matchMaterials || saved || !std::is_permutation(a.prims.begin(), a.prims.end(), b.prims.begin(), same)))
+            continue;
+        uint64_t high = saved, mid = 0;
         for (size_t j = 0; j < a.prims.size(); ++j) {
             const auto& x = a.prims[j];
             const auto& y = b.prims[j];
-            if (x.material != y.material || !x.geometry || !y.geometry) { high = 0; break; }
-            high += x.geometry->indices.size();
+            if ((!saved && !x.geometry) || !y.geometry) { mid = 0; break; }
+            if (!saved) high += x.geometry->indices.size();
             mid += y.geometry->indices.size();
         }
-        if (!mid || mid >= high) continue;
-        near.mesh = middle->mesh;
-        near.bones = middle->bones;
-        ++count;
+        if (mid && mid < high && high <= UINT32_MAX) slots.push_back({int(i), middle, uint32_t(high)});
     }
-    return count;
+    return slots;
 }
-}  // namespace
 
 // PC shadow records (0x104648f0) repeat the two other face points for
 // each corner. The indexed projector skins and projects two endpoints per
@@ -164,7 +173,7 @@ void compactShadow(scene::ShadowVolumeGeometry& volume) {
 }
 
 ScenePakResult buildScene(const Pak& pak, scene::Scene& sc, bool withTextures, bool addRoots,
-                          handheld::Reader* prepared) {
+                          handheld::Reader* prepared, std::vector<game::LevelOccluder>* drawBoxes) {
     ScenePakResult res;
     auto fail = [&](const char* why) { res.error = why; return res; };
 #ifdef __vita__
@@ -333,8 +342,22 @@ ScenePakResult buildScene(const Pak& pak, scene::Scene& sc, bool withTextures, b
                 if (di < 0) return fail("bad PC render descriptor");
                 res.descriptors[addr] = {int(sc.meshes.size() - 1), int(j)};
                 if (prepared) {
-                    if (!prepared->next(mesh.palette, bones.back().size(), prim.geometry, prim.colours))
+                    // Keep the descriptor and material so the slot can
+                    // be verified after binding its original skeleton.
+                    if (prepared->omitted[sc.meshes.size() - 1]) {
+                        if (type != Pak::SkinMesh) return fail("invalid handheld body slot");
+                        continue;
+                    }
+                    if (!prepared->next(mesh.palette, bones.back().size(), prim.geometry, prim.colours, &prim.shadow))
                         return fail("invalid handheld geometry");
+                    if (prim.shadow) {
+                        if (handheld::preparedShadows) {
+                            prim.kind = scene::PrimitiveKind::ShadowVolume;
+                            ++res.shadowVolumes;
+                            continue;
+                        }
+                        prim.shadow.reset();
+                    }
                     if (prim.geometry) {
                         prim.kind = prim.geometry->skinned ? scene::PrimitiveKind::Skinned : scene::PrimitiveKind::Static;
                         continue;
@@ -371,7 +394,35 @@ ScenePakResult buildScene(const Pak& pak, scene::Scene& sc, bool withTextures, b
     }
     if (prepared && (prepared->file.peek() != EOF || prepared->file.bad())) return fail("invalid handheld scene end");
     if (!bindSkeletons(sc, bones)) return fail("invalid PC object hierarchy or skin");
-    [[maybe_unused]] const auto bodies = prepared ? bodySkins(sc) : 0;
+    [[maybe_unused]] unsigned bodies = 0;
+    if (prepared) {
+        const auto slots = bodySlots(sc, prepared->omitted, handheld::bodyMaterials);
+        bodies = unsigned(slots.size());
+        size_t matched = 0;
+        for (const auto& slot : slots) {
+            auto& near = sc.nodes[slot.nearNode];
+            const auto& middle = sc.nodes[slot.middleNode];
+            if (prepared->omitted[near.mesh]) ++matched;
+            near.mesh = middle.mesh;
+            near.bones = middle.bones;
+        }
+        if (matched != size_t(std::count_if(prepared->omitted.begin(), prepared->omitted.end(),
+                                             [](uint32_t n) { return n != 0; })))
+            return fail("unmatched handheld body");
+        // No live node can use an omitted slot, even with a damaged cache.
+        for (const auto& n : sc.nodes)
+            if (n.mesh >= 0 && prepared->omitted[n.mesh]) return fail("missing handheld body geometry");
+    }
+    if (drawBoxes && prepared && pak.xbox() && handheld::xboxOcclusion) {
+        for (const auto& b : prepared->boxes) {
+            scene::Mat4 transform;
+            transform.m[3][0] = b.x;
+            transform.m[3][1] = b.top * .5f;
+            transform.m[3][2] = b.z;
+            const scene::Vec3 half{b.halfX, b.top * .5f, b.halfZ};
+            drawBoxes->push_back({transform, half, std::sqrt(scene::Dot(half, half))});
+        }
+    }
     if (addRoots) {
         for (size_t i = 0; i < sc.nodes.size(); ++i)
             if (sc.nodes[i].parent < 0) { sc.AddObject(int(i)); ++res.roots; }
@@ -380,8 +431,15 @@ ScenePakResult buildScene(const Pak& pak, scene::Scene& sc, bool withTextures, b
     if (prepared) {
         const auto mipmapped = std::count_if(sc.textures.begin(), sc.textures.end(),
             [](const auto& t) { return t.sampling.gradients && t.sampling.levels > 1; });
-        MMI::BootLog("Vita PS2 look: %zu materials, %zu geometry streams for %zu descriptors, %u body skins, %u mip chains",
-                     sc.materials.size(), prepared->known.size(), res.descriptors.size(), bodies, unsigned(mipmapped));
+        unsigned faces = 0, extruded = 0;
+        for (const auto& mesh : sc.meshes)
+            for (const auto& p : mesh.prims) if (p.shadow) {
+                faces += unsigned(p.shadow->faces.size());
+                if (!p.shadow->stream.indices.empty()) ++extruded;
+            }
+        MMI::BootLog("Vita PS2 look: %zu materials, %zu geometry streams for %zu descriptors, %u body skins, "
+                     "%u mip chains, %u shadow faces, %u GPU volumes",
+                     sc.materials.size(), prepared->known.size(), res.descriptors.size(), bodies, unsigned(mipmapped), faces, extruded);
     }
 #endif
     res.ok = true;

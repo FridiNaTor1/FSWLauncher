@@ -84,6 +84,8 @@ public:
     int texture(int slot) const { return m_tex[slot]; }
     const scene::Mat4& MeshMatrix() const { return m_meshMat; }
     const scene::Mat4& IconMatrix() const { return m_iconMat; }
+    const XBSurfaceRef* WeaponIcon() const { return m_icons[m_tex[0x10 / 4]]; }
+    const XBSurfaceRef* Icon(int texture) const { return m_icons[texture]; }  // (an index into HUDDPadLook::textures)
     float AmmoPercent() const { return m_ammo; }
     // Projects a camera-relative point to frame pixels and returns its reciprocal depth.
     float Project(const scene::Vec3& p, float* fx, float* fy) const;

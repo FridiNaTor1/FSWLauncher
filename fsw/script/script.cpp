@@ -24,6 +24,7 @@
 #include "mmi/trig.h"
 #include "render/draw2d.h"
 #include "sound/sound_engine.h"
+#include "ui/map_zoom.h"
 #include "ui/ui_menu.h"
 
 namespace fsw::script {
@@ -122,7 +123,7 @@ void CScript::RenderBorders(render::DisplayList& list, const render::FrameLayout
     const bool cover = render::clipCinematicTiles && g_borderAmount == 1 && !list.split &&
                        layout.outW == 960 && layout.outH == 544 && layout.rectH == 544 &&
                        render::SideBarWidth(layout) == 0;
-    list.cinematicBorders = cover;
+    list.cinematicBorders.reset();
     const float left = halfWidth * (1.0f - layout.hExtend) - (cover ? 1.f : 0.f);
     const float right = render::kFrameWidth - left;
     render::DrawState state = render::Display::defaults();
@@ -142,6 +143,8 @@ void CScript::RenderBorders(render::DisplayList& list, const render::FrameLayout
         list.add(state, render::PrimType::Sprites, quad, 2);
     };
     submit(0.0f);
+    // The first rectangle can join a preceding sprite draw.
+    if (cover) list.cinematicBorders = list.draws().size() - 1;
     submit(render::kOrthoHeight - height);
 }
 
@@ -207,6 +210,7 @@ void CScript::StartMovie(const char* stream) {
     // Defer OnMovieDone to Process, without opening the blocking menu.
     g_fakeMovie = MissionHandler::PlayingReplay();
     if (g_fakeMovie) return;
+    fsw::MapZoom::Silence();
     if (MenuManager()->LaunchMenu(CalcStrCRC("OutroMovieMenu"), 0, 0, 1))
         MenuManager()->SetFlags(3);
     else

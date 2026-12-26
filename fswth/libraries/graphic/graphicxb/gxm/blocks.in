@@ -1,0 +1,38 @@
+// The constants of ../shaders/zero_blocks.glsl in the console's shading language. Each block is a piece of the frame's
+// uniform stream (gpu::Draw::uniform), both stages read the same bytes.
+struct PointLight {
+    float4 position;  // w: range
+    float4 colour;
+};
+struct FrameBlock {
+    float4 clipRow[4];
+    float4 camera;
+    float4 screenTexture;
+    float4 fogColour;
+    float4 fogRange;
+    float4 sunDirection;
+    float4 ambient;
+    float4 pixel;
+    float4 air[2];
+};
+struct LightingBlock {
+    float4 sunColour;
+    float4 sunBump;
+    float4 sun2Direction;
+    PointLight light[4];
+};
+struct SurfaceBlock {
+    float4 paint;
+    float4 damage;
+    float4 scroll[4];
+    float4 uvScale[2];
+    float4 uvOffset[2];
+    float4 texel[2];
+    float4 position;
+    float4 direction;
+    float4 param[4];
+    float4 custom[12];
+};
+uniform FrameBlock frameBlock : BUFFER[0];
+uniform LightingBlock lighting : BUFFER[1];
+uniform SurfaceBlock surface : BUFFER[2];

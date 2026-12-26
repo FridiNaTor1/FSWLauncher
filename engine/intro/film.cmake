@@ -1,0 +1,41 @@
+# The start-up film of both games (included by engine/CMakeLists.txt for every target): fsw_intro
+set(fsw_film_incs "")
+if(VITA)  # its programs are compiled already: tools/intro/vita.py
+  set(parts programs)
+else()
+  set(parts "")
+  foreach(shader film.vert film.frag)
+    set(out ${fsw_platform_gen}/${shader}.inc)
+    add_custom_command(OUTPUT ${out}
+      COMMAND ${FSW_GLSLC} -O -mfmt=num -I ${CMAKE_CURRENT_LIST_DIR} -o ${out} ${CMAKE_CURRENT_LIST_DIR}/${shader}
+      DEPENDS ${CMAKE_CURRENT_LIST_DIR}/${shader} ${CMAKE_CURRENT_LIST_DIR}/film_kinds.h VERBATIM)
+    list(APPEND fsw_film_incs ${out})
+  endforeach()
+endif()
+foreach(part shapes extra0 extra1 words change sound ${parts})
+  set(source ${CMAKE_CURRENT_LIST_DIR}/data/${part}.png)
+  if(part STREQUAL "sound")
+    set(source ${CMAKE_CURRENT_LIST_DIR}/data/sound.bin)
+  elseif(part STREQUAL "programs")
+    set(source ${CMAKE_CURRENT_LIST_DIR}/gxm/film.fswp)
+  endif()
+  set(header ${fsw_platform_gen}/film_${part}.h)
+  add_custom_command(OUTPUT ${header}
+    COMMAND ${CMAKE_COMMAND} -DSOURCE=${source} -DOUTPUT=${header} -DSYMBOL=film_${part}
+            -P ${PROJECT_SOURCE_DIR}/cmake/embed.cmake
+    DEPENDS ${source} ${PROJECT_SOURCE_DIR}/cmake/embed.cmake VERBATIM)
+  list(APPEND fsw_film_incs ${header})
+endforeach()
+add_library(fsw_intro STATIC EXCLUDE_FROM_ALL intro/film.cpp intro/signal.cpp intro/plate.cpp intro/reel.cpp ${fsw_film_incs})
+if(NOT VITA)
+  target_sources(fsw_intro PRIVATE intro/guest.cpp)
+endif()
+target_include_directories(fsw_intro PRIVATE ${fsw_platform_gen})
+target_link_libraries(fsw_intro PUBLIC fsw_platform)
+if(TARGET fsw_opus)
+  target_link_libraries(fsw_intro PRIVATE fsw_opus)
+  target_compile_definitions(fsw_intro PRIVATE FSW_FILM_SOUND=1)
+endif()
+if(NOT MSVC)
+  target_compile_options(fsw_intro PRIVATE -Wall -Wextra)
+endif()

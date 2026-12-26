@@ -46,6 +46,7 @@ struct Scorchmark {
     float time = 0;      // +0x44
     bool active = false, fading = false;  // +0x48, +0x49
     int decal = -1;      // +0x4c the decal object (a scene node)
+    uint32_t which = 0;  // (the port: render::PoseId::which of a mark on an object, which can move)
     bool Update(float dt);  // 0x2c2530
 };
 
@@ -59,6 +60,9 @@ public:
     // cosmetic (the effects random stream), and the ticks are the same on every platform.
     bool Update(float dt, bool ageing, bool rayTick = true);  // 0x2c4838 (false: remove)
     bool Evolve(float dt, bool rayTick = true);               // 0x2c4308
+    // For how many updates of its flight a case looks ahead with one ray (1: the original's ray in every update). The
+    // bounce comes in the same update either way. Above 1 a lying case also rests anew after every look at its ground.
+    static inline int updatesPerRay = 1;
     void NewRotations(float f);          // 0x2c41b0
     void OnImpulse();                    // 0x2c4250
     // Render 0x2c4c10: alpha byte min(life, 1) x 255, the shell mesh's RenderDynamic with the matrix
@@ -74,6 +78,15 @@ public:
     float spin[3] = {0, 0, 0};  // +0xac, +0xb0, +0xb4
     uint8_t rayPhase = 0;    // (the port: which tick of four is this shell's ray tick, EffectsManager::CreateShell)
     float skipped = 0;       // (the port: the resting time of the ticks without a ray since the last one)
+    render::Thing which;     // (the port: render::PoseId::which)
+
+private:
+    void Fly(float dt);
+    void Bounce(const scene::Vec3& old, const scene::Vec3& hit, const scene::Vec3& n);
+    void LookAhead(float dt);
+    float known = 0;         // (the port, updatesPerRay: how long the way ahead is known,
+    bool meets = false;      //  whether it ends at a surface, and where that is)
+    scene::Vec3 surface, normal;
 };
 
 // The decal bases of SetupScorchmarks (0x6c62d8) and the group of a CMATERIAL_POLY (-1: none)

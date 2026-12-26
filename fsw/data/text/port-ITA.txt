@@ -34,8 +34,16 @@ menu.warnings.FormatFailedB	Vuoi riprovare a ripristinare i dati di salvataggio?
 menu.Globals.DontTurnOffConsole	Non uscire dal gioco e non spegnere il computer.
 menu.ingame.loseoption2	Missione fallita! Premi {OK} per ricominciare la missione.
 menu.ingame.loseoption3	Missione fallita! Premi {OK} per caricare l'ultimo punto di salvataggio.
+menu.ingame.loseoption@touch	Missione fallita! Tocca lo schermo per ricominciare la missione.
+menu.ingame.loseoption2@touch	Missione fallita! Tocca lo schermo per ricominciare la missione.
+menu.ingame.loseoption3@touch	Missione fallita! Tocca lo schermo per caricare l'ultimo punto di salvataggio.
+menu.ingame.loseoption@hands	Missione fallita! Unisci pollice e indice per ricominciare la missione.
+menu.ingame.loseoption2@hands	Missione fallita! Unisci pollice e indice per ricominciare la missione.
+menu.ingame.loseoption3@hands	Missione fallita! Unisci pollice e indice per caricare l'ultimo punto di salvataggio.
 menu.Intro.StartMenu.PressStartBegin	Premi {START} per iniziare
 menu.Intro.StartMenu.PressStartBegin@touch	Tocca lo schermo per iniziare
+menu.Intro.StartMenu.PressStartBegin@vr	Premi il grilletto per iniziare
+menu.Intro.StartMenu.PressStartBegin@hands	Unisci pollice e indice per iniziare
 menu.Profile.NoMore	Senza spazio libero sufficiente per i salvataggi (%1KB) è possibile conservare un solo profilo. Se crei un nuovo profilo ora, perderai il profilo attuale.
 menu.Shell.Memcard.Checking	Verifica dei dati di salvataggio.
 menu.warnings.Autosave	Full Spectrum Warrior usa il salvataggio automatico. Mentre è visibile l'icona di salvataggio, non uscire dal gioco e non spegnere il computer.
@@ -83,6 +91,30 @@ port.key.enter	Invio
 port.key.escape	Esc
 menu.port.adhoc.Unavailable	Impossibile avviare la modalità ad hoc. Verifica che il Wi-Fi sia attivo e la modalità aereo disattivata, poi riprova.
 menu.port.friends.SignIn	Accedi a WarriorSpy con un account per usare l'elenco amici.
+menu.port.friends.NewInvite	%1 ti invita a una partita.
+menu.port.friends.NewRequest	%1 vuole diventare tuo amico.
+menu.port.friends.WhereMenu	Multigiocatore, Online, Elenco amici
+menu.port.friends.WherePause	{START}: Elenco amici
+menu.port.friends.WherePause@touch	Menu di pausa: Elenco amici
+menu.port.accounts.Title	Account
+menu.port.accounts.Header	ACCOUNT
+menu.port.accounts.Add	Aggiungi un account
+menu.port.accounts.New	Nuovo account
+menu.port.accounts.AutomaticOn	Accesso automatico: sì
+menu.port.accounts.AutomaticOff	Accesso automatico: no
+menu.port.accounts.Remove	Rimuovi
+menu.port.accounts.ConfirmRemove	Rimuovere %1 da questo dispositivo? L'account rimane.
+menu.port.accounts.SignedIn	connesso
+menu.port.accounts.LastUsed	ultimo usato
+menu.port.accounts.NeedsPassword	password richiesta
+menu.port.accounts.As	Accesso eseguito come %1
+menu.port.accounts.SigningIn	Accesso come %1...
+menu.port.accounts.NoServer	WarriorSpy non è raggiungibile. Nuovo tentativo...
+menu.port.accounts.Password	Inserisci di nuovo la password di %1.
+menu.port.accounts.InUse	%1 è in uso su un altro dispositivo.
+menu.port.accounts.Elsewhere	%1 ha effettuato di nuovo l'accesso qui.
+menu.port.accounts.Update	Aggiorna il gioco per giocare online.
+menu.port.accounts.Unreachable	Account non accessibili, ma nulla è perso.
 menu.port.adhoc.Lost	La connessione ad hoc è stata persa.
 menu.port.adhoc.NoAnswer	L'host non ha risposto. Tieni i due sistemi vicini e riprova.
 menu.port.adhoc.Full	Questa partita è al completo.
@@ -134,14 +166,15 @@ port.key.wheelup	la rotellina del mouse (su)
 port.key.wheeldown	la rotellina del mouse (giù)
 port.key.space	Spazio
 # Lesson objectives and hints that name buttons
-script.training1_0.L1_OBJ_FaceEast	Usa {RS} per ruotare la telecamera verso est, poi premi {A} per girare Alpha.
-script.training1_0.L1_OBJ_Short_FaceEast	Girati verso est poi premi {A}.
-script.training1_0.L1_OBJ_FaceNorth	Usa {RS} per ruotare la telecamera verso nord, poi premi {A} per girare Alpha.
-script.training1_0.L1_OBJ_Short_FaceNorth	Girati verso nord poi premi {A}.
-script.training1_0.L1_OBJ_FaceWest	Usa {RS} per ruotare la telecamera verso ovest, poi premi {A} per girare Alpha.
-script.training1_0.L1_OBJ_Short_FaceWest	Girati verso ovest poi premi {A}.
-script.training1_0.L1_OBJ_FaceSouth	Usa {RS} per ruotare la telecamera verso sud, poi premi {A} per girare Alpha.
-script.training1_0.L1_OBJ_Short_FaceSouth	Girati verso sud poi premi {A}.
+script.training1_0.L1_OBJ_FaceEast	Usa {RS} per ruotare la telecamera verso est, poi premi {FACE} per girare Alpha.
+script.training1_0.L1_OBJ_Short_FaceEast	Girati verso est poi premi {FACE}.
+script.training1_0.L1_OBJ_FaceNorth	Usa {RS} per ruotare la telecamera verso nord, poi premi {FACE} per girare Alpha.
+script.training1_0.L1_OBJ_Short_FaceNorth	Girati verso nord poi premi {FACE}.
+script.training1_0.L1_OBJ_FaceWest	Usa {RS} per ruotare la telecamera verso ovest, poi premi {FACE} per girare Alpha.
+script.training1_0.L1_OBJ_Short_FaceWest	Girati verso ovest poi premi {FACE}.
+script.training1_0.L1_OBJ_FaceSouth	Usa {RS} per ruotare la telecamera verso sud, poi premi {FACE} per girare Alpha.
+script.training1_0.L1_OBJ_Short_FaceSouth	Girati verso sud poi premi {FACE}.
+script.training1_0.L1_OBJ_WP@kbm	Guida Alpha al punto di riporto, dove assumerà la formazione a cuneo allo scoperto. Premi {FACING} e muovi il mouse per scegliere dove guarderà.
 script.training1_0.L1_OBJ_MoveCancel	Sposta Alpha all'obiettivo. Premi {B} per annullare il suo spostamento prima che arrivi.
 script.training1_0.L1_OBJ_Short_MoveCancel	Guida Alpha ma premi {B} per annullare.
 script.training1_1.L2_OBJ_FireSector	Premi {X}, muovi {LS} per mettere il cursore sulle forze d'opposizione, poi premi {A} per confermare l'ordine.
@@ -185,6 +218,7 @@ menu.port.cloud.Downloaded	Il profilo %1 è stato scaricato da WarriorSpy.
 menu.port.cloud.Empty	Nessun profilo salvato su WarriorSpy per questo account.
 menu.port.cloud.Denied	Nome utente o password errati.
 menu.port.online.PasswordLength	La password è troppo corta. Deve contenere da 8 a 16 caratteri.
+menu.port.online.NameRule	Un nuovo nome richiede da 3 a 16 lettere e cifre e inizia con una lettera.
 menu.port.online.ShowPassword	Mostra password
 menu.port.online.HidePassword	Nascondi password
 menu.port.cloud.Limited	Troppe richieste. Attendi qualche minuto e riprova.
@@ -195,5 +229,193 @@ menu.port.cloud.Failed	Impossibile trasferire il profilo. Controlla la connessio
 menu.port.cloud.Damaged	Il profilo su WarriorSpy è danneggiato e non è stato installato.
 menu.port.cloud.NoRoom	Non c'è spazio per un altro profilo. Elimina un profilo e riprova.
 menu.port.replay.Full	Non c'è spazio per un altro replay in questo profilo. Elimina un replay o sovrascrivine uno con lo stesso nome.
+menu.port.NoMemory	La memoria libera non bastava per questo livello: il gioco è tornato al menu. I tuoi salvataggi sono ancora presenti.
 # the Online menu's Discord screen (ui/discord_menu.h): Open Link failed
 port.discord.openFailed	Impossibile aprire il link.
+# Options > Controls: the two mapping tables (ui/bind_menu.h), and the names of the keys there
+menu.port.bind.titlekeys	TASTIERA E MOUSE
+menu.port.bind.titlepad	CONTROLLER
+menu.port.bind.command	Comando
+menu.port.bind.key	Tasto %1
+menu.port.bind.group.mouse	Mouse
+menu.port.bind.group.team	Squadra
+menu.port.bind.group.weapons	Armi
+menu.port.bind.group.radio	Mappa e radio
+menu.port.bind.group.menus	Menu
+menu.port.bind.cameraspeed	Sensibilità telecamera
+menu.port.bind.cursorspeed	Sensibilità cursore
+menu.port.bind.invert	Inverti mouse Y
+menu.port.bind.useprofile	Come nel profilo
+menu.port.bind.ar	Fuciliere autom.
+menu.port.bind.viewup	Vista in su
+menu.port.bind.viewdown	Vista in giù
+menu.port.bind.viewleft	Vista a sinistra
+menu.port.bind.viewright	Vista a destra
+menu.port.bind.zoomin	Zoom avanti
+menu.port.bind.zoomout	Zoom indietro
+menu.port.bind.target	Cursore di mira
+menu.port.bind.formation	Ruota formazione
+menu.port.bind.select	Select
+menu.port.bind.clear	Cancella
+menu.port.bind.defaults	Predefiniti
+menu.port.bind.waiting	Premi...
+menu.port.bind.presskey	%1: premi un tasto o un pulsante del mouse.
+menu.port.bind.pressbutton	%1: premi un pulsante del controller.
+menu.port.bind.timeout	Annullamento tra %1 s
+menu.port.bind.hintkeys	Scegli una casella per cambiarne il tasto.
+menu.port.bind.hintpad	Scegli una casella per cambiarne il pulsante.
+menu.port.bind.hintvalue	Sinistra e destra cambiano il valore.
+menu.port.bind.taken	%1 era assegnato a: %2.
+menu.port.bind.now	%1: ora %2.
+menu.port.bind.nokey	%1: nessun tasto.
+menu.port.bind.shared	%1 è assegnato anche a: %2.
+menu.port.bind.cleared	%1: tasto cancellato.
+menu.port.bind.restored	Impostazioni predefinite ripristinate.
+menu.port.bind.resetkeys	Ripristinare i tasti e le impostazioni del mouse predefiniti?
+menu.port.bind.resetpad1	Ripristinare i pulsanti del giocatore 1?
+menu.port.bind.resetpad2	Ripristinare i pulsanti del giocatore 2?
+menu.port.key.LMOUSE	Mouse sinistro
+menu.port.key.MMOUSE	Mouse centrale
+menu.port.key.RMOUSE	Mouse destro
+menu.port.key.mouse	Mouse %1
+menu.port.key.WHEELUP	Rotella su
+menu.port.key.WHEELDOWN	Rotella giù
+menu.port.key.short.left	Sin.
+menu.port.key.short.middle	Centro
+menu.port.key.short.right	Destro
+menu.port.key.short.up	Su
+menu.port.key.short.down	Giù
+menu.port.key.SPACE	Spazio
+menu.port.key.ENTER	Invio
+menu.port.key.LSHIFT	Maiusc sin.
+menu.port.key.RSHIFT	Maiusc destro
+menu.port.key.LCTRL	Ctrl sin.
+menu.port.key.RCTRL	Ctrl destro
+menu.port.key.LALT	Alt sin.
+menu.port.key.RALT	Alt destro
+menu.port.key.INSERT	Ins
+menu.port.key.DEL	Canc
+menu.port.key.HOME	Home
+menu.port.key.END	Fine
+menu.port.key.PAGEUP	Pag. su
+menu.port.key.PAGEDOWN	Pag. giù
+menu.port.key.CAPSLOCK	Bloc Maiusc
+menu.port.key.UP	Freccia su
+menu.port.key.DOWN	Freccia giù
+menu.port.key.LEFT	Freccia sin.
+menu.port.key.RIGHT	Freccia destra
+menu.port.key.num	Num %1
+# The touch screen's hints in the lessons (ui/touch_hints.h). [NAME]: the picture of a button without letters
+touch.hint.move	Tocca MOVE per muovere la squadra.
+touch.hint.place	Metti il dito sul segnale.
+touch.hint.edge	Trascina il dito verso il bordo dello schermo per girare la vista.
+touch.hint.drag	Trascina il dito da qui fino al segnale.
+touch.hint.way	C'è un ostacolo: trascina prima il dito qui.
+touch.hint.go	Tocca GO per dare l'ordine.
+touch.hint.bound	Tieni premuto GO/BOUND per avanzare a coppie.
+touch.hint.aim	Tocca AIM per impostare un settore di fuoco.
+touch.hint.sight	Scorri per portare il mirino sul bersaglio.
+touch.hint.fire	Tocca [FIRE] per dare l'ordine.
+touch.hint.suppress	Tieni premuto [FIRE] per il fuoco di soppressione.
+touch.hint.face	Tocca [FACE] per girare la squadra da questa parte.
+touch.hint.facingoff	Tocca di nuovo [FACING] per spostare il cursore.
+touch.hint.look	Scorri per guardare da quella parte.
+touch.hint.zoom	Tocca [ZOOM] per ingrandire.
+touch.hint.zoomoff	Tocca di nuovo [ZOOM] per la vista normale.
+touch.hint.soldier	Tocca [SOLDIER] per vedere con gli occhi di un soldato.
+touch.hint.soldieroff	Tocca di nuovo [SOLDIER] per tornare alla squadra.
+touch.hint.gps	Tocca GPS.
+touch.hint.gpsoff	Tocca [BACK] per riporre il GPS.
+touch.hint.page	Tocca OBJ per vedere gli obiettivi.
+touch.hint.report	Tocca [REPORT] per fare rapporto.
+touch.hint.team	Tocca [TEAM] per l'altra squadra.
+touch.hint.third	Tieni premuto [TEAM] per la terza squadra.
+touch.hint.stop	Tocca [STOP] per annullare l'ordine.
+touch.hint.cover	Tieni premuto [STOP] finché la squadra va al riparo.
+touch.hint.specials	Tocca SPECIALS.
+touch.hint.man	Tocca qui per scegliere questo soldato.
+touch.hint.frag	Tocca qui per scegliere la granata a frammentazione.
+touch.hint.smoke	Tocca qui per scegliere la granata fumogena.
+touch.hint.launcher	Tocca qui per scegliere il lanciagranate.
+touch.hint.support	Tocca qui per chiedere supporto.
+touch.hint.aimitem	Scorri per mirare.
+touch.hint.throw	Tocca [THROW] per lanciare.
+touch.hint.launch	Tocca FIRE per sparare la granata.
+touch.hint.call	Tocca FIRE per chiedere l'attacco.
+touch.hint.back	Prima tocca [BACK].
+# Lesson text on the touch screen: the buttons' own names
+script.training1_0.L1_OBJ_FaceEast@touch	Scorri per girare la telecamera verso est, poi orienta Alpha da quella parte.
+script.training1_0.L1_OBJ_Short_FaceEast@touch	Gira Alpha verso est.
+script.training1_0.L1_OBJ_FaceNorth@touch	Scorri per girare la telecamera verso nord, poi orienta Alpha da quella parte.
+script.training1_0.L1_OBJ_Short_FaceNorth@touch	Gira Alpha verso nord.
+script.training1_0.L1_OBJ_FaceWest@touch	Scorri per girare la telecamera verso ovest, poi orienta Alpha da quella parte.
+script.training1_0.L1_OBJ_Short_FaceWest@touch	Gira Alpha verso ovest.
+script.training1_0.L1_OBJ_FaceSouth@touch	Scorri per girare la telecamera verso sud, poi orienta Alpha da quella parte.
+script.training1_0.L1_OBJ_Short_FaceSouth@touch	Gira Alpha verso sud.
+script.training1_0.L1_OBJ_MoveCancel@touch	Muovi Alpha verso l'obiettivo. Annulla l'ordine prima dell'arrivo.
+script.training1_0.L1_OBJ_Short_MoveCancel@touch	Muovi Alpha, poi annulla l'ordine.
+script.training1_1.L2_OBJ_FireSector@touch	Tocca AIM, scorri per portare il cursore sull'OPFOR, poi tocca il pulsante di fuoco per confermare l'ordine.
+script.training1_3.L4_OBJ_BoundWall@touch	Fai avanzare Bravo a sbalzi verso l'obiettivo. Metti il dito sul punto, poi tieni premuto GO/BOUND. Imposta il settore di fuoco verso sud e tocca il pulsante di fuoco.
+script.training1_3.L4_OBJ_BoundCorner@touch	Fai avanzare Alpha a sbalzi verso l'obiettivo. Metti il dito sul punto, poi tieni premuto GO/BOUND. Imposta il settore di fuoco verso ovest e tocca il pulsante di fuoco.
+script.training1_3.L4_OBJ_FireSectorEast@touch	Imposta un settore di fuoco per coprire est: tocca AIM, scorri per spostare il settore, poi tocca il pulsante di fuoco per confermare.
+script.training1_3.L4_OBJ_FireSector@touch	Imposta un settore di fuoco per coprire nord: tocca AIM, scorri per spostare il settore, poi tocca il pulsante di fuoco per confermare.
+script.training1_3.L4_OBJ_Suppress@touch	Sopprimi l'OPFOR mettendogli sopra il settore di fuoco, poi tieni premuto il pulsante di fuoco.
+script.training1_4.L5_OBJ_Mortar@touch	Chiedi un tiro di mortaio sul blindato. Tocca SPECIALS e la parte alta della croce, metti il dito sul blindato, poi tocca FIRE.
+script.trainingAll.OBJ_ZoomHere@touch	Ingrandisci il punto indicato dal segnale.
+0x75f92a91@touch	Metti il dito sull'obiettivo per Bravo, tieni premuto GO/BOUND, sposta il settore di fuoco sull'obiettivo, poi tieni premuto il pulsante di fuoco.
+0x80b1b352@touch	Tocca AIM per mostrare il cursore del settore di fuoco.
+0xb2a18a2f@touch	Muovi la squadra con il ferito verso il CASEVAC. Controlla che in basso a destra appaia la croce, poi tocca GO.
+0xfafee1cc@touch	Scorri per mirare nella zona sfocata, poi tocca il pulsante grande.
+0xbb26e6b2@touch	Prima passa alla vista soldato.
+0x1e65f063@touch	Scorri per guardare dietro l'angolo\ne cercare nemici.
+0xafebfa3e@touch	Scorri per guardare \ndietro l'angolo.
+0x204e90c4@touch	Tocca GPS per aprire la mini mappa.\nOBJ passa dalla mappa agli obiettivi della missione.
+0xfd2ec9bc@touch	Quando la luce rossa della radio lampeggia, tocca\nla radio per fare rapporto e ricevere nuovi ordini.
+0x77345530@touch	Poi tocca la posizione di un soldato sulla croce.
+code.info.pressAndHoldA@touch	Ricorda di tenere il dito sul pulsante.
+code.info.pressAndHoldB@touch	Ricorda di tenere il dito sul pulsante.
+code.info.pressAndHoldY@touch	Ricorda di tenere il dito sul pulsante.
+code.info.pressAndHoldX@touch	Ricorda di toccare SPECIALS.
+# Lesson text for bare hands in the headset: the signs
+script.training1_0.L1_OBJ_FaceEast@hands	Guarda a est e tendi il braccio da quella parte, mano piatta. Resta così finché Alpha non si gira.
+script.training1_0.L1_OBJ_Short_FaceEast@hands	Guarda a est, braccio teso di là.
+script.training1_0.L1_OBJ_FaceNorth@hands	Guarda a nord e tendi il braccio da quella parte, mano piatta. Resta così finché Alpha non si gira.
+script.training1_0.L1_OBJ_Short_FaceNorth@hands	Guarda a nord, braccio teso di là.
+script.training1_0.L1_OBJ_FaceWest@hands	Guarda a ovest e tendi il braccio da quella parte, mano piatta. Resta così finché Alpha non si gira.
+script.training1_0.L1_OBJ_Short_FaceWest@hands	Guarda a ovest, braccio teso di là.
+script.training1_0.L1_OBJ_FaceSouth@hands	Guarda a sud e tendi il braccio da quella parte, mano piatta. Resta così finché Alpha non si gira.
+script.training1_0.L1_OBJ_Short_FaceSouth@hands	Guarda a sud, braccio teso di là.
+script.training1_0.L1_OBJ_MoveCancel@hands	Manda Alpha all'obiettivo. Alza la mano aperta per fermarla prima dell'arrivo.
+script.training1_0.L1_OBJ_Short_MoveCancel@hands	Manda Alpha, poi fermala con la mano aperta.
+script.training1_1.L2_OBJ_FireSector@hands	Punta l'OPFOR e pizzica, poi tendi il braccio in orizzontale e muovilo da lato a lato per ordinare il fuoco.
+script.training1_0.L1_OBJ_ZoomSniper@hands	Segui il segnale dell'obiettivo per trovare il cecchino, poi porta il binocolo dal petto agli occhi e guardalo. Suggerimento: potrebbe essere su un tetto!
+script.training1_0.L1_OBJ_Short_ZoomSniper@hands	Trova il cecchino, poi alza il binocolo.
+script.training1_0.L1_OBJ_WPCorner@hands	Manda Alpha all'obiettivo all'angolo. Fai combaciare i cerchi della formazione e cerca l'icona dell'angolo sopra il punto.
+script.training1_0.L1_OBJ_CornerIcon@hands	Indica l'angolo e cerca l'icona dell'angolo sopra il punto.
+script.training1_0.L1_OBJ_Short_CornerIcon@hands	Indica l'angolo e cerca l'icona dell'angolo sopra il punto.
+script.trainingAll.OBJ_ZoomHere@hands	Porta il binocolo dal petto agli occhi e guarda il segnale.
+script.trainingAll.OBJ_Short_ZoomHere@hands	Guarda il segnale dell'obiettivo con il binocolo.
+0x80b1b352@hands	Punta l'OPFOR e pizzica.
+0xbb26e6b2@hands	Prima tocca ONE al polso.
+0x1e65f063@hands	Gira la testa per guardare dietro l'angolo\ne cercare nemici.
+0xafebfa3e@hands	Gira la testa per guardare \ndietro l'angolo.
+0x204e90c4@hands	Afferra il GPS al fianco sinistro e alzalo.\nPAGE passa dalla mappa agli obiettivi della missione.
+0xfd2ec9bc@hands	Quando la luce rossa della radio lampeggia, porta il pugno\nsinistro all'orecchio per fare rapporto e ricevere ordini.
+0x77345530@hands	Poi tocca il tasto di un soldato al polso.
+code.info.pressAndHoldB@hands	Ricorda: braccio alto di lato, poi giù.
+# Controls > View Controls on the touch screen
+menu.port.touchhints	Aiuti touch
+touch.page.look	Trascina: guarda
+touch.page.move	Muovi, poi metti il dito
+touch.page.go	Vai (tieni: a sbalzi)
+touch.page.aim	Settore di fuoco
+touch.page.fire	Fuoco (tieni: soppressione)
+touch.page.specials	Granate, supporto
+touch.page.stop	Alt (tieni: al riparo)
+touch.page.team	Altra squadra (tieni: terza)
+touch.page.face	Gira la squadra
+touch.page.soldier	Vista soldato sì / no
+touch.page.zoom	Zoom sì / no
+touch.page.gps	Mappa GPS
+touch.page.report	Fai rapporto
+page.shaders	Preparazione degli shader

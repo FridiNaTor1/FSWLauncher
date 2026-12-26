@@ -1,11 +1,16 @@
 #include "audio/mixer.h"
 #include "audio/output.h"
 #include "bolt/mmifile.h"
+#include "dev_switch.h"
 #include "main/boot.h"
 #include "main/cycle.h"
 #include "main/mission_handler.h"
+#include "effects/marks.h"
+#include "game/dev_protection.h"
+#include "game/draw_poses.h"
 #include "game/hud_cmd.h"
 #include "game/pc_options.h"
+#include "game/ragdoll.h"
 #include "main/location.h"
 #include "main/sharp_fonts.h"
 #include "mmi/audio.h"
@@ -13,13 +18,23 @@
 #include "platform/tick_rate.h"
 #include "mmi/system.h"
 #include "platform/settings_ini.h"
+#ifndef __vita__
+#include "prepared/level.h"
+#endif
 #include "platform/vita_platform.h"
 #include "network/warriorspy.h"
+#include "network/way.h"
+#include "scene/scene.h"
+#include "network/sign_in.h"
 #include "ui/display_menu.h"
+#include "ui/map_pictures.h"
+#include "ui/online_menu.h"
 #include "platform/vita_controls.h"  // (also the host trace: the scripted touches)
 #include "ui/vita_touch.h"
 #ifdef __vita__
 #include "platform/vita_pack.h"
+#include "prepared/gxm_cache.h"
+#include "import/pc/files.h"
 #include "platform/vita_formats.h"
 #include "import/pc/handheld.h"
 #include "render/workers.h"
@@ -31,7 +46,7 @@
 #include "import/ps2/gs_memory.h"
 #include "platform/gxm_renderer.h"
 #include "platform/gxm_dual.h"
-#include "scene/scene.h"
+#include "scene/rigid_layout.h"
 #include "platform/gxm_resources.h"
 #include "zero/input.h"
 #include "network/voice.h"
@@ -52,8 +67,13 @@
 #include <psp2/power.h>
 #include "platform/vita_perfstats.h"
 #include "platform/vita_diagnostics.h"
+#include "platform/log_writer.h"
+#include <unistd.h>
 #include "platform/vita_parts.h"
 #include "runtime/vita_movie_check.h"
+#include "intro/reel.h"
+#include "runtime/start_film.h"
+#include "ui/ui_video.h"
 static fsw::gxm::Renderer* renderer;
 #ifdef FSW_LEVEL_CYCLER
 // a mission with the HUD taking input (the desktop's missionHud)
@@ -70,20 +90,34 @@ static unsigned missedOpaque, missedFinishing, missedLate, missedOther, missedQu
 using fsw::vita::WorldStage;
 using fsw::vita::worldStage;
 static bool logSync;  // [vita] log_sync: boot.log written line by line
-// A card write can cost most of a tick. During playback, use
-// the time before the next tick for flushing. Keep
-// periodic progress during long loads without frame callbacks.
+// stderr still formats and buffers the lines. What it flushes goes to a thread of its own: a write to the card takes
+// about 10 ms, which a mission's tick does not have.
+static fsw::LogWriter* logWriter;
+static void openLog() {
+    static int file;
+    file = stderr->_file;
+    logWriter = new fsw::LogWriter([](const char* text, size_t length) {
+        for (ssize_t n; length && (n = ::write(file, text, length)) > 0; length -= size_t(n)) text += n;
+    });
+    stderr->_write = [](struct _reent*, void*, const char* text,
+                        _READ_WRITE_BUFSIZE_TYPE length) -> _READ_WRITE_RETURN_TYPE {
+        logWriter->Add(text, size_t(length));
+        if (logSync) logWriter->Drain();
+        return length;
+    };
+    std::atexit([] {
+        std::fflush(stderr);
+        logWriter->Finish();
+    });
+}
+// At each tick's end, so that after a crash the file goes up to the tick before it. Loads have no ticks: there the log
+// sink flushes, but seldom, because the card is busy with the level.
 static void logFlush(bool frameEnd = false) {
     static uint64_t last, lastFrame;
     const uint64_t now = sceKernelGetProcessTimeWide();
     constexpr unsigned interval = 100000;
     if (frameEnd) lastFrame = now;
-    if (!logSync) {
-        if (now - last < interval) return;
-        if (frameEnd) {
-            if (fsw::vita::lagUs()) return;
-        } else if (now - lastFrame < interval) return;
-    }
+    else if (!logSync && (now - last < interval || now - lastFrame < interval)) return;
     last = now;
     std::fflush(stderr);
 }
@@ -139,9 +173,17 @@ static bool due(unsigned tick, bool last = false) {
            (paced(tick) && fsw::vita::due(tick, lastPresent, missionCap(), MMI::VBlankRate()));
 }
 #endif
+static void closeLog() {
+#ifdef __vita__
+    std::fflush(stderr);
+    if (logWriter) logWriter->Finish();
+#endif
+    std::fclose(stderr);
+}
 #include "ui/audio_menu.h"
 #include "ui/profile.h"
 #include "ui/shell.h"
+#include "platform/open_url.h"
 #include "ui/discord_menu.h"
 #include "ui/ui_kbm.h"
 #include <cstdio>
@@ -189,15 +231,24 @@ void displayImage(const uint16_t* pixels, int width, int height) {
     splashSerial = d.shownSerial();
 }
 
+// The inventory alone selects the graphics reader. Files left over from
+// another export never do.
+void selectStreams(bool streams) {
+    fsw::prepared::gxmFormat = streams ? fsw::prepared::GxmFormat::Level : fsw::prepared::GxmFormat::Separate;
+}
+
 bool checkPack(const std::filesystem::path& root) {
     std::ifstream manifest(root / fsw::vita::inventory, std::ios::binary);
     if (!manifest) return false;
     // Presence and version only: the launcher hashes every file after Prepare / copy ([vita] full_check=1 for a
     // full on-device check).
-    return fsw::vita::verify(manifest, [&](const std::string& name, const std::string&) {
+    bool streams = false;
+    const bool ok = fsw::vita::verify(manifest, [&](const std::string& name, const std::string&) {
         std::error_code ec;
         return std::filesystem::is_regular_file(root / name, ec);
-    });
+    }, fsw::vita::PackUse::Playback, &streams);
+    selectStreams(streams);
+    return ok;
 }
 
 // A pack this build cannot use: say so on screen (a silent exit looked
@@ -206,15 +257,12 @@ bool checkPack(const std::filesystem::path& root) {
 // those levels would decode their textures on the handheld and run out of memory. Older packs also lack
 // the shared reel and in-game movie tracks. Keep existing PS2 packs compatible.
 bool pcCachesMissing(const std::filesystem::path& root) {
+    const auto shell = fsw::pc::filePath("Chapters/Shell.pak");
+    if (shell.empty()) return false;
     std::error_code ec;
-    for (const char* shell : {"Chapters/Shell.pak", "Chapters/shell.pak", "Chapters/SHELL.PAK"})
-        if (std::filesystem::is_regular_file(root / shell, ec)) {
-            if (!std::filesystem::is_regular_file(root / fsw::vita::panelInfo, ec)) return true;
-            return !std::filesystem::is_regular_file(root / "vita/pc/Shell.gxm", ec) &&
-                   !std::filesystem::is_regular_file(root / "vita/pc/shell.gxm", ec) &&
-                   !std::filesystem::is_regular_file(root / "vita/pc/SHELL.gxm", ec);
-        }
-    return false;
+    const auto cache = shell.filename().replace_extension(extension(fsw::prepared::gxmFormat));
+    return !std::filesystem::is_regular_file(root / fsw::vita::panelInfo, ec) ||
+           !std::filesystem::is_regular_file(root / "vita/pc" / cache, ec);
 }
 
 void showPackError(const std::filesystem::path& root, bool russian) {
@@ -255,22 +303,27 @@ bool checkPackFull(const std::filesystem::path& root) {
     std::ifstream manifest(root / fsw::vita::inventory, std::ios::binary);
     if (!manifest) return false;
     std::vector<char> buffer(64 * 1024);
-    return fsw::vita::verify(manifest, [&](const std::string& name) -> std::string {
+    bool streams = false;
+    const bool ok = fsw::vita::verify(manifest, [&](const std::string& name) -> std::string {
         std::ifstream source(root / name, std::ios::binary);
         if (!source) return {};
         fsw::Sha256 hash;
         while (source.read(buffer.data(), buffer.size()) || source.gcount())
             hash.update(buffer.data(), source.gcount());
         return source.eof() && !source.bad() ? hash.hex() : std::string{};
-    });
+    }, fsw::vita::PackUse::Playback, &streams);
+    selectStreams(streams);
+    return ok;
 }
 }
 
 extern "C" {
-// The level sweep reached a 115 MiB arena. Keep 29 MiB of growth room
-// and leave 112 MiB of the user pool for GXM, threads and video.
-unsigned int _newlib_heap_size_user = 144 * 1024 * 1024;
+// The third mission of a sitting once found no gap for its largest table in 144 MiB. Beside those 144 MiB the user pool
+// had 186 MiB free at the start and never under 149 MiB in a mission, so the heap can have 32 more. The rest is for GXM,
+// the threads, films and a level's file while it is read (fsw::FileBytes, up to 45 MiB for a moment).
+unsigned int _newlib_heap_size_user = 176 * 1024 * 1024;
 unsigned int sceUserMainThreadStackSize = 4 * 1024 * 1024;
+unsigned int _pthread_stack_default_user = 128 * 1024;  // of every other thread (32 KiB are too few for Opus)
 }
 
 #endif
@@ -641,6 +694,7 @@ struct Submission {
 
     static void drain();
     static void joinWorld();
+    static void trim();
 
     fsw::vita::WorldPipeline<RecordedFrame> split;
 
@@ -744,6 +798,13 @@ void Submission::joinWorld() {
     fsw::vita::perf::Span::Timer timer(fsw::vita::perf::liveJoin);
     submission.collect(true, true);
 }
+
+void Submission::trim() {
+    submission.collect(true);
+    for (auto* job : {&submission.first, &submission.next, &submission.third}) job->list.trim();
+    if (renderer) renderer->releaseDestroyed();
+}
+static const bool trimSet = (fsw::render::trimRecorder = Submission::trim, true);
 
 char overlayLines[4][96];
 
@@ -892,7 +953,10 @@ void mixAudio(int16_t* pcm, int frames) {
 
 bool frame() {
 #ifdef __vita__
-    if (device) fsw::vita::resumeIfNeeded();
+    if (device) {
+        fsw::vita::resumeIfNeeded();
+        ui::TickOnline();
+    }
 #endif
     fsw::input::InputFrame in;
     if (limit) {
@@ -998,7 +1062,9 @@ bool frame() {
         }
         if (split && fsw::vita::aheadWorld) {
             // Queue behind the running build; join only if a view still waits for it.
-            submission.collect(false);
+            // A picture that launch() records (a mission's first) uses the list the
+            // pipeline would hand out now: finish it first.
+            submission.collect(!submission.split.active());
             if (submission.split.queued() || submission.split.inFlight() >= 3) submission.collect(true, true);
             if (renderFailed) return false;
         } else if (!queue || !submission.paired) {
@@ -1082,12 +1148,12 @@ int main(int argc, char** argv) {
 #endif
     if (!std::freopen((root / "boot.log").c_str(), "w", stderr)) return 1;
 #ifdef __vita__
-    // Buffered: an unbuffered stderr wrote each boot.log line in several memory card writes, and a mission's script
-    // trace, if enabled, logs a line most ticks. Flush periodically (logFlush), on exit and in the
-    // terminate handler. [vita] log_sync = 1
-    // writes every line at once again (a hard crash then keeps the last lines).
+    // Buffered: an unbuffered stderr wrote each boot.log line in several memory card writes. Flushed at each tick's
+    // end (logFlush), on exit and in the terminate handler. [vita] log_sync = 1 waits for the card at every line (a
+    // hard crash then keeps the last lines too).
     static char logBuffer[64 * 1024];
     std::setvbuf(stderr, logBuffer, _IOFBF, sizeof logBuffer);
+    openLog();
 #else
     std::setvbuf(stderr, nullptr, _IONBF, 0);
 #endif
@@ -1110,7 +1176,7 @@ int main(int argc, char** argv) {
 #else
         std::fprintf(stderr, "terminate at VBlank %u: %s\n", unsigned(MMI::BOLTVBlankCount), reason);
 #endif
-        std::fclose(stderr);
+        closeLog();
         std::abort();
     });
     CProfileManager::SetSaveRoot(root / "saves");
@@ -1143,8 +1209,16 @@ int main(int argc, char** argv) {
     if (!fsw::vita::recover(root / "fsw.ini")) return 1;
 #endif
     fsw::ini::readFile(root / "fsw.ini", ini);
-    const auto settings = fsw::ini::parse(ini);
+    const auto settings = [&] {
+        auto file = fsw::ini::parse(ini);
+        if (!fsw::DevSwitches())  // [trace] is this program's way to the development switches
+            std::erase_if(file.sections, [](const auto& s) { return fsw::ini::keyForm(s.name) == "trace"; });
+        return file;
+    }();
     ui::AudioOptions().load(settings);
+#ifndef __vita__
+    if (const auto* value = settings.find("game", "prepared")) fsw::prepared::enabled = *value != "0";
+#endif
 #ifdef __vita__
     if (const auto* value = settings.find("vita", "log_sync"); value && *value == "1") {
         logSync = true;
@@ -1180,19 +1254,14 @@ int main(int argc, char** argv) {
             SetSystemLanguage(systemLanguage);
         }
     }
-    // The Online menu's Open Link (ui/discord_menu.h): the system web browser with the link (the game is suspended
-    // while the browser shows). The call only asks the system to switch apps, so it stays on this thread.
-    ui::discord::SetLinkOpener([](const char* url) {
-        SceAppUtilWebBrowserParam param{};
-        param.str = url;
-        param.strlen = std::strlen(url);
-        return sceAppUtilLaunchWebBrowser(&param) >= 0;
-    }, false);
+    // The Online menu's Open Link (ui/discord_menu.h): the system web browser
+    ui::discord::SetLinkOpener(fsw::platform::openUrl);
 #endif
 #ifdef FSW_WARRIORSPY_DEV_SERVER  // development builds only (network/warriorspy.h): a local WarriorSpy server
     if (const auto* server = settings.find("warriorspy", "host"); server && !server->empty()) fsw::warriorspy::host = *server;
     if (const auto* key = settings.find("warriorspy", "key")) fsw::warriorspy::serverKey = *key;
 #endif
+    if (const auto* value = settings.find("warriorspy", "ping_routers")) fsw::warriorspy::pingRouters = *value != "0";
     if (const auto* value = settings.find("trace", "frames")) {
         const auto end = value->data() + value->size();
         auto parsed = std::from_chars(value->data(), end, limit);
@@ -1234,6 +1303,10 @@ int main(int argc, char** argv) {
                 return 2;
             }
         }
+        // the desktop's [developer] soldiers_cant_die: with it, scripted orders can play a whole mission
+        if (const auto* value = settings.find("trace", "soldiers_cant_die")) fsw::game::soldiersCantDie = *value == "1";
+        // the desktop's FSW_DEV_CONFIRM_SAVES: save points answer their question themselves
+        if (const auto* value = settings.find("trace", "confirm_saves")) setenv("FSW_DEV_CONFIRM_SAVES", std::string(*value).c_str(), 1);
         // the desktop's FSW_DEV_EFFECTS / FSW_DEV_CAMERA (effects_level.h, mission_handler.cpp DevCamera) for picture
         // comparisons of the same effects from the same view
         for (const auto& [key, name] : {std::pair{"effects", "FSW_DEV_EFFECTS"}, std::pair{"camera", "FSW_DEV_CAMERA"}}) {
@@ -1274,9 +1347,10 @@ int main(int argc, char** argv) {
     fsw::vita::recoverSaves(CProfileManager::SaveRoot());
     std::fprintf(stderr, "boot: checking pack\n");
     const auto* fullCheck = settings.find("vita", "full_check");
+    fsw::prepared::checkBytes = fullCheck && *fullCheck == "1";
     if (!(fullCheck && *fullCheck == "1" ? checkPackFull(root) : checkPack(root)) || pcCachesMissing(root)) {
         std::fprintf(stderr, "Missing, incompatible or corrupt Vita pack (this build reads %s)\n", fsw::vita::version);
-        std::fclose(stderr);
+        closeLog();
         const auto* code = settings.find("game", "language");
         const int preset = code ? LanguageFromCode(*code) : 0;
         showPackError(root, (preset ? preset : systemLanguage) == kLanguageRussian);
@@ -1301,6 +1375,7 @@ int main(int argc, char** argv) {
     fsw::sharpfonts::SetSharp(video.sharpFonts != 0);
     if (const auto* v = settings.find("graphics", "original_menu_art"))  // ui/our_art.h (the desktop's ReadOptions)
         fsw::game::Options().originalMenuArt = *v == "1";
+    if (!fsw::maps::SetFile("app0:maps.pack")) MMI::BootLog("maps.pack: missing or damaged");
     {
         // the PC extras page and the field of view (the desktop's ReadOptions; the rest of [graphics] is desktop only)
         const auto read = fsw::game::ReadOptions(settings);
@@ -1308,7 +1383,7 @@ int main(int argc, char** argv) {
         o.stressedVoices = read.stressedVoices, o.lastingBulletHoles = read.lastingBulletHoles;
         o.visibleFlies = read.visibleFlies, o.burningBuildings = read.burningBuildings;
         o.fasterAiAwareness = read.fasterAiAwareness, o.bodyLimit = read.bodyLimit, o.fieldOfView = read.fieldOfView;
-        o.pcArt = read.pcArt;
+        o.pcArt = read.pcArt, o.startFilm = read.startFilm;
     }
     video.internalHeight = 544;
     video.fps = fsw::vita::defaultCap;
@@ -1342,6 +1417,7 @@ int main(int argc, char** argv) {
             doc.set("extras", "faster_ai_awareness", o.fasterAiAwareness ? "1" : "0");
             doc.set("extras", "body_limit", o.bodyLimit ? "1" : "0");
             doc.set("extras", "pc_art", fsw::game::PcArtName(o.pcArt));
+            doc.set("extras", "start_film", fsw::StartFilmName(o.startFilm));
         }
         doc.erase("controls", "touch_order");
         doc.set("controls", "touch_icons", fsw::vita::touchOptions.icons ? "1" : "0");
@@ -1349,6 +1425,15 @@ int main(int argc, char** argv) {
         if (!fsw::ini::writeFileAtomic(root / "fsw.ini", fsw::ini::serialize(doc, {})))
             std::fprintf(stderr, "Could not save fsw.ini\n");
     };
+    // (recorded routes count the VBlanks of the logo films)
+    if (!limit && !fsw::cycle::shell) {
+        if (fsw::game::Options().startFilm == fsw::StartFilm::New) fsw::intro::PrepareReel();
+        gStartFilm = [] {
+            submission.collect(true);
+            serial = fsw::render::GetDisplay().shownSerial();
+            PlayStartFilm(renderer->screen());
+        };
+    }
     fsw::gxm::Renderer graphics;
     // half_bloom: on by default (owner 2026-12-16: the half-size PC bloom mask is not visibly different and saves
     // about 5 ms of GPU time per native frame); half_bloom = 0 gives the full-size mask
@@ -1368,6 +1453,14 @@ int main(int argc, char** argv) {
         fsw::gxm::directPcUv = *value != "0";
     if (const auto* value = settings.find("vita", "pc_lightmaps"))
         fsw::gxm::mergePcLightmaps = *value != "0";
+    if (const auto* value = settings.find("vita", "xbox_occlusion"))
+        fsw::pc::handheld::xboxOcclusion = *value != "0";
+    if (const auto* value = settings.find("vita", "pc_body_materials"))
+        fsw::pc::handheld::bodyMaterials = *value != "0";
+    if (const auto* value = settings.find("vita", "pc_particle_mips"))
+        fsw::vita::pcParticleMips = *value != "0";
+    if (const auto* value = settings.find("vita", "pc_shadows"))
+        fsw::pc::handheld::preparedShadows = *value != "0";
     const auto* look = settings.find("vita", "pc_look");
     fsw::pc::handheld::enabled = !look || *look != "pc";
     fsw::gxm::gsClouds = fsw::pc::handheld::enabled && fsw::gxm::shortPcSky && fsw::gxm::directPcUv;
@@ -1416,6 +1509,8 @@ int main(int argc, char** argv) {
     if (const auto* value = settings.find("vita", "freeze_ahead")) fsw::vita::aheadWorld = *value != "0";
     if (const auto* value = settings.find("vita", "clip_heat")) fsw::gxm::clipHeat = *value != "0";
     if (const auto* value = settings.find("vita", "cull_faint_particles")) fsw::gxm::cullFaintParticles = *value != "0";
+    if (const auto* value = settings.find("vita", "slim_programs"))
+        fsw::gxm::slimPrograms = unsigned(std::strtoul(value->c_str(), nullptr, 0)) & fsw::gxm::SlimAll;
     const auto* tiles = settings.find("vita", "clip_cinematic_tiles");
     fsw::render::clipCinematicTiles = !tiles || *tiles != "0";
     const auto* clip = settings.find("vita", "clip_rigid_meshes");
@@ -1426,11 +1521,12 @@ int main(int argc, char** argv) {
     if (const auto* value = settings.find("vita", "two_sided_volumes"))
         graphics.setTwoSidedVolumes(*value == "0" ? 0 : *value == "2" ? 2 : 1);
     if (const auto* value = settings.find("vita", "clip_fog_depth")) fsw::gxm::clipFogDepth = *value != "0";
-    const auto* parallelOcclusion = settings.find("vita", "parallel_draw_occlusion");
-    fsw::scene::parallelDrawOcclusion = !parallelOcclusion || *parallelOcclusion != "0";
     int indexedShadows = 1;
     readVideo("indexed_shadows", indexedShadows, 0, 1);
     fsw::scene::indexedShadowVolumes = indexedShadows != 0;
+    const auto* extrusion = settings.find("vita", "gpu_extrusion");
+    fsw::pc::handheld::gpuExtrusion = indexedShadows && fsw::pc::handheld::enabled &&
+        fsw::pc::handheld::preparedShadows && (!extrusion || *extrusion != "0") && graphics.initVolumeProgram();
     int displayScaling = 0;
     readVideo("display_scaling", displayScaling, 0, 1);
     graphics.setDisplayScaling(displayScaling != 0);
@@ -1451,6 +1547,7 @@ int main(int argc, char** argv) {
     renderer = &graphics;
     if (const auto* value = settings.find("vita", "pipeline")) pipeline = *value != "0";
     if (const auto* value = settings.find("vita", "world_pipeline")) worldPipeline = *value != "0";
+    if (const auto* value = settings.find("vita", "defer_from")) fsw::vita::parts::deferFrom = std::atoi(value->c_str());
     if (!limit || presentFrom)
         fsw::render::Textures().setUploader([](fsw::render::TextureId id) {
             submission.collect(true);
@@ -1471,6 +1568,7 @@ int main(int argc, char** argv) {
     if (!limit && !fsw::cycle::shell) {
         fsw::vita::start(mixAudio);
         device = true;
+        fsw::warriorspy::SignIn::get().begin(root / fsw::warriorspy::accountsFile);
     } else if (const auto* value = settings.find("trace", "audio_from"); value && !fsw::cycle::shell) {
         const auto end = value->data() + value->size();
         auto result = std::from_chars(value->data(), end, audioFrom);
@@ -1483,6 +1581,31 @@ int main(int argc, char** argv) {
     }
     // The host trace must advance the same clock as the handheld.
     MMI::SetVBlankRate(route.vblankRate());
+    // Skipped presents as on the console: draw about one tick in n, unevenly, or none with 0.
+    static unsigned drawEvery;
+    if (const auto* value = settings.find("trace", "draw_every")) {
+        std::from_chars(value->data(), value->data() + value->size(), drawEvery);
+        MMI::presentationDue = [] { return drawEvery && ((MMI::BOLTVBlankCount + 1) * 2654435761u >> 16) % drawEvery == 0; };
+    }
+#endif
+    const auto* upkeep = settings.find("vita", "undrawn_upkeep");
+    fsw::scene::undrawnUpkeep = !upkeep || *upkeep != "0";
+    const auto* occlusion = settings.find("vita", "occlusion_buffer");
+    fsw::scene::occlusionBuffer = !occlusion || *occlusion != "0";
+    const auto* inView = settings.find("vita", "pose_in_view");
+    fsw::scene::poseInView = !inView || *inView != "0";
+    const auto* poses = settings.find("vita", "poses_ahead");
+    fsw::game::DrawPoses::ahead = !poses || *poses != "0";
+    const auto* falls = settings.find("vita", "long_falls");
+    fsw::game::CRagdoll::longFalls = !falls || *falls != "0";
+    const auto* shells = settings.find("vita", "shell_updates_per_ray");
+    fsw::effects::ShellCase::updatesPerRay = shells ? std::atoi(shells->c_str()) : 8;
+    // Sound streams and cold effects are read off the game thread. The host's trace asks for it with 1.
+    const auto* reader = settings.find("vita", "audio_reader");
+#ifdef __vita__
+    MMI::AudioReaderThread = !reader || *reader != "0";
+#else
+    MMI::AudioReaderThread = reader && *reader == "1";
 #endif
     PreConstructorInit();
     SetGameOptions(SettingsGameOptions());
@@ -1491,6 +1614,7 @@ int main(int argc, char** argv) {
     submission.collect(true);
     keyboard.close();
     if (device) fsw::vita::stop();
+    fsw::warriorspy::SignIn::get().end();
     fsw::warriorspy::net::stop();
     if (renderFailed) return 1;
     if (presentFrom) sceKernelDelayThread(2000000); // Keep the final frame visible for capture.
@@ -1505,7 +1629,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "\n");
     }
     std::fprintf(stderr, "stopped at VBlank %u\n", unsigned(MMI::BOLTVBlankCount));
-    std::fclose(stderr);
+    closeLog();
 #ifdef FSW_LEVEL_CYCLER
     if (fsw::cycle::shell) return fsw::cycle::Complete() ? 0 : 1;
 #endif

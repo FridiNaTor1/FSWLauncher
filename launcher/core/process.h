@@ -1,13 +1,15 @@
 #pragma once
 // Starting the game runtime and opening folders in the system's file manager. POSIX (posix_spawn, xdg-open / open) and
-// Windows (CreateProcess, ShellExecute) branches.
+// Windows (CreateProcess, ShellExecute) branches. Android: the game is an activity (android/launcher_platform.cpp).
 #include <filesystem>
 #include <string>
 #include <vector>
 
 namespace fsw::launcher {
+struct LauncherSettings;
 // The runtime's command line (the contract in launcher/README.md): `<runtime> --data <install dir> --settings <fsw.ini>`.
-std::vector<std::string> runtimeArguments(const std::filesystem::path& installDir, const std::filesystem::path& settingsFile);
+std::vector<std::string> runtimeArguments(const std::filesystem::path& installDir, const std::filesystem::path& settingsFile,
+                                          const LauncherSettings* options = nullptr);
 
 class ChildProcess {
 public:

@@ -1,4 +1,8 @@
 #include "main/mission_load.h"
+#ifndef __vita__
+#include "render/compact_texture.h"
+#include "prepared/level.h"
+#endif
 #include "main/content.h"
 #include "main/collision_patch.h"
 #include "main/level.h"
@@ -9,6 +13,7 @@
 #include "import/pc/files.h"
 #ifdef __vita__
 #include "platform/gxm_renderer.h"
+#include "prepared/gxm_cache.h"
 #endif
 
 #include <algorithm>
@@ -17,9 +22,10 @@
 
 #include "effects/effects_level.h"
 #include "interface/crc.h"
+#include "render/mesh_batch.h"
 #include "main/boot.h"
 #include "main/fswfile.h"
-#include "import/ps2/light_tree_pak.h"
+#include "import/xbox/light_tree.h"
 #include "import/ps2/scene_pak.h"
 #include "sky/sky.h"
 #include "mmi/system.h"
@@ -281,6 +287,16 @@ static bool LoadCampaign(const PakView& pak, const char* levelName, game::LevelD
         error = "Invalid level collision";
         return false;
     }
+    // Epilogue 3 has no collision reference. No triangle names its mesh's last two vertices: they hold what the
+    // exporter's memory held, one byte repeated, and the discs of Japan and Korea hold another one than PAL's.
+    auto& mesh = level.collision;
+    if (patch.empty() && CalcLowerCRC(levelName) == CalcLowerCRC("Epilogue3") && mesh.vertices.size() > 2) {
+        const size_t used = mesh.vertices.size() - 2;
+        if (std::ranges::all_of(mesh.triangles, [used](const auto& t) {
+                return std::ranges::all_of(t.v, [used](auto v) { return v < used; });
+            }))
+            std::memset(static_cast<void*>(&mesh.vertices[used]), 0x8b, 2 * sizeof(mesh.vertices[0]));
+    }
     // (the patched mesh keeps the install's own object table count)
     const uint32_t off = pak.Pc() ? pak.Pc()->collisionOffset() : pak.Header(0x190);
     if (off && size_t(off) + 12 <= pak.MainSize()) level.collision.objectTableBase = MainU32(pak, off + 8);
@@ -349,13 +365,34 @@ bool LoadMission(const PakView& pak, const char* levelName, bool withTextures, g
     RecordPakNames(pak);
     // InitLevel: the templates and the name tree
     out->world.Reset();
-    const ScenePakResult pr = pak.Pc() ? pc::buildScene(*pak.Pc(), out->world.Scene(), withTextures, false)
-                                       : BuildScene(pak, &out->world.Scene(), withTextures, false);
+    out->drawBoxes.clear();
+    bool shareImages = false;
+#ifndef __vita__
+    shareImages = pak.Pc() && withTextures && prepared::current(pak);
+#endif
+    ScenePakResult pr;
+#ifdef __vita__
+    auto* level = CurrentLevel();
+    if (level && &level->pak == &pak && level->geometry) {
+        pr = level->geometry->buildScene(out->world.Scene(), withTextures, &out->drawBoxes);
+        level->geometry.reset();
+    } else
+#endif
+    {
+        pr = pak.Pc()
+            ? pc::buildScene(*pak.Pc(), out->world.Scene(), withTextures && !shareImages, false, nullptr, &out->drawBoxes)
+            : BuildScene(pak, &out->world.Scene(), withTextures, false);
+    }
     if (!pr.ok) {
         out->error = pr.error;
         return false;
     }
+#ifndef __vita__
+    if (shareImages) prepared::bindTextures(pak, out->world.Scene());
+#endif
     if (pak.Pc()) game::MarkPcOnlyProps(levelName, out->world.Scene());
+    game::importFingers(out->world.Scene(), out->world.fingers);
+    if (render::weldMeshes) out->world.Scene().JoinVertices();
 #ifdef __vita__
     ReportLoadPhase("scene");
 #endif
@@ -371,7 +408,7 @@ bool LoadMission(const PakView& pak, const char* levelName, bool withTextures, g
     }
     if (withTextures && lightmapPath && !pak.Pc()) {
         std::string err;
-        const std::vector<uint8_t> lm = ReadFSWFile(lightmapPath);
+        const auto lm = ReadFSWFile(lightmapPath);
         if (lm.empty() || !LoadSceneLightmap(lm, &out->world.Scene(), &err))
             MMI::BootLog("LoadMission: %s: %s", lightmapPath, lm.empty() ? "not found" : err.c_str());
     }
@@ -484,6 +521,12 @@ bool LoadMission(const PakView& pak, const char* levelName, bool withTextures, g
                     if (!CachedPcTexels(out->world.Scene().textures[surface].id, decoded)) return false;
                     image = &decoded;
                     top = &image->levels.front();
+                }
+#else
+                std::vector<uint32_t> cloud;
+                if (top && top->empty() && image->compact) {
+                    cloud = render::ExpandCompact(*image->compact, image->width, image->height, 1);
+                    top = &cloud;
                 }
 #endif
                 if (!top || top->empty()) return false;

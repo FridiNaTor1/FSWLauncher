@@ -110,6 +110,7 @@ static void testMenuText() {
     bool badToken = false;
     mt::ForEachTable([&](std::string_view name, std::string_view data) {
         auto& set = keys[std::string(name)];
+        if (name.starts_with("say-")) return;  // (other tokens: the keyboard's commands)
         rows[std::string(name)] = mt::ParseTable(data, [&](std::string_view first, std::u16string text) {
             set.insert(std::string(first));
             for (size_t i = text.find(u'{'); i != std::u16string::npos; i = text.find(u'{', i + 1)) {
@@ -118,21 +119,24 @@ static void testMenuText() {
                 static const std::set<std::u16string> known = {
                     u"A", u"B", u"X", u"Y", u"OK", u"BACK", u"START", u"LB", u"RB", u"LT", u"RT", u"LSB", u"RSB",
                     u"SELECT", u"LS", u"RS", u"DPAD", u"DUP", u"DDOWN", u"DLEFT", u"DRIGHT", u"ACTION_BUTTON",
-                    u"INDIRECT_FIRE"};
+                    u"INDIRECT_FIRE", u"FACE", u"FACING"};
                 if (!known.contains(t)) badToken = true;
             }
         });
     });
     TCHECK(!badToken);
-    TCHECK(keys.size() == 24);
+    TCHECK(keys.size() == 32);
     TCHECK(rows["game-ENG"] > 500 && rows["game-FRE"] > 500 && rows["game-JPN"] > 400);
     TCHECK(rows["port-ENG"] > 50 && rows["ui-ENG"] == 0 && rows["ui-FRE"] > 50);
     for (const char* code : {"FRE", "GER", "SPA", "ITA", "JPN", "KOR", "RUS"}) {
         TCHECK(keys[std::string("port-") + code] == keys["port-ENG"]);
         const auto& captions = keys[std::string("ui-") + code];
-        const auto& required = keys["ui-FRE"];
+        // (the languages the port added to the menus translate the control, voice and network captions too)
+        const std::string_view language = code;
+        const bool added = language == "RUS" || language == "JPN" || language == "KOR";
+        const auto& required = keys[added ? "ui-RUS" : "ui-FRE"];
         TCHECK(std::includes(captions.begin(), captions.end(), required.begin(), required.end()));
-        if (std::string_view(code) != "RUS") TCHECK(captions.size() == required.size());
+        if (!added) TCHECK(captions.size() == required.size());
     }
     for (char16_t c : std::u16string_view(u"ЁёАБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдежзийклмнопрстуфхцчшщъыьэюя"))
         TCHECK(fsw::sharpfonts::HasCharacter(kLanguageRussian, c));
@@ -171,16 +175,27 @@ static void testMenuText() {
     mt::SetTouch(false);
     start = mt::Find(CalcStrCRC("menu.Intro.StartMenu.PressStartBegin"));
     TCHECK(start && std::u16string(start) == u"Press {START} to Begin");
-    // every language's port table has the touch title line
+    // a headset's: its controllers' wording or bare hands', over all others; a line without one of its own keeps them
+    for (const auto& [headset, text] : {std::pair{mt::Headset::Controllers, u"Pull the Trigger to Begin"},
+                                        {mt::Headset::Hands, u"Pinch Thumb and Index Finger to Begin"},
+                                        {mt::Headset::None, u"Press {START} to Begin"}}) {
+        mt::SetHeadset(headset);
+        start = mt::Find(CalcStrCRC("menu.Intro.StartMenu.PressStartBegin"));
+        TCHECK(start && std::u16string(start) == text);
+        online = mt::Find(CalcStrCRC("menu.Shell.Options.OptionsMenu.XboxLive"));
+        TCHECK(online && std::u16string(online) == u"Online");
+    }
+    // every language's port table has the title line for touch, for a headset's controllers and for bare hands
     int portTables = 0, touchTitles = 0;
     mt::ForEachTable([&](std::string_view name, std::string_view data) {
         if (!name.starts_with("port-")) return;
         ++portTables;
         mt::ParseTable(data, [&](std::string_view key, std::u16string text) {
-            if (key == "menu.Intro.StartMenu.PressStartBegin@touch" && !text.empty()) ++touchTitles;
+            for (const char* end : {"@touch", "@vr", "@hands"})
+                if (key == std::string("menu.Intro.StartMenu.PressStartBegin") + end && !text.empty()) ++touchTitles;
         });
     });
-    TCHECK(portTables >= 8 && touchTitles == portTables);
+    TCHECK(portTables >= 8 && touchTitles == 3 * portTables);
     // lesson text: a level's key by its CRC (0x rows), the keyboard wording while keyboard and mouse are in use
     mt::SetLabeler([](std::u16string_view t) {
         return t == u"X" ? std::u16string(u"Square") : t == u"ACTION_BUTTON" ? std::u16string(u"the left mouse button")
@@ -194,6 +209,18 @@ static void testMenuText() {
     TCHECK(mouse && std::u16string(mouse) == u"Press the left mouse button to display the fire sector cursor.");
     const char16_t* gps = mt::Find(0x204e90c4u);  // (no keyboard row: the pad row, its tokens named for the keyboard)
     TCHECK(gps && std::u16string(gps).starts_with(u"Pressing {RT}"));
+    mt::SetKeyboard(false);
+    // a lesson's spoken line: the touch screen's names, the keys' names, the pad's own; the Xbox pad's X is another button
+    const std::u16string go = u"Press the X button to send your team to the corner.", aim = u"Now press the X button and let's go.";
+    TCHECK(mt::Spoken(kLanguageEnglish, false, go) == go);
+    mt::SetKeyboard(true);
+    TCHECK(mt::Spoken(kLanguageEnglish, false, go) == u"Press the left mouse button to send your team to the corner.");
+    mt::SetTouch(true);
+    TCHECK(mt::Spoken(kLanguageEnglish, false, go) == u"Tap GO to send your team to the corner.");
+    TCHECK(mt::Spoken(kLanguageEnglish, true, u"Press A to send your team to the corner.") == u"Tap GO to send your team to the corner.");
+    TCHECK(mt::Spoken(kLanguageEnglish, false, aim) == u"Now tap GO and let's go." && mt::Spoken(kLanguageEnglish, true, aim) == u"Now tap AIM and let's go.");
+    TCHECK(mt::Spoken(kLanguageRussian, false, go) == go);
+    mt::SetTouch(false);
     mt::SetKeyboard(false);
     bool keyboard = false;
     TCHECK(mt::KeyOf("0x80b1b352@kbm", &keyboard) == 0x80b1b352u && keyboard);
@@ -225,7 +252,20 @@ static void testFontCoverage() {
     TCHECK(fsw::sharpfonts::CoversLanguage(kLanguageJapanese) && fsw::sharpfonts::CoversLanguage(kLanguageKorean));
 }
 
+// Line breaks in Japanese text: before every character but the 35 a line must not start with, and only when the
+// language is Japanese (without a table loaded no text breaks there).
+static void testLineBreaks() {
+    LocationCleanup();
+    TCHECK(LocationBreaksBefore(u'日', kLanguageJapanese, kLanguageJapanese) && LocationBreaksBefore(u'か', kLanguageJapanese, 0));
+    for (char16_t c : std::u16string_view(u"。、ーっョ？”")) TCHECK(!LocationBreaksBefore(c, kLanguageJapanese, kLanguageJapanese));
+    TCHECK(LocationBreaksBefore(u'日', kLanguageEnglish, kLanguageJapanese));   // Japanese lessons, English menus
+    TCHECK(!LocationBreaksBefore(u'’', kLanguageEnglish, kLanguageJapanese));
+    TCHECK(!LocationBreaksBefore(u'한', kLanguageKorean, kLanguageKorean) && !LocationBreaksBefore(u'한', kLanguageJapanese, kLanguageKorean));
+    TCHECK(!LocationBreaksBefore(u'日', kLanguageEnglish, kLanguageEnglish) && !LocationBreaksBefore(u'A', kLanguageJapanese, 0));
+}
+
 int TextTests(int* checks) {
+    testLineBreaks();
     testFontCoverage();
     testServiceText();
     testFormat();

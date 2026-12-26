@@ -114,6 +114,10 @@ void Handshake::send(warriorspy::Socket& socket, Message type, Time now, uint32_
         pending.replace(8, contentTag.size(), contentTag);
         // after the 12-byte tag: the guest's needed tick rate, the host's announced session rate
         put(pending, 20, uint32_t(type == Loaded ? neededRate : agreedRate));
+        pending.replace(24,4,localVR ? "XRP1" : "XRP0");
+        pending.replace(28,4,"XRP2");
+        pending.replace(32,4,"XRP3");
+        pending.replace(36,4,"XRF2");  // (1: a pull was one of the squad's bursts)
     }
     if (type == Redeploy || (type == Start && state == Phase::Staging)) {
         transferId = word(pending, 4);
@@ -325,6 +329,14 @@ bool Handshake::receive(warriorspy::Socket& socket, std::string_view packet, Tim
         (contentTag.empty() || packet.substr(8, contentTag.size()) != contentTag)) {
         refuse(socket, packet, now);
         return true;
+    }
+    if (state == Phase::Loading && ((hosting && packet[0]==Loaded && pending.empty()) ||
+                                   (!hosting && packet[0]==Start))) {
+        peerVR = packet.substr(24,4)=="XRP1";
+        peerPoses = peerVR || packet.substr(24,4)=="XRP0";
+        peerArms = peerPoses && packet.substr(28,4)=="XRP2";
+        peerFingers = peerArms && packet.substr(32,4)=="XRP3";
+        peerRifle = packet.substr(36,4)=="XRF2";
     }
     if (state == Phase::Loading && !hosting && packet[0] == Start) {
         agreedRate = int(word(packet, 20));

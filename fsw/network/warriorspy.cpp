@@ -51,10 +51,10 @@ unsigned short port(Service service) {
     return ports[static_cast<size_t>(service)];
 }
 
-Availability available(std::string_view address, std::string_view game) {
+Availability available(std::string_view address, std::string_view game, unsigned short at) {
     AvailabilityCheck check(game);
     try {
-        Socket socket(address, port(Service::Master), SOCK_DGRAM);
+        Socket socket(address, at, SOCK_DGRAM);
         const auto start = Clock::now();
         while (check.result == Availability::Waiting) {
             if (check.sendDue(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-start).count()))

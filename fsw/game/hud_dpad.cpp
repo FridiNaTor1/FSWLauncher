@@ -7,7 +7,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
+#include "dev_switch.h"
 #include "game/ai.h"
 #include "game/cinematic.h"
 #include "game/hud_designators.h"
@@ -194,6 +196,12 @@ void CHUDDPad::Update(float dt, int t) {
     team = t;  // UpdateTeam 0x215b18
     UpdateState(dt);
     UpdateInventory();
+    if (const char* at = fsw::DevSwitch("FSW_DEV_WOUNDED")) {  // UI role, seconds, seconds gone: the guide shows him so
+        int role = 0;
+        float time = 0, gone = 0;
+        if (std::sscanf(at, "%d,%f,%f", &role, &time, &gone) == 3 && role >= 1 && role <= 4)
+            m_injury[(team - 1) * 4 + role - 1] = {true, gone, time};
+    }
     UpdateHealthTimers(dt);
     m_alpha[mode == 0 ? selected : selectedGrenade] = k.alphaSelected;
     // the tilt toward the selected panel: north / south turn +0x1f4 once +0x1f0 is back at 0, west / east turn
@@ -441,18 +449,23 @@ void CHUDDPad::SubmitIcon(const HUDCanvas& c, const scene::Mat4& base, int node,
     const scene::Mat4 m = scene::Mul(m_world->NodeAt(node).local, base);
     const scene::Vec3 p[4] = {{0, y0, z0}, {0, y1, z0}, {0, y1, z1}, {0, y0, z1}};
     const float u[4] = {u0, u0, u1, u1}, v[4] = {v1, v0, v0, v1};
-    float x[4], y[4], depth[4];
+    float x[4], y[4], depth[4];  // (reciprocal; for a headset the height before the face)
     for (int i = 0; i < 4; ++i) {
+        if (c.solid) {
+            const scene::Vec3 at = scene::TransformPoint(scene::TransformPoint(p[i], m), c.solid->place);
+            x[i] = at.x, y[i] = -at.y, depth[i] = at.z;
+            continue;
+        }
         depth[i] = Project(scene::TransformPoint(p[i], m), &x[i], &y[i]);
         m_place.Apply(x[i], y[i]);
     }
     Font::Vertex q[6];
-    float reciprocalDepth[6];
+    float cornerDepth[6];
     const int order[6] = {0, 1, 2, 0, 2, 3};
     for (int i = 0; i < 6; ++i) {
         const int corner = order[i];
         q[i] = {x[corner], y[corner], colour, u[corner], v[corner]};
-        reciprocalDepth[i] = depth[corner];
+        cornerDepth[i] = depth[corner];
     }
     // the remade picture unless "Original menu textures" is on (read per draw: the option applies at once)
     const XBSurfaceRef* surface = m_remade[tex] && !ui::OriginalMenuArt() ? m_remade[tex] : m_icons[tex];
@@ -461,7 +474,21 @@ void CHUDDPad::SubmitIcon(const HUDCanvas& c, const scene::Mat4& base, int node,
     mt.space = render::Space2D::Frame;
     mt.anchor = c.anchor;
     mt.wide = m_place.on;  // touch: placed in the screen's corner, outside the 4:3 frame on a wide screen
-    render::DrawTriangles2D(*c.list, mt, q, 6, reciprocalDepth);
+    if (c.solid && c.solid->edged) {
+        // (one draw: the picture in the dark at its four corners, then in its colour)
+        Font::Vertex all[30];
+        float height[30];
+        for (int i = 0; i < 30; ++i) {
+            all[i] = q[i % 6], height[i] = cornerDepth[i % 6];
+            if (i >= 24) continue;
+            const scene::Vec3 off = c.solid->Around(i / 6);
+            all[i].x += off.x, all[i].y += off.y;
+            all[i].colour = uint32_t(float(colour >> 24) * c.solid->edgeAlpha) << 24;
+        }
+        render::DrawTriangles2D(*c.list, mt, all, 30, nullptr, height);
+        return;
+    }
+    render::DrawTriangles2D(*c.list, mt, q, 6, c.solid ? nullptr : cornerDepth, c.solid ? cornerDepth : nullptr);
 }
 
 // The DPAD mesh uses the guide's projection and its own tilt matrix.
@@ -476,75 +503,131 @@ void CHUDDPad::SubmitMesh(const HUDCanvas& c, const scene::Mat4& transform, uint
 // 0x2141b8 keeps the team panels on Authentic and skips the ammo readout.
 void CHUDDPad::Submit(const HUDCanvas& c) {
     const HUDDPadLook& k = HUDConfig().dpad;
-    const uint32_t nameColour = HUDConfig().designators.colour;  // s_RINameColor
     const float hud = GetHUDAlpha(5);
     m_touchArea.valid = false;
     if (hidden) return;
     UpdateCenter();
+    const float leans[] = {tilt[0], tilt[1]};
+    if (c.solid) tilt[0] *= c.solid->tilt, tilt[1] *= c.solid->tilt;
     CalcMat();
+    tilt[0] = leans[0], tilt[1] = leans[1];
     if (!Verify()) return;
     const scene::Mat4& local = m_world->NodeAt(m_dpad).local;
-    const scene::Mat4 tilted = scene::Mul(local, m_meshMat);
+    const scene::Mat4 board = scene::Mul(local, m_meshMat);
     // the touch screen's placement (TouchPlacement): the guide and the readout each get their own
     HUDPlace padPlace, ammoPlace;
-    if (kbm::Touch() && !coop::Split()) TouchPlacement(c, tilted, scene::Mul(local, m_iconMat), &padPlace, &ammoPlace);
+    if (kbm::Touch() && !coop::Split() && !c.solid) TouchPlacement(c, board, scene::Mul(local, m_iconMat), &padPlace, &ammoPlace);
+    // (a headset's display is turned down in the dark, and a cell answers to the finger)
+    const auto shown = [&](uint32_t colour) {
+        if (!c.solid) return colour;
+        const auto channel = [&](int shift) { return uint32_t(std::min(float(colour >> shift & 0xffu) * c.solid->light, 255.0f)) << shift; };
+        return (colour & 0xff000000u) | channel(16) | channel(8) | channel(0);
+    };
+    const uint32_t nameColour = shown(HUDConfig().designators.colour);  // s_RINameColor
     uint32_t col = nameColour | 0xff000000u;
     if (mode == 0 && CRulesManager::CurrentDifficulty() != CRulesManager::Difficulty::iron) {
         m_place = ammoPlace;
         const scene::Mat4 ammo = scene::Mul(local, m_iconMat);
         col = WithAlpha(col, k.weaponAlpha * hud);
         const int w = m_tex[0x10 / 4];
+        HUDSolid parts[2];
+        HUDCanvas weapon = c, digits = c;
+        if (c.solid) {
+            const auto apart = [&](HUDSolid& to, scene::Vec3 middle, float half, scene::Vec3 at, float wide) {
+                to = *c.solid;
+                to.edged = true;
+                for (auto& row : to.place.m)
+                    for (float& v : row) v *= wide / (2 * half * m_scale * std::fabs(c.solid->place.m[2][0]));
+                to.place.m[3][0] = to.place.m[3][1] = to.place.m[3][2] = 0;
+                const scene::Vec3 off = at - scene::TransformPoint(middle, to.place);
+                to.place.m[3][0] = off.x, to.place.m[3][1] = off.y, to.place.m[3][2] = off.z, to.place.m[3][3] = 1;
+            };
+            const auto where = [&](int node) { return scene::TransformPoint(m_world->NodeAt(node).local.Translation(), ammo); };
+            scene::Vec3 first{}, last{};
+            for (int i = 0, n = 0; i < 4; ++i)
+                if (m_tex[0x28 / 4 + i]) {
+                    const auto at = where(m_digitLoc[i]);
+                    if (!n || at.z < first.z) first = at;
+                    if (!n++ || at.z > last.z) last = at;
+                }
+            apart(parts[0], where(m_bullet), k.weaponSize[0], c.solid->weapon, c.solid->weaponWide);
+            // (as wide as with three figures, however many there are)
+            const float three = std::fabs(where(m_digitLoc[0]).z - where(m_digitLoc[3]).z) / 2 / m_scale + k.digitSize;
+            apart(parts[1], (first + last) * .5f, three, c.solid->ammo, c.solid->ammoWide);
+            weapon.solid = &parts[0], digits.solid = &parts[1];
+        }
         if (w != 0 && m_icons[w])
-            SubmitIcon(c, ammo, m_bullet, w, -k.weaponSize[0], -k.weaponSize[1], k.weaponSize[0], k.weaponSize[1],
+            SubmitIcon(weapon, ammo, m_bullet, w, -k.weaponSize[0], -k.weaponSize[1], k.weaponSize[0], k.weaponSize[1],
                        0, 1, 0, 1, col);
-        if (m_ammo < k.lowAmmo) col = k.lowAmmoColour;
+        if (m_ammo < k.lowAmmo) col = shown(k.lowAmmoColour);
         if (m_ammo < k.blinkAmmo) g_digitBlink = !g_digitBlink;
-        if (!g_digitBlink)
+        // (before the eyes the flicker of every other picture is no blink: there with the steps of the items' pictures)
+        if (c.solid ? m_ammo >= k.blinkAmmo || frame : !g_digitBlink)
             for (int i = 0; i < 4; ++i) {
                 col = WithAlpha(col, k.digitAlpha * hud);
                 const int t = m_tex[0x28 / 4 + i];
                 if (t != 0 && m_icons[t])
-                    SubmitIcon(c, ammo, m_digitLoc[i], t, -k.digitSize, -k.digitSize, k.digitSize, k.digitSize,
+                    SubmitIcon(digits, ammo, m_digitLoc[i], t, -k.digitSize, -k.digitSize, k.digitSize, k.digitSize,
                                0, 1, 0, 1, col);
             }
         col = nameColour;
     }
     // the mesh's colour: s_RINameColor as at the first Submit, its alpha byte 0x70e9de x the HUD alpha
-    if (!m_meshColourSet) m_meshColour = nameColour, m_meshColourSet = true;
-    m_meshColour = (m_meshColour & 0x00ffffffu) | (uint32_t(int(float(k.meshAlpha) * hud)) & 0xffu) << 24;
+    if (!m_meshColourSet && !c.solid) m_meshColour = nameColour, m_meshColourSet = true;
+    const uint32_t meshAlpha = (uint32_t(int(float(k.meshAlpha) * hud)) & 0xffu) << 24;
+    if (!c.solid) m_meshColour = (m_meshColour & 0x00ffffffu) | meshAlpha;
     m_place = padPlace;
-    SubmitMesh(c, tilted, m_meshColour);
-    const uint32_t back = WithAlpha(0xffffffu, k.backAlpha * hud);
+    SubmitMesh(c, board, c.solid ? (nameColour & 0x00ffffffu) | meshAlpha : m_meshColour);
+    const uint32_t back = WithAlpha(0xffffffu, k.backAlpha * hud * (c.solid ? c.solid->back : 1));
     if (m_tex[0x9c / 4] != 0 && m_icons[m_tex[0x9c / 4]])
-        SubmitIcon(c, tilted, m_centreLoc, m_tex[0x9c / 4], -k.centreSize, -k.centreSize, k.centreSize, k.centreSize,
+        SubmitIcon(c, board, m_centreLoc, m_tex[0x9c / 4], -k.centreSize, -k.centreSize, k.centreSize, k.centreSize,
                    0, 1, 0, 1, back);
     const float s = k.panelSize;
+    // (what stands in the cells has the dark edge too)
+    HUDSolid edged;
+    HUDCanvas sign = c;
+    if (c.solid) edged = *c.solid, edged.edged = true, sign.solid = &edged;
     for (int p = 0; p < 4; ++p) {
         const int b0 = (0x58 + p * 0xc) / 4;
-        // (the original tests the role picture's panel (+0x5c) and draws the back's (+0x58))
-        if (m_tex[b0] != 0 && m_icons[m_tex[b0 + 1]])
-            SubmitIcon(c, tilted, m_panelLoc[p], m_tex[b0], -s, -s, s, s, 0, 1, 0, 1, back);
+        scene::Mat4 tilted = board;
+        float lit = c.solid ? std::max(m_alpha[p], c.solid->rest) : m_alpha[p];
+        if (c.solid && c.solid->none == p) lit = 0.3f;
+        else if (c.solid && c.solid->pressed == p) tilted.m[3][0] += c.solid->sink, lit = 1;
+        else if (c.solid && c.solid->near == p) lit = std::max(lit, 0.9f);
+        const uint32_t before = col;
+        if (c.solid && c.solid->glow > 0 && p == (mode == 0 ? selected : selectedGrenade)) {
+            const auto whiter = [&](int shift) {
+                const float v = float(col >> shift & 0xffu);
+                return uint32_t(v + (255.0f * std::min(c.solid->light, 1.0f) - v) * c.solid->glow) << shift;
+            };
+            col = (col & 0xff000000u) | whiter(16) | whiter(8) | whiter(0);
+        }
+        // (the original tests the role picture's panel (+0x5c) and draws the back's (+0x58); the items have no back,
+        // but in a headset the level behind them may be bright)
+        if (m_tex[b0] != 0 && m_icons[m_tex[c.solid ? b0 : b0 + 1]])
+            for (int layer = c.solid ? c.solid->layers : 1; layer > 0; --layer)
+                SubmitIcon(c, tilted, m_panelLoc[p], m_tex[b0], -s, -s, s, s, 0, 1, 0, 1, back);
         if (mode == 0) {
             float fill = 0;
             if (!IsInjured(p, &fill)) {
-                col = WithAlpha(col, m_alpha[p] * hud);
+                col = WithAlpha(col, lit * hud);
                 if (m_tex[b0 + 2] != 0 && m_icons[m_tex[b0 + 2]])
-                    SubmitIcon(c, tilted, m_panelLoc[p], m_tex[b0 + 2], -s, -s, s, s, 0, 1, 0, 1, col);
+                    SubmitIcon(sign, tilted, m_panelLoc[p], m_tex[b0 + 2], -s, -s, s, s, 0, 1, 0, 1, col);
             } else {
                 fill = std::clamp(fill, 0.0f, 1.0f);
                 col = WithAlpha(col, k.injuredAlpha * hud);
                 m_tex[b0 + 1] = p + 0x1e;
-                if (m_icons[p + 0x1e]) SubmitIcon(c, tilted, m_panelLoc[p], p + 0x1e, -s, -s, s, s, 0, 1, 0, 1, col);
+                if (m_icons[p + 0x1e]) SubmitIcon(sign, tilted, m_panelLoc[p], p + 0x1e, -s, -s, s, s, 0, 1, 0, 1, col);
                 m_tex[b0 + 2] = 0x22;
                 // the fill rising from the bottom (0x1fb608: V from 1 - fill to 1)
                 if (m_icons[0x22])
-                    SubmitIcon(c, tilted, m_panelLoc[p], 0x22, -s, -s, s, -s + (s + s) * fill, 0, 1, 1.0f - fill,
+                    SubmitIcon(sign, tilted, m_panelLoc[p], 0x22, -s, -s, s, -s + (s + s) * fill, 0, 1, 1.0f - fill,
                                1, col);
             }
         } else {
-            col = WithAlpha(col, m_alpha[p] * hud);
+            col = WithAlpha(col, lit * hud);
             if (m_tex[b0 + 2] != 0 && m_icons[m_tex[b0 + 2]])
-                SubmitIcon(c, tilted, m_panelLoc[p], m_tex[b0 + 2], -s, -s, s, s, 0, 1, 0, 1, col);
+                SubmitIcon(sign, tilted, m_panelLoc[p], m_tex[b0 + 2], -s, -s, s, s, 0, 1, 0, 1, col);
             for (int g = 0; g < 2; ++g) {
                 col = WithAlpha(col, k.grenadeAlpha * hud);
                 const int t = m_tex[0x40 / 4 + g];
@@ -553,6 +636,7 @@ void CHUDDPad::Submit(const HUDCanvas& c) {
                                k.grenadeDigitSize, k.grenadeDigitSize, 0, 1, 0, 1, col);
             }
         }
+        if (c.solid) col = before;
     }
 }
 

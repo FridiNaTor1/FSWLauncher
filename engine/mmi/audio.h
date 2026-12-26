@@ -44,6 +44,7 @@ namespace MMI {
 struct AudioSample {
     AudioSampleInfo info;      // +0x00 flags, +0x02 rate, +0x04 data offset, +0x08 size, +0x0c interleave
     std::shared_ptr<const fsw::audio::SoundData> sound;  // effects (the original: +0x04 SPU address, +0x0c ids)
+    std::shared_ptr<fsw::audio::SoundLoader> loader;     // instead of `sound`: the mixer's reader thread fetches it
     BOLTLib* lib = nullptr;    // +0x10 (streams: the archive)
     AudioSample* next = nullptr;  // +0x10 (effects: FirstSample / LastSample list)
     // A stream from another importer (a PC / Xbox wave decoded while it plays, import/pc/audio.h): opened at key-on
@@ -75,6 +76,18 @@ struct AudioVolumes {
 extern AudioVolumes gAudioVolumes;
 extern uint16_t gAudioAttack, gAudioRelease;  // uGpffffa1d4 / uGpffffa1d8 (0): ADSR passed with every play
 
+// Set before InitAudio: the mixer reads streams and cold sounds on its own thread (Mixer::StartReader) instead of in
+// AudioHousekeeping.
+extern bool AudioReaderThread;
+// Sounds stay on the card until they play: always on the Vita, whose heap cannot hold a level's.
+inline bool ReadsSoundsLate() {
+#ifdef __vita__
+    return true;
+#else
+    return AudioReaderThread;
+#endif
+}
+
 void InitAudio();
 fsw::audio::Mixer* AudioMixer();  // null before InitAudio; safe to read from the audio device thread
 void ShutdownAudio();             // tests / tools: drops the mixer and every voice
@@ -103,6 +116,8 @@ void SetSampleVolume(int handle, float vol);
 void SetSampleRate(int handle, unsigned rate);
 bool SetSampleAtten(int handle, float l, float r);
 bool SetSampleAttenDirect(int handle, int16_t l, int16_t r);
+// Not the PS2's: the voice plays `boost` (1..2) times as loud as its volumes say, from the next volume or its start on.
+bool SetSampleBoost(int handle, float boost);
 bool PauseSample(int handle);
 bool ResumeSample(int handle);
 bool CheckSample(int handle);
@@ -111,6 +126,9 @@ int IsSamplePlaying(AudioSample* sample, bool stop);
 void StopSampleIfPlaying(AudioSample* sample);
 void StopAllSamples();
 void DrainStoppedSamples();
+// Hands the stops of this tick to the mixer now. The game thread is about to load for a while and the device plays on:
+// a loop would go on until the next housekeeping. Other voices are left alone.
+void IssueStops();
 
 // Internals for tests and the debug overlay.
 struct VoiceEntry {           // 0x30 bytes at 0x7427c8
@@ -131,6 +149,7 @@ struct VoiceEntry {           // 0x30 bytes at 0x7427c8
     AudioSample* sample = nullptr;  // +0x24
     struct FileStream* stream = nullptr;  // +0x28
     void* chain = nullptr;    // +0x2c
+    float boost = 1.0f;       // SetSampleBoost
 };
 struct FileStream {           // MMI::FILESTREAM (0xc0 bytes; the fields the audio code uses)
     uint8_t fileId = 0;       // +0x00 = its index

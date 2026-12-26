@@ -6,6 +6,9 @@
 namespace fsw::log {
 bool open(const std::filesystem::path& file);  // creates the folder; false (stderr only) when it cannot
 void close();
+// From here on a thread of its own writes: a line can wait tens of milliseconds for the disk, which nothing that is being
+// measured should. (A crash loses what it had not written yet.)
+void inBackground();
 void line(const char* text);
 void print(const char* format, ...)
 #if defined(__GNUC__)

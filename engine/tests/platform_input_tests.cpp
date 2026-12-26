@@ -43,6 +43,108 @@ int indexOf(SDL_JoystickID id) {
         if (SDL_JoystickGetDeviceInstanceID(i) == id) return i;
     return -1;
 }
+
+// Typing into a text field (pad.h setTyping): the events of a keyboard, in SDL's order.
+void testTyping() {
+    using namespace fsw::input;
+    auto key = [](int code, bool down, bool repeat = false, SDL_Keycode sym = 0, int mod = 0) {
+        SDL_Event e{};
+        e.type = down ? SDL_KEYDOWN : SDL_KEYUP;
+        e.key.keysym.scancode = SDL_Scancode(code);
+        e.key.keysym.sym = sym;
+        e.key.keysym.mod = Uint16(mod);
+        e.key.repeat = repeat;
+        handleEvent(e);
+    };
+    auto text = [](const char* utf8) {
+        SDL_Event e{};
+        e.type = SDL_TEXTINPUT;
+        SDL_strlcpy(e.text.text, utf8, sizeof e.text.text);
+        handleEvent(e);
+    };
+    auto held = [] {
+        const auto f = poll(true);
+        int n = 0;
+        for (int s = 0; s < 512; ++s) n += f.kbm.key(s);
+        return std::pair{f.pad[0].buttons, n};
+    };
+    text("a");
+    check(!typing() && typed().empty(), "no field, no text");
+    key(SDL_SCANCODE_E, true);
+    check(held().first == kTriangle, "E is a shortcut without a field");
+    setTyping(1);  // E opened it
+    key(SDL_SCANCODE_E, true, true);
+    text("e");
+    check(typed().empty() && held() == std::pair{uint16_t(0), 0}, "the key that opened the field types nothing");
+    key(SDL_SCANCODE_E, false);
+    for (int code : {SDL_SCANCODE_Q, SDL_SCANCODE_E, SDL_SCANCODE_W, SDL_SCANCODE_1, SDL_SCANCODE_SPACE, SDL_SCANCODE_BACKSPACE,
+                     SDL_SCANCODE_KP_4, SDL_SCANCODE_RETURN, SDL_SCANCODE_TAB}) {
+        key(code, true);
+        const auto [buttons, keys] = held();
+        const auto f = poll(true);
+        check(!buttons && f.pad[0].ly == 0x80 && keys == (code == SDL_SCANCODE_RETURN || code == SDL_SCANCODE_TAB), "a field's keys are no pad");
+        key(code, false);
+    }
+    check(typed() == U"\b", "Backspace is typed");
+    key(SDL_SCANCODE_UP, true);
+    check(held() == std::pair{uint16_t(kUp), 1}, "the arrows still move");
+    key(SDL_SCANCODE_UP, false);
+    key(SDL_SCANCODE_Y, true);
+    text("Z");
+    key(SDL_SCANCODE_Y, false);
+    text("\xc3\xbc\xd0\x96");
+    check(typed() == U"Z\u00fc\u0416" && typed().empty(), "text follows the layout");
+    // Q still down when the field closes: nothing until it is pressed again
+    key(SDL_SCANCODE_Q, true);
+    text("q");
+    setTyping(0);
+    check(typed().empty() && held() == std::pair{uint16_t(0), 0}, "a key typed last is no shortcut on the next page");
+    key(SDL_SCANCODE_Q, true, true);
+    check(!held().first, "nor its repeats");
+    key(SDL_SCANCODE_Q, false);
+    key(SDL_SCANCODE_Q, true);
+    check(held().first == kSquare, "pressed again it is");
+    key(SDL_SCANCODE_Q, false);
+    // from one field to the next: what was typed late is not for it
+    setTyping(2);
+    key(SDL_SCANCODE_A, true);
+    text("a");
+    setTyping(3);
+    key(SDL_SCANCODE_A, true, true);
+    text("a");
+    check(typed().empty(), "another field starts empty");
+    key(SDL_SCANCODE_A, false);
+    check(SDL_SetClipboardText("Pasted 1\nrest") == 0, "clipboard");
+    {
+        key(SDL_SCANCODE_V, true, false, SDLK_v, KMOD_LCTRL | KMOD_LALT);  // AltGr+V
+        check(typed().empty(), "AltGr is no paste");
+        key(SDL_SCANCODE_V, true, false, SDLK_v, KMOD_LCTRL);
+        check(typed() == U"Pasted 1", "Ctrl+V pastes the first line");
+        key(SDL_SCANCODE_V, true, false, 0x43c, KMOD_LCTRL);  // a Cyrillic layout
+        check(typed() == U"Pasted 1", "Ctrl+V by its place");
+        key(SDL_SCANCODE_V, false);
+    }
+    setTyping(0);
+    // A key let go at once (a screen keyboard's Done): the field's Return is down for one VBlank.
+    setTyping(4);
+    key(SDL_SCANCODE_RETURN, true);
+    key(SDL_SCANCODE_RETURN, false);
+    check(held().second == 1 && held().second == 0, "a quick Return is seen once");
+    key(SDL_SCANCODE_RETURN, true);
+    check(held().second == 1 && held().second == 1, "a held one stays");
+    key(SDL_SCANCODE_RETURN, false);
+    check(held().second == 0, "until it is let go");
+    setTyping(0);
+    key(SDL_SCANCODE_RETURN, true);
+    key(SDL_SCANCODE_RETURN, false);
+    check(held().second == 0, "without a field as before");
+    // No screen keyboard here (SDL's dummy driver has none): the field takes text all the same.
+    fsw::keyboard::Field screen;
+    screen.asked = 1;
+    setTyping(5, &screen);
+    check(typing() && SDL_IsTextInputActive() && !fsw::keyboard::shown(), "text without a screen keyboard");
+    setTyping(0);
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -152,6 +254,30 @@ int main(int argc, char** argv) {
     check(fsw::input::DeserializeFrame(bytes.data(), bytes.size(), &decoded) && decoded.kbm.hasMousePosition &&
               decoded.kbm.mouseX == 190 && decoded.kbm.mouseY == 340 && decoded.kbm.mouseButtons == pointing.mouseButtons,
           "recording keeps click positions and mouse buttons separate");
+    // The captured mouse between two polls: a picture sees motion SDL still has queued, and the next poll reports it once
+    {
+        const auto move = [](int x, int y) {
+            SDL_Event motion{};
+            motion.type = SDL_MOUSEMOTION;
+            motion.motion.xrel = x, motion.motion.yrel = y;
+            check(SDL_PushEvent(&motion) == 1, "queue mouse motion");
+        };
+        move(5, 5);
+        check(freshMotion() == std::array<int, 2>{}, "a free pointer has no captured motion");
+        drainEvents();
+        setCapturedMouse(nullptr, true, 0, 0);
+        const auto before = poll(false).kbm;
+        move(7, -3);
+        move(4, 0);
+        check(freshMotion() == std::array{11, -3}, "captured motion before the next poll");
+        move(1, 1);
+        check(freshMotion() == std::array{12, -2} && freshMotion() == std::array{12, -2}, "motion adds up until the poll");
+        drainEvents();
+        const auto after = poll(false).kbm;
+        check(after.mouseX - before.mouseX == 12 && after.mouseY - before.mouseY == -2, "the poll reports it all once");
+        check(freshMotion() == std::array<int, 2>{}, "nothing new right after the poll");
+        setCapturedMouse(nullptr, false, 0, 0);
+    }
     check(SDL_JoystickSetVirtualButton(ps, SDL_CONTROLLER_BUTTON_B, SDL_PRESSED) == 0, "press east on DualSense");
     drainEvents();
     check(lastInputFamily() == ControllerFamily::PlayStation, "pad input can take over with a key held");
@@ -225,7 +351,12 @@ int main(int argc, char** argv) {
                   events[1].finger == 7 && events[1].x == 12,
               "the fingers' events come in order");
         check(fsw::touch::take().empty(), "the queue is emptied");
-        noteKeyboardMouse();
+        SDL_Event click{};
+        click.type = SDL_MOUSEBUTTONDOWN;
+        click.button.button = SDL_BUTTON_LEFT;
+        handleEvent(click);
+        click.type = SDL_MOUSEBUTTONUP;
+        handleEvent(click);
         check(!touchActive(), "the mouse takes over from touch");
         noteTouch();
         check(SDL_JoystickSetVirtualButton(virtualPad, SDL_CONTROLLER_BUTTON_A, SDL_RELEASED) == 0, "release south");
@@ -234,11 +365,42 @@ int main(int argc, char** argv) {
         drainEvents();
         check(!touchActive(), "a controller takes over from touch");
     }
+    {
+        // Pressed and let go again before the step's read: down for one step, in the order of the presses
+        const auto set = [&](int button, bool down) {
+            check(SDL_JoystickSetVirtualButton(virtualPad, button, down ? SDL_PRESSED : SDL_RELEASED) == 0, "set button");
+            drainEvents();
+        };
+        const auto read = [] {
+            nextPresses();
+            return poll(false).pad[0].buttons;
+        };
+        using namespace fsw::input;
+        set(SDL_CONTROLLER_BUTTON_A, false), set(SDL_CONTROLLER_BUTTON_B, false);
+        for (int i = 0; i < 4; ++i) read();
+        check(read() == 0, "nothing held");
+        set(SDL_CONTROLLER_BUTTON_A, true), set(SDL_CONTROLLER_BUTTON_X, true);
+        check(read() == (kCross | kSquare), "two held buttons come together");
+        set(SDL_CONTROLLER_BUTTON_A, false), set(SDL_CONTROLLER_BUTTON_X, false);
+        check(read() == 0, "both let go");
+        set(SDL_CONTROLLER_BUTTON_DPAD_RIGHT, true), set(SDL_CONTROLLER_BUTTON_DPAD_RIGHT, false);
+        set(SDL_CONTROLLER_BUTTON_A, true);
+        const uint16_t want[] = {kRight, 0, 0, kCross, kCross, kCross, kCross};
+        for (const uint16_t buttons : want) check(read() == buttons, "a missed press first, then the held one");
+        set(SDL_CONTROLLER_BUTTON_A, false);
+        check(read() == 0, "let go");
+        set(SDL_CONTROLLER_BUTTON_A, true), set(SDL_CONTROLLER_BUTTON_A, false);
+        SDL_Delay(1100);
+        check(read() == 0, "an old press is forgotten");
+    }
     SDL_JoystickClose(virtualPad);
     SDL_JoystickClose(ps);
     SDL_JoystickClose(third);
     shutdown();
     check(connectedControllers() == 0, "all controller references released");
     check(lastInputFamily() == ControllerFamily::Keyboard, "keyboard prompts when no controller is attached");
+    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");  // (the clipboard)
+    check(SDL_InitSubSystem(SDL_INIT_VIDEO) == 0, "video");
+    testTyping();
     SDL_Quit();
 }

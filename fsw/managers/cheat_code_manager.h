@@ -17,7 +17,7 @@ public:
         return &manager;
     }
 
-    // F1 shows the selected bits even when the current level suppresses them.
+    // The debug menu shows the selected bits even when the current level suppresses them.
     bool Selected(uint32_t mask) const { return (flags & mask) == mask; }
     void SetSelected(uint32_t mask, bool selected) {
         if (selected) flags |= mask;

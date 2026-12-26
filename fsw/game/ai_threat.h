@@ -113,7 +113,8 @@ public:
     const CAIThreat* ChooseLDRThreat(const CAISoldier& observer) const;
     const CAIThreat* ChooseThreatFromPool(const CAISoldier& observer) const;
     const CAIThreat* ChooseThreatInArcFromPool(float cosine, const CAISoldier& observer, bool fallback,
-                                             const scene::Vec3* direction = nullptr) const;
+                                             const scene::Vec3* direction = nullptr,
+                                             const scene::Vec3* origin = nullptr) const;
     // Vehicles are visible to the HUD but do not enter soldier assignments.
     const std::vector<const CVehicle*>& VisibleVehicles() const { return m_vehicles; }
     bool Knows(const CAISoldier& target) const;

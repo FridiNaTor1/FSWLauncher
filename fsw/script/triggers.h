@@ -44,6 +44,7 @@ class CPickUpTrigger final : public CExpression {
 public:
     explicit CPickUpTrigger(game::CSoldier* s) : casualty(s) {}
     const char* Name() const override { return "CPickUpTrigger"; }
+    PlayerGoal Goal() const override { return {PlayerGoal::Lift}; }
     bool Update(float) override;
 private:
     game::CSoldier* casualty;
@@ -55,6 +56,7 @@ class CCasevacTrigger final : public CExpression {
 public:
     explicit CCasevacTrigger(game::CAISoldier* s) : soldier(s) {}
     const char* Name() const override { return "CCasevacTrigger"; }
+    PlayerGoal Goal() const override { return {PlayerGoal::Aid, {}, 0, 0, soldier}; }
     bool Update(float) override;
     void OnCasevac(game::CAISoldier* s) {
         latched = true;
@@ -113,6 +115,7 @@ class CTimerTrigger : public CExpression {
 public:
     CTimerTrigger(float t, bool rep, bool always, bool vo) : time(t), repeat(rep), alwaysCount(always), aiVO(vo) {}
     const char* Name() const override { return "CTimerTrigger"; }
+    PlayerGoal Goal() const override { return {PlayerGoal::Wait}; }
     bool Update(float dt) override;
     float elapsed = 0, time = 0;
     bool repeat = false, alwaysCount = false, aiVO = false;
@@ -129,6 +132,7 @@ public:
 // 0x2fe270, set by the support order after checking the level's target box.
 class CSpecialAssetTrigger final : public CExpression {
 public:
+    PlayerGoal Goal() const override { return {PlayerGoal::Support}; }
     bool Update(float) override;
 };
 
@@ -144,6 +148,7 @@ class CCurrentTeamTrigger : public CExpression {
 public:
     explicit CCurrentTeamTrigger(int t) : team(t) {}
     const char* Name() const override { return "CCurrentTeamTrigger"; }
+    PlayerGoal Goal() const override { return {PlayerGoal::Team, {}, team}; }
     bool Update(float) override;
     int team = 0;
 };
@@ -152,6 +157,7 @@ class CIssueCommandTrigger : public CExpression {
 public:
     CIssueCommandTrigger(int a, int t, bool l);
     const char* Name() const override { return "CIssueCommandTrigger"; }
+    PlayerGoal Goal() const override { return {locked ? PlayerGoal::None : PlayerGoal::Press, {}, action}; }
     bool Update(float) override;
     int action = 0, team = 0;
     bool locked = false;
@@ -169,6 +175,7 @@ CTrigger CreateManualTrigger(bool value, bool enable, uint32_t crc);
 class CSoldierModeTrigger : public CExpression {
 public:
     const char* Name() const override { return "CSoldierModeTrigger"; }
+    PlayerGoal Goal() const override { return {PlayerGoal::SoldierView}; }
     bool Update(float) override;
 };
 
@@ -176,6 +183,7 @@ public:
 class CGPSTrigger : public CExpression {
 public:
     const char* Name() const override { return "CGPSTrigger"; }
+    PlayerGoal Goal() const override { return {PlayerGoal::Gps}; }
     bool Update(float) override;
 };
 
@@ -188,6 +196,7 @@ public:
 class CGrenadeCursorTrigger : public CExpression {
 public:
     const char* Name() const override { return "CGrenadeCursorTrigger"; }
+    PlayerGoal Goal() const override { return {PlayerGoal::GrenadeCursor}; }
     bool Update(float) override;
 };
 
@@ -242,10 +251,25 @@ private:
     std::optional<Move> m_move;
 };
 
+// 0x3012b8: the four men of a team in their places of the formation a move to this point makes, asked for once at
+// creation (ExtractLiveFormationData 0x2998b8). The radius is compared with the squared distance, as the original does.
+class CAIMoveFormationDoneTrigger : public CExpression {
+public:
+    CAIMoveFormationDoneTrigger(uint32_t team, const scene::Vec3& pos, float radius);
+    const char* Name() const override { return "CAIMoveFormationDoneTrigger"; }
+    bool Update(float) override;
+
+private:
+    float m_radius;
+    std::array<const game::CAISoldier*, 4> m_men{};  // by role, 1 to 4
+    std::array<scene::Vec3, 4> m_places{};
+};
+
 class CLocatorTrigger : public CExpression {
 public:
     CLocatorTrigger(const CSpawnLocator* locator, const game::CAISoldier* entity, float radius);
     const char* Name() const override { return "CLocatorTrigger"; }
+    PlayerGoal Goal() const override { return {m_goal ? PlayerGoal::Stand : PlayerGoal::None, m_goal.value_or(scene::Vec3{}), 0, 0, m_entity}; }
     bool Update(float) override;
 
 private:
@@ -262,6 +286,8 @@ public:
     // soldier; null when nothing or only a vehicle is inside)
     const game::CAISoldier* entity = nullptr;
     const char* Name() const override { return "CBoxTrigger"; }
+    PlayerGoal Goal() const override { return {m_box ? PlayerGoal::Stand : PlayerGoal::None, m_box ? m_box->transform.Translation() : scene::Vec3{}, 0,
+                m_box ? m_box->nameCrc : 0}; }
     bool PointInside(const scene::Vec3& p) const;
     bool CircleInside(const scene::Vec3& p, float radius) const;
     bool Update(float) override;
@@ -275,13 +301,20 @@ class CCursorLocatorTrigger : public CExpression {
 public:
     CCursorLocatorTrigger(const CSpawnLocator* locator, float radius, std::optional<int> positionCode = {});
     const char* Name() const override { return "CCursorLocatorTrigger"; }
+    PlayerGoal Goal() const override { return {m_hasGoal ? PlayerGoal::Cursor : PlayerGoal::None, m_place, 0, 0, nullptr, this}; }
     bool Update(float dt) override;
+    // Where the cursor can stand for it: it keeps away from walls, and behind one the team would take other places. The
+    // nth place to try, from the waypoint outwards; false where it does not count.
+    static constexpr int kCursorPlaces = 61;
+    bool CursorPlace(int n, scene::Vec3* at) const;
 
     using Slots = std::array<scene::Vec3, 4>;
     static bool Matches(const Slots& expected, const Slots& current, float radiusSquared);
 
 private:
+    bool Fits(const scene::Vec3& pos) const;
     Slots m_goal{};
+    scene::Vec3 m_place{};
     float m_radiusSquared;
     std::optional<int> m_positionCode;
     float m_elapsed = 0;
@@ -293,6 +326,7 @@ class CCameraDirectionTrigger : public CExpression {
 public:
     CCameraDirectionTrigger(const scene::Vec3& p, float c) : point(p), cosine(c) {}
     const char* Name() const override { return "CCameraDirectionTrigger"; }
+    PlayerGoal Goal() const override { return {PlayerGoal::Look, point}; }
     bool Update(float) override;
     scene::Vec3 point;
     float cosine = 0;
@@ -384,6 +418,7 @@ public:
     explicit CDownTrigger(const game::CAISoldier* actor) : soldier(actor) {}
     explicit CDownTrigger(uint32_t instance) : instanceName(instance) {}
     const char* Name() const override { return "CDownTrigger"; }
+    PlayerGoal Goal() const override { return {PlayerGoal::Down, {}, 0, instanceName, soldier}; }
     bool Update(float) override;
 private:
     const game::CAISoldier* soldier = nullptr;

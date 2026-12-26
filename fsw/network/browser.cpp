@@ -2,6 +2,7 @@
 #include "network/socket.h"
 #include <openssl/evp.h>
 #include <openssl/rand.h>
+#include <charconv>
 #include <numeric>
 #include <optional>
 
@@ -34,6 +35,13 @@ std::string qrResponse(std::string challenge, const std::string& key) {
     unsigned char out[89];
     int n = EVP_EncodeBlock(out, reinterpret_cast<const unsigned char*>(challenge.data()), int(challenge.size()));
     return {reinterpret_cast<char*>(out), size_t(n)};
+}
+
+int hostPing(std::string_view column) {
+    column = column.substr(0, column.find(' '));
+    int ms = 0;
+    const auto [end, error] = std::from_chars(column.data(), column.data() + column.size(), ms);
+    return error == std::errc{} && end == column.data() + column.size() && ms > 0 && ms <= 99999 ? ms : 0;
 }
 
 namespace {
@@ -131,7 +139,7 @@ std::vector<Game> browse(Socket& master, const std::string& game, const std::str
     query[3] = 1;
     query[4] = 3;
     query += game + '\0' + game + '\0' + seed + "(groupid is null) AND (maxplayers=2)" + '\0';
-    query += "\\hostname\\gamemode\\hostname\\mapname\\numplayers\\maxplayers";
+    query += "\\hostname\\gamemode\\hostname\\mapname\\numplayers\\maxplayers\\ws_ping";
     query.append(4, 0);
     query += char(4);
     query[0] = char(query.size() >> 8);
@@ -181,6 +189,7 @@ std::vector<Game> browse(Socket& master, const std::string& game, const std::str
             if (name == "mapname") entry.map = value;
             if (name == "numplayers") entry.players = std::stoi(value);
             if (name == "maxplayers") entry.capacity = std::stoi(value);
+            if (name == "ws_ping") entry.hostPing = hostPing(value);
         };
         if (flags & 64) for (const auto& [type,name] : fields) {
             if (type) set(name, std::to_string(type == 1 ? r.byte() : r.port()));

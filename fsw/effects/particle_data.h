@@ -4,7 +4,7 @@
 // pak's PSE_STATE / PSE_DESCRIPTOR tables; another platform's importer can fill the same structures. Links between
 // records are indices into the library's vectors (-1: none) instead of the original's pointers.
 //
-// CParticleDesc (0xac on the PS2; field names from the Ten Hammers PDB, which has two more floats at +0x98):
+// CParticleDesc (0xac on the PS2; field names from Ten Hammers, whose record has two more floats at +0x98):
 //   +0x00 _lName (CRC; every emitter of one effect carries the effect's name)
 //   +0x04 _nParticles, +0x08 delta        the emitter's particle count (at most alive): (int)(n + rand * delta)
 //   +0x0c _fBirthRate, +0x10 delta        the interval between births (seconds)

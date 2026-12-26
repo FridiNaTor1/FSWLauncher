@@ -13,7 +13,11 @@
 #include "interface/crc.h"
 #include "interface/location_table.h"
 #include "main/level.h"
+#include "main/menu_text.h"
+#include "platform/label_routes.h"
+#include "platform/pad_diagram.h"
 #include "ui/our_art.h"
+#include "ui/touch_ui.h"
 #include "ui/ui_kbm.h"
 #include "ui/ui_menu.h"
 
@@ -23,73 +27,20 @@ using P = fsw::input::PadPrompt;
 using Family = kbm::Family;
 namespace keys = fsw::game::kbm;
 
-// SafeHouse Sly2-Release/controlspage.cpp (MIT), prompts_devices.png (Kenney, CC0).
-// The crop in SVG units, then button centres in PadPrompt order through the D-pad centre.
-struct Diagram {
-    OurArt art;
-    float x, y, w, h;
-    Vec2 buttons[15];
-};
-constexpr Diagram Xbox{OurArt::PadXbox, 6.875f, 14.000f, 50.25f, 35.125f, {
-    {42.9f, 28.9f}, {46.9f, 24.9f}, {38.9f, 24.9f}, {42.9f, 20.9f},
-    {17.0f, 16.4f}, {47.0f, 16.4f}, {17.0f, 12.0f}, {47.0f, 12.0f},
-    {28.0f, 24.8f}, {35.6f, 24.8f}, {20.4f, 23.4f}, {35.9f, 31.9f},
-    {20.4f, 23.4f}, {35.9f, 31.9f}, {25.5f, 32.4f},
-}};
-constexpr Diagram Nintendo{OurArt::PadNintendo, 7.000f, 13.875f, 50.0f, 35.125f, {
-    {44.9f, 27.9f}, {48.9f, 24.9f}, {40.9f, 24.9f}, {44.9f, 21.9f},
-    {17.5f, 16.1f}, {46.5f, 16.1f}, {17.5f, 11.7f}, {46.5f, 11.7f},
-    {28.0f, 21.5f}, {36.0f, 21.5f}, {18.9f, 23.9f}, {37.9f, 31.9f},
-    {18.9f, 23.9f}, {37.9f, 31.9f}, {24.9f, 31.9f},
-}};
-constexpr Diagram SteamDeck{OurArt::PadSteamDeck, 3.000f, 16.500f, 58.125f, 28.625f, {
-    {55.2f, 28.3f}, {57.2f, 26.3f}, {53.2f, 26.3f}, {55.2f, 24.3f},
-    {10.0f, 19.6f}, {54.0f, 19.6f}, {10.0f, 16.1f}, {54.0f, 16.1f},
-    {16.1f, 22.3f}, {47.9f, 22.3f}, {15.2f, 27.6f}, {48.8f, 27.6f},
-    {15.2f, 27.6f}, {48.8f, 27.6f}, {8.8f, 26.3f},
-}};
-constexpr Diagram SteamController{OurArt::PadSteamController, 7.000f, 15.000f, 50.125f, 35.125f, {
-    {37.4f, 35.4f}, {40.4f, 32.5f}, {34.4f, 32.5f}, {37.4f, 29.4f},
-    {17.5f, 16.4f}, {46.5f, 16.4f}, {17.5f, 12.4f}, {46.5f, 12.4f},
-    {28.5f, 24.0f}, {35.5f, 24.0f}, {26.4f, 32.4f}, {44.9f, 24.9f},
-    {26.4f, 32.4f}, {44.9f, 24.9f}, {18.9f, 24.9f},
-}};
-constexpr Diagram PS4{OurArt::PadPS4, 7.000f, 14.875f, 50.0f, 32.25f, {
-    {46.4f, 29.4f}, {49.4f, 26.4f}, {43.4f, 26.4f}, {46.4f, 23.4f},
-    {17.9f, 16.4f}, {46.1f, 16.4f}, {17.9f, 12.4f}, {46.1f, 12.4f},
-    {23.4f, 19.5f}, {40.6f, 19.5f}, {24.0f, 31.9f}, {40.0f, 31.9f},
-    {24.0f, 31.9f}, {40.0f, 31.9f}, {17.9f, 25.9f},
-}};
-constexpr Diagram PS5{OurArt::PadPS5, 6.875f, 15.000f, 50.25f, 34.125f, {
-    {46.4f, 29.4f}, {49.4f, 26.4f}, {43.4f, 26.4f}, {46.4f, 23.4f},
-    {17.9f, 16.5f}, {46.1f, 16.5f}, {17.9f, 12.5f}, {46.1f, 12.5f},
-    {22.6f, 18.8f}, {41.4f, 18.8f}, {25.0f, 31.9f}, {39.0f, 31.9f},
-    {25.0f, 31.9f}, {39.0f, 31.9f}, {17.9f, 25.9f},
-}};
-constexpr Diagram SteamController2026{OurArt::PadSteamController2026, 7.000f, 14.000f, 50.125f, 36.125f, {
-    {47.2f, 28.0f}, {50.2f, 25.0f}, {44.2f, 25.0f}, {47.2f, 22.0f},
-    {17.5f, 16.3f}, {46.5f, 16.3f}, {17.5f, 12.0f}, {46.5f, 12.0f},
-    {28.6f, 19.8f}, {35.4f, 19.8f}, {25.2f, 26.0f}, {38.8f, 26.0f},
-    {25.2f, 26.0f}, {38.8f, 26.0f}, {16.0f, 25.0f},
-}};
-// tools/ui-art/ui_art.py vita(). The touch stand-ins (ui/vita_touch.h): REPORT (L2) and GPS (R2) are the icons in
-// the screen's top right and top left corners, the Facing tap (L3) the rear panel behind the screen's middle; the
-// handheld has no R3 (its marker stays on the right stick).
-constexpr Diagram Vita{OurArt::ControllerVita, 0, 0, 256, 160, {
-    {222,82}, {234,70}, {210,70}, {222,58}, {48,34}, {208,34}, {175,57}, {81,57},
-    {204,117}, {224,117}, {44,104}, {212,104}, {128,85}, {212,104}, {38,70},
-}};
+using fsw::prompts::PadPicture;
 
-Diagram Device() {
-    switch (kbm::PromptFamily()) {
-    case Family::Xbox: return Xbox;
-    case Family::Nintendo: return Nintendo;
-    case Family::SteamDeck: return SteamDeck;
-    case Family::SteamController: return SteamController;
-    case Family::SteamController2026: return SteamController2026;
-    case Family::Vita: return Vita;
-    default: return kbm::DualSensePicture() ? PS5 : PS4;
+OurArt Art(PadPicture picture) {
+    switch (picture) {
+    case PadPicture::Xbox: return OurArt::PadXbox;
+    case PadPicture::Nintendo: return OurArt::PadNintendo;
+    case PadPicture::SteamDeck: return OurArt::PadSteamDeck;
+    case PadPicture::SteamController: return OurArt::PadSteamController;
+    case PadPicture::PS4: return OurArt::PadPS4;
+    case PadPicture::PS5: return OurArt::PadPS5;
+    case PadPicture::SteamController2026: return OurArt::PadSteamController2026;
+    case PadPicture::Vita: return OurArt::ControllerVita;
     }
+    return OurArt::Count;
 }
 
 // ControllerHelp's twelve actions. On PC ACTION_BUTTON both opens the fire sector and confirms it.
@@ -176,77 +127,51 @@ struct Help final : CUIControl {
     uint32_t labels[count]{};
     using Points = std::array<Vec2, count>;
     Points target{}, bend{};
-    std::array<size_t, count> order{};
-    std::array<float, count> side{};
+    fsw::prompts::LabelRoutes routes;
 
-    // As in SafeHouse, prefer straight leaders, then a single bend to clear another button.
     // Recompute only when the physical endpoints change. Units are the menu's 640 x 480 plane.
     void Route(const Points& anchor, const Points& next) {
-        if (std::equal(target.begin(), target.end(), next.begin(),
+        if (!routes.order.empty() && std::equal(target.begin(), target.end(), next.begin(),
                        [](Vec2 a, Vec2 b) { return a.x == b.x && a.y == b.y; })) return;
         target = next;
-        for (size_t i = 0; i < count; ++i) {
-            order[i] = i;
-            side[i] = 24;
-            // A custom stick click shares the stick's centre with its axis. Both leaders reach that stick.
-            for (Vec2 other : target)
-                if (const float gap = Distance(target[i], other); gap > 0) side[i] = std::min(side[i], gap);
-        }
+        std::vector<fsw::prompts::Point> from, to;
+        for (Vec2 p : anchor) from.push_back({p.x, p.y});
+        for (Vec2 p : target) to.push_back({p.x, p.y});
+        routes = fsw::prompts::routeLabels(from, to, kScreenW);
+        for (size_t i = 0; i < count; ++i) bend[i] = {routes.bend[i].x, routes.bend[i].y};
+    }
 
-        auto hits = [&](Vec2 a, Vec2 b, size_t self) {
-            const float dx = b.x - a.x, dy = b.y - a.y;
-            const float length2 = dx * dx + dy * dy;
-            if (!length2) return false;
-            for (size_t j = 0; j < count; ++j) {
-                if (target[j].x == target[self].x && target[j].y == target[self].y) continue;
-                const float x = target[j].x - a.x, y = target[j].y - a.y;
-                const float t = std::clamp((dx * x + dy * y) / length2, 0.f, 1.f);
-                const float u = x - t * dx, v = y - t * dy;
-                const float radius = side[j] * .5f + 1;
-                if (u * u + v * v < radius * radius) return true;
-            }
-            return false;
+    // The touch screen: its buttons as they are drawn in the missions, what each does beside it
+    void RenderTouch(const FontRef& font) {
+        using touch::Icon;
+        static constexpr struct { Icon icon; const char* text; } rows[] = {
+            {Icon::Finger, "touch.page.look"},       {Icon::Move, "touch.page.move"},   {Icon::GoBound, "touch.page.go"},
+            {Icon::StopCover, "touch.page.stop"},    {Icon::Face, "touch.page.face"},   {Icon::Aim, "touch.page.aim"},
+            {Icon::FireSuppress, "touch.page.fire"}, {Icon::Specials, "touch.page.specials"}, {Icon::Team, "touch.page.team"},
+            {Icon::Soldier, "touch.page.soldier"},   {Icon::Zoom, "touch.page.zoom"},   {Icon::Gps, "touch.page.gps"},
+            {Icon::Report, "touch.page.report"},
         };
-        struct Path { float length; Vec2 elbow; };
-        Path paths[count][count];
-        for (size_t i = 0; i < count; ++i) {
-            const Vec2 a = anchor[i];
-            for (size_t j = 0; j < count; ++j) {
-                const Vec2 b = target[j];
-                Path& path = paths[i][j];
-                path = {Distance(a, b), b};
-                if (!hits(a, b, j)) continue;
-                path.length += kScreenW; // worse than any clear path across the picture
-                for (int x = -4; x <= 4; ++x)
-                    for (int y = -4; y <= 4; ++y) {
-                        const Vec2 m{b.x + 12 * x, b.y + 12 * y};
-                        if (m.x <= anchor.front().x || m.x >= anchor.back().x ||
-                            m.y < anchor.front().y || m.y > anchor.back().y) continue;
-                        const float length = Distance(a, m) + Distance(m, b);
-                        if (length < path.length && !hits(a, m, j) && !hits(m, b, j)) path = {length, m};
-                    }
-            }
-        }
-        // Exchanging the labels of crossing straight leaders shortens their total length.
-        bool changed;
-        do {
-            changed = false;
-            for (size_t i = 0; i < count; ++i)
-                for (size_t j = i + 1; j < count; ++j) {
-                    const size_t a = order[i], b = order[j];
-                    if (paths[i][b].length + paths[j][a].length + .01f < paths[i][a].length + paths[j][b].length) {
-                        std::swap(order[i], order[j]);
-                        changed = true;
-                    }
+        const uint32_t colour = 0xff000000u | (fsw::game::HUDConfig().designators.colour & 0xffffffu);
+        for (size_t i = 0; i < std::size(rows); ++i) {
+            const Vec2 p{i < 7 ? 66.f : 350.f, 114 + 34 * float(i % 7)};
+            fsw::render::Material2D m;
+            float uv[4];
+            for (const auto& [icon, argb] : {std::pair{Icon::Disc, 0x78000000u}, {Icon::Rim, colour}, {rows[i].icon, colour}})
+                if (touch::IconGlyph(icon, &m, uv)) {
+                    // (the whole cell: a prompt's window cuts a ninth off each side)
+                    const float du = (uv[2] - uv[0]) / 7, dv = (uv[3] - uv[1]) / 7;
+                    uv[0] -= du, uv[1] -= dv, uv[2] += du, uv[3] += dv;
+                    Rect(p, 34, 34, argb, &m, uv);
                 }
-        } while (changed);
-        for (size_t i = 0; i < count; ++i) bend[i] = paths[i][order[i]].elbow;
+            Caption(font, fsw::menutext::Find(CalcStrCRC(rows[i].text)), {p.x + 23, p.y}, 236, false);
+        }
     }
 
     void Render() override {
         if (HiddenOrBlinkOff()) return;
         const FontRef f = FontSysGetFont(CalcStrCRC("OCRAEXT12"));
         if (!f.font) return;
+        if (touch::Active()) return RenderTouch(f);
         constexpr Vec2 centre{320, 216};
         constexpr float pitch = 33;
         auto row = [&](size_t i) { return centre.y + (float(i % 6) - 2.5f) * pitch; };
@@ -255,22 +180,20 @@ struct Help final : CUIControl {
                 KeyboardRow(f, actions[i], ShellString(labels[i]), {i < 6 ? 178.f : 466.f, row(i)});
             return;
         }
-        const auto d = Device();
-        const bool touch = d.art == OurArt::Count;
+        const auto& d = fsw::prompts::padDiagram(kbm::PromptFamily(), kbm::DualSensePicture());
         const float scale = std::min(236.f/d.w, 176.f/d.h);
-        if (touch) Rect(centre, d.w * scale, d.h * scale, 0xc0141818);
-        else if (const auto* s = OurArtSurface(d.art))
-            Rect(centre, d.w * scale, d.h * scale, d.art == OurArt::ControllerVita ? 0xffffffff : 0xffaba692,
+        if (const auto* s = OurArtSurface(Art(d.picture)))
+            Rect(centre, d.w * scale, d.h * scale, d.picture == PadPicture::Vita ? 0xffffffff : 0xffaba692,
                  &s->material);
         Points next, anchor;
         for (size_t i = 0; i < count; ++i) {
-            const Vec2 b = d.buttons[int(kbm::BoundPrompt(actions[i].button))];
+            const auto b = d.buttons[int(kbm::BoundPrompt(actions[i].button))];
             next[i] = {centre.x + (b.x-d.x-d.w/2)*scale, centre.y + (b.y-d.y-d.h/2)*scale};
             anchor[i] = {i < 6 ? 180.f : 460.f, row(i)};
         }
         Route(anchor, next);
         for (size_t i = 0; i < count; ++i) {
-            const size_t action = order[i];
+            const size_t action = routes.order[i];
             Vec2 p = anchor[i];
             Leader(p, bend[i]);
             Leader(bend[i], target[action]);
@@ -292,8 +215,8 @@ struct Help final : CUIControl {
             if (!kbm::PadPromptMaterial(actions[i].button, &m, uv)) continue;
             const P physical = kbm::BoundPrompt(actions[i].button);
             if ((physical == P::LSPress || physical == P::RSPress) &&
-                d.art != OurArt::ControllerVita && !touch) continue;
-            Rect(target[i], side[i], side[i], 0xffffffff, &m, uv);
+                d.picture != PadPicture::Vita) continue;
+            Rect(target[i], routes.side[i], routes.side[i], 0xffffffff, &m, uv);
         }
     }
 };

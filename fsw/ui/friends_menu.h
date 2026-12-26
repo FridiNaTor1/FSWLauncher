@@ -23,6 +23,8 @@ public:
     virtual ~Backend() = default;
     virtual Availability availability() const = 0;
     virtual std::vector<Entry> list() const = 0;
+    // Another number whenever the list may have changed; 0: unknown, look every time.
+    virtual unsigned revision() const { return 0; }
     virtual void command(std::string line) = 0;
     virtual std::vector<fsw::friends::Reply> takeReplies() = 0;
     virtual std::vector<fsw::friends::Ticket> takeTickets() = 0;
@@ -81,6 +83,10 @@ int RecentIcon(const std::string& name);
 // request waiting for an answer (DoIHaveAPendingMessage), a game invite into a joinable room (HasFriendInvite).
 void Watch();  // the new-message check (also outside the menus)
 bool TakeNewMessage();
+// Port: who the new message is from and what it is ("RAMIREZ invites you to a game."), and where to answer it, for
+// the line beside the indicator (empty: nothing).
+std::u16string NewMessageText();
+std::u16string NewMessageHint();
 bool PendingMessage();
 bool FriendInvite();
 }

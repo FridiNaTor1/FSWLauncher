@@ -1,6 +1,8 @@
+#include "dev_switch.h"
 #include "main/cycle.h"
 #include "platform/frame_profile.h"
 // ShellHandler, the message boxes, CUIFunctionHelper / CProfileHelper and the CSV helper switches (see shell.h).
+#include "ui/bind_menu.h"
 #include "ui/display_menu.h"
 #include "ui/audio_menu.h"
 #include "managers/cheat_code_manager.h"
@@ -8,7 +10,9 @@
 #include "game/players.h"
 #include "game/input_map.h"
 #include "game/kbm_bindings.h"
+#include "network/account.h"
 #include "network/session.h"
+#include "network/sign_in.h"
 #include "script/script.h"
 #include "script/checkpoint.h"
 #include "ui/online_menu.h"
@@ -16,6 +20,7 @@
 #include "ui/friends_menu.h"
 #include "ui/cross_save.h"
 #include "ui/multiplayer.h"
+#include "ui/map_zoom.h"
 #include "import/pc/files.h"
 
 #include <algorithm>
@@ -31,6 +36,7 @@
 #include <string>
 #include <system_error>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "bolt/bolt.h"
@@ -49,6 +55,7 @@
 #include "render/frame_layout.h"
 #include "sound/sound_engine.h"
 #include "ui/profile.h"
+#include "ui/touch_ui.h"
 #include "ui/ui_kbm.h"
 #include "ui/ui_menu.h"
 #include "ui/ui_video.h"
@@ -163,6 +170,7 @@ bool gPlatformStopped = false;                   // MMI::WaitVSync returned fals
 bool gDevDeploying = false;                      // dev only: FSW_DEV_DEPLOY confirms the profile's message boxes
 bool gDevDeployRun = false;                      // dev only: this run was started by FSW_DEV_DEPLOY (its save prompts)
 int gRebootReason = 0;
+uint32_t gMenuNotice = 0;  // LeaveMission's text, until the menu shows it
 char gRebootPath[0x800] = {};
 int gPresetLanguage = 0;
 int gSystemLanguage = 0;
@@ -197,15 +205,18 @@ const char* ChosenLanguageCode() { return gLanguageChosen ? LanguageCode(gPreset
 
 // ---- message boxes ----
 
-// 0x1e66d8 (in the shell: the in-game path that freezes the replay and takes the input is not used)
+// 0x1e66d8 (the first box over a running game takes the input: a button already held doesn't answer it. The recording
+// is frozen by MissionHandler::Pause at the blocking tick)
 void UIMessageBox(uint32_t header, uint32_t text, uint32_t flags, UIMBCallback cb1, UIMBCallback cb2,
                   UIMBCallback update, UIMBCallback timeout, float timeoutSeconds) {
     if (flags & 0x80) flags |= 3;
     if (gBoxCount == kMaxBoxes) return;
+    fsw::MapZoom::Silence();
     // (cGpffff89a9, the online popup mode, forces flags 0x10: no network here)
     if (!CSettings::Get()->inShell && MenuManager()->GetMenuCount() == 0) {
         MenuManager()->ClearMenuStack();
         MenuManager()->SetFlags(3);
+        UIInputManager()->FocusChange();
         MenuManager()->RefreshCurrMenu();
     }
     MenuManager()->LaunchMenu(Crc("MessageBoxMenu"), 0, 1, 1);
@@ -241,6 +252,8 @@ void UIMessageBoxClose() {
     if (gBoxCount == 0) return;
     if (!CSettings::Get()->inShell && MenuManager()->GetMenuCount() == 1) {
         MenuManager()->LaunchMenu(0, 0, 0, 1);
+        // The button that answered stays the box's until it is up: the HUD would take its release for the team's facing.
+        UIInputManager()->FocusChange();
         MenuManager()->RefreshCurrMenu();
         MenuManager()->ClearMenuStack();
         return;
@@ -300,7 +313,10 @@ void ProcessMenuAndWait(bool zoom) {
     Retry = 0;
     const bool wasBlocking = MenuManager()->Flags() & 1;
     if (!wasBlocking) MenuManager()->SetFlags(1);
-    if (fsw::cycle::shell || gDevDeploying) UIMB_Button1Pressed();
+    // dev only: FSW_DEV_CONFIRM_SAVES=1 answers every question with its first button (a save point, the profile, what the
+    // campaign unlocked), for scripted runs of several chapters
+    const char* confirm = fsw::DevSwitch("FSW_DEV_CONFIRM_SAVES");
+    if (fsw::cycle::shell || gDevDeploying || (confirm && *confirm == '1')) UIMB_Button1Pressed();
     auto* reconnect = ControllerReconnectManager::Get();
     const bool suppressed = reconnect->IsSupressed();
     if (Waiting) reconnect->SetSupressed(false);  // 0x168180
@@ -430,7 +446,8 @@ void SaveProfileWithPrompt(uint32_t header) {
         // dev only: a run started by FSW_DEV_DEPLOY confirms the profile's save prompts too (Chapter 1's first visit
         // asks to save the unlocked bonus before its movie), so it reaches the mission without input
         const bool deploying = gDevDeploying;
-        gDevDeploying = deploying || gDevDeployRun;
+        const char* confirm = fsw::DevSwitch("FSW_DEV_CONFIRM_SAVES");  // (0: the question stays, for its picture and sound)
+        gDevDeploying = deploying || (gDevDeployRun && !(confirm && *confirm == '0'));
         ProcessMenuAndWait(true);
         gDevDeploying = deploying;
         if (Yes == 0) return;
@@ -514,21 +531,23 @@ bool LoadMaterialTexture(uint32_t id, MMI::TEXTURE* tex, std::vector<uint8_t>* d
     return true;
 }
 
-void DisplayCopyrightScreen() {
-    MMI::BootLog("DisplayCopyrightScreen at VBlank %u", unsigned(MMI::BOLTVBlankCount));
+// Also the Japanese disc's DisplaySegaLogo (SLPM_662.63 0x16e050): member 0x20003 the same way for five seconds or
+// until a button is pressed (its fade over the last second does nothing, the decal shader ignores vertex colours).
+void DisplayPicture(const char* what, unsigned member, bool skip) {
+    MMI::BootLog("%s at VBlank %u", what, unsigned(MMI::BOLTVBlankCount));
     MMI::TEXTURE tex;
     std::vector<uint8_t> data;
     TextureId id = 0;
-    if (LoadMaterialTexture(MMI::BOLTId(2, 1), &tex, &data)) {
+    if (LoadMaterialTexture(MMI::BOLTId(2, member), &tex, &data)) {
         MMI::DecodedTexture d = MMI::DecodeTexture(tex);
         if (d.error.empty() && !d.levels.empty()) {
             id = Textures().createDynamic(d.levels[0].width, d.levels[0].height);
             Textures().update(id, d.levels[0].rgba.data());
         } else {
-            MMI::BootLog("DisplayCopyrightScreen: %s does not decode: %s", tex.name.c_str(), d.error.c_str());
+            MMI::BootLog("%s: %s does not decode: %s", what, tex.name.c_str(), d.error.c_str());
         }
     } else {
-        MMI::BootLog("DisplayCopyrightScreen: mmivideo member 0x20001 does not load");
+        MMI::BootLog("%s: mmivideo member 0x%x does not load", what, unsigned(MMI::BOLTId(2, member)));
     }
     Material2D m;
     m.texture = id;
@@ -551,12 +570,27 @@ void DisplayCopyrightScreen() {
     }
     // TimerGet + 5 seconds of Housekeeping / WaitVSync (250 VBlanks PAL, 300 NTSC)
     const uint32_t start = MMI::BOLTVBlankCount;
-    while (MMI::BOLTVBlankCount - start < uint32_t(5 * MMI::VBlankRate()))
+    bool released = false;
+    while (MMI::BOLTVBlankCount - start < uint32_t(5 * MMI::VBlankRate())) {
         if (!MMI::WaitVSync()) {
             gPlatformStopped = true;
             break;
         }
+        if (!skip) continue;
+        Input::Update();
+        const bool pressed = AnyControllerButton();
+        if (pressed && released) break;
+        released = released || !pressed;
+    }
     if (id) Textures().destroy(id);
+}
+
+void DisplayCopyrightScreen() { DisplayPicture("DisplayCopyrightScreen", 1, false); }
+
+void DisplayPublisherLogo() {
+    // (only the Japanese archive has a third picture there; the others' next members are sounds)
+    const auto* member = MMI::mmivideo_Ptr ? MMI::SetupMemberInfo(MMI::mmivideo_Ptr, MMI::BOLTId(2, 3)) : nullptr;
+    if (member && member->entry.type == MMI::BOLT_StreamFile) DisplayPicture("DisplayPublisherLogo", 3, true);
 }
 
 // CUIFunctionHelper::BootupMemcardCheck 0x1d2e68 with the card present and formatted: CheckForDir(0) found or not,
@@ -622,6 +656,8 @@ void OpenPortCredits() {
         u"stb_image   stb_image_write",
         u"Kenney Input Prompts   Black Ops One",
         u"Share Tech Mono   Atkinson Hyperlegible",
+        u"Satellite pictures   NASA   USGS   USDA NAIP",
+        u"Satellogic EarthView   CC BY 4.0   changed",
     };
     const float step = (page->legend[1].y - row->yPos) / std::size(lines);
     for (size_t i = 0; i < std::size(lines); ++i) {
@@ -905,8 +941,23 @@ void SetupControlsMenu(bool launch) {
             }
             c->SetValueInt(name[6] == 'V' ? s->cameraV : s->cameraH);
         }
+    // QoL: the touch screen's hints in the lessons, where the headset's pages are for everybody else
+    if (CUIControl* hints = Ctl("TouchHintsButton")) {
+        const bool touch = ui::touch::Active();
+        for (auto [name, shown] : {std::pair{"TouchHintsButton", touch}, {"VRHandsButton", !touch}, {"VRPadButton", !touch}})
+            if (CUIControl* c = Ctl(name)) SetInt(c, "Hidden", !shown), SetInt(c, "Enabled", shown), SetInt(c, "AActive", shown);
+        static_cast<CUIFunctionalButton*>(hints)->caption =
+            std::u16string(LocationGetString(Crc("menu.port.touchhints"))) + u": " +
+            LocationGetString(Crc(fsw::game::Options().touchHints ? "menu.Globals.On" : "menu.Globals.Off"));
+    }
     gOptionsSubMenu = 2;
     if (MenuManager()->GetCurrMenu()) SetOptionsMenuHandlers(true);
+}
+
+void ToggleTouchHints() {
+    fsw::game::Options().touchHints = !fsw::game::Options().touchHints;
+    if (ui::DisplayOptions().apply) ui::DisplayOptions().apply();  // (saved at once, as the rebinding pages)
+    SetupControlsMenu(false);
 }
 
 void SetupVideoMenu(bool launch) {
@@ -923,6 +974,7 @@ void DefaultControlsMenu() {
     fsw::game::kbm::PlayerBindings(0).Reset();
     fsw::game::kbm::PlayerButtonMap(0) = {};
     fsw::game::kbm::PlayerButtonMap(1) = {};
+    fsw::game::Options().touchHints = true;
     if (ui::DisplayOptions().apply) ui::DisplayOptions().apply();
     SetupControlsMenu(false);
 }
@@ -1052,6 +1104,7 @@ void NameReplay() {
     }
     std::snprintf(gReplayName, sizeof gReplayName, "%s", name.c_str());
     if (auto* edit = Ctl("ReplayEditText")) {
+        if (auto* field = dynamic_cast<CUITextEditControl*>(edit)) field->anyText = true, field->refused = "/\\:";
         edit->SetProperty(Crc("Text"), static_cast<const char*>(gReplayName));
         SetInt(edit, "AActive", 1);
         edit->cbA.fn = [] {
@@ -1539,6 +1592,7 @@ void CreateNewProfile() {
         MenuCRC("LegendTextB", Crc("menu.Globals.Back"));
     }
     if (CUIControl* c = Ctl("NameEditText")) {
+        if (auto* field = dynamic_cast<CUITextEditControl*>(c)) field->anyText = true;
         c->SetProperty(Crc("Text"), static_cast<const char*>(pm->NewName()));
         SetInt(c, "AActive", 1);
         c->cbA.fn = ShowDifficultyMenu;
@@ -1550,7 +1604,8 @@ namespace cloud {
 using fsw::crosssave::Result;
 namespace ws = fsw::warriorspy;
 
-// The account of this run (ws::rememberedAccount: the online menus' sign-in or this menu's prompt), memory only
+// What the requests carry as name and password (ws::RunAccount), memory only: the account signed in, with its device
+// key, or the name and password this menu asked for.
 std::string gNick, gPassword;
 
 // profile names are the edit grid's single-byte glyphs (as SaveReplay widens them); the rest is ASCII
@@ -1586,9 +1641,11 @@ void Notice(const std::u16string& text, UIMBCallback then = LoadProfiles) {
     UIMessageBox(Crc("menu.port.cloud.Title"), Crc("menu.port.cloud.Title"), 1, std::move(then));
     SetBox(text);
 }
+void Forget() {
+    gNick.clear(), gPassword.clear(), ws::forgetAccount();
+}
 void Failed(const Result& r) {
-    if (r.status == ws::AccountStatus::Denied || r.status == ws::AccountStatus::Suspended)
-        gNick.clear(), gPassword.clear(), ws::forgetAccount();
+    if (r.status == ws::AccountStatus::Denied || r.status == ws::AccountStatus::Suspended) Forget();
     const char* key = !r.error.empty() ? "menu.port.cloud.Failed"
         : r.status == ws::AccountStatus::Denied ? "menu.port.cloud.Denied"
         : r.status == ws::AccountStatus::Limited ? "menu.port.cloud.Limited"
@@ -1649,25 +1706,37 @@ std::u16string Local(const char* name) {
 
 // With the account: the WarriorSpy slot's info, then `next` (asks for the account first if this run has none)
 void WithInfo(std::function<void(Result)> next) {
-    auto go = [next = std::move(next)] {
+    // `ask`: what follows a device key the server does not take any more.
+    auto go = [next = std::move(next)](std::function<void()> ask) {
         Run(Text("menu.port.cloud.Connecting"),
             [nick = gNick, pass = gPassword] { return fsw::crosssave::Info(nick, pass); },
-            [next](Result r) {
+            [next, ask = std::move(ask)](Result r) {
+                if (r.error.empty() && r.status == ws::AccountStatus::Denied && ask) {
+                    ws::accountStore().keyEnded(ws::host, gPassword);
+                    Forget();
+                    return ask();
+                }
                 if (!r.ok()) return Failed(r);
                 next(std::move(r));
             });
     };
-    // Signed in to WarriorSpy in this run (online menus, or this prompt earlier): no need to ask again.
-    if (auto account = ws::rememberedAccount()) {
-        gNick = std::move(account->nick), gPassword = std::move(account->password);
-        return go();
-    }
-    ui::PromptAccount([go](std::string nick, std::string password) {
-        gNick = std::move(nick), gPassword = std::move(password);
-        ws::rememberAccount(gNick, gPassword);
-        LoadProfiles();
-        go();
-    });
+    auto prompt = [go] {
+        ui::PromptAccount([go](std::string nick, std::string password) {
+            // The same sign-in as the online menus': from now on this device stays signed in.
+            ws::SignIn::get().signIn(nick, password);
+            gNick = std::move(nick), gPassword = std::move(password);
+            LoadProfiles();
+            go({});
+        });
+    };
+    // Signed in to WarriorSpy in this run, or on this device before: no need to ask again.
+    auto account = ws::rememberedAccount();
+    if (!account)
+        if (auto stored = ws::accountStore().automaticAccount(ws::host))
+            account = ws::RunAccount{std::move(stored->nick), {}, std::move(stored->key)};
+    if (!account) return prompt();
+    gNick = account->requestName(), gPassword = account->requestSecret();
+    go(account->key.empty() ? std::function<void()>() : prompt);
 }
 
 void Upload() {
@@ -1888,8 +1957,8 @@ void SetupPauseMenuImpl(bool launch) {
 void UpdatePauseMenuImpl() {
     CUIMenu* menu = MenuManager()->GetCurrMenu();
     if (!menu || menu->Crc() != Crc("PauseMenu")) return;
-    if (fsw::coop::Cooperative())
-        if (auto* options = Ctl("OptionsButton")) SetInt(options, "Enabled", 0);
+    // QoL: Options stays open in co-op. The original greys it out with a partner (PAL OptionsButton Enabled 0), but the
+    // picture, sound and keys are each machine's own, and the simulation keeps the agreed values (SetPreferredOptions).
     MenuCRC("ClearGlobalButtonLegend", Crc("X"));
     MenuCRC("ClearGlobalButtonLegend", Crc("Y"));
     if (CUIControl* c = Ctl("ReplayButton")) {
@@ -1907,7 +1976,8 @@ void UpdatePauseMenuImpl() {
     if (CUIControl* c = Ctl("TeammateIcon2Off")) SetInt(c, "Hidden", voice != 2);
     CUIControl* teammate = Ctl("TeammateText2");
     if (!teammate) return;
-    if (fsw::coop::Active()) teammate->SetPropertyW(Crc("Text"), fsw::coop::Teammate());
+    if (fsw::coop::Active()) teammate->SetPropertyW(Crc("Text"),
+        (std::u16string(fsw::coop::PartnerVR() ? u"[VR] " : u"")+fsw::coop::Teammate()).c_str());
     else if (fsw::coop::Split()) teammate->SetPropertyW(Crc("Text"), u"Alpha / Bravo");
     else SetCrc(teammate, "Text", "menu.Globals.None");
     CUIControl* level = Ctl("LevelText2");
@@ -1991,8 +2061,11 @@ const std::unordered_map<uint32_t, Handler>& FunctionalButtons() {
         add("SETUP_VIDEO_MENU", [] { ui::OpenDisplayMenu(); });
         add("SETUP_AUDIO_MENU", SetupAudioMenu);
         add("SETUP_CONTROLS_MENU", [] { SetupControlsMenu(true); });
+        add("TOGGLE_TOUCH_HINTS", ToggleTouchHints);
         add("RESTORE_CONTROLS_DEFAULTS", DefaultControlsMenu);
         add("SETUP_KEYBOARD_MENU", [] { ui::OpenKeyboardMenu(); });
+        add("SETUP_VR_SIGNALS", [] { ui::OpenVrReference(false); });
+        add("SETUP_VR_CONTROLLERS", [] { ui::OpenVrReference(true); });
         add("SETUP_PAD_MENU", [] { ui::OpenControllerMenu(); });
         add("CONFIRM_QUIT", [] {
             UIMessageBox(Crc("menu.InGame.ConfirmQuit.SureQuit"), Crc("menu.Globals.UnsavedLost"), 0x4c,
@@ -2286,7 +2359,7 @@ bool Process() {
         // CUIMenu::Render's test) keeps them black, and so does a message box's darkening overlay, which then covers
         // the whole width like the page's own black.
         if (draw && !fsw::script::CScript::IsMoviePlaying() && VideoDecoderCount() != 1 &&
-            !MenuManager()->PopupOverlayShown())
+            !MenuManager()->PopupOverlayShown() && !MenuManager()->WideBackdropShown())
             ui::DrawSideBars(d.list());
         MenuManager()->ShellProcess();
         // ProcessUpdateAndRender 0x3168a0 checks the pad after the menus, even during map zoom.
@@ -2346,7 +2419,7 @@ namespace {
 // Oscar first, then the reports; "last" = the latest). FSW_DEV_DEPLOY_DIFFICULTY=0|1|2 for a new profile (0).
 // The profile's message boxes are confirmed. notes/ROUTES.md.
 bool DevDeploy() {
-    const char* spec = std::getenv("FSW_DEV_DEPLOY");
+    const char* spec = fsw::DevSwitch("FSW_DEV_DEPLOY");
     if (!spec || !*spec) spec = gDevDeploySpec.c_str();
     if (!*spec) return false;
     std::string s = spec, point;
@@ -2372,11 +2445,13 @@ bool DevDeploy() {
     LoadLanguage();
     auto* profiles = CProfileManager::Get();
     profiles->ReadProfileInfo(false);
-    const char* difficulty = std::getenv("FSW_DEV_DEPLOY_DIFFICULTY");
+    const char* difficulty = fsw::DevSwitch("FSW_DEV_DEPLOY_DIFFICULTY");
     profiles->AddProfile("Dev", difficulty ? std::atoi(difficulty) : 0, 0);
     profiles->ReadProfileInfo(true);  // the profile's game options
     gDevDeploying = false;
     fsw::cycle::Deploy(lesson, chapter, false);
+    // FSW_DEV_DEPLOY_ZOOM=1: with the map zoom, as the Deploy menu starts it (ToMapZoomUpdate); else the quick load
+    if (const char* zoom = fsw::DevSwitch("FSW_DEV_DEPLOY_ZOOM"); zoom && *zoom == '1') gRebootReason = 3;
     if (lesson < 0 && !point.empty()) {
         const auto points = profiles->DeployPoints(chapter);
         const int index = point == "last" ? int(points.size()) : number(point);
@@ -2428,6 +2503,7 @@ void CUIMenuManager::ShellInit(bool returning) {
             LaunchMainMenu();
             ui::ResumeLobby();
         }
+        if (const uint32_t notice = std::exchange(gMenuNotice, 0)) UIMessageBox(0, notice, 1);
         return;
     }
     // (CUIInputManager::SetDevice(1)) wait for controller 1
@@ -2442,6 +2518,8 @@ void CUIMenuManager::ShellInit(bool returning) {
     UIMessageBox(0, 0, 0);
     BootupMemcardCheck();
     DisplayCopyrightScreen();
+    if (gPlatformStopped) return;
+    DisplayPublisherLogo();
     if (gPlatformStopped) return;
     LaunchMenu(Crc("THQMenu"), 0, 0, 1);
 }
@@ -2620,7 +2698,7 @@ void DeployOnlineMission(uint32_t mission) {
 
 // ConfirmDropRemotePlayer 0x1cb5d8 and UpdateRemotePlayer 0x1cb688.
 // The countdown follows whole system seconds even when ZeroTime is frozen.
-void UpdatePartnerWait(bool waiting, uint32_t clockMs) {
+void UpdatePartnerWait(bool waiting, uint32_t clockMs, uint32_t seconds) {
     auto* box = TopBox();
     if (!waiting) {
         // CancelDropPlayer 0x21d308. The turn arrived while the box was up.
@@ -2640,14 +2718,22 @@ void UpdatePartnerWait(bool waiting, uint32_t clockMs) {
                 text->SetPropertyW(Crc("Text"), u"Waiting for your teammate to reconnect.");
     }
     const uint32_t elapsed = second - *box->partnerWaitStart;
-    if (elapsed >= 11) return OnlinePartnerLeft();
+    if (elapsed >= seconds) return OnlinePartnerLeft();
     // s_Countdown 0x4fe0c8, localized 10 through 1. Hold 1 for the last second.
     static constexpr uint32_t labels[] = {
         0xd113435c, 0xb7cdacbd, 0xa4048f02, 0x729bd3ee, 0x4de3f0f0,
         0xd43eecf6, 0xf050d342, 0xfc23cf3f, 0x65715bf7, 0x13ddcd7d
     };
     if (auto* button = dynamic_cast<CUIButton*>(box->control[0])) {
-        const auto index = std::min(elapsed, 9u);
+        if (const uint32_t left = seconds - elapsed; left > 11) {
+            // before the original's countdown: plain numbers
+            const auto text = std::to_string(left - 1);
+            SetInt(button, "Text", 0);
+            button->caption.assign(text.begin(), text.end());
+            return;
+        }
+        const auto index = std::min(elapsed + 11 - seconds, 9u);
+        button->caption.clear();
         SetInt(button, "Text", int(labels[index]));
         if (!LocationStringExists(labels[index]))
             button->caption = index ? std::u16string(1, char16_t(u'0' + 10 - index)) : u"10";
@@ -2716,6 +2802,10 @@ void OnlinePartnerLeft(bool movieTimeout) {
 }
 
 void ExitOnlineMission() { ExitMissionImpl(); }
+void LeaveMission(const char* notice) {
+    gMenuNotice = Crc(notice);
+    ExitMissionImpl();
+}
 
 // CMissionScript::LoadNewMission 0x2e51b8, GameState::SetNextLevel
 // 0x168918. SetChapterDone 0x165d50 uses a one-based chapter number.

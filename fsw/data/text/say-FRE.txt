@@ -1,0 +1,84 @@
+# How a lesson's spoken line names the touch screen's buttons or the bound keys (main/menu_text.h, Spoken).
+# <a word of the line it is for, several with ;, * every line> TAB <what is written>|<on touch>|<on the keyboard>, "-": not
+# there; one text after the | is for both. @xbox: only for the lines of the Xbox and PC releases, whose pad has other names; the rows after it know one pad.
+@xbox	la touche X|la touche Carré
+@xbox	la touche "A"|la touche X
+@xbox	la touche A|la touche X
+@xbox	appuyant sur A.|appuyant sur la touche X.
+@xbox	la touche B|la touche Cercle
+@xbox	la touche Y|la touche Triangle
+@xbox	la touche noire|la touche R2
+@xbox	la touche blanche|la touche L2
+@xbox	la gâchette gauche|la touche L1
+@xbox	la gâchette droite|la touche R1
+@xbox	stick analogique|joystick analogique
+@xbox	dirigez le stick vers|orientez le joystick vers
+@xbox	déplacez le stick,|déplacez le joystick analogique gauche,
+@xbox	uyez sur A pour|uyez sur la touche X pour
+@xbox	uyez longuement sur la touche Cercle, puis appuyer sur le bouton multidirectionnel vers la droite|uyez longuement sur la touche Cercle, puis appuyez sur la touche directionnelle droite
+@xbox	sélections sur votre bouton multidirectionnel|sélections des touches directionnelles
+@xbox	sur le bouton multidirectionnel dans la direction indiquée|sur la touche directionnelle dans la direction indiquée
+@xbox	le bouton multidirectionnel vers la gauche|la touche directionnelle gauche
+@xbox	le bouton multidirectionnel vers la droite|la touche directionnelle droite
+@xbox	le bouton multidirectionnel vers le bas|la touche directionnelle bas
+@xbox	le bouton multidirectionnel vers le haut|la touche directionnelle haut
+@xbox	indiquées sur le bouton multidirectionnel|indiquées sur les touches directionnelles
+@xbox	votre bouton multidirectionnel|les touches directionnelles
+vous fournir	Appuyez longuement sur la touche Cercle|Touchez SPECIALS|Appuyez sur {FRAG_GRENADE}
+*	ppuyez longuement sur la touche R1|ppuyez sur la touche du soldat|-
+*	ppuyez longuement sur la touche L1|ppuyez sur la touche de zoom|-
+vous vous en	appuyez sur la touche X et maintenez|appuyez sur la touche GO et maintenez|-
+une équipe de;vous vous en	touche X et maintenez-la|touche GO et maintenez-la|-
+une équipe de;vous vous en	touche X et la maintenez|touche GO et la maintenez|-
+une équipe de;vous vous en	maintenez la touche X|maintenez la touche GO|-
+*	orienter le joystick analogique gauche dans une direction|toucher MOVE|appuyer sur {MOVEMENT_CURSOR}
+*	Orientez le joystick analogique gauche|Déplacez votre doigt|Déplacez la souris
+*	orientez le joystick analogique gauche|déplacez votre doigt|déplacez la souris
+*	orientez le joystick analogique droit|déplacez votre doigt|déplacez la souris
+*	orientez le joystick vers|déplacez votre doigt vers|déplacez la souris vers
+*	l'orientez vers|le déplacez vers|la déplacez vers
+*	du joystick analogique gauche|de votre doigt|de la souris
+*	du joystick analogique droit|de votre doigt|de la souris
+*	le joystick analogique gauche|votre doigt|la souris
+*	le joystick analogique droit|votre doigt|la souris
+*	sur la touche Carré et maintenez-la enfoncée|sur SPECIALS|sur {FRAG_GRENADE}
+vous fournir	Maintenez la touche Cercle enfoncée|Touchez SPECIALS|Appuyez sur {FRAG_GRENADE}
+*	maintenez la touche L1 enfoncée|touchez la touche de zoom|-
+*	relâchez la touche L1|touchez à nouveau la touche de zoom|-
+*	Tant que vous maintenez la touche R1 enfoncée|Tant que vous regardez par les yeux d'un soldat|-
+*	maintenez la touche R1 enfoncée|touchez la touche du soldat|-
+*	Maintenez la touche R1 enfoncée|Touchez la touche du soldat|-
+*	Relâchez la touche R1|Touchez à nouveau la touche du soldat|-
+*	sélections des touches directionnelles|sélections de la croix en bas à gauche|sélections {SELECT_TL}/{SELECT_AR}/{SELECT_G}/{SELECT_R}
+une position	Appuyez sur la touche directionnelle dans la direction indiquée|Touchez la branche de la croix indiquée|Appuyez sur la touche indiquée
+une position	Appuyez sur les touches directionnelles dans la direction indiquée|Touchez la branche de la croix indiquée|Appuyez sur la touche indiquée
+*	directions indiquées sur les touches directionnelles|branches de la croix|touches {FRAG_GRENADE}, {M4203_GRENADE}, {SMOKE_GRENADE}, {INDIRECT_FIRE}
+êtes sergent	la touche directionnelle gauche|la branche gauche de la croix|{SELECT_AR}
+qui couvrira	la touche directionnelle droite|la branche droite de la croix|{SELECT_R}
+*	la touche directionnelle droite|la branche droite de la croix|{SMOKE_GRENADE}
+*	la touche directionnelle bas|la branche du bas de la croix|{M4203_GRENADE}
+*	la touche directionnelle haut|la branche du haut de la croix|{INDIRECT_FIRE}
+*	le système de visualisation frontale de vos touches directionnelles|le sélecteur de soldats
+*	les touches directionnelles|le sélecteur de soldats
+vers l'ouest	la touche X|la touche d'orientation|{FACING}
+objectifs de;informations	la touche X|la touche OBJ|{ACTION_BUTTON}
+grenade vers	la touche X|la touche de lancer|{ACTION_BUTTON}
+Lorsque;viser;de pointer;êtes mauvais;à l'intérieur	la touche X|la touche de tir|{ACTION_BUTTON}
+une équipe de;vous vous en	la touche X|la touche de tir|{ACTION_BUTTON}
+*	la touche X|la touche GO|{ACTION_BUTTON}
+vous fassiez	la touche Cercle|la touche de retour|{CANCEL}
+vous exposez	la touche Cercle|la touche d'arrêt|{TAKE_COVER}
+vous fournir	la touche Cercle|la touche SPECIALS|{FRAG_GRENADE}
+*	la touche Cercle|la touche d'arrêt|{CANCEL}
+Appuyez sur	la touche Carré|la touche SPECIALS|{FRAG_GRENADE}
+Ouvrez votre	la touche Carré|la touche RECON|{MOVEMENT_CURSOR}
+*	la touche Carré|la touche AIM|{ACTION_BUTTON}
+*	la touche Triangle|la touche d'équipe|{SWITCH_TEAMS}
+*	la touche L1|la touche de zoom|{ZOOM}
+*	la touche R1|la touche du soldat|{SOLDIER_VIEW}
+*	la touche L2|la radio|{REPORTING}
+*	la touche R2|la touche GPS|{GPS}
+*	ouris enfoncée|-|ouris enfoncé
+*	ouris et maintenez-la enfoncée|-|ouris et maintenez-le enfoncé
+*	ouris et la maintenez enfoncée|-|ouris et le maintenez enfoncé
+*	de le bouton|-|du bouton

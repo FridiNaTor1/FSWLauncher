@@ -1,4 +1,5 @@
 #include "network/session.h"
+#include "dev_switch.h"
 #include "main/cycle.h"
 #include <utility>
 #include <set>
@@ -11,6 +12,8 @@
 #include "network/turns.h"
 #include "network/trade.h"
 #include "network/voice.h"
+#include "network/presence.h"
+#include "render/stereo.h"
 #include "ui/audio_menu.h"
 #include "network/team_order.h"
 #include "game/players.h"
@@ -36,6 +39,10 @@ struct Session {
     Trade trade;
     Voice voice;
     StepClock steps;
+    Presence local{};
+    PoseBuffer remote{};
+    Clock::time_point nextPose{};
+    uint16_t sequence = 0;
     int ownRate = 0;      // this machine's VBlank rate before the session (given back by Finish)
     int appliedRate = 0;  // the session rate in use (Handshake::sessionRate, from the final Start)
     bool restarting = false;
@@ -93,7 +100,7 @@ void Start(Launch launch, Handshake handshake, std::u16string teammate) {
     Configure(Mode::Online, host ? Player::One : Player::Two);
     // Dev: FSW_DEV_VOICE_TONE=<Hz> sends a tone instead of the microphone and
     // keeps the partner's decoded voice for the log at the end.
-    if (const char* tone = std::getenv("FSW_DEV_VOICE_TONE")) {
+    if (const char* tone = fsw::DevSwitch("FSW_DEV_VOICE_TONE")) {
         auto& in = match->voice.testInput;
         for (int i = 0; i < 48000; ++i) in.push_back(.2f * std::sin(6.2831853f * float(std::atoi(tone)) * float(i) / 48000));
         static std::vector<float> heard;
@@ -205,6 +212,9 @@ void Loaded(uint64_t contentVersion) {
         MMI::BootLog("Co-op checkpoint rejected during load");
         return ExitOnlineMission();
     }
+    match->remote = {};
+    match->local = {};
+    match->handshake.localVR = stereo::enabled;
     match->handshake.loaded(Clock::now(), contentVersion);
 }
 bool WaitingForStart() { return match && match->handshake.phase() == Phase::Loading; }
@@ -268,6 +278,12 @@ Frame Advance(uint32_t gameMs, uint32_t hash, CReplayManager* recorder) try {
     control.update(socket, now);
     match->trade.update(socket, now);
     match->voice.update(socket, now, Voice::Mode(ui::AudioOptions().voice));
+    if (control.phase()==Phase::Running && control.peerPoses && control.localVR && stereo::enabled &&
+        match->local.mask && now>=match->nextPose) {
+        match->nextPose=now+std::chrono::milliseconds(40);
+        const auto msg=PoseBuffer::encode(match->local,++match->sequence,now);
+        if (!msg.empty()) socket.writeOptional(msg);
+    }
     auto restarting = [&] {
         return control.phase() == Phase::Redeploying || control.phase() == Phase::Transferring;
     };
@@ -315,9 +331,11 @@ Frame Advance(uint32_t gameMs, uint32_t hash, CReplayManager* recorder) try {
     if (!control.updateMovie(socket, now, movie)) return Frame::MovieTimeout;
     // MissionHandler::Process 0x172d80 still updates the blocking movie
     // menu under frame lock. Keep the next simulation deadline unchanged.
-    if (result == Turns::Result::Waiting) return movie ? Frame::Advance : Frame::Wait;
-    // UpdateDropPlayer 0x22c780 starts the UI countdown after 20 s.
-    // Keep polling the turn queue so the connection can recover.
+    // UpdateDropPlayer 0x22c780 starts the UI countdown after 20 s. A mission that stands still for that long without a
+    // word looks broken: outside movies the box is there after 5 s, with a longer countdown (mission_handler.cpp), so
+    // the partner has the same time to come back. Keep polling the turn queue so the connection can recover.
+    if (result == Turns::Result::Waiting)
+        return movie ? Frame::Advance : match->turns.stalled(now) >= std::chrono::seconds(5) ? Frame::PartnerWait : Frame::Wait;
     if (result == Turns::Result::Timeout) return Frame::PartnerWait;
     for (unsigned i = 0; i < 2; ++i) {
         if (due[i].empty()) continue;
@@ -364,6 +382,12 @@ std::set<std::u16string> muteList;
 
 // The voice and trade packets before the handshake's.
 bool Other(warriorspy::Socket& socket, std::string_view packet, Clock::time_point now) {
+    if ((packet.size()==46 && packet.substr(0,4)=="XRP1") ||
+        (packet.size()==65 && packet.substr(0,4)=="XRP2" && PartnerArms()) ||
+        (packet.size()==96 && packet.substr(0,4)=="XRP3" && PartnerFingers())) {
+        if (PartnerVR() && match->handshake.phase()==Phase::Running) match->remote.receive(packet,now);
+        return true;
+    }
     return match->voice.receive(packet, now, Muted(match->teammate)) || match->trade.receive(socket, packet, now);
 }
 }
@@ -377,6 +401,12 @@ void SetMuted(const std::u16string& player, bool muted) {
     else muteList.erase(player);
 }
 
+bool PartnerVR() { return match && match->handshake.peerVR; }
+bool PartnerRifle() { return match && match->handshake.peerRifle; }
+bool PartnerFingers() { return match && match->handshake.peerFingers; }
+bool PartnerArms() { return match && match->handshake.peerArms; }
+void LocalPose(const Presence& pose) { if (match) match->local=pose; }
+Presence PartnerPose() { return PartnerVR() ? match->remote.sample(Clock::now()) : Presence{}; }
 bool PeerTalking() {
     return match && !Muted(match->teammate) && match->voice.peerTalking(Clock::now());
 }

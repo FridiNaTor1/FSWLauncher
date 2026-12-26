@@ -7,6 +7,7 @@
 #include <cctype>
 #include <cstdlib>
 
+#include "platform/display_modes.h"
 #include "platform/fs_util.h"
 #include "platform/settings_ini.h"
 
@@ -103,43 +104,60 @@ std::string systemGameLanguage() {
     if (locale == "it") return "ITA";
     if (locale == "ru") return "RUS";
     if (locale == "es") return "SPA";
+    if (locale == "ja") return "JPN";
+    if (locale == "ko") return "KOR";
     return "ENG";
-}
-
-std::string systemLauncherLanguage() {
-    const std::string locale = systemLocale();
-    return locale == "ja" ? "JPN" : locale == "ko" ? "KOR" : systemGameLanguage();
 }
 
 std::string launcherLanguage(const LauncherSettings& s) {
     for (const GameLanguage& l : kLauncherLanguages)
         if (s.language == l.code) return s.language;
-    return systemLauncherLanguage();
+    return systemGameLanguage();
 }
 
 std::string GameSettings::effectiveLanguage() const {
     return knownLanguage(language) ? language : systemGameLanguage();
 }
 
+#ifdef __ANDROID__
+// The app's private files ($XDG_DATA_HOME, MainActivity), laid out as GameActivity passes them to the game.
+fs::path configDir() { return std::getenv("XDG_DATA_HOME"); }
+fs::path defaultInstallDir() { return configDir() / "game"; }
+#else
 fs::path configDir() { return userConfigDir(kAppFolder); }
 fs::path defaultInstallDir() { return userDataDir(kAppFolder) / "games" / "fsw"; }
+#endif
+fs::path defaultThInstallDir() { return userDataDir(kAppFolder) / "games" / "fswth"; }
 fs::path launcherIniPath() { return configDir() / "launcher.ini"; }
 fs::path gameIniPath() { return configDir() / "fsw.ini"; }
+fs::path thIniPath() { return configDir() / "fswth.ini"; }
 
 LauncherSettings loadLauncherSettings(const fs::path& file) {
     const ini::Document doc = readDocument(file);
     LauncherSettings s;
     if (auto* v = doc.find("vita", "asset_url")) s.vitaUrl = *v;
     if (auto* v = doc.find("vita", "sha256")) s.vitaSha256 = *v;
+    if (auto* v = doc.find("vita", "th_asset_url")) s.vitaThUrl = *v;
+    if (auto* v = doc.find("vita", "th_sha256")) s.vitaThSha256 = *v;
     if (const std::string* v = doc.find("launcher", "install_dir")) s.installDir = pathFromUtf8(*v);
     if (const std::string* v = doc.find("launcher", "runtime")) s.runtimePath = pathFromUtf8(*v);
+    if (const std::string* v = doc.find("tenhammers", "install_dir")) s.thInstallDir = pathFromUtf8(*v);
+    if (const std::string* v = doc.find("tenhammers", "runtime")) s.thRuntimePath = pathFromUtf8(*v);
     if (const std::string* v = doc.find("launcher", "last_image")) s.lastImage = pathFromUtf8(*v);
     s.pcData = toInt(doc.find("launcher", "pc_data"), 0, 0, 1) == 1;
+    // (ps2_usa / ps2_pal_retail: launchers before 0.1.2)
     if (toInt(doc.find("launcher", "ps2_usa"), 0, 0, 1)) selectData(s, install::ps2UsaManifest());
     if (toInt(doc.find("launcher", "ps2_pal_retail"), 0, 0, 1)) selectData(s, install::ps2PalManifest());
+    if (auto* id = doc.find("launcher", "ps2_release"))
+        for (const auto& r : install::ps2Releases())
+            if (*id == r.folder) selectData(s, *r.manifest);
     if (auto* id = doc.find("launcher", "xbox_release"))
         for (const auto& r : install::kXboxReleases)
             if (*id == r.folder) selectData(s, r.manifest);
+    s.vrView = toInt(doc.find("launcher", "vr_view"), 0, 0, 2);
+    s.vrInput = toInt(doc.find("launcher", "vr_input"), 0, 0, 2);
+    s.vrSeated = toInt(doc.find("launcher", "vr_seated"), 0, 0, 1) == 1;
+    s.vrSmooth = toInt(doc.find("launcher", "vr_smooth"), 0, 0, 1) == 1;
     s.keepPlainFiles = toInt(doc.find("launcher", "keep_plain_files"), 0, 0, 1) == 1;
     s.prompts = promptFrom(doc.find("launcher", "button_prompts"));
     s.uiScalePercent = toInt(doc.find("launcher", "ui_scale"), 0, 0, 200);
@@ -158,13 +176,22 @@ bool saveLauncherSettings(const LauncherSettings& s, const fs::path& file) {
     ini::Document doc = readDocument(file);
     doc.set("vita", "asset_url", s.vitaUrl);
     doc.set("vita", "sha256", s.vitaSha256);
+    doc.set("vita", "th_asset_url", s.vitaThUrl);
+    doc.set("vita", "th_sha256", s.vitaThSha256);
     doc.set("launcher", "install_dir", pathToUtf8(s.installDir));
     doc.set("launcher", "runtime", pathToUtf8(s.runtimePath));
-    doc.set("launcher", "ps2_usa", s.ps2Usa ? "1" : "0");
-    doc.set("launcher", "ps2_pal_retail", s.ps2PalRetail ? "1" : "0");
+    doc.set("tenhammers", "install_dir", pathToUtf8(s.thInstallDir));
+    doc.set("tenhammers", "runtime", pathToUtf8(s.thRuntimePath));
+    doc.set("launcher", "ps2_usa", s.ps2Release == "ps2-usa" ? "1" : "0");
+    doc.set("launcher", "ps2_pal_retail", s.ps2Release == "ps2-eu-retail" ? "1" : "0");
+    doc.set("launcher", "ps2_release", s.ps2Release);
     doc.set("launcher", "xbox_release", s.xboxRelease);
     doc.set("launcher", "pc_data", s.pcData ? "1" : "0");
     doc.set("launcher", "last_image", pathToUtf8(s.lastImage));
+    doc.set("launcher", "vr_view", std::to_string(s.vrView));
+    doc.set("launcher", "vr_input", std::to_string(s.vrInput));
+    doc.set("launcher", "vr_seated", s.vrSeated ? "1" : "0");
+    doc.set("launcher", "vr_smooth", s.vrSmooth ? "1" : "0");
     doc.set("launcher", "keep_plain_files", s.keepPlainFiles ? "1" : "0");
     doc.set("launcher", "button_prompts", promptName(s.prompts));
     doc.set("launcher", "ui_scale", std::to_string(s.uiScalePercent));
@@ -173,7 +200,7 @@ bool saveLauncherSettings(const LauncherSettings& s, const fs::path& file) {
     return ini::writeFileAtomic(file, ini::serialize(doc, "FSW launcher settings (fsw-launcher). Empty paths: the defaults."));
 }
 
-GameSettings loadGameSettings(const fs::path& file) {
+GameSettings loadGameSettings(const fs::path& file, int displayHeight) {
     const ini::Document doc = readDocument(file);
     GameSettings s;
     if (const std::string* v = doc.find("game", "language")) {
@@ -186,15 +213,16 @@ GameSettings loadGameSettings(const fs::path& file) {
     if (s.width == 0 || s.height == 0) s.width = s.height = 0;
     s.windowMode = windowModeFrom(doc.find("display", "window_mode"));
     s.aspect = toInt(doc.find("display", "aspect_ratio"), 0, 0, 5);
-    s.internalHeight = toInt(doc.find("display", "internal_height"), 0, 0, 16384);
+    s.internalHeight = toInt(doc.find("display", "internal_height"), display::defaultHeight(displayHeight), 0, 16384);
     s.fsr = toBool(doc.find("display", "fsr"), false);
     s.dynamic = toBool(doc.find("display", "dynamic_resolution"), false);
     s.vsync = toBool(doc.find("display", "vsync"), true);
-    s.fpsLimit = toInt(doc.find("display", "fps_limit"), 0, 0, 1000);
+    s.fpsLimit = toInt(doc.find("display", "fps_limit"), display::defaultCap, 0, 1000);
     s.smoothMotion = toBool(doc.find("display", "smooth_motion"), true);
     // Same values as the game (fsw/ui/display_menu.h ToneFromSettings); an older ps2_colours = 1 still means PS2.
     if (const std::string* v = doc.find("display", "colours")) s.colours = *v == "ps2" ? 1 : *v == "port" ? 0 : 2;
     else if (const std::string* v = doc.find("display", "ps2_colours")) s.colours = *v == "1" ? 1 : 2;
+    s.prepared = toInt(doc.find("game", "prepared"), 1, 0, 1) != 0;
     s.simHz = toInt(doc.find("game", "sim_hz"), 60, 50, 60) == 50 ? 50 : 60;
     s.prompts = promptFrom(doc.find("input", "button_prompts"));
     s.graphics = game::ReadOptions(doc);
@@ -205,6 +233,7 @@ GameSettings loadGameSettings(const fs::path& file) {
 bool saveGameSettings(const GameSettings& s, const fs::path& file) {
     ini::Document doc = readDocument(file);
     doc.set("game", "language", s.language);
+    doc.set("game", "prepared", s.prepared ? "1" : "0");
     doc.set("game", "sim_hz", s.simHz == 50 ? "50" : "60");
     doc.set("display", "width", std::to_string(s.width));
     doc.set("display", "height", std::to_string(s.height));
@@ -223,9 +252,33 @@ bool saveGameSettings(const GameSettings& s, const fs::path& file) {
     doc.erase("warriorspy", "key");
     doc.set("warriorspy", "upnp", s.upnp ? "1" : "0");
     return ini::writeFileAtomic(file, ini::serialize(doc, "Full Spectrum Warrior settings, read by the game (fsw --settings).\n"
-                                                     "language: system or ENG/FRE/GER/ITA/SPA/RUS (the game falls back to the system's language, then English); width/height 0: desktop size;\n"
+                                                     "language: system or ENG/FRE/GER/ITA/SPA/RUS/JPN/KOR (the game falls back to the system's language, then English); width/height 0: desktop size;\n"
                                                      "window_mode: windowed/borderless/fullscreen. sim_hz: the game's VBlank rate, 60 (NTSC) or 50 (PAL).\n"
                                                      "warriorspy upnp: 0/1 (the host asks its router to open the game's port)."));
+}
+
+int loadThFrameRate(const fs::path& file) {
+    const ini::Document doc = readDocument(file);
+    return display::rateIndex(toInt(doc.find("display", "fps_limit"), display::defaultCap, 0, 1000), toBool(doc.find("display", "vsync"), true));
+}
+
+static bool writeThSettings(const ini::Document& doc, const fs::path& file) {
+    std::error_code ec;
+    fs::create_directories(file.parent_path(), ec);
+    return ini::writeFileAtomic(file, ini::serialize(doc, "Full Spectrum Warrior: Ten Hammers settings, read by the game (fswth --settings)."));
+}
+
+bool saveThFrameRate(int rate, const fs::path& file) {
+    ini::Document doc = readDocument(file);
+    doc.set("display", "vsync", display::rates[rate].vsync ? "1" : "0");
+    doc.set("display", "fps_limit", std::to_string(display::rates[rate].fps));
+    return writeThSettings(doc, file);
+}
+
+bool saveThStartFilm(StartFilm film, const fs::path& file) {
+    ini::Document doc = readDocument(file);
+    doc.set("extras", "start_film", StartFilmName(film));
+    return writeThSettings(doc, file);
 }
 
 fs::path dataDir(const LauncherSettings& settings, bool pc) {
@@ -235,8 +288,9 @@ fs::path dataDir(const LauncherSettings& settings, bool pc) {
 
 void selectData(LauncherSettings& s, const install::Manifest& m) {
     s.pcData = &m == &install::pcManifest();
-    s.ps2Usa = &m == &install::ps2UsaManifest();
-    s.ps2PalRetail = &m == &install::ps2PalManifest();
+    s.ps2Release.clear();
+    for (const auto& r : install::ps2Releases())
+        if (r.manifest == &m) s.ps2Release = r.folder;
     s.xboxRelease.clear();
     for (const auto& r : install::kXboxReleases)
         if (&r.manifest == &m) s.xboxRelease = r.folder;
@@ -245,15 +299,15 @@ void selectData(LauncherSettings& s, const install::Manifest& m) {
 const install::Manifest& selectedManifest(const LauncherSettings& s) {
     for (const auto& r : install::kXboxReleases)
         if (s.xboxRelease == r.folder) return r.manifest;
-    if (s.ps2Usa) return install::ps2UsaManifest();
-    if (s.ps2PalRetail) return install::ps2PalManifest();
+    for (const auto& r : install::ps2Releases())
+        if (s.ps2Release == r.folder) return *r.manifest;
     return s.pcData ? install::pcManifest() : install::defaultManifest();
 }
 
 fs::path legacyDataDir(const LauncherSettings& s) {
     for (const auto& r : install::kXboxReleases)
         if (s.xboxRelease == r.folder) return installDir(s) / r.folder;
-    if (s.ps2Usa) return installDir(s) / "ps2-usa";
+    if (s.ps2Release == "ps2-usa") return installDir(s) / "ps2-usa";
     return dataDir(s, s.pcData);
 }
 
@@ -272,15 +326,31 @@ fs::path installDir(const LauncherSettings& settings) {
     return settings.installDir.empty() ? defaultInstallDir() : settings.installDir;
 }
 
-fs::path findRuntime(const LauncherSettings& settings) {
+fs::path thInstallDir(const LauncherSettings& settings) {
+    return settings.thInstallDir.empty() ? defaultThInstallDir() : settings.thInstallDir;
+}
+
+namespace {
+fs::path runtime(const fs::path& chosen, const char* name) {
+#ifdef __ANDROID__
+    return name;  // (the games are activities of the package: process.h)
+#endif
     std::error_code ec;
-    if (!settings.runtimePath.empty())
-        return fs::is_regular_file(settings.runtimePath, ec) ? settings.runtimePath : fs::path();
+    if (!chosen.empty()) return fs::is_regular_file(chosen, ec) ? chosen : fs::path();
     const fs::path dir = executableDir();
     if (dir.empty()) return {};
     // Next to the launcher, or in bin/ below it (the Linux package's top-level "FSW Launcher" copy).
-    for (const fs::path& candidate : { dir / executableName("fsw"), dir / "bin" / executableName("fsw") })
-        if (fs::is_regular_file(candidate, ec)) return candidate;
+    for (const fs::path& candidate : { dir / executableName(name), dir / "bin" / executableName(name) })
+        if (fs::is_regular_file(candidate, ec)) {
+#ifdef __APPLE__
+            // An update that 0.1.3 or an older launcher put in place made only the programs it knew executable.
+            fs::permissions(candidate, fs::perms::owner_exec, fs::perm_options::add, ec);
+#endif
+            return candidate;
+        }
     return {};
 }
+}  // namespace
+fs::path findRuntime(const LauncherSettings& settings) { return runtime(settings.runtimePath, "fsw"); }
+fs::path findThRuntime(const LauncherSettings& settings) { return runtime(settings.thRuntimePath, "fswth"); }
 }  // namespace fsw::launcher

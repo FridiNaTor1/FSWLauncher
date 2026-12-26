@@ -1,4 +1,5 @@
 #include "render/draw_state.h"
+#include "render/mesh_uniforms.h"
 
 #include <algorithm>
 #include <cmath>
@@ -54,6 +55,28 @@ uint32_t LowestPixelAlpha(bool textured, bool combine, TexFunc func, bool texAlp
     case TexFunc::Highlight: return std::min<uint32_t>(255, colour + texel);
     default: return texel;
     }
+}
+
+uint32_t LowestMeshAlpha(std::span<const MeshUniforms> rows, int32_t layer, uint32_t vertex) {
+    uint32_t low = rows.empty() ? 0 : 255;
+    for (const MeshUniforms& m : rows) {
+        const int32_t pass = layer ? layer : m.mode[1], flags = m.mode[2];
+        const bool lightOnly = flags & kMeshLightOnly, added = (flags & kMeshAdditive) && !(flags & kMeshUnlit);
+        uint32_t alpha = vertex;
+        bool material = true;
+        if ((flags & kMeshEnv) && pass == 1) alpha = 128, material = false;
+        else if (m.mode[0] == kMeshLit) alpha = lightOnly ? 128 : added ? std::min(vertex, 128u) : vertex;
+        else if (m.mode[0] == kMeshDual) alpha = lightOnly ? 128 : vertex;
+        else if (m.mode[0] == kMeshLightmap) material = pass != 2;
+        else return 0;  // shadow volumes: no colour
+        if (material) {
+            const float scale = m.material[3];
+            if (!(scale > 0 && scale * 255 < 256)) return 0;  // (above, the program keeps the low eight bits)
+            alpha = uint32_t(float(alpha) * scale);
+        }
+        low = std::min(low, alpha);
+    }
+    return low;
 }
 
 AlphaTestPlan PlanAlphaTest(CompareOp test, AlphaFail failMode, bool zWrite, bool writeAlpha) {

@@ -77,6 +77,7 @@ public:
     double FrameRate() const;
     // MPEG-2 picture starts in demuxed order, including those split across PES packets.
     size_t PictureCount() const;
+    const std::vector<uint8_t>& Video() const { return m_video; }
     size_t VideoBytes() const { return m_video.size(); }
     size_t AudioBytes() const { return m_audioData.size(); }
     int VideoPackets() const { return m_videoPackets; }

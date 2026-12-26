@@ -14,11 +14,11 @@ constexpr size_t kHeaderSize = 0x800;
 constexpr size_t kTextureSize = 0x20, kSurfaceSize = 0xc0, kFontSize = 0x1990;
 }  // namespace
 
-bool PakView::Load(std::vector<uint8_t> pak) {
+bool PakView::Load(FileBytes pak) {
     m_surfaceNames.clear();
     m_pc.reset();
     m_pak = std::move(pak);
-    std::vector<uint8_t>().swap(m_texBlock);
+    FileBytes().swap(m_texBlock);
     m_main = m_tex = nullptr;
     m_mainSize = m_texSize = 0;
     if (m_pak.size() < kHeaderSize) {
@@ -52,10 +52,10 @@ bool PakView::Load(std::vector<uint8_t> pak) {
     return true;
 }
 
-bool PakView::LoadPcBorrowedHead(std::span<const uint8_t> head, std::vector<uint8_t> textures) {
+bool PakView::LoadPcBorrowedHead(std::span<const uint8_t> head, FileBytes textures) {
     m_surfaceNames.clear();
     m_pc.reset();
-    std::vector<uint8_t>().swap(m_pak);
+    FileBytes().swap(m_pak);
     m_texBlock = std::move(textures);
     m_main = m_tex = nullptr;
     m_mainSize = m_texSize = 0;
@@ -89,7 +89,7 @@ void PakView::ReleaseTextureBlock() {
     m_pc->releaseTextures();
     m_tex = nullptr;
     m_texSize = 0;
-    std::vector<uint8_t>().swap(m_texBlock);
+    FileBytes().swap(m_texBlock);
 }
 
 uint32_t PakView::Header(int offset) const {
@@ -145,8 +145,8 @@ void PakView::KeepSurfaceNames() {
     m_pc.reset();
     m_main = m_tex = nullptr;
     m_mainSize = m_texSize = 0;
-    std::vector<uint8_t>().swap(m_pak);
-    std::vector<uint8_t>().swap(m_texBlock);
+    FileBytes().swap(m_pak);
+    FileBytes().swap(m_texBlock);
 }
 
 int PakView::FindSurfaceById(uint32_t id) const {
@@ -223,8 +223,8 @@ bool PakView::FindMemFile(const char* name, const uint8_t** data, size_t* size) 
     return false;
 }
 
-std::vector<uint8_t> ReadFSWFile(const char* path) {
-    std::vector<uint8_t> out;
+FileBytes ReadFSWFile(const char* path) {
+    FileBytes out;
     FSWFILE f;
     if (!f.Open(path, "rb")) return out;
     const int size = f.GetFileSize();

@@ -19,7 +19,12 @@ inline bool upnpEnabled = true;
 // the client trusts the first key a server shows and remembers it per host in knownServers (a file; empty: for
 // this run only).
 inline constexpr std::string_view defaultKey = "91637235837841213b65b94e76d411032441761c6834c24c208fd2a3dfba8a0e";
-inline std::string serverKey;
+// A second key of the public server, as good as the first: with only one, a key that is lost or stolen would lock every
+// released game out. The owner makes it at the release of 0.5.0 and keeps its secret half offline; only the public half
+// goes here (WarriorSpy, docs/DEPLOY.md "Security"). Empty: there is none yet.
+inline constexpr std::string_view spareKey = "";
+static_assert(spareKey.empty() || spareKey.size() == 64);
+inline std::string serverKey;  // for a development server; two keys with a comma between them for both places
 inline std::filesystem::path knownServers;
 inline constexpr std::string_view title = "fswps2pal";
 // Public WarriorSpy protocol constant, independent of the installed game.
@@ -43,5 +48,6 @@ private:
     unsigned sends = 0;
 };
 
-Availability available(std::string_view address = host, std::string_view game = title);
+Availability available(std::string_view address = host, std::string_view game = title,
+                       unsigned short at = port(Service::Master));
 }

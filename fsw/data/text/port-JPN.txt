@@ -34,8 +34,16 @@ menu.warnings.FormatFailedB	セーブデータのリセットを再試行しま�
 menu.Globals.DontTurnOffConsole	ゲームを終了したり電源を切ったりしないでください
 menu.ingame.loseoption2	ミッション失敗！ {OK} でミッションをやり直してください
 menu.ingame.loseoption3	ミッション失敗！ {OK} で最後のセーブポイントからロードしてください
+menu.ingame.loseoption@touch	ミッション失敗！ 画面をタッチしてミッションをやり直してください
+menu.ingame.loseoption2@touch	ミッション失敗！ 画面をタッチしてミッションをやり直してください
+menu.ingame.loseoption3@touch	ミッション失敗！ 画面をタッチして最後のセーブポイントからロードしてください
+menu.ingame.loseoption@hands	ミッション失敗！ 親指と人さし指をつけてミッションをやり直してください
+menu.ingame.loseoption2@hands	ミッション失敗！ 親指と人さし指をつけてミッションをやり直してください
+menu.ingame.loseoption3@hands	ミッション失敗！ 親指と人さし指をつけて最後のセーブポイントからロードしてください
 menu.Intro.StartMenu.PressStartBegin	{START} を押してください
 menu.Intro.StartMenu.PressStartBegin@touch	画面をタッチしてください
+menu.Intro.StartMenu.PressStartBegin@vr	トリガーを引いてください
+menu.Intro.StartMenu.PressStartBegin@hands	親指と人さし指をつけてください
 menu.Profile.NoMore	セーブデータ用の空き容量 (%1KB) が足りないため、プロフィールは 1 つしか保存できません。今新しいプロフィールを作成すると、現在のプロフィールは失われます
 menu.Shell.Memcard.Checking	セーブデータを確認しています
 menu.warnings.Autosave	Full Spectrum Warrior はオートセーブ機能を使用しています。セーブアイコンの表示中はゲームを終了したり電源を切ったりしないでください
@@ -74,7 +82,7 @@ menu.xboxLive.General.XboxLive	オンライン
 menu.XBoxLive.XBoxLiveLogin.LogonLiveMenu.XBoxLive	WarriorSpy アカウント
 menu.XBoxLive.XBoxLiveLogin.ConfirmAcctCreationMenu.CreateNewAccount	新規アカウントの作成
 menu.XBoxLive.XBoxLiveLogin.AuthenticatingProcess.ConnectingXboxLive	接続しています... しばらくお待ちください
-menu.Shell.Options.ControlsMenu.ViewController	操作方法を見る
+menu.Shell.Options.ControlsMenu.ViewController	操作の説明
 port.button.cross	×ボタン
 port.button.circle	○ボタン
 port.button.square	□ボタン
@@ -83,6 +91,30 @@ port.key.enter	Enter キー
 port.key.escape	Esc キー
 menu.port.adhoc.Unavailable	アドホックモードを開始できませんでした。Wi-Fiがオンで機内モードがオフになっていることを確認して、もう一度お試しください。
 menu.port.friends.SignIn	フレンドリストを使うには、アカウントでWarriorSpyにサインインしてください。
+menu.port.friends.NewInvite	%1からゲームに招待されました。
+menu.port.friends.NewRequest	%1からフレンドリクエストが届きました。
+menu.port.friends.WhereMenu	マルチプレイ、オンライン、フレンドリスト
+menu.port.friends.WherePause	{START}: フレンドリスト
+menu.port.friends.WherePause@touch	ポーズメニュー: フレンドリスト
+menu.port.accounts.Title	アカウント
+menu.port.accounts.Header	アカウント
+menu.port.accounts.Add	アカウントを追加
+menu.port.accounts.New	新しいアカウント
+menu.port.accounts.AutomaticOn	自動サインイン: オン
+menu.port.accounts.AutomaticOff	自動サインイン: オフ
+menu.port.accounts.Remove	削除
+menu.port.accounts.ConfirmRemove	この機器から%1を削除しますか？アカウント自体は残ります。
+menu.port.accounts.SignedIn	サインイン中
+menu.port.accounts.LastUsed	前回使用
+menu.port.accounts.NeedsPassword	パスワードが必要
+menu.port.accounts.As	%1でサインイン中
+menu.port.accounts.SigningIn	%1でサインインしています...
+menu.port.accounts.NoServer	WarriorSpyに接続できません。再試行します...
+menu.port.accounts.Password	%1のパスワードをもう一度入力してください。
+menu.port.accounts.InUse	%1は別の機器で使用中です。
+menu.port.accounts.Elsewhere	%1はこの機器で再びサインインしました。
+menu.port.accounts.Update	オンラインでプレイするにはゲームを更新してください。
+menu.port.accounts.Unreachable	アカウントを読み込めません。消えてはいません。
 menu.port.adhoc.Lost	アドホック接続が切断されました。
 menu.port.adhoc.NoAnswer	ホストから応答がありません。両方の本体を近づけて、もう一度お試しください。
 menu.port.adhoc.Full	このゲームにはもう参加できません。
@@ -134,14 +166,15 @@ port.key.wheelup	マウスホイール（上）
 port.key.wheeldown	マウスホイール（下）
 port.key.space	スペース
 # Lesson objectives and hints that name buttons
-script.training1_0.L1_OBJ_FaceEast	{RS} で視点を東に向けます。{A} を押すとアルファの向きが変わります
-script.training1_0.L1_OBJ_Short_FaceEast	東を向いて {A} を押します
-script.training1_0.L1_OBJ_FaceNorth	{RS} で視点を北に向けます。{A} を押すとアルファの向きが変わります
-script.training1_0.L1_OBJ_Short_FaceNorth	北を向いて {A} を押します
-script.training1_0.L1_OBJ_FaceWest	{RS} で視点を西に向けます。{A} を押すとアルファの向きが変わります
-script.training1_0.L1_OBJ_Short_FaceWest	西を向いて {A} を押します
-script.training1_0.L1_OBJ_FaceSouth	{RS} で視点を南に向けます。{A} を押すとアルファの向きが変わります
-script.training1_0.L1_OBJ_Short_FaceSouth	南を向いて {A} を押します
+script.training1_0.L1_OBJ_FaceEast	{RS} で視点を東に向けます。{FACE} を押すとアルファの向きが変わります
+script.training1_0.L1_OBJ_Short_FaceEast	東を向いて {FACE} を押します
+script.training1_0.L1_OBJ_FaceNorth	{RS} で視点を北に向けます。{FACE} を押すとアルファの向きが変わります
+script.training1_0.L1_OBJ_Short_FaceNorth	北を向いて {FACE} を押します
+script.training1_0.L1_OBJ_FaceWest	{RS} で視点を西に向けます。{FACE} を押すとアルファの向きが変わります
+script.training1_0.L1_OBJ_Short_FaceWest	西を向いて {FACE} を押します
+script.training1_0.L1_OBJ_FaceSouth	{RS} で視点を南に向けます。{FACE} を押すとアルファの向きが変わります
+script.training1_0.L1_OBJ_Short_FaceSouth	南を向いて {FACE} を押します
+script.training1_0.L1_OBJ_WP@kbm	アルファを目標地点に移動させます。開けた場所ではくさび形の隊形をとります。{FACING} を押してマウスを動かすと、到着後の向きを選べます
 script.training1_0.L1_OBJ_MoveCancel	アルファを目標地点に移動させますが、到着する前に {B} で移動をキャンセルします
 script.training1_0.L1_OBJ_Short_MoveCancel	アルファを移動させますが、途中 {B} で移動をキャンセルします
 script.training1_1.L2_OBJ_FireSector	{X} を押してから、{LS} でターゲットサークルを敵に合わせます。{A} を押して命令を確定します
@@ -185,6 +218,7 @@ menu.port.cloud.Downloaded	プロフィール %1 をWarriorSpyからダウンロ
 menu.port.cloud.Empty	このアカウントのプロフィールはWarriorSpyにセーブされていません。
 menu.port.cloud.Denied	ユーザー名またはパスワードが違います。
 menu.port.online.PasswordLength	パスワードの文字数が足りません。パスワードは8から16文字で入力してください。
+menu.port.online.NameRule	新しい名前は3から16文字のアルファベットと数字で、最初はアルファベットにしてください。
 menu.port.online.ShowPassword	パスワードを表示
 menu.port.online.HidePassword	パスワードを隠す
 menu.port.cloud.Limited	リクエストが多すぎます。しばらく待ってからもう一度お試しください。
@@ -195,5 +229,193 @@ menu.port.cloud.Failed	プロフィールを転送できませんでした。ネ
 menu.port.cloud.Damaged	WarriorSpyのプロフィールが壊れているため、インストールされませんでした。
 menu.port.cloud.NoRoom	これ以上プロフィールを作成できません。プロフィールを削除してもう一度お試しください。
 menu.port.replay.Full	このプロフィールにはこれ以上リプレイをセーブできません。リプレイを削除するか、同じ名前のリプレイに上書きしてください。
+menu.port.NoMemory	このレベルに必要なメモリが足りなかったため、メニューに戻りました。セーブデータはそのまま残っています。
 # the Online menu's Discord screen (ui/discord_menu.h): Open Link failed
 port.discord.openFailed	リンクを開けませんでした。
+# Options > Controls: the two mapping tables (ui/bind_menu.h), and the names of the keys there
+menu.port.bind.titlekeys	キーボードとマウス
+menu.port.bind.titlepad	コントローラー
+menu.port.bind.command	操作
+menu.port.bind.key	キー %1
+menu.port.bind.group.mouse	マウス
+menu.port.bind.group.team	チーム
+menu.port.bind.group.weapons	武器
+menu.port.bind.group.radio	マップと無線
+menu.port.bind.group.menus	メニュー
+menu.port.bind.cameraspeed	視点の感度
+menu.port.bind.cursorspeed	カーソルの感度
+menu.port.bind.invert	マウス上下の反転
+menu.port.bind.useprofile	プロフィールの設定
+menu.port.bind.ar	マシンガン兵
+menu.port.bind.viewup	視点 上
+menu.port.bind.viewdown	視点 下
+menu.port.bind.viewleft	視点 左
+menu.port.bind.viewright	視点 右
+menu.port.bind.zoomin	ズームイン
+menu.port.bind.zoomout	ズームアウト
+menu.port.bind.target	射撃カーソル
+menu.port.bind.formation	隊形の向き
+menu.port.bind.select	SELECT
+menu.port.bind.clear	解除
+menu.port.bind.defaults	初期設定
+menu.port.bind.waiting	入力...
+menu.port.bind.presskey	%1: キーかマウスボタンを押してください。
+menu.port.bind.pressbutton	%1: コントローラーのボタンを押してください。
+menu.port.bind.timeout	%1秒後に中止します
+menu.port.bind.hintkeys	変更するキーを選んでください。
+menu.port.bind.hintpad	変更するボタンを選んでください。
+menu.port.bind.hintvalue	左右で設定を変更します。
+menu.port.bind.taken	%1は「%2」に割り当てられていました。
+menu.port.bind.now	「%1」は%2になりました。
+menu.port.bind.nokey	「%1」にはキーがありません。
+menu.port.bind.shared	%1は「%2」にも割り当てられています。
+menu.port.bind.cleared	「%1」のキーを解除しました。
+menu.port.bind.restored	初期設定に戻しました。
+menu.port.bind.resetkeys	キーとマウスの設定を初期設定に戻しますか？
+menu.port.bind.resetpad1	プレイヤー1のボタンを初期設定に戻しますか？
+menu.port.bind.resetpad2	プレイヤー2のボタンを初期設定に戻しますか？
+menu.port.key.LMOUSE	マウス左
+menu.port.key.MMOUSE	マウス中
+menu.port.key.RMOUSE	マウス右
+menu.port.key.mouse	マウス%1
+menu.port.key.WHEELUP	ホイール上
+menu.port.key.WHEELDOWN	ホイール下
+menu.port.key.short.left	左
+menu.port.key.short.middle	中
+menu.port.key.short.right	右
+menu.port.key.short.up	上
+menu.port.key.short.down	下
+menu.port.key.SPACE	スペース
+menu.port.key.ENTER	Enter
+menu.port.key.LSHIFT	左Shift
+menu.port.key.RSHIFT	右Shift
+menu.port.key.LCTRL	左Ctrl
+menu.port.key.RCTRL	右Ctrl
+menu.port.key.LALT	左Alt
+menu.port.key.RALT	右Alt
+menu.port.key.INSERT	Insert
+menu.port.key.DEL	Delete
+menu.port.key.HOME	Home
+menu.port.key.END	End
+menu.port.key.PAGEUP	Page Up
+menu.port.key.PAGEDOWN	Page Down
+menu.port.key.CAPSLOCK	Caps Lock
+menu.port.key.UP	上キー
+menu.port.key.DOWN	下キー
+menu.port.key.LEFT	左キー
+menu.port.key.RIGHT	右キー
+menu.port.key.num	テンキー%1
+# The touch screen's hints in the lessons (ui/touch_hints.h). [NAME]: the picture of a button without letters
+touch.hint.move	MOVE をタップしてチームを移動
+touch.hint.place	マーカーに指を置く
+touch.hint.edge	指を画面の端までドラッグして視点を回す
+touch.hint.drag	ここからマーカーまで指をドラッグ
+touch.hint.way	障害物があります。先にここまで指をドラッグ
+touch.hint.go	GO をタップして命令
+touch.hint.bound	GO/BOUND を長押しで二人ずつ前進
+touch.hint.aim	AIM をタップして射撃区域を設定
+touch.hint.sight	スワイプして照準を目標に合わせる
+touch.hint.fire	[FIRE] をタップして命令
+touch.hint.suppress	[FIRE] を長押しで制圧射撃
+touch.hint.face	[FACE] をタップしてチームをこの方向に向ける
+touch.hint.facingoff	もう一度 [FACING] をタップしてカーソルを置く
+touch.hint.look	スワイプしてその方向を見る
+touch.hint.zoom	[ZOOM] をタップしてズーム
+touch.hint.zoomoff	もう一度 [ZOOM] をタップして元の視点に戻る
+touch.hint.soldier	[SOLDIER] をタップして兵士の視点で見る
+touch.hint.soldieroff	もう一度 [SOLDIER] をタップしてチームに戻る
+touch.hint.gps	GPS をタップ
+touch.hint.gpsoff	[BACK] をタップして GPS をしまう
+touch.hint.page	OBJ をタップして目標を見る
+touch.hint.report	[REPORT] をタップして報告
+touch.hint.team	[TEAM] をタップしてもう一方のチームへ
+touch.hint.third	[TEAM] を長押しで第三のチームへ
+touch.hint.stop	[STOP] をタップして命令を取り消す
+touch.hint.cover	[STOP] を長押しでチームが遮蔽物に入る
+touch.hint.specials	SPECIALS をタップ
+touch.hint.man	ここをタップしてこの兵士を選ぶ
+touch.hint.frag	ここをタップして破片手榴弾を選ぶ
+touch.hint.smoke	ここをタップして発煙手榴弾を選ぶ
+touch.hint.launcher	ここをタップしてグレネードランチャーを選ぶ
+touch.hint.support	ここをタップして支援を要請
+touch.hint.aimitem	スワイプして狙う
+touch.hint.throw	[THROW] をタップして投げる
+touch.hint.launch	FIRE をタップしてグレネードを発射
+touch.hint.call	FIRE をタップして攻撃を要請
+touch.hint.back	先に [BACK] をタップ
+# Lesson text on the touch screen: the buttons' own names
+script.training1_0.L1_OBJ_FaceEast@touch	スワイプしてカメラを東に向け、アルファをその方向に向ける。
+script.training1_0.L1_OBJ_Short_FaceEast@touch	アルファを東に向ける。
+script.training1_0.L1_OBJ_FaceNorth@touch	スワイプしてカメラを北に向け、アルファをその方向に向ける。
+script.training1_0.L1_OBJ_Short_FaceNorth@touch	アルファを北に向ける。
+script.training1_0.L1_OBJ_FaceWest@touch	スワイプしてカメラを西に向け、アルファをその方向に向ける。
+script.training1_0.L1_OBJ_Short_FaceWest@touch	アルファを西に向ける。
+script.training1_0.L1_OBJ_FaceSouth@touch	スワイプしてカメラを南に向け、アルファをその方向に向ける。
+script.training1_0.L1_OBJ_Short_FaceSouth@touch	アルファを南に向ける。
+script.training1_0.L1_OBJ_MoveCancel@touch	アルファを目標へ移動。到着前に命令を取り消す。
+script.training1_0.L1_OBJ_Short_MoveCancel@touch	アルファを移動し、命令を取り消す。
+script.training1_1.L2_OBJ_FireSector@touch	AIM をタップし、スワイプでカーソルを OPFOR に合わせ、射撃ボタンをタップして命令を確定。
+script.training1_3.L4_OBJ_BoundWall@touch	ブラボーを交互躍進で目標へ。場所に指を置き、GO/BOUND を長押し。射撃区域を南に設定して射撃ボタンをタップ。
+script.training1_3.L4_OBJ_BoundCorner@touch	アルファを交互躍進で目標へ。場所に指を置き、GO/BOUND を長押し。射撃区域を西に設定して射撃ボタンをタップ。
+script.training1_3.L4_OBJ_FireSectorEast@touch	東を射撃区域に設定。AIM をタップし、スワイプで区域を動かし、射撃ボタンをタップして確定。
+script.training1_3.L4_OBJ_FireSector@touch	北を射撃区域に設定。AIM をタップし、スワイプで区域を動かし、射撃ボタンをタップして確定。
+script.training1_3.L4_OBJ_Suppress@touch	射撃区域を OPFOR に合わせ、射撃ボタンを長押しして制圧。
+script.training1_4.L5_OBJ_Mortar@touch	装甲車両に迫撃砲を要請。SPECIALS と十字の上をタップし、装甲車両に指を置いて FIRE をタップ。
+script.trainingAll.OBJ_ZoomHere@touch	目標マーカーの場所をズームする。
+0x75f92a91@touch	ブラボーの目標に指を置き、GO/BOUND を長押し。射撃区域を目標に合わせ、射撃ボタンを長押し。
+0x80b1b352@touch	AIM をタップして射撃区域カーソルを表示。
+0xb2a18a2f@touch	負傷兵を運ぶチームを CASEVAC へ移動。画面右下に十字アイコンが出たら GO をタップ。
+0xfafee1cc@touch	スワイプでぼやけた場所を狙い、大きなボタンをタップ。
+0xbb26e6b2@touch	まず兵士の視点に切り替える。
+0x1e65f063@touch	スワイプして角の向こうを見渡し\n敵を探す。
+0xafebfa3e@touch	スワイプして角の \n向こうを見る。
+0x204e90c4@touch	GPS をタップするとミニマップを表示。\nOBJ で地図と任務目標を切り替える。
+0xfd2ec9bc@touch	無線機の赤いランプが点滅したら、\n無線機をタップして報告し、新しい命令を受ける。
+0x77345530@touch	次に十字の兵士の位置をタップ。
+code.info.pressAndHoldA@touch	ボタンを長押ししてください
+code.info.pressAndHoldB@touch	ボタンを長押ししてください
+code.info.pressAndHoldY@touch	ボタンを長押ししてください
+code.info.pressAndHoldX@touch	SPECIALS をタップしてください
+# Lesson text for bare hands in the headset: the signs
+script.training1_0.L1_OBJ_FaceEast@hands	東を見て、手を平らにして腕をそちらへのばす。アルファが向きを変えるまで保つ。
+script.training1_0.L1_OBJ_Short_FaceEast@hands	東を見て、腕をそちらへのばす。
+script.training1_0.L1_OBJ_FaceNorth@hands	北を見て、手を平らにして腕をそちらへのばす。アルファが向きを変えるまで保つ。
+script.training1_0.L1_OBJ_Short_FaceNorth@hands	北を見て、腕をそちらへのばす。
+script.training1_0.L1_OBJ_FaceWest@hands	西を見て、手を平らにして腕をそちらへのばす。アルファが向きを変えるまで保つ。
+script.training1_0.L1_OBJ_Short_FaceWest@hands	西を見て、腕をそちらへのばす。
+script.training1_0.L1_OBJ_FaceSouth@hands	南を見て、手を平らにして腕をそちらへのばす。アルファが向きを変えるまで保つ。
+script.training1_0.L1_OBJ_Short_FaceSouth@hands	南を見て、腕をそちらへのばす。
+script.training1_0.L1_OBJ_MoveCancel@hands	アルファを目標へ送る。到着前に開いた手を上げて止める。
+script.training1_0.L1_OBJ_Short_MoveCancel@hands	アルファを送り、開いた手を上げて止める。
+script.training1_1.L2_OBJ_FireSector@hands	OPFOR を指さしてつまみ、腕を水平にのばして左右に振り、射撃を命じる。
+script.training1_0.L1_OBJ_ZoomSniper@hands	目標マーカーをたどって狙撃兵を見つけ、バイノキュラーを胸から目に上げて見る。ヒント:屋根の上にいるかもしれない!
+script.training1_0.L1_OBJ_Short_ZoomSniper@hands	狙撃兵を見つけ、バイノキュラーを目に上げる。
+script.training1_0.L1_OBJ_WPCorner@hands	アルファを角の目標へ送る。隊形の円を正確に合わせ、その場所の上に出る角のアイコンを確かめる。
+script.training1_0.L1_OBJ_CornerIcon@hands	角を指さし、その場所の上に出る角のアイコンを確かめる。
+script.training1_0.L1_OBJ_Short_CornerIcon@hands	角を指さし、その場所の上に出る角のアイコンを確かめる。
+script.trainingAll.OBJ_ZoomHere@hands	バイノキュラーを胸から目に上げ、目標マーカーを見る。
+script.trainingAll.OBJ_Short_ZoomHere@hands	バイノキュラーで目標マーカーを見る。
+0x80b1b352@hands	OPFOR を指さしてつまむ。
+0xbb26e6b2@hands	まず手首の ONE に触れる。
+0x1e65f063@hands	頭を回して角の向こうを見渡し\n敵を探す。
+0xafebfa3e@hands	頭を回して角の \n向こうを見る。
+0x204e90c4@hands	左ポケットの GPS をつかんで上げる。\nPAGE で地図と任務目標を切り替える。
+0xfd2ec9bc@hands	無線機の赤いランプが点滅したら、\n左のこぶしを耳に当てて報告し、新しい命令を受ける。
+0x77345530@hands	次に手首の兵士のキーに触れる。
+code.info.pressAndHoldB@hands	腕を横に高く上げ、振り下ろしてください
+# Controls > View Controls on the touch screen
+menu.port.touchhints	タッチのヒント
+touch.page.look	ドラッグ: 見回す
+touch.page.move	移動、次に指を置く
+touch.page.go	前進 (長押し: 交互躍進)
+touch.page.aim	射撃区域
+touch.page.fire	射撃 (長押し: 制圧)
+touch.page.specials	手榴弾、支援
+touch.page.stop	停止 (長押し: 遮蔽)
+touch.page.team	別のチーム (長押し: 第三)
+touch.page.face	チームの向き
+touch.page.soldier	兵士の視点 オン / オフ
+touch.page.zoom	ズーム オン / オフ
+touch.page.gps	GPS マップ
+touch.page.report	報告
+page.shaders	シェーダーを準備しています

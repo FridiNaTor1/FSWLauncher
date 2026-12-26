@@ -6,6 +6,8 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "assets/trace.h"
+#include "dev_switch.h"
 #include "effects/particles.h"
 #include "script/script_manager.h"
 #include "effects/projector.h"
@@ -190,6 +192,7 @@ void BulletStreak::Render(scene::Scene& scene, render::DisplayList& list, scene:
     scene::ImmediateVertex v[2];
     Line(&v[0].pos, &v[1].pos, &v[0].colour, &v[1].colour);
     // WorldCLine with ZeroVideo::SetMatrices(identity)
+    const render::MovingScope moving(list, m_which);
     scene.RenderLineList(v, 2, false, list, st);
 }
 
@@ -223,15 +226,16 @@ static void DamageSoldiers(const Explosion& effect) {
             if (game::CPhysicsManager::TraceLineNoDyn(from, head, &hit, &normal, false)) continue;
         }
 
-        // BulletHit 0x1395f8, flags 9 or 8, no shooter. Consume the
-        // body-part draw even when the result has no effect on the fall.
+        // BulletHit 0x1395f8, flags 9 or 8, no shooter: the body part's draw also when it has no effect on
+        // the fall, and blood away from the camera.
         auto& random = *CRandomManager::Get()->GetAIRand();
         using Rules = game::CRulesManager;
         const bool down = fraction < .25f || actor->side == 1 || actor->GetFeetPos().y > 3;
         const int damage = down ? (actor->side == 0 ? 4 : 6)
                                 : Rules::Get()->ChooseWound(*actor, nullptr, Rules::CurrentDifficulty(), random);
-        Rules::ChooseBodyPart(damage, random);
+        const int part = Rules::ChooseBodyPart(damage, random);
         actor->QueueDamageState(damage, nullptr, 2);
+        game::CWeapon::Bleed(*actor, part, damage);
     }
 }
 
@@ -272,7 +276,7 @@ void EffectsManager::DestroyObjects(const Vec3& pos, float radius, float scale) 
             game::CPhysicsManager::TraceLineNoDyn(pos + Vec3{0, .5f, 0}, target, &hit, &normal, false)) continue;
         prop->TakeHit(int(scale * 100), pos);
         // dev only: FSW_DEV_WINDOWS=1 logs each object the explosion reaches
-        static const bool trace = [] { const char* e = std::getenv("FSW_DEV_WINDOWS"); return e && *e == '1'; }();
+        static const bool trace = [] { const char* e = fsw::DevSwitch("FSW_DEV_WINDOWS"); return e && *e == '1'; }();
         if (trace) {
             const char* name = InvertCRC(prop->world->NodeAt(prop->node).nameCrc);
             MMI::BootLog("DestroyObjects: %s health %d / %d", name ? name : "?", prop->health, prop->maxHealth);
@@ -494,7 +498,7 @@ void BloodSplash::PrepareRender() {
                        s.distance, size * s.spread + 0.1f);
         }
     }
-    if (m_objectWorld && time < (kill ? 1.5f : 1.0f) && 0.24f < time - m_lastDrop) {
+    if (DropDue()) {
         m_lastDrop = time;
         float size = random->GetRandFloat() * 0.15f + 0.1f;
         if (!kill) size *= random->GetRandFloat() * 0.15f + 0.2f;
@@ -621,6 +625,7 @@ void EffectsManager::CreateScorchMark(int node, const Vec3& hit, const Vec3& nor
     sm.node = node;
     sm.decal = decal;
     sm.time = 5.0f;
+    sm.which = node >= 0 ? render::newThing() : 0;
     // a random direction r; d = normalize(r - n); t = d without its normal part; c = n x normalize(t), made
     // orthogonal to the normalised n again; rows n, c x n, c, hit
     const float rx = rnd->GetRandFloat(), ry = rnd->GetRandFloat(), rz = rnd->GetRandFloat();
@@ -698,6 +703,7 @@ void EffectsManager::RenderBuffered(scene::Scene& scene, const Mat4& camera) {
             return scene.AxisAlignedBoxVisible(centre, halfExtent);
         });
     }
+    if (!scene.Drawing() && scene::undrawnUpkeep && !assettrace::Enabled()) return;
     // the scorch marks: ZeroVideo +0x127 = (fading ? time / 5 : 1) x 255 (the RGB bytes as they are: white), the
     // decal's RenderDynamic(matrix, 0); on an object only while it is neither hidden nor culled, x its world matrix
     for (const Scorchmark& sm : m_scorch) {
@@ -707,13 +713,17 @@ void EffectsManager::RenderBuffered(scene::Scene& scene, const Mat4& camera) {
         if (sm.node < 0) {
             scene.SubmitDynamic(sm.decal, sm.matrix, colour, 0);
         } else if (size_t(sm.node) < scene.nodes.size() && (scene.nodes[size_t(sm.node)].flags & (2 | 9)) == 0) {
-            scene.SubmitDynamic(sm.decal, scene::Mul(sm.matrix, scene.World(sm.node)), colour, 0);
+            scene.SubmitDynamic(sm.decal, scene::Mul(sm.matrix, scene.World(sm.node)), colour, 0, sm.which);
         }
     }
     // the shell cases (CShellCase::Render): alpha min(life, 1) x 255, the shell mesh's RenderDynamic(matrix, 0)
     if (m_shellMesh >= 0)
         for (const auto& s : m_shells)
-            scene.SubmitDynamic(m_shellMesh, s->matrix, uint32_t(s->Alpha()) << 24 | 0x00ffffffu, 0);
+            scene.SubmitDynamic(m_shellMesh, s->matrix, uint32_t(s->Alpha()) << 24 | 0x00ffffffu, 0, s->which);
+}
+
+bool EffectsManager::ReadsPoses() const {
+    return std::any_of(m_effects.begin(), m_effects.end(), [](const auto& e) { return e->ReadsPose(); });
 }
 
 void EffectsManager::Render(scene::Scene& scene, render::DisplayList& list, scene::RenderStats* st) {
@@ -721,7 +731,7 @@ void EffectsManager::Render(scene::Scene& scene, render::DisplayList& list, scen
     for (size_t i = 0; i < m_effects.size(); ++i) {
         // Preparing a blood splash can append projectors to the end of this list.
         Effect* effect = m_effects[i].get();
-        effect->PrepareRender();
+        if (scene.Drawing() || !scene::undrawnUpkeep || !effect->PreparesPicture()) effect->PrepareRender();
         if (scene.Drawing()) effect->Render(scene, list, st);
     }
     // CFly::RenderAll: UpdateSound, then (FSW.dll only, the "Visible flies" PC extra) the flies themselves
@@ -729,7 +739,7 @@ void EffectsManager::Render(scene::Scene& scene, render::DisplayList& list, scen
     if (scene.Drawing() && game::Options().visibleFlies) m_flies.Render(scene, list, st);
 }
 
-bool EffectsManager::FireGun(const Vec3& from, const Vec3& to, bool tracers, uint32_t item) {
+bool EffectsManager::FireGun(const Vec3& from, const Vec3& to, bool tracers, uint32_t item, const Vec3* muzzle, const Vec3* ahead) {
     if (tracers && CRandomManager::Get()->GetEffectsRand()->GetRandFloat() < 0.3f)
         m_effects.push_back(std::make_unique<BulletStreak>(from, to));
     if (Len(Sub(to, from)) < 0.01f) return false;
@@ -753,7 +763,14 @@ bool EffectsManager::FireGun(const Vec3& from, const Vec3& to, bool tracers, uin
     case 0xe1ff9411u /* RPK74 */: case 0xedc58ae7u: case 0xf361875du: fx = m_names[2]; break;
     default: break;
     }
-    if (visible && !visible(from, kUnitSphereRadius)) fx = 0;
+    if (muzzle) {
+        // (only the flash is somewhere else)
+        const Vec3 front = Norm(*ahead), side = Norm(scene::Cross(front, Vec3{0.0f, 1.0f, 0.0f}));
+        SetRow(&m, 0, front, 0.0f);
+        SetRow(&m, 1, scene::Cross(side, front), 0.0f);
+        SetRow(&m, 2, side, 0.0f);
+        SetRow(&m, 3, *muzzle, 1.0f);
+    } else if (visible && !visible(from, kUnitSphereRadius)) fx = 0;
     if (fx) {
         auto e = ParticleManager::Get()->CreateEffect(fx, m);
         if (e) {
@@ -860,7 +877,7 @@ void EffectsManager::BulletHit(const Vec3& from, const Vec3& hit, uint32_t item,
 
 void EffectsManager::HavokCollisionHit(uint32_t cue, const Vec3& pos, float velocity, float mass) {
     // dev only: FSW_DEV_IMPACTS=1 logs each call
-    static const bool trace = [] { const char* e = std::getenv("FSW_DEV_IMPACTS"); return e && *e == '1'; }();
+    static const bool trace = [] { const char* e = fsw::DevSwitch("FSW_DEV_IMPACTS"); return e && *e == '1'; }();
     if (trace)
         MMI::BootLog("impact: cue 0x%08x at %.2f %.2f %.2f speed %.2f mass %.1f", cue, double(pos.x), double(pos.y),
                      double(pos.z), double(velocity), double(mass));

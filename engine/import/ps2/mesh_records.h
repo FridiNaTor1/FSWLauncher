@@ -25,6 +25,8 @@
 // cached repeats, packet starts (vertex count, the 4-byte batch header) and ends (a reference to the batch's own
 // colour / UV codes in the record). The decoder walks them once: per vertex the bones and weights, the bind
 // position and normal (c * 8 / 120 - 1), the strip flag; the batch's colours / UVs from the referenced codes.
+// Ten Hammers' skins (`pieces`) have the parts that follow one bone as static packets of their own: a u16 count and
+// {u16 bone, u16 qwords} per part lie before the command bytes, the packets (their DMA tag first) before the vertices.
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -51,6 +53,6 @@ bool DecodeStaticRecord(const uint8_t* record, size_t limit, bool chain, const u
 // A skinned record (type 1): `vertices` = record + 0x14 (MESH+0x24), `commands` = after the vertex qwords (MESH+0x28)
 bool DecodeSkinnedRecord(const uint8_t* vertices, size_t vertexBytes, const uint8_t* commands, size_t commandBytes,
                          scene::MeshGeometry* geometry, scene::MeshColours* colours, std::string* error,
-                         MeshRecordStats* stats = nullptr);
+                         MeshRecordStats* stats = nullptr, bool pieces = false);
 
 }  // namespace fsw::import::ps2

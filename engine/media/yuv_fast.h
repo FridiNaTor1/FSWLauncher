@@ -1,5 +1,6 @@
 #pragma once
-// YuvFrameToRgba (the IPU colour conversion, IpuCsc) for the Vita's AVC movies, with the same bytes out.
+// YuvFrameToRgba (the IPU colour conversion, IpuCsc) for the Vita's menu panels and the check of its movies (the
+// movies themselves are converted by the texture unit), with the same bytes out.
 // Red only depends on (Y, Cr) and blue on (Y, Cb): two 64 KiB tables filled from IpuCsc itself. Green is IpuCsc's
 // value in integer thousandths, with its double arithmetic on exact halves. Exhaustively checked against IpuCsc
 // for every Y, Cb, Cr. The per-pixel double-precision call into ipu.cpp cost 54 ms per 640x480 picture on the

@@ -14,8 +14,9 @@
 
 namespace fsw::coop {
 // 1: the first co-op builds; 2: the ragdoll rest poses (team order 32); 3: the session tick rate in the load
-// barrier (guest's Loaded / host's Start, offset 20) and ",pv=" in the rooms.
-inline constexpr uint32_t protocolVersion = 3;
+// barrier (guest's Loaded / host's Start, offset 20) and ",pv=" in the rooms; 4: enemies walk through the cells a
+// script blocks against the teams (Pathfind).
+inline constexpr uint32_t protocolVersion = 4;
 
 // The VBlank rate a machine needs for an online mission: the Vita 30, other platforms none (0: their own rate).
 constexpr int NeededTickRate(bool vita) { return vita ? minTickRate : 0; }

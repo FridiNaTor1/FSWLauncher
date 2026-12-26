@@ -62,7 +62,8 @@ struct Bink::Decoder {
             avio_context_free(&io);
         }
     }
-    bool open(const std::filesystem::path& path, AVMediaType type, Member data = {}) {
+    // `track`: the sound track of a Bink movie with several (Xbox 5.1), -1 the only one.
+    bool open(const std::filesystem::path& path, AVMediaType type, Member data = {}, int track = -1) {
         if (data) {
             member = std::move(data);
             file = avformat_alloc_context();
@@ -77,13 +78,17 @@ struct Bink::Decoder {
             file->pb = io;
             file->flags |= AVFMT_FLAG_CUSTOM_IO;
         }
-        const bool xmv = member || path.extension() == ".stream";
+        const bool bink = member && member->size() >= 3 && !std::memcmp(member->data(), "BIK", 3);
+        const bool xmv = !bink && (member || path.extension() == ".stream");
         if (xmv) xmvPath = path;
         auto* input = av_find_input_format(xmv ? "xmv" : "bink");
         if (!packet || !image || !held || !input ||
             avformat_open_input(&file,path.string().c_str(),input,nullptr) < 0) return false;
         if (xmv && avformat_find_stream_info(file, nullptr) < 0) return false;
-        stream = av_find_best_stream(file,type,-1,-1,nullptr,0);
+        if (track < 0) stream = av_find_best_stream(file,type,-1,-1,nullptr,0);
+        else
+            for (unsigned i = 0, n = 0; i < file->nb_streams && stream < 0; ++i)
+                if (file->streams[i]->codecpar->codec_type == type && int(n++) == track) stream = int(i);
         if (stream < 0) return false;
         const auto* params = file->streams[stream]->codecpar;
         const auto video = xmv ? AV_CODEC_ID_WMV2 : AV_CODEC_ID_BINKVIDEO;
@@ -118,8 +123,9 @@ struct Bink::Decoder {
     }
     bool audio(std::vector<int16_t>& output) {
         AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
-        if (codec->sample_rate != 44100 || (codec->ch_layout.nb_channels != 2 &&
-            (xmvPath.empty() || codec->ch_layout.nb_channels != 6)) ||
+        const int channels = codec->ch_layout.nb_channels;
+        if (codec->sample_rate < 8000 || codec->sample_rate > 48000 ||
+            (xmvPath.empty() ? channels < 1 || channels > 2 : channels != 2 && channels != 6) ||
             swr_alloc_set_opts2(&resample,&stereo,AV_SAMPLE_FMT_S16,48000,&codec->ch_layout,codec->sample_fmt,
                                 codec->sample_rate,0,nullptr) < 0 || swr_init(resample) < 0) return false;
         for (;;) {
@@ -165,8 +171,26 @@ bool Bink::open(const std::filesystem::path& path, std::span<const uint8_t> embe
     pixels.resize(size_t(width)*height);
     pcm.clear();
     if (d->file->nb_streams > 1) {
-        Decoder audio;
-        if (!audio.open(path,AVMEDIA_TYPE_AUDIO,member) || !audio.audio(pcm)) return false;
+        const int tracks = xmv ? 1 : int(d->file->nb_streams) - 1;
+        if (tracks < 5) {
+            Decoder audio;
+            if (!audio.open(path,AVMEDIA_TYPE_AUDIO,member) || !audio.audio(pcm)) return false;
+        } else {
+            // The Xbox's 5.1 movies: track 0 front pair, 1 centre, 2 low frequencies, 3 rear pair, 4 the centre without
+            // strong language (CBinkDecoder::LoadFile gives each its mix bin). As stereo: the centre and the rear
+            // pair 3 dB down, no low frequency track (ITU-R BS.775). A mono track comes out at 0.707 on both sides
+            // already (swresample's centre).
+            std::vector<int32_t> mix;
+            for (const int track : {0, centreTrack == 4 ? 4 : 1, 3}) {
+                Decoder audio;
+                std::vector<int16_t> part;
+                if (!audio.open(path,AVMEDIA_TYPE_AUDIO,member,track) || !audio.audio(part)) return false;
+                if (mix.size() < part.size()) mix.resize(part.size());
+                for (size_t i = 0; i < part.size(); ++i) mix[i] += track == 3 ? part[i] * 23170 / 32768 : part[i];
+            }
+            pcm.resize(mix.size());
+            for (size_t i = 0; i < mix.size(); ++i) pcm[i] = int16_t(std::clamp(mix[i], -32768, 32767));
+        }
     }
     decoder = std::move(d);
     return true;

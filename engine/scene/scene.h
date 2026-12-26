@@ -34,6 +34,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "render/display_list.h"
@@ -43,8 +44,11 @@
 #include "scene/light_manager.h"
 #include "scene/material.h"
 #include "scene/mesh_data.h"
+#include "scene/occlusion.h"
 #include "scene/pass_state.h"
+#include "scene/shadow_floor.h"
 #include "scene/shadow_volume.h"
+#include "scene/shared_vector.h"
 #include "scene/viewport.h"
 
 namespace fsw::scene {
@@ -72,59 +76,59 @@ enum class PrimitiveKind : uint8_t {
 };
 
 struct XBoxMesh;
-struct Primitive {
+// The records below keep what a walk over the visible trees reads in their first 32 bytes, one cache line of the Vita:
+// its cores wait about 270 ns for each line that is not in the cache (notes/VITA.md, What the memory costs).
+struct alignas(32) Primitive {
     int material = -1;
     PrimitiveKind kind = PrimitiveKind::None;
+    // ZeroRenderDescriptor+0x14 bits 17..30: 3 and above = the primitive's own lighting set (UpdateLights gives one to
+    // static geometry a light reaches); ZeroVideo::Submit sets it back to 1 after each submission
+    uint16_t lighting = 1;
+    uint32_t descFlags = 0;           // ZeroRenderDescriptor+0xc (bit 0 ortho)
     std::shared_ptr<const MeshGeometry> geometry;
     std::shared_ptr<const MeshColours> colours;  // the mesh's own colours or the instance's colour stream
     std::shared_ptr<const ShadowVolumeGeometry> shadow;  // kind ShadowVolume
     std::shared_ptr<const XBoxMesh> xbox;                // kind Immediate
-    uint32_t descFlags = 0;           // ZeroRenderDescriptor+0xc (bit 0 ortho)
-    // ZeroRenderDescriptor+0x14 bits 17..30: 3 and above = the primitive's own lighting set (UpdateLights gives one to
-    // static geometry a light reaches); ZeroVideo::Submit sets it back to 1 after each submission
-    uint16_t lighting = 1;
-    std::string error;
+    std::string error;                // kind None
 };
 
-struct Mesh {
+struct alignas(32) Mesh {
     uint32_t flags = 0;  // ZeroMesh+0x1c (bit 0: shadow volume mesh -> bucket 2)
     std::vector<Primitive> prims;
     // ZeroSkinMesh (0x30): +0x20 bone list (in the pak: the bones' depth-first indices from the root of the mesh's
     // object, ZeroSkinMesh::PostProcess), +0x24 count, +0x28 the bind matrices (mesh world x inverse bone world)
     bool skin = false;
-    std::vector<int> boneIndex;
-    std::vector<Mat4> bind;
     // a ZeroPaletteMesh (the PC importer's SkinMeshPC; bind = identity): RenderSetup 0x104023c0 gives a hidden palette
     // object (SkinMatrices: flag 2 on it or above it) the null matrix, so its part of the mesh is not drawn
     bool palette = false;
+    std::vector<int> boneIndex;
+    SharedVector<Mat4> bind;
 };
 
-struct Node {
-    Mat4 local;
+struct alignas(32) Node {
     int parent = -1, child = -1, sibling = -1;
     int mesh = -1;
     uint32_t flags = 0;  // ZeroObject+0x1c: 2 hidden, 9 culled
     int distantNode = -1;
-    bool distantOnly = false;
     float detailAlpha = 1;  // refreshed for each view before submission
-    float dims[3] = {0, 0, 0}, radius = 0;  // +0x60..+0x6c
-    uint32_t nameCrc = 0;
     // a prop only the PC release's copy of the level has (fsw/game/pc_art.h): 1 scenery (drawn with Scene::pcProps),
     // 2 a gameplay prop the port's PS2 gameplay tables lack (never drawn)
     uint8_t pcOnly = 0;
+    bool distantOnly = false;
+    bool dirty = true;  // World() resolves `world`
+    Mat4 local;
+    Mat4 world;
+    // a ZeroSkinMesh instance: its bone objects (node indices; Scene::BindSkin from the mesh's boneIndex) and, when
+    // given (a capture of ZeroSkinMesh+0x2c), the skin matrices themselves
+    SharedVector<int> bones;
+    std::vector<Mat4> skinMatrices;
+    uint32_t nameCrc = 0;
+    float dims[3] = {0, 0, 0}, radius = 0;  // +0x60..+0x6c
     // the importer's object table (fsw BuildScene: 0 ZeroObject, 1 CGameObject 0xa0, 2 its 0xc0 kind, 3 CWindows, 4
     // CCSGLoc, 5 CCSGObject; a clone keeps its source's, as the class's copy constructor does) and, for tables 1..5,
     // CGameObject +0x90 / +0x92 (health, maximum)
-    uint8_t objectTable = 0;
     int16_t health = 0, maxHealth = 0;
-    Mat4 world;
-    // Zero until a frozen view first observes this resolved transform.
-    uint64_t worldRevision = 0;
-    bool dirty = true;
-    // a ZeroSkinMesh instance: its bone objects (node indices; Scene::BindSkin from the mesh's boneIndex) and, when
-    // given (a capture of ZeroSkinMesh+0x2c), the skin matrices themselves
-    std::vector<int> bones;
-    std::vector<Mat4> skinMatrices;
+    uint8_t objectTable = 0;
 };
 
 struct SceneMaterial {
@@ -138,6 +142,7 @@ struct SceneMaterial {
     // PC build draws base x environment at the reflection on top (FSW.dll PSH_T1_*_Env); the PS2 build draws nothing
     // of it. -1: none. Used when Scene::windowReflections is on.
     int envSurface = -1;
+    bool particle = false;  // CParticleManager's: the PC draws them with programs of their own (RenderImmediatePolygons)
 };
 
 // video+0x1e0 + i * 0x24: one lighting set (ZeroVideo::SubmitLighting / CSceneManager::UpdateLights)
@@ -204,19 +209,28 @@ inline bool indexedShadowVolumes = [] {
 // (Scene::Snapshot::stage) instead of after joining it ([vita] stage_freeze, default on; the same copies).
 inline bool stageFreeze = true;
 
-// Reuse a mission view's projected prop volumes for rigid draws on Vita.
+// A tick that is not shown runs only the parts of Render that the simulation reads back: the callbacks' randoms, timers
+// and view tests. No culling, submission or light sets ([vita] undrawn_upkeep, default on there).
+inline bool undrawnUpkeep = false;
+// Soldiers outside the view keep the simulation's pose in a picture ([vita] pose_in_view, default on there).
+inline bool poseInView = false;
+
+// A frozen view first draws the level's solid meshes into a small depth buffer and leaves out what is behind them
+// (scene/occlusion.h). The picture stays the same. [vita] occlusion_buffer, default on there; elsewhere for tests.
+inline bool occlusionBuffer = [] {
+    const char* value = std::getenv("FSW_OCCLUSION_BUFFER");
+    return value && *value == '1';
+}();
+
+// The boxes that the level's occluder records put into its buildings hide draws too, in the same depth buffer.
 inline bool occludeRigidMeshes = false;
-// Split the bounds tests even when one-use lights require ordered submission.
-inline bool parallelDrawOcclusion = false;
-struct DrawOccluder {
-    struct Plane {
-        Vec3 normal;
-        float distance;
-    };
-    Plane planes[10];  // beyond the box, then up to nine facing and silhouette planes
-    int count = 0;
-    bool hides(const Vec3& centre, const Vec3& half, const Mat4& world) const;
-};
+
+// The box around a skin in its current pose (MeshGeometry::reach). False when nothing is known about it.
+bool SkinBox(const std::vector<Node>& nodes, const Node& node, const Mesh& mesh, const MeshGeometry& geometry,
+             OcclusionBuffer::Box* box);
+// The same from how far the points are from each bone. `shared`: its parts have triangles in common.
+bool SkinBox(const std::vector<Node>& nodes, const Node& node, const std::vector<float>& reach, bool shared,
+             OcclusionBuffer::Box* box);
 
 class Scene {
 public:
@@ -248,9 +262,13 @@ public:
     // High refresh presentation (render/pose_blend.h): the game's camera cut count, recorded with the camera of the
     // draws (a change snaps the frames between ticks to the newest)
     uint32_t cameraCuts = 0;
+    // How far the view may turn after this frame is made (radians to each side, up and down): culling keeps what that
+    // brings into the picture
+    float turnMargin = 0, tiltMargin = 0;
+    const Mat4& ListView() const { return m_vp.view; }
     // The camera the 3D draws are made with now, in `list` (DisplayList::useCamera)
     uint16_t ListCamera(render::DisplayList& list) const {
-        return list.useCamera(this, m_vp.view.m, m_vp.proj.m, cameraCuts);
+        return list.useCamera(m_number, m_vp.view.m, m_vp.proj.m, cameraCuts);
     }
     // The fog XBVideo keeps: SetPS2RenderState 0x15 g_FogColor (0xAARRGGBB), 0x17 g_FogStart, 0x18 g_FogEnd, 0x19
     // g_FogDensity (the sky's Build_Sky sets them); `denser`: g_TrainingLevel or g_ParticleStorm (RenderViewport takes
@@ -264,7 +282,7 @@ public:
         bool enable = false, viewportFog = false;
         float linear[2] = {0, 0};
     } fog;
-    std::vector<DrawOccluder> drawOccluders;  // this view's submission only, never gameplay visibility
+    std::vector<OcclusionBuffer::Box> drawOccluders;  // for this view's depth buffer only, never gameplay visibility
     bool cull = true;               // false: every active object counts as visible (comparisons with a capture)
     float cameraFov = 1.3962634f;   // ZeroCamera+0xa0 (horizontal)
     float cameraAspect = 4.0f / 3.0f;
@@ -297,7 +315,14 @@ public:
     // CSceneManager::AddSceneObject 0x1a7960
     int AddObject(int node, uint16_t lighting = 0);
     void SetLocal(int node, const Mat4& m);
+    // How often World has resolved the node: the same number, the same matrix
+    uint32_t WorldVersion(int node) const {
+        return size_t(node) < m_worldVersions.size() ? m_worldVersions[size_t(node)] : 0;
+    }
     void ApplyPose(const std::vector<int>& bones, const std::vector<BonePose>& pose);
+    // Once the meshes are loaded and nothing names a vertex by its number any more: vertices that a mesh repeats become one,
+    // so that the vertex program runs once for all the triangles around it. Triangles and their order stay.
+    void JoinVertices();
     void ClearNodes() {
         nodes.clear();
         m_boneSlots.clear();
@@ -305,7 +330,19 @@ public:
         m_trackLights = false;
         m_pendingLights.clear();
         m_indexedMeshes = 0;
+        m_snapshot.reset(), m_spare.reset(), m_occluders.reset();
+        m_floored.clear(), m_floor = std::make_shared<ShadowFloor>();
+        m_number.renew(), m_panes.clear();
+        TablesChanged();
     }
+    // By what the display lists know the scene (PoseId::scene, ViewCamera::scene): as long as its nodes are the same ones
+    uint32_t Number() const { return m_number; }
+    // The node, with what hangs on it, is another thing from here on: one from a pool, whose last one has gone
+    // (DisplayList::forget)
+    void Forget(int node);
+    // Once the mission is loaded: room for the nodes that play adds (birds, dropped weapons). Otherwise the first of
+    // them moves the whole table, and then the two frozen copies': about 25 ms each on the Vita.
+    void ReserveNodes(size_t more);
     // Opt in after loading the mission. Meshes can be appended. Assign
     // subsequent per-primitive overrides through SetPrimitiveLight.
     void TrackPrimitiveLights();
@@ -359,16 +396,24 @@ public:
     // with the given world matrix, ZeroMesh::Render -> ZeroVideo::Submit per primitive) for a submission during the
     // frame (preSubmit): `node`'s primitives with `world`, then its children with their local matrix x `world`; hidden
     // or culled (flags 2 / 9) objects are skipped. `colour` = ZeroVideo +0x124, `lighting` = +0x49e0 (the lighting set
-    // of primitives below 3).
-    void SubmitDynamic(int node, const Mat4& world, uint32_t colour, uint16_t lighting);
+    // of primitives below 3). `which`: PoseId::which (0: it stands still, or nobody needs to know it again).
+    void SubmitDynamic(int node, const Mat4& world, uint32_t colour, uint16_t lighting, uint32_t which = 0);
     // PrepareBoundList for ordinary scene bounds.
     bool BoundVisible(const Vec3& centre, float radius) const;
     // Radius-only test for effects. Scene objects use BoxVisible with their world transform.
     bool SphereVisible(const Vec3& centre, float radius) const;
     bool AxisAlignedBoxVisible(const Vec3& centre, const Vec3& halfExtent) const;
     bool BoxVisible(const Mat4& world, const Vec3& halfExtent) const;
+    // UpdateObjects' cull test of one entry of `objects` against the current camera
+    bool ObjectVisible(const SceneObject& o) {
+        return o.active && o.node >= 0 && size_t(o.node) < nodes.size() && (!cull || o.alwaysVisible || Visible(o));
+    }
     // A material made at run time (XBVideo::CreateMaterial with a ZeroMaterialDesc): its index in `materials`
     int AddMaterial(const SceneMaterial& m);
+    // To be called after any other change to `materials`, `textures` or the primitives in `meshes` once the scene has
+    // been drawn, except for new entries, a primitive's lighting set and the contents of dynamic geometry: the
+    // submission and the frozen views read an entry again only at its first use or after such a change.
+    void TablesChanged() { ++m_tables; }
     // PS2VertexRecord::Render of a quad list (type 7) with world matrix identity: XBVideo::Update for the material,
     // MMI::RenderUsingMaterialStart (its first layer's texture and blend type) and MMI::RenderQuadList (triangles 0 1 2
     // and 1 2 3 of every four vertices; the colours x the layer colour x MMI::gColorStack x 128 / 255; fog from the
@@ -404,9 +449,12 @@ public:
     // 0x406410): the node's primitives drawn at once, in order, then its children; not culled, no bucket. `colourMask`
     // (MMI::DISPLAY::SetFrameBufferWriteMask: 0xf all, 0x7 RGB without alpha) applies to every pass. `texMatrix`
     // (optional, two 4 x 4 row matrices, the layers' texture matrices: MMI::gTextureStack + PS2_DownloadMiscVectors)
-    // replaces the identity texture transforms. `colour` is the modulation as 0xAARRGGBB.
+    // replaces the identity texture transforms. `colour` is the modulation as 0xAARRGGBB. `which`: PoseId::which, for a
+    // node that is drawn at several places. `lighting`: the lighting set of primitives below 3 (LightingOf a man for what he wears).
     void RenderNow(int node, render::DisplayList& list, RenderStats* stats, uint8_t colourMask = 0xf,
-                   const Mat4* texMatrix = nullptr, uint32_t colour = 0xffffffffu);
+                   const Mat4* texMatrix = nullptr, uint32_t colour = 0xffffffffu, uint32_t which = 0, uint16_t lighting = 0);
+    // The set that the object at `node` had when its light was last looked at, 0 (the shade's) without one
+    uint16_t LightingOf(int node) const;
     // CFogOfWar::renderVolumes 0x2bb838 (fsw/effects/fog_of_war): ZBufferInvert, STENCIL::Activate (the count cleared
     // to 15), the volumes (`corners`: a world-space triangle list, SetMatrices(identity)) drawn twice through
     // "FOWVolumeMtl" with the state groups +0x4c (cull 3, source blend 0xe: StencilInc, count + 1) and +0x50 (cull 2,
@@ -422,12 +470,16 @@ public:
 private:
     struct Snapshot;
     std::shared_ptr<Snapshot> m_snapshot, m_spare;
+    static std::shared_ptr<Snapshot> NewView(const Snapshot* other);
+    void PrepareViews();
     Snapshot* m_capture = nullptr;
     bool m_recorder = false;
     // A recorder view's materials, textures and lightmap change only in
     // Snapshot::freeze and the HUD exchange. Both advance this counter
     // whenever any of them differs from the previous contents.
     uint64_t m_inputRevision = 0;
+    uint64_t m_tables = 1;  // TablesChanged
+    std::vector<uint32_t> m_worldVersions;
     void RenderWorld(render::DisplayList& list, const render::FrameLayout& layout, RenderStats* st);
     // Keep the hot per-node lookup separate from the transforms and skin
     // vectors. Cloned and imported nodes never carry another node's slot.
@@ -442,31 +494,75 @@ private:
     size_t m_indexedMeshes = 0;
     bool m_trackLights = false;
     void IndexPrimitiveLights();
-    void ResetSubmittedLights();
     bool m_drawing = true;
     class Batches;
     std::shared_ptr<Batches> m_batches;
-    bool m_frozenMeshes[10]{};  // a frozen view's buckets of only preparable meshes (Snapshot::freeze)
+    bool m_frozenMeshes[10]{};  // a frozen view's buckets of only preparable meshes (Render)
     struct Item {
         uint32_t key;
-        int node, prim;
+        int node, mesh, prim;
         uint16_t lighting;
+        bool drawable = false;          // Batches::canPrepare
+        bool posed = false;             // not a rigid mesh: may need the node's skeleton
+        bool lit = false;               // sets the light rows and flags that an unlit item takes over
+        enum : uint8_t { Untested, Seen, Covered };
+        uint8_t seen = Untested;        // against the depth buffer, when it was submitted
         uint32_t colour = 0xffffffffu;  // ZeroVideo +0x124 at the submission
         int callback = -1;              // SubmitCallback: index into m_callbacks
         int world = -1;                 // SubmitDynamic: index into m_dynWorld (else the node's world matrix)
     };
-    std::vector<Mat4> m_dynWorld;
-    const Mat4& ItemWorld(const Item& it) { return it.world >= 0 ? m_dynWorld[size_t(it.world)] : World(it.node); }
+    render::Thing m_number;
+    struct Placed { Mat4 world; uint32_t which = 0; };
+    std::vector<Placed> m_dynWorld;
+    const Mat4& ItemWorld(const Item& it) { return it.world >= 0 ? m_dynWorld[size_t(it.world)].world : World(it.node); }
+    uint32_t m_which = 0;  // RenderNow's while it draws
+    uint16_t m_lighting = 0;
+    uint32_t ItemWhich(const Item& it) const { return it.world >= 0 ? m_dynWorld[size_t(it.world)].which : m_which; }
     using Buckets = std::vector<Item>[10];
-    template<bool inherited>
-    void SubmitPrims(int node, uint16_t lighting, uint32_t colour, const Mat4* dynWorld, Buckets& buckets);
-    void SubmitObjects(int visible);
+    // A node of the visible trees that has a mesh, in the order ZeroObject::Render reaches them
+    struct Visited {
+        int node, mesh;
+        uint32_t colour;
+        uint16_t lighting;  // the object's set
+        bool moved;         // its world matrix was resolved for this submission
+        int own;            // the first of its primitives' own sets in the list of OwnLight, -1 none
+    };
+    struct OwnLight {
+        uint32_t visited, prim;
+        uint16_t set;
+    };
+    std::vector<Visited> m_visited;
+    std::vector<OwnLight> m_ownLights, m_dynamicLights;  // of m_visited; of the node SubmitDynamic is at
+    void TakeOwnLights(Visited& v, uint32_t index, std::vector<OwnLight>& own);
+    void VisitObjects();
+    // `before`: called with the bucket of every item, and whether it is lit
+    template<class Before>
+    void SubmitPrims(const Visited& v, uint32_t index, const std::vector<OwnLight>& own, const Placed* dynWorld, Before&& before);
+    void SubmitVisited();
+    static int GfxMode(int bucket);
+    static bool SetsLights(const SceneMaterial& sm, int bucket);
+    // The buckets that are drawn in the order of the submission; the others are sorted by Item::key first.
+    static bool InOrder(int bucket) { return bucket == 9 || bucket == 0 || bucket == 1 || bucket == 5; }
+    void SetKey(Item& it, int bucket, int material, int mode, const Mat4& world) const;
     // FSW_DEV_ASSETTRACE: the node's subtree meshes and their surfaces as used (engine/assets/trace.h)
     void TraceUse(int node);
     std::vector<DrawCallback> m_callbacks;
     void MarkDirty(int node);
     unsigned bucketLanes() const;
-    void RenderBucket(int bucket, bool sort, int gfxMode, render::DisplayList& list, RenderStats* st);
+    struct Occluders;
+    std::shared_ptr<Occluders> m_occluders;
+    const std::vector<uint32_t>* m_copiedWorlds = nullptr;  // a frozen view's versions (Snapshot::Held::worlds)
+    void CullByDepth();
+    // The last lit primitive of a bucket that was left out while the next unlit one may still need it
+    struct LastLit {
+        uint32_t visited = 0, prim = 0;
+        uint16_t set = 0;
+        bool open = false;
+    };
+    void SubmitSeen();
+    bool Hidden(const Item& it);
+    void DropHidden(std::vector<Item>& items);
+    void RenderBucket(int bucket, bool sort, render::DisplayList& list, RenderStats* st);
     struct Prepared;
     void PrepareItem(const Item& it, int gfxMode, Prepared& out, size_t slot = size_t(-1));
     void RenderItem(const Item& it, int gfxMode, render::DisplayList& list, RenderStats* st, bool batch = false,
@@ -478,6 +574,7 @@ private:
     void RenderNowNode(int node, render::DisplayList& list, RenderStats* st, uint32_t colour);
     uint8_t m_colourMask = 0xf;         // RenderNow's write mask while it draws
     std::vector<ImmediateVertex> m_xboxWorld;  // RenderItem: an Immediate primitive's triangles in world space
+    std::unordered_map<uint64_t, uint32_t> m_panes;  // by node and primitive, which thing each window pane is (render::newThing)
     const Mat4* m_texMatrix = nullptr;  // RenderNow's texture matrices while it draws
     bool Visible(const SceneObject& o);
     bool VisibleSphere(const Vec3& centre, float r, float hExtend) const;
@@ -491,24 +588,36 @@ private:
     std::vector<uint32_t> m_keys;
     std::vector<int> m_order;
     struct ShadowJob {
-        const ShadowVolumeGeometry* geometry;
+        int node, prim;
+        std::shared_ptr<const ShadowVolumeGeometry> geometry;
+        std::shared_ptr<const ShadowFloor> floor;
         Vec3 light;
         Mat4 view;
         render::DrawState pass[2];
         std::vector<Mat4> matrices;
         std::vector<render::Vertex> vertices;  // indexed: the endpoints; otherwise the triangle corners
         std::vector<uint16_t> corners;          // indexed: per triangle corner its endpoint
+        std::vector<render::VolumeStream::Row> rows;  // GXM extrusion
         bool valid, indexed;
+        Vec3 box[2];  // the lowest and the highest corner of the whole volume
+        render::LightColumn column;
+        bool sided;   // `column` is known
         void build(const Mat4& projection);
     };
-    std::vector<render::Vertex> m_shadowVertices;
-    std::vector<uint16_t> m_shadowIndices;
     std::vector<ShadowJob> m_jobs;
     size_t m_pending = 0;
     void FlushShadows(render::DisplayList& list, RenderStats* st);
+    // What the shadows fall on (render::shortVolumes): each mesh is noted once, and again when it has moved
+    struct Floored { int mesh = -1; uint32_t version = 0; };
+    std::vector<Floored> m_floored;  // per node
+    std::shared_ptr<ShadowFloor> m_floor = std::make_shared<ShadowFloor>();  // (a list of draws outlives its level)
+    bool m_floorKnown = false;       // all that this picture's shadows fall on is noted
+    void FindFloor();
     LightManager m_lm;
     Light m_sun2x, m_point[4], m_point2x[4];
     float m_hExtend = 1.0f;
+    float CullWide() const;  // the culled view's width and height over the picture's own (turnMargin)
+    float CullHigh() const;
     float m_scaleX = 1.0f;     // output pixels per frame column (FrameLayout::scaleX)
     float m_rowPixels = 1.0f;  // output pixels per frame row (FrameLayout::scaleY): RenderLineList's line width
     uint32_t m_displayFlags = 0;  // DISPLAY+0x88 as the frame's materials change it

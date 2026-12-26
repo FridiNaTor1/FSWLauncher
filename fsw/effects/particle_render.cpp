@@ -73,6 +73,7 @@ void ParticleRenderer::Setup(scene::Scene* scene, const ParticleLibrary& lib, He
             sm.m = scene::CreateMaterial(md);
             sm.surfaces[0] = d.surface;
             sm.surfaceCount = 1;
+            sm.particle = true;
             e.material = scene->AddMaterial(sm);
         }
         m_renderers.push_back(e);
@@ -196,7 +197,7 @@ void ParticleRenderer::RenderSetup(scene::Scene& scene, const ParticleEffect& e,
             const auto& pool = ParticlePool::Get();
             for (int i = 0; i < g.count && at + size_t(i) < rl.size(); ++i)
                 rl[at + size_t(i)]->ForEach([&](const Particle& p) {
-                    list.recordParticle(vertex, stride, uint32_t(&p - &pool[0]), p.index & 0x7fffffff, p.time);
+                    list.recordParticle(vertex, stride, uint32_t(&p - &pool[0]), p.which);
                     vertex += stride;
                 });
         }

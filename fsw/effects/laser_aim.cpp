@@ -203,6 +203,7 @@ void LaserAim::PrepareRender() {
 void LaserAim::Render(scene::Scene& scene, render::DisplayList& list, scene::RenderStats* st) const {
     // ZeroVideo::SetMatrices(identity), PS2VertexRecord::Render(descriptor, LaserMat, 0)
     if (m_strip.empty()) return;
+    const render::MovingScope moving(list, m_which);
     scene.RenderColourStrip(m_strip.data(), m_strip.size(), 0xb0, kLaserStates,
                             int(sizeof kLaserStates / sizeof kLaserStates[0]), list, st);
 }

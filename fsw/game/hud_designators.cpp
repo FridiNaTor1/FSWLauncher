@@ -1,4 +1,5 @@
 #include "game/players.h"
+#include "game/spatial_hud.h"
 #include "game/dev_squad.h"
 #include "game/hud_designators.h"
 
@@ -281,7 +282,7 @@ void CHUDDesignator::Submit(const HUDCanvas& c) const {
     const uint32_t col = WithAlphaByte(incoming ? incomingColour : colour, a);
     const uint32_t shadow = uint32_t(a) << 24;
     std::vector<Font::Vertex> v;
-    f.font->DrawShadow(v, px, py, std::string(s, s + n).c_str(), unsigned(n), col, shadow);
+    f.font->DrawShadow(v, px, py, reinterpret_cast<const uint16_t*>(s), unsigned(n), col, shadow);
     render::Material2D m = f.surface ? f.surface->material : render::Material2D{};
     m.blend.enable = true;
     m.space = render::Space2D::Ortho;
@@ -467,6 +468,7 @@ void CHUDDesignatorManager::UpdateEnemies(float dt) {
                 if (!contact.visible) {
                     // MarkEnemyDataVisible 0x20e020 snapshots status along with the position.
                     it->fireStatus = actor->threatTracker.FireStatus();
+                    const CRulesCache::ForPicture picture;
                     contact = {actor->GetWorldPos(), 0, true,
                                CRulesManager::Get()->GetTotalCoverage(*actor, team, team->soldiers)};
                 }
@@ -510,6 +512,7 @@ void CHUDDesignatorManager::UpdateEnemies(float dt) {
 void CHUDDesignatorManager::SubmitCover(const HUDCanvas& c) const {
     if (zoom || enemies.empty() || !c.list) return;
     const auto actors = CAIManager::Get()->GetHumanTargetList();
+    const CRulesCache::ForPicture picture;
     const auto colour = WithAlphaByte(0xffffff, uint8_t(GetHUDAlpha(2) * 255));
     for (int i = 1; i <= 3; ++i) {
         const auto* team = CAIManager::Get()->GetTeamFromUI(i);
@@ -520,10 +523,13 @@ void CHUDDesignatorManager::SubmitCover(const HUDCanvas& c) const {
             auto pos = body->world->World(body->collBones[5].a).Translation();
             pos.y += 0.4f;
             float x, y;
-            if (!ProjectHUDIcon(view, pos, x, y)) continue;
+            if (spatial::active()) x=320,y=240;
+            else if (!ProjectHUDIcon(view, pos, x, y)) continue;
             CCoverZone* zone = nullptr;
             const int rating = CRulesManager::Get()->GetTotalCoverage(*member, nullptr, actors, &zone);
             if (rating < 1 || rating > 4) continue;
+            render::DisplayList shield;
+            const render::MarkerScope at(*c.list, pos.x, pos.y, pos.z, member->marks, 1);
             const auto draw = [&](const char* name, float fill = 1.0f) {
                 const auto* surface = XBVideoUseSurface(name);
                 if (!surface) return;
@@ -532,7 +538,7 @@ void CHUDDesignatorManager::SubmitCover(const HUDCanvas& c) const {
                 material.blend.enable = true;
                 material.anchor = c.anchor;
                 material.wide = true;
-                render::DrawQuad2D(*c.list, material, x - 12, y - 24 * fill, x + 12, y,
+                render::DrawQuad2D(spatial::active() ? shield : *c.list, material, x - 12, y - 24 * fill, x + 12, y,
                                    0, 1 - fill, 1, 1, colour);
             };
             const float fill = zone ? std::clamp(zone->health, 0.0f, 1.0f) : 1.0f;
@@ -540,6 +546,7 @@ void CHUDDesignatorManager::SubmitCover(const HUDCanvas& c) const {
                 draw("HUD_ICON_SHIELD_BACK");
                 draw("HUD_ICON_SHIELD_FRONT", fill);
             } else draw("HUD_ICON_SHIELD_NOCOVER");
+            if (spatial::active()) spatial::marker(*c.list,shield,pos);
         }
     }
 }
@@ -677,8 +684,22 @@ void CHUDDesignatorManager::SubmitEnemies(const HUDCanvas& c) const {
     for (size_t i = 0; i < count; ++i) {
         const auto& enemy = *order[i];
         const auto& contact = enemy.team[current];
-        if (cursor->active && enemy.deathRemaining == 0 && contact.visible)
-            SubmitEnemyBracket(c, view, cursor->GetTargetBoxInfo(), contact.position, zoom);
+        if (cursor->active && enemy.deathRemaining == 0 && contact.visible) {
+            if (spatial::active()) {
+                render::DisplayList bracket;
+                SubmitEnemyBracket({&bracket},view,cursor->GetTargetBoxInfo(),contact.position,zoom);
+                float x,y;
+                if (ProjectHUDIcon(view,contact.position,x,y)) {
+                    auto px=render::OrthoToFrame(x,y);
+                    const auto& p=contact.position;
+                    const render::MarkerScope at(*c.list, p.x, p.y, p.z, enemy.actor->marks, 2);
+                    spatial::marker(*c.list,bracket,p,px.x,px.y);
+                }
+            } else {
+                const render::MarkerScope at(*c.list, contact.position.x, contact.position.y, contact.position.z, enemy.actor->marks, 2);
+                SubmitEnemyBracket(c, view, cursor->GetTargetBoxInfo(), contact.position, zoom);
+            }
+        }
         const auto delta = contact.position - eye;
         const float distance = std::sqrt(scene::Dot(delta, delta));
         const float alpha = EnemyIconAlpha(contact.age, contact.visible ? enemy.deathRemaining : 0, distance);
@@ -688,7 +709,8 @@ void CHUDDesignatorManager::SubmitEnemies(const HUDCanvas& c) const {
         const float scale = cfg.Float(kHcfEnemyDistance);
         const float size = 256 * std::clamp(lo + (hi - lo) * (scale - 10) / scale, lo, hi);
         float x, y;
-        if (!ProjectEnemyIcon(view, contact.position, size, x, y)) continue;
+        if (spatial::active()) x=320,y=240;
+        else if (!ProjectEnemyIcon(view, contact.position, size, x, y)) continue;
         int icon = enemy.WorldIcon(current, zoom && blink);
         if (sector && icon < 2 && (enemy.actor->side != 1 || !enemy.actor->hudInSector[coop::Index()]))
             icon = 6;
@@ -699,8 +721,14 @@ void CHUDDesignatorManager::SubmitEnemies(const HUDCanvas& c) const {
         material.blend.enable = true;
         material.anchor = c.anchor;
         material.wide = true;
-        render::DrawQuad2D(*c.list, material, x - size * 0.5f, y - size, x + size * 0.5f, y,
+        render::DisplayList tag;
+        // A headset's stands where ProjectEnemyIcon puts the flat one, a metre above the contact and so over his head,
+        // but upright, however the player's own head is held.
+        const auto place = contact.position + scene::Vec3{0, spatial::active() ? 1.0f : 0.0f, 0};
+        const render::MarkerScope at(*c.list, place.x, place.y, place.z, enemy.actor->marks, 3);
+        render::DrawQuad2D(spatial::active() ? tag : *c.list, material, x - size * 0.5f, y - size, x + size * 0.5f, y,
                            0, 0, 1, 1, WithAlphaByte(0xffffff, uint8_t(alpha * 255)));
+        if (spatial::active()) spatial::marker(*c.list,tag,place);
     }
 }
 
@@ -709,7 +737,32 @@ void CHUDDesignatorManager::Submit(const HUDCanvas& c) const {
     const bool markers = CRulesManager::CurrentDifficulty() != CRulesManager::Difficulty::iron;
     if (markers) {
         SubmitEnemies(c);
-        for (int i = 0; i < m_count; ++i) m_d[i].Submit(c);
+        for (int i=0;i<m_count;++i) {
+            if (!spatial::active()) {
+                const auto& d = m_d[i];
+                if (!d.soldier || !c.list) { d.Submit(c); continue; }
+                if (!(d.status & d.kOnScreen)) {  // at the picture's edge, which way he is
+                    const render::MarkerScope at(*c.list, d.soldier->marks, 8 + (d.dir & 3));
+                    d.Submit(c);
+                    continue;
+                }
+                auto p = WorldPos(d.soldier);
+                p.y += HUDConfig().designators.nameOffset;
+                const render::MarkerScope at(*c.list, p.x, p.y, p.z, d.soldier->marks, 4);
+                d.Submit(c);
+                continue;
+            }
+            auto d=m_d[i];
+            if (!d.soldier || !d.soldier->human || !(d.status & d.kActive) ||
+                d.soldier->human->node==stereo::anchor.observer) continue;
+            d.dir=2; d.x=320; d.y=240;
+            render::DisplayList tag;
+            d.Submit({&tag});
+            auto p=d.soldier->human->PeekHeadPos();
+            p.y+=.28f;
+            const render::MarkerScope at(*c.list, p.x, p.y, p.z, d.soldier->marks, 4);
+            spatial::marker(*c.list,tag,p);
+        }
     }
     // CHUDRadioFlash::Submit 0x20e890. The phone node's local up
     // axis offsets a camera-facing quad with a 4 cm half extent.
@@ -724,15 +777,19 @@ void CHUDDesignatorManager::Submit(const HUDCanvas& c) const {
             const auto& m = s->world->World(phone);
             const auto p = m.Translation() + m.Row(1) * .085f;
             float x, y;
-            if (!ProjectHUDIcon(view, p, x, y)) continue;
-            const float scale = .04f / scene::Dot(p - view.world.Translation(), view.world.Row(0));
+            if (spatial::active()) x=320,y=240;
+            else if (!ProjectHUDIcon(view, p, x, y)) continue;
+            const float scale = spatial::active() ? .02f : .04f / scene::Dot(p - view.world.Translation(), view.world.Row(0));
             const float w = scale * view.projSide * 320, h = scale * view.projUp * 240;
             auto material = surface->material;
             material.space = render::Space2D::Ortho;
             material.blend.enable = true;
             material.anchor = c.anchor;
             material.wide = true;
-            render::DrawQuad2D(*c.list, material, x - w, y - h, x + w, y + h, 0, 0, 1, 1, 0xffffffff);
+            render::DisplayList flash;
+            const render::MarkerScope at(*c.list, p.x, p.y, p.z, team->leader->marks, 5);
+            render::DrawQuad2D(spatial::active() ? flash : *c.list, material, x - w, y - h, x + w, y + h, 0, 0, 1, 1, 0xffffffff);
+            if (spatial::active()) spatial::marker(*c.list,flash,p);
         }
     }
     if (markers) SubmitCover(c);

@@ -140,6 +140,10 @@ void applyStyle(float scale) {
     c[ImGuiCol_NavWindowingDimBg] = vec(color::bg, 0.6f);
     c[ImGuiCol_ModalWindowDimBg] = vec(0x000000, 0.66f);
     s.ScaleAllSizes(scale);
+    if (const float touch = theme().touch; touch > 0) {
+        s.FramePadding.y = std::max(s.FramePadding.y, std::ceil((touch - fonts().body->FontSize) * 0.5f));
+        s.GrabMinSize = touch * 0.5f;
+    }
     ImGui::GetStyle() = s;
 }
 }  // namespace fsw::ui

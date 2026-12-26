@@ -17,15 +17,17 @@
 // runtime's hooks.
 #include <array>
 #include <cstdint>
-#include <deque>
+#include <string_view>
 #include <vector>
 
 #include "platform/input_frame.h"
+#include "platform/touch_buttons.h"
 #include "platform/touch_input.h"
 
 namespace fsw::render {
 class DisplayList;
 struct FrameLayout;
+struct Material2D;
 }
 
 namespace ui::touch {
@@ -34,14 +36,10 @@ enum class Screen { None, Menu, Video, Cutscene, Hud };
 // The HUD state the buttons follow (CHUDCmd's states, hud_cmd.h)
 enum class Mode { Team, Move, Facing, Aim, Grenade, Gps, Soldier, SoldierAim };
 
-// The places buttons can take (output pixels from the layout; which ones show depends on the mode)
-enum Slot { kBig, kAim, kSpecial, kStop, kTeam, kFace, kZoom, kSoldier, kGps, kReport, kPause, kSlots };
-
-// The atlas cells (tools/ui-art/touch_icons.py NAMES, fsw/ui/assets/touch-icons.png)
-enum class Icon {
-    Move, GoBound, Aim, Specials, FireSuppress, Fire, StopCover, Back, Team, Face, Facing, Zoom, Soldier, Gps, Report,
-    Pause, Throw, Page, Help, Recon, Rim, Disc, Stick, Count
-};
+// The places, the icons and the menus' pointer are both games' (platform/touch_buttons.h)
+using enum fsw::touch::Slot;
+using fsw::touch::kSlots;
+using fsw::touch::Icon;
 
 struct Context {
     Screen screen = Screen::None;
@@ -88,9 +86,8 @@ public:
     const Context& Last() const { return m_ctx; }
     // the pressed time of a slot (its hold ring), 0 when not pressed
     float Held(int slot) const { return m_held[size_t(slot)]; }
-    struct Stick {
-        float x0, y0, x, y, r;
-    };
+    size_t Fingers() const { return m_fingers.size(); }
+    using Stick = fsw::touch::Stick;
     std::vector<Stick> Sticks() const;
     static constexpr float kRepeatDelay = 0.5f;  // CInputMap's first repeat (input_map.h): the hold actions
 
@@ -104,18 +101,9 @@ private:
         float x0, y0, x, y;
         bool fresh;  // went down in this Update (a tap within one VBlank)
     };
-    // The menus' pointer: the menu finger's downs, moves and releases in order, one per VBlank (the menus see a
-    // button edge only between two frames, so a tap within one VBlank, or the next finger landing in the VBlank the
-    // last one lifted, must not merge two taps into one press or lose one)
-    struct MenuPoint {
-        bool down;
-        float x, y;
-        bool move = false;
-    };
     void Layout(const Context& ctx);
     Role FreeRole() const;
     uint16_t DPadBit(float x, float y) const;
-    float StickRadius() const { return float(m_ctx.outH) * 0.09f; }
 
     Context m_ctx;
     std::array<Button, kSlots> m_buttons{};
@@ -123,9 +111,9 @@ private:
     std::vector<Finger> m_fingers;
     bool m_zoomLatch = false, m_soldierLatch = false, m_specialLatch = false;
     float m_zoomWait = 0, m_soldierWait = 0, m_specialWait = 0;
+    bool m_going = false;  // GO was down in the last VBlank
     int m_pulse = 0;  // ticks of Cross left (a movie's skip tap)
-    std::deque<MenuPoint> m_menuQueue;
-    MenuPoint m_menu{false, 0, 0};
+    fsw::touch::MenuPointer m_menu;
 };
 
 // The runtime's hooks (fsw/runtime/main.cpp, main/mission_handler.cpp).
@@ -143,6 +131,10 @@ void AfterMapping();
 // Draws the buttons over everything in a mission (after the HUD and menus).
 void Draw(fsw::render::DisplayList& list, const fsw::render::FrameLayout& layout);
 Controls& Get();
+// The HUD's picture of a button (hud_config.h inputPrompts) as the touch button that does the same now. False: not on
+// the touch screen (or a picture it has no button for: the D-pad is there itself).
+bool IconGlyph(Icon icon, fsw::render::Material2D* m, float uv[4]);  // any of them
+bool PromptGlyph(std::string_view texture, fsw::render::Material2D* m, float uv[4]);
 // Whether a full-screen movie (PlayMovie: the logos, the attract loop) is playing (ui_video.cpp sets it).
 void SetFullScreenMovie(bool on);
 

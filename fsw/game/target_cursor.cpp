@@ -15,6 +15,8 @@
 #include "game/hud_widgets.h"
 #include "game/objects.h"
 #include "game/physics.h"
+#include "game/point.h"
+#include "render/stereo.h"
 #include "interface/crc.h"
 
 namespace fsw::game {
@@ -201,14 +203,30 @@ void CTargetCursor::HandleAxes(float x, float y, float dt) {
     UpdateTargetBoxInfo();
 }
 
+// A headset (game/point.h): the aim looks at the place that the hand points at, within the stick's limits.
+void CTargetCursor::PointAt(const Vec3& place) {
+    const Vec3 to = Sub(place, eye);
+    const float flat = scene::det::Hypot(to.x, to.z);
+    if (State() == 2 || flat < 1.0f) return;
+    SetState(1);
+    yaw = scene::det::Atan2(to.z, to.x);
+    AngleNormalize(&yaw);
+    pitch = std::clamp(scene::det::Atan2(to.y, flat), Hf(0xb0), Hf(0xb4));
+    DetermineSideOffset();
+    UpdateMat();
+    UpdateTargetBoxInfo();
+}
+
 void CTargetCursor::Update(float dt) {
-    // FSW.dll 0x10307db0 / 0x103058a0: point, suppression and M203 track the camera ray.
-    // Keep the box aligned through camera smoothing, without nudging the camera back to the old ray.
-    if (active && kbm::MouseLooks() && (kind == 7 || CHUDCmd::Get()->State() == &CHUDTeamTargetingState::s_Instance)) {
+    const auto place = active ? point::place() : std::nullopt;
+    if (place) PointAt(*place);
+    // FSW.dll 0x10307db0 / 0x103073b0 / 0x103058a0: the team's, the soldier's and the M203's aim track the camera ray.
+    // The PC's target cursor never nudges the camera (0x10312790).
+    if (active && kbm::MouseLooks()) {
         if (const scene::Mat4* cm = MainCameraMatrix()) {
             const Vec3 f = cm->Row(0);
-            yaw = Zero_atan2(f.z, f.x);
-            pitch = Zero_atan2(f.y, float(scene::det::Hypot(double(f.x), double(f.z))));
+            yaw = scene::det::Atan2(f.z, f.x);
+            pitch = scene::det::Atan2(f.y, scene::det::Hypot(f.x, f.z));
             DetermineSideOffset();
             UpdateMat();
             UpdateTargetBoxInfo();
@@ -232,28 +250,43 @@ void CTargetCursor::Update(float dt) {
     }
     float target = 0.0f;
     if (active && State() != 0) target = State() == 1 ? 1.0f : Hf(0xc8);
-    HUDLinearUpdate(alpha, target, Hf(0xcc), dt);
+    if (place && target == 1.0f) alpha = target;
+    else HUDLinearUpdate(alpha, target, Hf(0xcc), dt);
     const float step = Hf(0xfc);
+    atOnce = false;
     if (alpha < 0.0001f || !(step > 0)) return;
     const Vec3 back = Add(origin, Mul(rows[0], Hf(0xd0)));
     Vec3 start;
     if (!CPhysicsManager::TraceLine(origin, back, &start, nullptr, false, false)) start = back;
     start = Add(start, Mul(rows[0], 0.1f));
-    trailTime += std::min(dt, 0.1f);
-    while (trailTime > 0) {
-        trailTime -= step;
-        trailAngle = scene::det::Fmod(trailAngle + Hf(0xf8) * step, kTwoPi);
+    const auto sweep = [&](float angle) {
         const float w = GetConeWidth();
-        const auto radial = Add(Mul(rows[1], scene::det::Cos(trailAngle)), Mul(rows[2], scene::det::Sin(trailAngle)));
+        const auto radial = Add(Mul(rows[1], scene::det::Cos(angle)), Mul(rows[2], scene::det::Sin(angle)));
         const auto end = Add(origin, Mul(Add(rows[0], Mul(radial, w)), Hf(0xd4)));
         Vec3 hit;
         float fraction;
         Vec3 normal;
         if (CPhysicsManager::TraceLine(start, end, &hit, &normal, &fraction)) hit = Add(hit, Mul(normal, 0.1f));
         else hit = end;
+        return hit;
+    };
+    // A hand in a headset has the aim elsewhere from one tick to the next. What the laser drew where it was would come after it
+    // for half a second: the last time round is drawn where it is now, and the rest is gone.
+    if (place && (std::fabs(rows[0].x - trailDir.x) + std::fabs(rows[0].y - trailDir.y) + std::fabs(rows[0].z - trailDir.z) > 0.003f)) {
+        const float turn = Hf(0xf8) * step;
+        trailCount = std::min(trailCount, unsigned(kTwoPi / std::max(turn, 0.03f)));
+        for (unsigned i = 0; i < trailCount; ++i) trail[(trailHead - i) & 255] = sweep(trailAngle - turn * float(i));
+        trailDir = rows[0];
+        atOnce = true;
+    }
+    trailTime += std::min(dt, 0.1f);
+    while (trailTime > 0) {
+        trailTime -= step;
+        trailAngle = scene::det::Fmod(trailAngle + Hf(0xf8) * step, kTwoPi);
         trailHead = (trailHead + 1) & 255;
-        trail[trailHead] = hit;
+        trail[trailHead] = sweep(trailAngle);
         trailCount = std::min(256u, trailCount + 1);
+        ++trailLines;
     }
 }
 
@@ -276,6 +309,7 @@ void CTargetCursor::Submit(ZeroWorld& world, render::DisplayList& list, scene::R
         lines[count++] = {b, rgba(next)};
         opacity = next;
     }
+    const render::MovingScope moving(list, atOnce ? 0 : uint32_t(which), {}, trailLines);
     if (count) world.Scene().RenderLineList(lines.data(), count, true, list, stats);
 }
 
@@ -310,6 +344,7 @@ void CGrenadeCursor::Open(const CAISoldier& soldier, int selection) {
     time = 0;
     count = 0;
     tossSlot = 4;
+    meant.reset();
     offset = soldier.human ? TossOffset(*soldier.human, tossSlot) : Vec3{};
     if (const auto* m = MainCameraMatrix()) yaw = Zero_atan2(m->Row(0).z, m->Row(0).x);
     CameraInput().grenadeCursorActive = true;
@@ -323,6 +358,57 @@ void CGrenadeCursor::HandleMouse(int dx, int dy) {
     AngleNormalize(&yaw);
     // 0x10309ac5 negates Y before the multiply and add at 0x10309c0e.
     power = std::clamp(power - 0.07f * zoom * (float(dy) * 0.0091552455f), 0.0f, 1.0f);
+}
+
+// The preview's steps are of .2 s, and it falls by none of them in the first: at the end of a long throw the grenade, which moves tick by tick
+// (CProjectile::Update), is a metre lower and comes down that much nearer. By so much more it falls within a step.
+constexpr float kArcStep = 0.2f, kArcGravity = 9.82f * 0.3f;
+static float ArcSag(bool flown) { return flown ? kArcGravity * kArcStep * (kArcStep - 1.0f / 60) * 0.5f : 0.0f; }
+
+Vec3 CGrenadeCursor::Lands(float height) const {
+    Vec3 at = points[1], speed = velocity;
+    for (size_t i = 2; i < points.size(); ++i) {
+        const Vec3 next = at + speed * kArcStep - Vec3{0, ArcSag(meant.has_value()), 0};
+        if (next.y <= height && speed.y < 0)
+            return at + (next - at) * std::clamp((at.y - height) / std::max(at.y - next.y, 0.001f), 0.0f, 1.0f);
+        at = next;
+        speed.y -= kArcGravity * kArcStep;
+    }
+    return at;
+}
+
+// A headset (game/point.h): the throw that comes down at the place, in Update's own arc without its walls.
+void CGrenadeCursor::PointAt(const CAISoldier& soldier, const Vec3& place) {
+    if (CameraInput().grenadeCursorState == 2) return;
+    CameraInput().grenadeCursorState = 1;
+    meant = place;
+    const Vec3 feet = soldier.GetFeetPos();
+    const Vec3 to{place.x - feet.x, 0, place.z - feet.z};
+    const float way = scene::det::Hypot(to.x, to.z);
+    if (way < 0.5f) return;
+    // (the hand lets go beside the man's middle, so the throw goes past a place that he only looks at)
+    const float aside = std::clamp(offset.x / way, -0.5f, 0.5f), along = std::sqrt(1 - aside * aside);
+    yaw = scene::det::Atan2(to.z, to.x) + scene::det::Atan2(aside, along);
+    AngleNormalize(&yaw);
+    const auto lands = [&](float p) {
+        const float angle = (item == 2 ? 10 + p * 35 : 35 + p * 10) * 0.01745329252f;
+        const Vec3 v = scene::Normalize(Vec3{1, scene::det::Sin(angle), 0}) * (item == 2 ? 2 + p * 7 : 3 + p * 4);
+        float x = offset.z, y = feet.y + offset.y, up = v.y;
+        for (size_t i = 2; i < points.size(); ++i) {
+            const float next = y + up * kArcStep - ArcSag(true);
+            if (next <= place.y && up < 0) return x + v.x * kArcStep * (y - place.y) / std::max(y - next, 0.001f);
+            x += v.x * kArcStep;
+            y = next;
+            up -= kArcGravity * kArcStep;
+        }
+        return x;
+    };
+    float low = 0, high = 1;
+    for (int i = 0; i < 12; ++i) {
+        const float p = (low + high) * 0.5f;
+        (lands(p) < way * along ? low : high) = p;
+    }
+    power = (low + high) * 0.5f;
 }
 
 // 0x203888. Camera nudge follows the projected endpoint even when the stick rests.
@@ -388,14 +474,23 @@ void CGrenadeCursor::Update(const CAISoldier& soldier, float dt) {
         Vec3 preview = velocity;
         Vec3 pos = soldier.GetFeetPos() + dir * offset.z + Vec3{0, offset.y, 0} - side * offset.x;
         constexpr float step = 0.2f;
+        const float sag = ArcSag(meant.has_value());
         points[0] = pos - velocity * step;
         points[1] = pos;
         count = 2;
+        Vec3 hit, normal;
+        // CalcPath traces the step to the hand as well: a wall before it ends the path there. (In a headset the hand is the
+        // player's own, and `stops` below looks after it.)
+        if (!meant && CPhysicsManager::TraceLine(points[0], pos, &hit, &normal, false, false)) {
+            points[1] = hit;
+            return;
+        }
         while (count < points.size()) {
-            const Vec3 next = pos + preview * step;
-            Vec3 hit, normal;
+            const Vec3 next = pos + preview * step - Vec3{0, sag, 0};
             if (CPhysicsManager::TraceLine(pos, next, &hit, &normal, false, false)) {
-                points[count++] = hit;
+                const Vec3 way = hit - points[count - 1];
+                if (!meant && Dot(way, way) < 0.01f) points[count - 1] = hit;  // within 10 cm: not a point of its own
+                else points[count++] = hit;
                 break;
             }
             points[count++] = next;
@@ -404,7 +499,12 @@ void CGrenadeCursor::Update(const CAISoldier& soldier, float dt) {
         }
     };
     calcPath(false);
-    if (count < 3 && !highToss) calcPath(true);
+    // (a low toss that something stops on its way to a headset's place, as his own cover does, is thrown high too)
+    const auto stops = [&] {
+        const Vec3 off = points[count - 1] - *meant;
+        return Dot(off, off) > 0.25f;
+    };
+    if (!highToss && (count < 3 || (meant && stops()))) calcPath(true);
 }
 
 // 0x204208. The first interval is subdivided, the others are dashed.
@@ -423,7 +523,10 @@ void CGrenadeCursor::Submit(ZeroWorld& world, render::DisplayList& list, scene::
     std::array<scene::ImmediateVertex, 68 * 4> fill;
     std::array<scene::ImmediateVertex, 68 * 8> lines;
     size_t n = 0;
-    for (int i = -4; i + 1 < int(count); ++i) {
+    // In a headset it leaves the hand half a metre before the player's eyes. It begins there, not behind his head, and nearer than four metres it is drawn as broad as it looks from that far.
+    const bool close = stereo::immersive();
+    const auto broad = [&](const Vec3& at) { const Vec3 d = at - points[1]; return close ? std::min(1.0f, (0.4f + std::sqrt(Dot(d, d))) / 4) : 1.0f; };
+    for (int i = close ? 1 : -4; i + 1 < int(count); ++i) {
         const auto a = points[std::max(0, i)], b = points[std::max(0, i) + 1];
         const Vec3 d = b - a;
         const float t = float(std::max(i, 0)) / float(count);
@@ -432,7 +535,8 @@ void CGrenadeCursor::Submit(ZeroWorld& world, render::DisplayList& list, scene::
         const float end = i < 1 ? float(i + 6) / 6 : 1;
         const Vec3 p = a + d * (start * start), q = p + d * ((end * end - start * start) * 0.75f);
         const Vec3 side = scene::Normalize(Vec3{-d.z, 0, d.x}) * (pulse * 0.14f + 0.01f);
-        const Vec3 corners[]{p - side, p + side, q - side, q + side};
+        const Vec3 begin = side * broad(p), finish = side * broad(q);
+        const Vec3 corners[]{p - begin, p + begin, q - finish, q + finish};
         const uint32_t rgb = 0xe2000cu | (uint32_t(138 - 126 * t) << 8);
         const uint32_t colour = CameraInput().grenadeCursorState == 1 ? rgb : (rgb >> 2) & 0x3f3f3fu;
         const uint32_t outline = (uint32_t(127 - 63 * t) << 24) | 0xffffffu;
@@ -445,6 +549,9 @@ void CGrenadeCursor::Submit(ZeroWorld& world, render::DisplayList& list, scene::
             ++n;
         }
     }
+    if (!n) return;
+    // (where a hand in a headset points, it is at once)
+    const render::MovingScope moving(list, point::place() ? 0 : uint32_t(which), points[0]);
     scene.RenderQuadList(material, fill.data(), n, list, stats);
     scene.RenderLineList(lines.data(), n * 2, true, list, stats);
 }

@@ -61,6 +61,15 @@ private:
 #endif
 };
 
+#ifdef __ANDROID__
+// A file chosen with the system's picker has an address ("content://...") instead of a path; ImageFile opens it through
+// `openDocument` (the launcher's: a new file descriptor, -1 when it cannot).
+extern int (*openDocument)(const char* address);
+bool isDocument(const std::filesystem::path& path);
+#else
+inline bool isDocument(const std::filesystem::path&) { return false; }
+#endif
+
 struct Extent {
     uint32_t sector = 0;  // first logical block
     uint64_t size = 0;    // bytes

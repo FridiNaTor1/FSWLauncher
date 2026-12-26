@@ -1,3 +1,5 @@
+#include "game/point.h"
+#include "game/rifle.h"
 #include "game/dev_squad.h"
 #include "game/ai.h"
 #include "game/report.h"
@@ -206,6 +208,8 @@ static void ApplyRoster(CAIManager& ai, std::vector<CAISoldier*>& unteamed) {
 }
 
 void CAIManager::Reset() {
+    rifle::reset();
+    point::reset();
     roster = {};
     m_actions.clear();  // (first: an action tells its soldier when it goes)
     for (auto& cloud : m_smoke)
@@ -537,8 +541,11 @@ bool CAISoldier::IsPanicked() const { return CAITuning::Get()->stressPaniclevel 
 bool CAITeam::BoundsWithLeader(const CAISoldier& member) const {
     if (&member == leader) return true;
     if (member.role != 3 || soldiers.size() < 3) return false;
-    return soldiers.size() >= 4 || std::none_of(soldiers.begin(), soldiers.end(),
-        [](const CAISoldier* s) { return s->IsCarrying(); });
+    return soldiers.size() >= 4 || !IsCarrying();
+}
+
+bool CAITeam::IsCarrying() const {
+    return std::any_of(soldiers.begin(), soldiers.end(), [](const CAISoldier* s) { return s->IsCarrying(); });
 }
 
 // CAITeamPickupAction::ChooseCarrier 0x276778
@@ -763,7 +770,7 @@ int CAIManager::SetupAction_ChooseTravelPosture(CAITeam* t, ActionData* d) {
     if (!(d->flags & 4)) {
         if (1 < d->one || d->one < 0) return 1;
         if (SetupAction_NeedBound(d, t)) return 12;  // MOVE_RSH
-        // (CAITeam::IsCarryingDeep: no carrying)
+        if (t->IsCarrying()) return MOVE_RSH_LOW;  // nobody runs away from the carrier
         switch (d->posCode) {
         case 0: case 1: case 3: case 4:
             if (1 < d->special || d->special < 0) return 1;
@@ -1434,8 +1441,9 @@ void CAIManager::Resync() {
         ++hits;
         if (s->actorFlags & 2) {
             const int damage = s->side == 0 ? 4 : 6;
-            CRulesManager::ChooseBodyPart(damage, *CRandomManager::Get()->GetAIRand());
+            const int part = CRulesManager::ChooseBodyPart(damage, *CRandomManager::Get()->GetAIRand());
             s->QueueDamageState(damage, nullptr, 1);
+            CWeapon::Bleed(*s, part, damage, nullptr, true);  // (flag 2)
         }
         MMI::BootLog("CAIManager::Resync: %s down", InvertCRC(s->name) ? InvertCRC(s->name) : "?");
         if (hits == 2) break;

@@ -29,6 +29,7 @@ inline constexpr const char* tickNames[TickCount] = {"common", "targets", "expre
 // Per-action text tracing is separate from timings. Some missions run an action every tick.
 inline bool traceScripts = false;
 inline bool deferWorld;
+inline int deferFrom = 0;  // [vita] defer_from (mission_handler.cpp)
 inline thread_local uint64_t triangles;
 inline uint64_t visible, objects;
 inline uint64_t tickUs[TickCount];

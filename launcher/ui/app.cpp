@@ -37,6 +37,7 @@
 #include "core/languages.h"
 #include "core/assets.h"
 #include "core/epilogue3.h"
+#include "core/prepare.h"
 #include "core/upgrade.h"
 #include "assets/vfs.h"
 #include "core/vita.h"
@@ -47,8 +48,11 @@
 #include "game/display_modes.h"
 #include "input.h"
 #include "l10n.h"
+#include "platform.h"
+#include "platform/iso9660.h"
 #include "platform/fs_util.h"
 #include "theme.h"
+#include "touch_scroll.h"
 #include "version.h"
 
 namespace fsw::ui {
@@ -102,7 +106,7 @@ public:
     // An install or repair, then the pack step unless the user keeps plain files (assets.h installPacked).
     void startInstall(const fs::path& image, const fs::path& dest, const install::InstallOptions& options) {
         begin(Kind::Install);
-        m_packAfter = !options.keepPlain;
+        m_packAfter = !options.keepPlain && !options.prepareGraphics;
         m_repair = install::hasUpgradeRecord(dest);
         m_thread = std::thread([this, image, dest, options] {
             auto progress = [this](const install::Progress& p) { return report(p); };
@@ -115,6 +119,25 @@ public:
             m_done = true;
         });
     }
+    // Ten Hammers: the plain files, and its levels prepared
+    void startInstallTh(const fs::path& source, const fs::path& dest, bool graphics) {
+        begin(Kind::Install);
+        m_th = true;
+        m_repair = install::hasUpgradeRecord(dest);  // from every release it was made from
+        m_thread = std::thread([this, source, dest, graphics] {
+            const auto progress = [this](const install::Progress& p) { return report(p); };
+            if (m_repair) {
+                install::InstallOptions options;
+                options.prepareGraphics = graphics;
+                m_install = install::repair(dest, source.empty() ? std::vector<fs::path>{} : std::vector<fs::path>{source}, options, progress, &m_packNote);
+            } else {
+                m_install = install::install(source, dest, progress, install::thManifest());
+                if (graphics) m_install = install::finishPrepared(std::move(m_install), dest, progress, &m_packNote);
+            }
+            m_done = true;
+        });
+    }
+    bool th() const { return m_th; }  // the job works on the Ten Hammers install
     void startVita(fs::path source, fs::path output) {
         begin(Kind::Vita);
         m_thread = std::thread([this, source, output] {
@@ -122,28 +145,39 @@ public:
             m_done = true;
         });
     }
-    void startVpk(fs::path output, fs::path local, LauncherSettings settings) {
+    void startVpk(bool th, fs::path output, fs::path local, LauncherSettings settings) {
         begin(Kind::Vita);
-        m_thread = std::thread([this, output, local, settings] {
-            m_install = vita::vpk(output, local, settings.vitaUrl, settings.vitaSha256,
+        m_thread = std::thread([this, th, output, local, settings] {
+            m_install = vita::vpk(th ? vita::kTh : vita::kFsw, output, local, th ? settings.vitaThUrl : settings.vitaUrl,
+                                  th ? settings.vitaThSha256 : settings.vitaSha256,
                                   [this](const auto& p) { return report(p); });
             m_done = true;
         });
     }
     // notes/ASSETS.md: the plain install into the native packages
-    void startPack(const fs::path& dest) {
+    void startPack(const fs::path& dest, bool graphics) {
         begin(Kind::Pack);
+        m_thread = std::thread([this, dest, graphics] {
+            auto progress = [this](const install::Progress& p) { return report(p); };
+            const auto r = install::pack(dest, {}, progress);
+            m_install = {r.status, r.message};
+            if (graphics) m_install = install::finishPrepared(std::move(m_install), dest, progress);
+            m_done = true;
+        });
+    }
+    void startPrepare(const fs::path& dest, bool th = false) {
+        begin(Kind::Pack);
+        m_th = th;
         m_thread = std::thread([this, dest] {
-            const install::PackResult r = install::pack(dest, {}, [this](const install::Progress& p) { return report(p); });
-            m_install.status = r.status;
-            m_install.message = r.message;
+            m_install = install::prepare(dest, [this](const auto& p) { return report(p); });
             m_done = true;
         });
     }
     // upgrade.h: the one install upgraded with another release (then packed)
     void startUpgradeWith(const fs::path& source, const fs::path& dest, const install::InstallOptions& options) {
         begin(Kind::Upgrade);
-        m_packAfter = !options.keepPlain;
+        m_th = install::holdsTh(dest);
+        m_packAfter = !m_th && !options.keepPlain && !options.prepareGraphics;
         m_bytesBefore = install::installBytes(dest);
         m_thread = std::thread([this, source, dest, options] {
             auto progress = [this](const install::Progress& p) { return report(p); };
@@ -155,10 +189,12 @@ public:
     const install::UpgradePlan& plan() const { return m_plan; }
     uint64_t bytesBefore() const { return m_bytesBefore; }
     uint64_t bytesAfter() const { return m_bytesAfter; }
-    void startVerify(const fs::path& dest) {
+    void startVerify(const fs::path& dest, const install::Manifest& manifest) {
         begin(Kind::Verify);
-        m_thread = std::thread([this, dest] {
-            m_verify = install::verify(dest, [this](const install::Progress& p) { return report(p); }, install::installedManifest(dest));
+        m_th = install::isTh(manifest);
+        m_thread = std::thread([this, dest, &manifest] {
+            const auto progress = [this](const install::Progress& p) { return report(p); };
+            m_verify = m_th ? install::verifyAll(dest, progress) : install::verify(dest, progress, manifest);
             m_done = true;
         });
     }
@@ -184,6 +220,7 @@ private:
         m_kind = kind;
         m_packAfter = false;
         m_repair = false;
+        m_th = false;
         m_packNote.clear();
         m_cancel = false;
         m_done = false;
@@ -207,7 +244,7 @@ private:
     std::atomic<bool> m_cancel{ false }, m_done{ false };
     Kind m_kind = Kind::None;
     bool m_packAfter = false;
-    bool m_repair = false;
+    bool m_repair = false, m_th = false;
     install::Result m_install;
     std::string m_packNote;  // the pack step's sentence after an install / import (finishPacked)
     install::UpgradePlan m_plan;  // the upgrade that ran (its gains: the result summary)
@@ -222,7 +259,7 @@ struct Candidate {
     uint64_t size = 0;
     install::DiscCheck check;
 };
-std::vector<Candidate> scanForImages() {
+std::vector<Candidate> scanForImages(bool th) {
     std::vector<Candidate> out;
     std::vector<fs::path> roots;
     if (const char* home = std::getenv(
@@ -257,7 +294,7 @@ std::vector<Candidate> scanForImages() {
             const fs::path canonical = fs::weakly_canonical(p, ec);
             if (std::find(seen.begin(), seen.end(), canonical) != seen.end()) continue;
             seen.push_back(canonical);
-            Candidate c{ p, size, install::checkDisc(p) };
+            Candidate c{ p, size, th ? install::checkDisc(p, install::thManifest()) : install::checkDisc(p) };
             if (c.check.kind == install::DiscCheck::Kind::Supported || c.check.kind == install::DiscCheck::Kind::OtherBuild ||
                 c.check.kind == install::DiscCheck::Kind::Incomplete)
                 out.push_back(std::move(c));
@@ -267,15 +304,36 @@ std::vector<Candidate> scanForImages() {
 }
 
 // ---------------------------------------------------------------- widgets
+// A row of a list: as high as a finger needs on a touch screen.
+bool listRow(const char* label, bool selected = false) { return ImGui::Selectable(label, selected, 0, { 0, theme().touch }); }
+
+// What a setting does, while the pointer rests (or a finger lies) on its name.
+void help(const char* text) {
+    if (!ImGui::IsItemHovered()) return;
+    if (!platform::phone) return ImGui::SetTooltip("%s", tr(text));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { px(12), px(8) });
+    ImGui::BeginTooltip();
+    ImGui::PushTextWrapPos(px(420));
+    ImGui::TextUnformatted(tr(text));
+    ImGui::PopTextWrapPos();
+    ImGui::EndTooltip();
+    ImGui::PopStyleVar();
+}
+
 enum class Style { Normal, Cta, Danger };
 // A stencil-labelled button; brackets show focus (pad / keyboard) and hover.
 bool hudButton(const char* label, ImVec2 size, Style style, bool enabled = true) {
     const char* id = label;  // the same id in every language
     label = tr(label);
     ImGui::PushFont(fonts().button);
-    const ImVec2 text = ImGui::CalcTextSize(label, nullptr, true);
+    ImVec2 text = ImGui::CalcTextSize(label, nullptr, true);
     if (size.x <= 0) size.x = text.x + px(40);
     if (size.y <= 0) size.y = px(46);
+    size.y = std::max(size.y, theme().touch);
+    if (platform::phone && text.x > size.x - px(12)) {  // (a narrow page: a long word in smaller letters)
+        ImGui::SetWindowFontScale(ImGui::GetCurrentWindow()->FontWindowScale * (size.x - px(12)) / text.x);
+        text = ImGui::CalcTextSize(label, nullptr, true);
+    }
     ImGui::BeginDisabled(!enabled);
     const ImVec2 a = ImGui::GetCursorScreenPos();
     const bool pressed = ImGui::InvisibleButton(id, size);
@@ -296,6 +354,7 @@ bool hudButton(const char* label, ImVec2 size, Style style, bool enabled = true)
     dl->AddText({ a.x + (size.x - text.x) * 0.5f, a.y + (size.y - text.y) * 0.5f + px(1) }, ink(textColor), label,
                 ImGui::FindRenderedTextEnd(label));
     ImGui::EndDisabled();
+    ImGui::SetWindowFontScale(1);
     ImGui::PopFont();
     return pressed && enabled;
 }
@@ -431,6 +490,14 @@ std::vector<NoticeBlock> noticeBlocks(const std::string& markdown) {
         }
         if (end == markdown.size()) break;
     }
+    for (NoticeBlock& block : out)  // [text](file): the text, the files are not here
+        for (size_t mid = block.text.find("]("); mid != std::string::npos; mid = block.text.find("](", mid)) {
+            const size_t begin = block.text.rfind('[', mid), end = block.text.find(')', mid);
+            if (begin == std::string::npos || end == std::string::npos) break;
+            block.text.erase(mid, end + 1 - mid);
+            block.text.erase(begin, 1);
+            --mid;
+        }
     // the document's own title is the section heading already
     if (!out.empty() && out.front().heading) out.erase(out.begin());
     return out;
@@ -454,6 +521,7 @@ public:
 
 private:
     // state
+    void prepareIfNeeded();
     void refreshInstallState();
     void startInstall();
     void startRepair();   // REPAIR: an upgraded install from its recorded sources, else the Install page
@@ -471,12 +539,18 @@ private:
     void drawRail(ImVec2 a, ImVec2 b);
     void drawPromptBar(ImVec2 a, ImVec2 b);
     void drawBackground(ImVec2 a, ImVec2 b);
+    void loadImages();
+    // a phone's source row: the chosen file's name and the button of the system's picker
+    void pickedFile(char (&path)[2048]);
+    bool takePicked(char (&path)[2048]);
     void pageFsw();
     void pageTenHammers();
     void pageInstall();
     void pageVita();
     char m_vitaOutput[2048] = {};
     std::string m_vitaResult;
+    bool m_vitaTh = false;  // the page is about Ten Hammers
+    char m_thAssetUrl[1024] = {}, m_thExpected[66] = {};
     char m_assetUrl[1024] = {}, m_expected[66] = {};
     void pageSettings();
     void pageAbout();
@@ -486,6 +560,7 @@ private:
     void pollUpdate();
     void updatePopup();
     void updatesSection();
+    void settingLabel(const char* text, const char* about = nullptr);
     std::string updateBlocker() const;  // why UPDATE NOW has to wait ("" when it can start)
     void jobPanel(bool large);
     void browserPopup();
@@ -514,6 +589,22 @@ private:
     fs::path m_runtime;
     launcher::ChildProcess m_child;
     bool m_playing = false;
+    // Ten Hammers: its install and runtime, the source field of its page
+    install::VerifyReport m_thState;
+    install::InstallState m_thInstall;
+    uint64_t m_thBytes = 0;
+    bool m_upgradeTh = false;  // whose upgrade page it is
+    void openUpgrade(bool th);
+    const install::InstallState& upgradeInstall() const { return m_upgradeTh ? m_thInstall : m_install; }
+    fs::path upgradeDir() const { return m_upgradeTh ? launcher::thInstallDir(m_settings) : launcher::dataDir(m_settings); }
+    const install::ThRelease* m_thRelease = &install::thReleases()[0];
+    fs::path m_thRuntime;
+    int m_thRate = -1;  // of display::rates, -1: not read yet
+    char m_thPath[2048] = {};
+    bool m_thLooked = false;  // for Steam's copy
+    std::string m_thChecked;
+    install::DiscCheck m_thCheck;
+    bool m_thReinstall = false;  // REPAIR pressed: ask for the source again
     // game files section (notes/ASSETS.md): the runtime extracting / rebuilding assets
     void gameFilesSection(const fs::path& dest);
     launcher::ChildProcess m_assetTool;
@@ -530,7 +621,7 @@ private:
     std::string m_jobResult;           // after a job: what happened
     bool m_jobResultOk = false;
 
-    // upgrade page: the source, its preview (a worker: identifying a disc hashes its executable), the result
+    // upgrade page (of either game): the source, its preview (a worker: identifying a disc hashes its executable), the result
     char m_upgradePath[2048] = {};
     std::string m_previewPath;
     std::future<std::pair<install::UpgradeSource, install::UpgradePlan>> m_previewFuture;
@@ -549,12 +640,19 @@ private:
 
     // file browser
     struct Browser {
-        bool open = false, folders = false;
+        bool open = false, folders = false, hidden = false;  // hidden: those that begin with a dot too
         fs::path dir;
         std::vector<fs::directory_entry> entries;
-        int target = 0;  // 0: disc image, 1: install folder, 2: runtime, 5: upgrade source
+        int target = 0;  // 0: disc image, 1: install folder, 2: runtime, 5: upgrade source, 6: Ten Hammers source
     } m_browser;
+    std::string m_pickError;
     bool m_confirmUninstall = false;
+    // a phone (platform.h metrics): what a camera covers, and whether the window is a small one
+    platform::Metrics m_metrics;
+    bool m_compact = false;
+    bool m_back = false;   // Back in this frame, for the dialogs
+    bool m_awake = false;
+    TouchScroll m_touchScroll;
     char m_installDirEdit[2048] = {};
     char m_runtimeEdit[2048] = {};
 
@@ -573,10 +671,28 @@ private:
         std::shared_ptr<std::atomic<uint64_t>> total = std::make_shared<std::atomic<uint64_t>>(0);
         std::shared_ptr<std::atomic<bool>> cancel = std::make_shared<std::atomic<bool>>(false);
         std::optional<update::Plan> plan;  // downloaded and checked: applied once the window closed
+        bool installing = false;           // Android: its installer has the package, installState() says how it goes
+        std::string installState;
+        float dialogRest = 0;              // the dialog's height without the notes, as of the last frame
     } m_update;
     bool m_restartForUpdate = false;
     int m_scrollToUpdates = 0;  // (screenshot fixture settings-updates: frames left to scroll the Settings page to UPDATES)
 };
+
+GameSettings loadGame() {
+    const auto* mode = glfwGetPrimaryMonitor() ? glfwGetVideoMode(glfwGetPrimaryMonitor()) : nullptr;
+    return launcher::loadGameSettings(launcher::gameIniPath(), mode ? mode->height : 0);
+}
+
+// Check on launch or when the user changes installs or enables the setting.
+// Never retry from pollJob after a cancellation or a failed write.
+void App::prepareIfNeeded() {
+    if (screenshotMode() || m_playing || m_job.busy() || !m_game.prepared || m_assetToolRunning) return;
+    const auto dest = launcher::dataDir(m_settings), th = launcher::thInstallDir(m_settings);
+    if (m_state.kind == install::VerifyReport::Kind::Ok && !install::preparedCurrent(dest)) m_job.startPrepare(dest);
+    else if (m_thState.kind == install::VerifyReport::Kind::Ok && !install::preparedCurrent(th))
+        m_job.startPrepare(th, true);
+}
 
 void App::refreshInstallState() {
     const fs::path dir = launcher::dataDir(m_settings);
@@ -588,28 +704,43 @@ void App::refreshInstallState() {
     m_legacy = install::legacyInstalls(launcher::installDir(m_settings));
     m_diskBytes = install::installBytes(dir);
     m_runtime = launcher::findRuntime(m_settings);
+    m_thRelease = &install::installedThRelease(launcher::thInstallDir(m_settings));
+    m_thState = install::holdsTh(launcher::thInstallDir(m_settings)) ? install::quickCheckAll(launcher::thInstallDir(m_settings))
+                                                                     : install::quickCheck(launcher::thInstallDir(m_settings), m_thRelease->manifest);
+    m_thInstall = install::installState(launcher::thInstallDir(m_settings));
+    m_thBytes = m_thInstall.primary ? install::installBytes(launcher::thInstallDir(m_settings)) : 0;
+    m_thRuntime = launcher::findThRuntime(m_settings);
 }
 
 void App::goTo(Page page) {
     if (page == m_page) return;
+    if ((page == Page::TenHammers || m_page == Page::TenHammers) && !m_job.busy()) m_jobResult.clear();  // the other game's
     m_previous = m_page;
     m_page = page;
     m_focusPrimary = true;
-    if ((page == Page::Install || page == Page::Upgrade) && !m_scanned && !screenshotMode()) {
+    if ((page == Page::Install || page == Page::Upgrade) && platform::folders && !m_scanned && !screenshotMode()) {
         m_scanned = true;
-        m_scanFuture = std::async(std::launch::async, scanForImages);
+        m_scanFuture = std::async(std::launch::async, scanForImages, page == Page::Upgrade && m_upgradeTh);
     }
+}
+
+void App::openUpgrade(bool th) {
+    if (th != m_upgradeTh) m_upgradePath[0] = 0, m_resultLines.clear(), m_candidates.clear(), m_scanned = false;
+    m_upgradeTh = th;
+    m_jobResult.clear();
+    goTo(Page::Upgrade);
 }
 
 void App::startInstall() {
     const fs::path image = m_imagePath;
     if (m_check.kind != install::DiscCheck::Kind::Supported) return;
     m_lastVerify.clear();
-    m_settings.lastImage = image;
+    if (platform::folders || iso::isDocument(image)) m_settings.lastImage = image;  // (not the copy of a stream)
     launcher::saveLauncherSettings(m_settings);
     m_jobResult.clear();
     m_focusPrimary = true;  // onto Cancel
     install::InstallOptions options;
+    options.prepareGraphics = m_game.prepared;
     options.keepPlain = m_settings.keepPlainFiles;
     m_job.startInstall(image, launcher::dataDir(m_settings), options);
 }
@@ -618,13 +749,13 @@ void App::startInstall() {
 // once; otherwise the Install page asks for a source.
 void App::startRepair() {
     bool known = !m_repairSources.empty();
-    std::error_code ec;
-    for (const auto& s : m_repairSources) known = known && !s.path.empty() && fs::exists(s.path, ec);
+    for (const auto& s : m_repairSources) known = known && !s.path.empty() && install::sourceExists(s.path);
     if (!known) return goTo(Page::Install);
     m_lastVerify.clear();
     m_jobResult.clear();
     m_focusPrimary = true;  // onto Cancel
     install::InstallOptions options;
+    options.prepareGraphics = m_game.prepared;
     options.keepPlain = m_settings.keepPlainFiles;
     m_job.startInstall({}, launcher::dataDir(m_settings), options);
 }
@@ -632,7 +763,7 @@ void App::startRepair() {
 void App::startUpgrade() {
     m_jobResult.clear();
     m_focusPrimary = true;  // onto Cancel
-    if (m_format == install::InstallFormat::Plain) m_job.startPack(launcher::dataDir(m_settings));
+    if (m_format == install::InstallFormat::Plain) m_job.startPack(launcher::dataDir(m_settings), m_game.prepared);
     else goTo(Page::Install);  // older packages: a repair from the original source
 }
 
@@ -642,8 +773,9 @@ void App::startUpgradeWith() {
     m_resultLines.clear();
     m_focusPrimary = true;  // onto Cancel
     install::InstallOptions options;
+    options.prepareGraphics = m_game.prepared;
     options.keepPlain = m_settings.keepPlainFiles;
-    m_job.startUpgradeWith(pathFromUtf8(m_upgradePath), launcher::dataDir(m_settings), options);
+    m_job.startUpgradeWith(pathFromUtf8(m_upgradePath), upgradeDir(), options);
 }
 
 void App::pollJob() {
@@ -653,6 +785,12 @@ void App::pollJob() {
     install::VerifyReport v;
     std::string packNote;
     m_job.collect(&r, &v, &packNote);
+    if (!platform::folders && r.status == install::Status::Ok && (kind == Job::Kind::Install || kind == Job::Kind::Upgrade)) {
+        platform::dropCopy();
+        for (char* path : { m_imagePath, m_upgradePath, m_thPath })
+            if (!iso::isDocument(path)) *path = 0;
+        if (m_page == Page::Install || m_page == Page::Upgrade) goTo(m_page == Page::Upgrade && m_upgradeTh ? Page::TenHammers : Page::Fsw);  // (PLAY, and what the task did)
+    }
     if (kind == Job::Kind::Vita) {
         m_jobResultOk = r.status == install::Status::Ok;
         m_vitaResult = m_jobResult = r.message;
@@ -677,21 +815,21 @@ void App::pollJob() {
             if (!packNote.empty()) m_jobResult += " " + packNote;
         }
     } else {
-        m_lastVerifyOk = v.kind == install::VerifyReport::Kind::Ok;
-        m_lastVerify = install::describe(v);
-        m_jobResultOk = m_lastVerifyOk;
-        m_jobResult = m_lastVerify;
+        m_jobResultOk = v.kind == install::VerifyReport::Kind::Ok;
+        m_jobResult = install::describe(v);
+        if (!m_job.th()) m_lastVerifyOk = m_jobResultOk, m_lastVerify = m_jobResult;
     }
     m_status = m_jobResult;
     m_statusColor = m_jobResultOk ? color::success : color::warning;
     refreshInstallState();
+    if (m_page != Page::Settings && m_page != Page::About) m_focusPrimary = true;  // Cancel, which had the focus, is gone
 }
 
 void App::pollPlay() {
     if (m_playing && !m_child.running()) {
         m_playing = false;
         m_status = "Game closed (exit code " + std::to_string(m_child.exitCode()) + ").";
-        m_game = launcher::loadGameSettings();  // the game's own menus save fsw.ini too (language, video, audio)
+        m_game = loadGame();  // the game's own menus save fsw.ini too (language, video, audio)
         m_statusColor = color::text2;
     }
 }
@@ -715,9 +853,10 @@ void App::drawBackground(ImVec2 a, ImVec2 b) {
 
 void App::drawTopBar(ImVec2 a, ImVec2 b) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(a, b, u32(color::rail, 0.92f));
-    dl->AddLine({ a.x, b.y }, { b.x, b.y }, u32(color::border));
-    dl->AddLine({ a.x, b.y }, { a.x + px(280), b.y }, u32(color::accent), px(2));
+    const float right = ImGui::GetIO().DisplaySize.x;
+    dl->AddRectFilled({ 0, 0 }, { right, b.y }, u32(color::rail, 0.92f));
+    dl->AddLine({ 0, b.y }, { right, b.y }, u32(color::border));
+    dl->AddLine({ 0, b.y }, { a.x + px(280), b.y }, u32(color::accent), px(2));
     const float cy = (a.y + b.y) * 0.5f;
     // emblem: a small chevron in a box
     const ImVec2 e{ a.x + px(24), cy - px(12) };
@@ -739,14 +878,15 @@ void App::drawTopBar(ImVec2 a, ImVec2 b) {
 #else
     localtime_r(&now, &tm);
 #endif
-    std::strftime(clock, sizeof clock, "%Y-%m-%d  %H:%M", &tm);
+    std::strftime(clock, sizeof clock, m_compact ? "%H:%M" : "%Y-%m-%d  %H:%M", &tm);
     const Input& in = Input::instance();
-    std::string device = in.lastDevice() == Device::Pad ? "PAD" : in.lastDevice() == Device::Keyboard ? "KEYBOARD" : "MOUSE";
+    std::string device = in.lastDevice() == Device::Pad ? "PAD" : in.lastDevice() == Device::Keyboard ? "KEYBOARD"
+                         : platform::touch() ? "TOUCH" : "MOUSE";
     if (in.lastDevice() == Device::Pad) {
         device = std::string(familyLabel(in.family())) + " " + tr("PAD");
     }
     else device = tr(device);
-    const std::string ops = m_job.busy() ? (m_job.kind() == Job::Kind::Install ? "INSTALLING" : m_job.kind() == Job::Kind::Vita ? "PREPARING" : m_job.kind() == Job::Kind::Pack ? "PACKING" : m_job.kind() == Job::Kind::Upgrade ? "UPGRADING" : "VERIFYING")
+    const std::string ops = m_job.busy() ? (m_job.progress().preparing ? "PREPARING" : m_job.kind() == Job::Kind::Install ? "INSTALLING" : m_job.kind() == Job::Kind::Vita ? "PREPARING" : m_job.kind() == Job::Kind::Pack ? "PACKING" : m_job.kind() == Job::Kind::Upgrade ? "UPGRADING" : "VERIFYING")
                                          : m_playing ? "IN GAME" : "STANDBY";
     const std::string opsText = tr(ops.c_str());
     const std::string line = std::string(tr("OPS")) + ": " + opsText + "   //   " + tr("INPUT") + ": " + device + "   //   " + clock;
@@ -757,14 +897,16 @@ void App::drawTopBar(ImVec2 a, ImVec2 b) {
 
 void App::drawRail(ImVec2 a, ImVec2 b) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(a, b, u32(color::rail, 0.88f));
+    dl->AddRectFilled({ 0, a.y }, b, u32(color::rail, 0.88f));
     dl->AddLine({ b.x, a.y }, { b.x, b.y }, u32(color::border));
-    ImGui::SetCursorScreenPos({ a.x + px(20), a.y + px(18) });
-    ImGui::PushFont(fonts().monoSmall);
-    ImGui::PushStyleColor(ImGuiCol_Text, vec(color::muted));
-    ImGui::TextUnformatted(tr("// THEATER OF OPERATIONS"));
-    ImGui::PopStyleColor();
-    ImGui::PopFont();
+    if (!m_compact) {
+        ImGui::SetCursorScreenPos({ a.x + px(20), a.y + px(18) });
+        ImGui::PushFont(fonts().monoSmall);
+        ImGui::PushStyleColor(ImGuiCol_Text, vec(color::muted));
+        ImGui::TextUnformatted(tr("// THEATER OF OPERATIONS"));
+        ImGui::PopStyleColor();
+        ImGui::PopFont();
+    }
 
     const float tileW = (b.x - a.x) - px(40), tileH = std::round(tileW * 0.5f);
     auto tile = [&](const char* id, const Texture& logo, bool selected, const char* tag, uint32_t tagColor) {
@@ -782,22 +924,26 @@ void App::drawRail(ImVec2 a, ImVec2 b) {
         drawTag(dl, { p.x + px(10), q.y - px(26) }, tag, tagColor);
         return pressed;
     };
-    const bool installing = m_job.busy() && (m_job.kind() == Job::Kind::Install || m_job.kind() == Job::Kind::Pack);
-    std::string fswTag = "NOT INSTALLED";
-    uint32_t fswColor = color::warning;
-    if (installing) {
-        const install::Progress p = m_job.progress();
-        char t[48];
-        std::snprintf(t, sizeof t, "%s %.0f%%", tr(p.packing || m_job.kind() == Job::Kind::Pack ? "PACKING" : "INSTALLING"),
-                      p.bytesTotal ? 100.0 * double(p.bytesDone) / double(p.bytesTotal) : 0.0);
-        fswTag = t;
-    } else if (m_state.kind == install::VerifyReport::Kind::Ok) fswTag = "READY", fswColor = color::success;
-    else if (m_state.kind == install::VerifyReport::Kind::Damaged) fswTag = "NEEDS REPAIR", fswColor = color::danger;
-    else if (m_state.kind == install::VerifyReport::Kind::Incomplete) fswTag = "INCOMPLETE", fswColor = color::danger;
-    ImGui::SetCursorScreenPos({ a.x, a.y + px(40) });
-    if (tile("##tile_fsw", m_logoFsw, m_page == Page::Fsw || m_page == Page::Install || m_page == Page::Upgrade, tr(fswTag.c_str()), fswColor)) goTo(Page::Fsw);
+    // What is with a game: its installation, or what is being done with it
+    const auto state = [&](bool th, install::VerifyReport::Kind kind) -> std::pair<std::string, uint32_t> {
+        if (m_job.busy() && m_job.th() == th && (m_job.kind() == Job::Kind::Install || m_job.kind() == Job::Kind::Pack)) {
+            const install::Progress p = m_job.progress();
+            char t[48];
+            std::snprintf(t, sizeof t, "%s %.0f%%", tr(p.preparing ? "PREPARING" : p.packing || m_job.kind() == Job::Kind::Pack ? "PACKING" : "INSTALLING"),
+                          p.bytesTotal ? 100.0 * double(p.bytesDone) / double(p.bytesTotal) : 0.0);
+            return { t, color::warning };
+        }
+        if (kind == install::VerifyReport::Kind::Ok) return { tr("READY"), color::success };
+        if (kind == install::VerifyReport::Kind::Damaged) return { tr("NEEDS REPAIR"), color::danger };
+        if (kind == install::VerifyReport::Kind::Incomplete) return { tr("INCOMPLETE"), color::danger };
+        return { tr("NOT INSTALLED"), color::warning };
+    };
+    const auto [fswTag, fswColor] = state(false, m_state.kind);
+    const auto [thTag, thColor] = state(true, m_thState.kind);
+    ImGui::SetCursorScreenPos({ a.x, a.y + px(m_compact ? 8 : 40) });
+    if (tile("##tile_fsw", m_logoFsw, m_page == Page::Fsw || m_page == Page::Install || (m_page == Page::Upgrade && !m_upgradeTh), fswTag.c_str(), fswColor)) goTo(Page::Fsw);
     ImGui::SetCursorScreenPos({ a.x, ImGui::GetCursorScreenPos().y + px(8) });
-    if (tile("##tile_th", m_logoTh, m_page == Page::TenHammers, tr("COMING LATER"), color::muted)) goTo(Page::TenHammers);
+    if (tile("##tile_th", m_logoTh, m_page == Page::TenHammers || (m_page == Page::Upgrade && m_upgradeTh), thTag.c_str(), thColor)) goTo(Page::TenHammers);
 
     // nav entries
     ImGui::SetCursorScreenPos({ a.x, ImGui::GetCursorScreenPos().y + px(18) });
@@ -806,7 +952,7 @@ void App::drawRail(ImVec2 a, ImVec2 b) {
     auto navItem = [&](const char* label, const char* code, Page page) {
         const ImVec2 p{ a.x + px(12), ImGui::GetCursorScreenPos().y };
         ImGui::SetCursorScreenPos(p);
-        const float w = (b.x - a.x) - px(24), h = px(42);
+        const float w = (b.x - a.x) - px(24), h = std::max(px(42), theme().touch);
         const bool pressed = ImGui::InvisibleButton(label, { w, h });
         const bool hot = ImGui::IsItemHovered() || (ImGui::IsItemFocused() && Input::instance().lastDevice() != Device::Mouse);
         const bool selected = m_page == page;
@@ -822,20 +968,22 @@ void App::drawRail(ImVec2 a, ImVec2 b) {
         if (pressed) goTo(page);
         ImGui::SetCursorScreenPos({ a.x, p.y + h + px(4) });
     };
-    navItem("PLAYSTATION VITA", "03", Page::Vita);
-    navItem("SETTINGS", "04", Page::Settings);
-    navItem("ABOUT", "05", Page::About);
+    if (platform::vita) navItem("PLAYSTATION VITA", "03", Page::Vita);
+    navItem("SETTINGS", platform::vita ? "04" : "02", Page::Settings);
+    navItem("ABOUT", platform::vita ? "05" : "03", Page::About);
 
     ImFont* m = fonts().monoSmall;
     const float ms = m->FontSize * m->Scale;
-    const std::string v = std::string(tr("BUILD")) + " " + VersionLabel();
-    dl->AddText(m, ms, { a.x + px(20), b.y - px(16) - ms }, u32(color::muted), v.c_str());
+    std::string v = std::string(tr("BUILD")) + " " + VersionLabel();
+    while (m->CalcTextSizeA(ms, 1e9f, 0.0f, v.c_str()).x > b.x - a.x - px(28) && v.size() > 8) v.pop_back();  // the commit's first letters do
+    if (!platform::phone || ImGui::GetCursorScreenPos().y < b.y - px(20) - ms) dl->AddText(m, ms, { a.x + px(20), b.y - px(16) - ms }, u32(color::muted), v.c_str());
 }
 
 void App::drawPromptBar(ImVec2 a, ImVec2 b) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(a, b, u32(color::rail, 0.95f));
-    dl->AddLine(a, { b.x, a.y }, u32(color::border));
+    const ImVec2 display = ImGui::GetIO().DisplaySize;
+    dl->AddRectFilled({ 0, a.y }, display, u32(color::rail, 0.95f));
+    dl->AddLine({ 0, a.y }, { display.x, a.y }, u32(color::border));
     const float cy = (a.y + b.y) * 0.5f;
     const float used = drawHints(dl, b.x - px(24), cy, hints());
     if (!m_status.empty()) {
@@ -860,16 +1008,18 @@ void App::jobPanel(bool large) {
     const bool packing = p.packing || m_job.kind() == Job::Kind::Pack;
     const bool steps = m_job.packAfter();  // an install / import with the pack step: "step 1 / 2 of 2"
     std::string heading = m_job.cancelling() ? "CANCELLING"
+                          : p.preparing      ? tr("PREPARING")
                           : packing          ? packPhases[int(p.phase)]
                           : installing       ? phases[int(p.phase)]
                           : m_job.kind() == Job::Kind::Upgrade   ? std::string("UPGRADING: ") + phases[int(p.phase)]
                                                                  : "VERIFYING FILES";
-    if (steps && !m_job.cancelling()) heading = (packing ? "STEP 2 OF 2: " : "STEP 1 OF 2: ") + heading;
-    const char* detail = packing ? "Shared library + one package per level; the plain files go only after every file reads back right"
+    if (steps && !p.preparing && !m_job.cancelling()) heading = (packing ? "STEP 2 OF 2: " : "STEP 1 OF 2: ") + heading;
+    const char* detail = p.preparing ? tr("Original models and textures per level")
+                         : packing ? "Shared library + one package per level; the plain files go only after every file reads back right"
                          : installing ? "Reading the source, checking each file's SHA-256 against the manifest"
                          : m_job.kind() == Job::Kind::Upgrade   ? "Copying the other version's files and the levels this install keeps, checking each file's SHA-256"
                                                                 : "Checking each file's SHA-256 against the manifest";
-    if (large) {
+    if (large && !m_compact) {
         char percent[16];
         std::snprintf(percent, sizeof percent, "%5.1f%%", double(fraction) * 100.0);
         ImGui::PushFont(fonts().monoLarge);
@@ -901,7 +1051,9 @@ void App::jobPanel(bool large) {
     const float lw = px(130);
     readout("FILE", p.file.empty() ? std::string("-") : p.file, color::text, lw);
     readout("FILES", files, color::text, lw);
-    if (m_job.kind() == Job::Kind::Vita) {
+    if (p.preparing) {
+        readout("ELAPSED", formatDuration(m_job.elapsed()), color::text, lw);
+    } else if (m_job.kind() == Job::Kind::Vita) {
         readout("PHASE", p.phase == install::Progress::Phase::Finishing ? "Converting and indexing" : "Copying and verifying", color::text, lw);
         readout("ELAPSED", formatDuration(m_job.elapsed()), color::text, lw);
     } else {
@@ -932,150 +1084,170 @@ void App::pageFsw() {
     const float width = ImGui::GetContentRegionAvail().x;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     // hero: the logo in a bracketed frame
-    const float heroH = std::clamp(ImGui::GetContentRegionAvail().y - px(480), px(130), px(250));
-    const ImVec2 ha = origin, hb{ origin.x + width, origin.y + heroH };
-    dl->AddRectFilled(ha, hb, u32(color::surface, 0.55f));
-    drawGrid(dl, ha, hb, px(24), 0.04f);
-    drawBrackets(dl, ha, hb, px(18), u32(color::accent), px(2));
-    // crosshair ticks at the frame's middle
-    dl->AddLine({ (ha.x + hb.x) * 0.5f, ha.y }, { (ha.x + hb.x) * 0.5f, ha.y + px(10) }, u32(color::accent));
-    dl->AddLine({ (ha.x + hb.x) * 0.5f, hb.y }, { (ha.x + hb.x) * 0.5f, hb.y - px(10) }, u32(color::accent));
-    drawLogo(dl, m_logoFsw, { ha.x + px(30), ha.y + px(22) }, { hb.x - px(30), hb.y - px(40) });
-    std::string release = m_install.primary ? std::string(m_install.primary->name) : std::string(tr("NOT INSTALLED"));
-    for (char& c : release) c = char(std::toupper(static_cast<unsigned char>(c)));
-    if (!m_install.upgradedWith.empty()) release += std::string("  //  ") + tr("UPGRADED");
-    drawTag(dl, { ha.x + px(14), hb.y - px(30) }, (release + "  //  " + tr("NATIVE PORT")).c_str(), color::text2);
-    ImGui::Dummy({ width, heroH + px(18) });
+    // (a small window has none: the rail shows the logo)
+    if (!m_compact) {
+        const float heroH = std::clamp(ImGui::GetContentRegionAvail().y - px(480), px(130), px(250));
+        const ImVec2 ha = origin, hb{ origin.x + width, origin.y + heroH };
+        dl->AddRectFilled(ha, hb, u32(color::surface, 0.55f));
+        drawGrid(dl, ha, hb, px(24), 0.04f);
+        drawBrackets(dl, ha, hb, px(18), u32(color::accent), px(2));
+        // crosshair ticks at the frame's middle
+        dl->AddLine({ (ha.x + hb.x) * 0.5f, ha.y }, { (ha.x + hb.x) * 0.5f, ha.y + px(10) }, u32(color::accent));
+        dl->AddLine({ (ha.x + hb.x) * 0.5f, hb.y }, { (ha.x + hb.x) * 0.5f, hb.y - px(10) }, u32(color::accent));
+        drawLogo(dl, m_logoFsw, { ha.x + px(30), ha.y + px(22) }, { hb.x - px(30), hb.y - px(40) });
+        std::string release = m_install.primary ? std::string(m_install.primary->name) : std::string(tr("NOT INSTALLED"));
+        for (char& c : release) c = char(std::toupper(static_cast<unsigned char>(c)));
+        if (!m_install.upgradedWith.empty()) release += std::string("  //  ") + tr("UPGRADED");
+        drawTag(dl, { ha.x + px(14), hb.y - px(30) }, (release + "  //  " + tr("NATIVE PORT")).c_str(), color::text2);
+        ImGui::Dummy({ width, heroH + px(18) });
+    }
 
     const bool busy = m_job.busy();
-    // two columns: status readouts | actions
-    const float colW = std::max(px(360), width * 0.56f);
-    ImGui::BeginGroup();
-    ImGui::PushID("status");
-    ImGui::BeginChild("##status", { colW, 0 }, false, ImGuiWindowFlags_NavFlattened);
-    sectionHeading("01", "STATUS");
     const bool installed = m_state.kind == install::VerifyReport::Kind::Ok;
     const bool repairable = m_state.kind == install::VerifyReport::Kind::Damaged || m_state.kind == install::VerifyReport::Kind::Incomplete;
     const fs::path dir = launcher::dataDir(m_settings);
 
-    const auto& manifest = install::installedManifest(dir);
-    std::string state = "NOT INSTALLED";
-    uint32_t stateColor = color::warning;
-    if (installed) state = "INSTALLED", stateColor = color::success;
-    else if (m_state.kind == install::VerifyReport::Kind::Damaged) state = tr("DAMAGED (") + std::to_string(m_state.bad.size()) + " " + tr("FILES") + ")", stateColor = color::danger;
-    else if (m_state.kind == install::VerifyReport::Kind::Incomplete) state = "INCOMPLETE (INTERRUPTED)", stateColor = color::danger;
-    readout("STATUS", state, stateColor);
-    readout("LOCATION", pathToUtf8(dir), color::text);
-    // the size on disk (a packed install's packages are smaller than the sum of its files' plain sizes)
-    readout("DATA", formatBytes(m_diskBytes) + " " + tr("ON DISK") + "  /  " + std::to_string(manifest.files.size()) + " " + tr("FILES"), color::text);
-    // the one install (upgrade.h): its release, what it was upgraded with, where the levels it lacks come from
-    if (m_install.primary) {
-        std::string version = m_install.primary->name;
-        if (m_install.base && m_install.base != m_install.primary) version += std::string("  (") + tr("installed from") + " " + m_install.base->name + ")";
-        readout("VERSION", version, color::text);
-        std::string with;
-        for (const auto* r : m_install.upgradedWith) with += (with.empty() ? "" : ", ") + std::string(r->name);
-        if (!with.empty()) readout("UPGRADED WITH", with, color::text);
-        readout("LEVELS", levelSummary(m_install));
-    }
-    if (m_playing) readout("RUNTIME", "RUNNING", color::success);
-    else readout("RUNTIME", m_runtime.empty() ? std::string("NOT BUILT YET") : pathToUtf8(m_runtime), m_runtime.empty() ? color::warning : color::text);
-    if (!m_lastVerify.empty()) readout("LAST VERIFY", m_lastVerify, m_lastVerifyOk ? color::success : color::danger);
-    ImGui::EndChild();
-    ImGui::PopID();
-    ImGui::EndGroup();
+    const auto statusColumn = [&](const char* index) {
+        sectionHeading(index, "STATUS");
+        const auto& manifest = install::installedManifest(dir);
+        std::string state = "NOT INSTALLED";
+        uint32_t stateColor = color::warning;
+        if (installed) state = "INSTALLED", stateColor = color::success;
+        else if (m_state.kind == install::VerifyReport::Kind::Damaged) state = tr("DAMAGED (") + std::to_string(m_state.bad.size()) + " " + tr("FILES") + ")", stateColor = color::danger;
+        else if (m_state.kind == install::VerifyReport::Kind::Incomplete) state = "INCOMPLETE (INTERRUPTED)", stateColor = color::danger;
+        readout("STATUS", state, stateColor);
+        if (platform::folders) readout("LOCATION", pathToUtf8(dir), color::text);
+        // the size on disk (a packed install's packages are smaller than the sum of its files' plain sizes)
+        if (m_diskBytes) readout("DATA", formatBytes(m_diskBytes) + " " + tr("ON DISK") + "  /  " + std::to_string(manifest.files.size()) + " " + tr("FILES"), color::text);
+        // the one install (upgrade.h): its release, what it was upgraded with, where the levels it lacks come from
+        if (m_install.primary) {
+            std::string version = m_install.primary->name;
+            if (m_install.base && m_install.base != m_install.primary) version += std::string("  (") + tr("installed from") + " " + m_install.base->name + ")";
+            readout("VERSION", version, color::text);
+            std::string with;
+            for (const auto* r : m_install.upgradedWith) with += (with.empty() ? "" : ", ") + std::string(r->name);
+            if (!with.empty()) readout("UPGRADED WITH", with, color::text);
+            readout("LEVELS", levelSummary(m_install));
+        }
+        if (m_playing) readout("RUNTIME", "RUNNING", color::success);
+        else if (platform::tools) readout("RUNTIME", m_runtime.empty() ? std::string("NOT BUILT YET") : pathToUtf8(m_runtime), m_runtime.empty() ? color::warning : color::text);
+        if (!m_lastVerify.empty()) readout("LAST VERIFY", m_lastVerify, m_lastVerifyOk ? color::success : color::danger);
+    };
 
-    ImGui::SameLine(0, px(32));
-    ImGui::BeginChild("##actions", { 0, 0 }, false, ImGuiWindowFlags_NavFlattened);
-    sectionHeading("02", "ORDERS");
-    const float bw = std::min(ImGui::GetContentRegionAvail().x - px(8), px(420));
-    if (busy) {
-        jobPanel(false);
-    } else {
-        bool primaryPlaced = false;
-        auto focusPrimary = [&] {
-            if (m_focusPrimary && !primaryPlaced) ImGui::SetKeyboardFocusHere(-1), m_focusPrimary = false;
-            primaryPlaced = true;
-        };
-        // An install in an older format (plain files, or packages of an older version) upgrades before it plays
-        // (owner, 2026-12-15): plain files are packed (pack(): the plain files go only after the packages read back
-        // right), older packages are rebuilt by a repair from the original source. "Keep plain files" opts out.
-        const bool upgrade = installed && !m_playing &&
-                             (m_format == install::InstallFormat::Old ||
-                              (m_format == install::InstallFormat::Plain && !m_settings.keepPlainFiles));
-        if (upgrade) {
-            if (hudButton("UPGRADE", { bw, px(56) }, Style::Cta)) startUpgrade();
-            focusPrimary();
-            wrappedText(fonts().caption, color::muted,
-                        m_format == install::InstallFormat::Plain
-                            ? "This install has plain files. Upgrade converts it to the native packages (shared library + one package "
-                              "per level: less disk, faster loads); the plain files are removed only after every file reads back right."
-                            : "This install's packages are an older format. Upgrade repairs it from your original source into the current format.");
-        } else if (installed) {
-            const bool canPlay = !m_runtime.empty() && !m_playing;
-            if (hudButton(m_playing ? "IN GAME" : "PLAY", { bw, px(56) }, Style::Cta, canPlay)) {
-                std::string error;
-                if (m_child.start(m_runtime, launcher::runtimeArguments(dir, launcher::gameIniPath()), &error)) {
-                    m_playing = true;
-                    m_status = "Game started.";
-                    m_statusColor = color::success;
-                } else {
-                    m_status = error;
-                    m_statusColor = color::danger;
+    const auto ordersColumn = [&](const char* index) {
+        sectionHeading(index, "ORDERS");
+        const float bw = std::min(ImGui::GetContentRegionAvail().x - px(8), px(420));
+        if (busy) {
+            jobPanel(false);
+        } else {
+            bool primaryPlaced = false;
+            auto focusPrimary = [&] {
+                if (m_focusPrimary && !primaryPlaced) ImGui::SetKeyboardFocusHere(-1), m_focusPrimary = false;
+                primaryPlaced = true;
+            };
+            // An install in an older format (plain files, or packages of an older version) upgrades before it plays
+            // (owner, 2026-12-15): plain files are packed (pack(): the plain files go only after the packages read back
+            // right), older packages are rebuilt by a repair from the original source. "Keep plain files" opts out.
+            // A phone's installs up to 0.1.3 are plain and its storage is small: there PLAY stays, and UPGRADE is offered.
+            const bool plain = installed && !m_playing && m_format == install::InstallFormat::Plain && !m_settings.keepPlainFiles;
+            const bool upgrade = (installed && !m_playing && m_format == install::InstallFormat::Old) || (plain && !platform::phone);
+            const auto upgradeButton = [&](Style style) {
+                if (hudButton("UPGRADE", { bw, px(56) }, style)) startUpgrade();
+                focusPrimary();
+                wrappedText(fonts().caption, color::muted,
+                            m_format == install::InstallFormat::Plain
+                                ? "This install has plain files. Upgrade converts it to the native packages (shared library + one package "
+                                  "per level: less disk, faster loads); the plain files are removed only after every file reads back right."
+                                : "This install's packages are an older format. Upgrade repairs it from your original source into the current format.");
+            };
+            if (upgrade) {
+                upgradeButton(Style::Cta);
+            } else if (installed) {
+                const bool canPlay = !m_runtime.empty() && !m_playing;
+                if (hudButton(m_playing ? "IN GAME" : "PLAY", { bw, px(56) }, Style::Cta, canPlay)) {
+                    std::string error;
+                    if (m_child.start(m_runtime, launcher::runtimeArguments(dir, launcher::gameIniPath(), &m_settings), &error)) {
+                        m_playing = true;
+                        m_status = "Game started.";
+                        m_statusColor = color::success;
+                    } else {
+                        m_status = error;
+                        m_statusColor = color::danger;
+                    }
+                }
+                if (canPlay) focusPrimary();
+                if (m_runtime.empty()) wrappedText(fonts().caption, color::muted, "The game runtime (fsw) is not built yet: Play starts it once it is next to the launcher.");
+                if (plain) upgradeButton(Style::Normal);
+            } else {
+                if (hudButton(repairable ? "REPAIR" : "INSTALL", { bw, px(56) }, Style::Cta)) repairable ? startRepair() : goTo(Page::Install);
+                focusPrimary();
+                if (!repairable) wrappedText(fonts().caption, color::muted, platform::folders ? "Choose an Xbox or PS2 ISO, a GOG offline installer or a PC game folder."
+                                                                                              : "Choose an Xbox or PS2 disc image (ISO) or the GOG offline installer.");
+                else wrappedText(fonts().caption, color::muted, "Re-extracts only the missing or damaged files from your original source.");
+            }
+            ImGui::Dummy({ 1, px(2) });
+            const bool anyFiles = m_state.kind != install::VerifyReport::Kind::NotInstalled;
+            const float half = std::floor((bw - px(12)) * 0.5f);
+            if (hudButton("VERIFY", { half, 0 }, Style::Normal, anyFiles)) {
+                m_jobResult.clear();
+                m_focusPrimary = true;
+                m_job.startVerify(dir, install::installedManifest(dir));
+            }
+            if (!primaryPlaced && anyFiles) focusPrimary();
+            ImGui::SameLine(0, px(12));
+            if (platform::folders && hudButton("OPEN FOLDER", { half, 0 }, Style::Normal, fs::exists(dir))) {
+                if (!launcher::openFolder(dir)) m_status = "Cannot open the folder.", m_statusColor = color::danger;
+            }
+            if (hudButton("REPAIR", { half, 0 }, Style::Normal, installed)) startRepair();
+            if (platform::folders) ImGui::SameLine(0, px(12));
+            if (hudButton("UNINSTALL", { platform::folders ? half : bw, 0 }, Style::Danger, anyFiles)) m_confirmUninstall = true;
+            // another release the player owns: better levels, textures, models, sound, and what this install lacks
+            if (hudButton("UPGRADE WITH...", { bw, 0 }, Style::Normal, installed && !m_playing)) openUpgrade(false);
+            if (!m_legacy.empty()) {
+                uint64_t bytes = 0;
+                for (const auto& l : m_legacy) bytes += install::folderBytes(l);
+                wrappedText(fonts().caption, color::muted,
+                            tr("Separate installs from an older launcher:") + std::string(" ") + std::to_string(m_legacy.size()) + " (" +
+                                formatBytes(bytes) + "). " + tr("UPGRADE WITH... can use them; then they can go."));
+                if (hudButton("REMOVE OLD INSTALLS", { bw, 0 }, Style::Danger, installed)) {
+                    std::string error;
+                    for (const auto& l : m_legacy)
+                        if (!install::uninstall(l, &error, install::installedManifest(l))) m_status = error, m_statusColor = color::danger;
+                    refreshInstallState();
                 }
             }
-            if (canPlay) focusPrimary();
-            if (m_runtime.empty()) wrappedText(fonts().caption, color::muted, "The game runtime (fsw) is not built yet: Play starts it once it is next to the launcher.");
-        } else {
-            if (hudButton(repairable ? "REPAIR" : "INSTALL", { bw, px(56) }, Style::Cta)) repairable ? startRepair() : goTo(Page::Install);
-            focusPrimary();
-            if (!repairable) wrappedText(fonts().caption, color::muted, "Choose an Xbox or PS2 ISO, a GOG offline installer or a PC game folder.");
-            else wrappedText(fonts().caption, color::muted, "Re-extracts only the missing or damaged files from your original source.");
-        }
-        ImGui::Dummy({ 1, px(2) });
-        const bool anyFiles = m_state.kind != install::VerifyReport::Kind::NotInstalled;
-        const float half = std::floor((bw - px(12)) * 0.5f);
-        if (hudButton("VERIFY", { half, 0 }, Style::Normal, anyFiles)) {
-            m_jobResult.clear();
-            m_focusPrimary = true;
-            m_job.startVerify(dir);
-        }
-        if (!primaryPlaced && anyFiles) focusPrimary();
-        ImGui::SameLine(0, px(12));
-        if (hudButton("OPEN FOLDER", { half, 0 }, Style::Normal, fs::exists(dir))) {
-            if (!launcher::openFolder(dir)) m_status = "Cannot open the folder.", m_statusColor = color::danger;
-        }
-        if (hudButton("REPAIR", { half, 0 }, Style::Normal, installed)) startRepair();
-        ImGui::SameLine(0, px(12));
-        if (hudButton("UNINSTALL", { half, 0 }, Style::Danger, anyFiles)) m_confirmUninstall = true;
-        // another release the player owns: better levels, textures, models, sound, and what this install lacks
-        if (hudButton("UPGRADE WITH...", { bw, 0 }, Style::Normal, installed && !m_playing)) goTo(Page::Upgrade);
-        if (!m_legacy.empty()) {
-            uint64_t bytes = 0;
-            for (const auto& l : m_legacy) bytes += install::folderBytes(l);
-            wrappedText(fonts().caption, color::muted,
-                        tr("Separate installs from an older launcher:") + std::string(" ") + std::to_string(m_legacy.size()) + " (" +
-                            formatBytes(bytes) + "). " + tr("UPGRADE WITH... can use them; then they can go."));
-            if (hudButton("REMOVE OLD INSTALLS", { bw, 0 }, Style::Danger, installed)) {
-                std::string error;
-                for (const auto& l : m_legacy)
-                    if (!install::uninstall(l, &error, install::installedManifest(l))) m_status = error, m_statusColor = color::danger;
-                refreshInstallState();
+            if (!m_jobResult.empty()) {
+                ImGui::Dummy({ 1, px(4) });
+                wrappedText(fonts().mono, m_jobResultOk ? color::success : color::danger, "> " + m_jobResult);
             }
         }
-        if (!m_jobResult.empty()) {
-            ImGui::Dummy({ 1, px(4) });
-            wrappedText(fonts().mono, m_jobResultOk ? color::success : color::danger, "> " + m_jobResult);
-        }
+    };
+
+    if (m_compact && width < px(620)) {  // one column: what the player does first
+        ordersColumn("01");
+        ImGui::Dummy({ 1, px(8) });
+        statusColumn("02");
+    } else {  // two columns: status readouts | actions
+        const float colW = std::max(px(m_compact ? 300 : 360), width * 0.56f);
+        ImGui::BeginGroup();
+        ImGui::PushID("status");
+        ImGui::BeginChild("##status", { colW, 0 }, false, ImGuiWindowFlags_NavFlattened);
+        statusColumn("01");
+        ImGui::EndChild();
+        ImGui::PopID();
+        ImGui::EndGroup();
+        ImGui::SameLine(0, px(32));
+        ImGui::BeginChild("##actions", { 0, 0 }, false, ImGuiWindowFlags_NavFlattened);
+        ordersColumn("02");
+        ImGui::EndChild();
     }
-    ImGui::EndChild();
     uninstallPopup();
 }
 
 // UPGRADE WITH... (upgrade.h, owner 2026-12-15): the one install upgraded with another release the player owns. The
 // player picks the source; the preview lists what it adds before anything is copied (release tables and the install's
 // markers: fast), the upgrade copies, swaps and packs, and the same list is the result.
-std::vector<fs::path> upgradeCandidates(const fs::path& installDir) {
+std::vector<fs::path> upgradeCandidates(const fs::path& installDir, bool th) {
     std::vector<fs::path> out;
     std::error_code ec;
     std::vector<fs::path> roots;
@@ -1088,8 +1260,11 @@ std::vector<fs::path> upgradeCandidates(const fs::path& installDir) {
                                  ".var/app/com.valvesoftware.Steam/data/Steam/steamapps/common" })
             roots.push_back(fs::path(home) / sub);
 #endif
-    for (const auto& root : roots)
-        if (fs::is_directory(root / "Full Spectrum Warrior" / "Chapters", ec)) out.push_back(root / "Full Spectrum Warrior");
+    for (const auto& root : roots) {
+        const fs::path game = root / (th ? "Full Spectrum Warrior Ten Hammers" : "Full Spectrum Warrior");
+        if (fs::is_directory(game / (th ? "chapters" : "Chapters"), ec)) out.push_back(game);
+    }
+    if (th) return out;
     for (const auto& legacy : install::legacyInstalls(installDir)) out.push_back(legacy);
     return out;
 }
@@ -1100,35 +1275,38 @@ void App::pageUpgrade() {
     ImGui::TextUnformatted(tr("UPGRADE WITH ANOTHER VERSION"));
     ImGui::PopFont();
     wrappedText(fonts().caption, color::text2,
-                "One install, upgraded with another release you own: every level, texture, model and sound that is better there, "
+                m_upgradeTh ? "One install, upgraded with another release you own: textures, models, sound, movies and languages from the "
+                              "best of them, and what only the other one has. No second copy of the game is kept."
+                            : "One install, upgraded with another release you own: every level, texture, model and sound that is better there, "
                 "and every level this install lacks (the epilogues). Gameplay data comes whole from one release per level. "
                 "No second copy of the game is kept.");
     ImGui::Dummy({ 1, px(8) });
-    const fs::path dest = launcher::dataDir(m_settings);
+    const Page back = m_upgradeTh ? Page::TenHammers : Page::Fsw;
+    const install::InstallState& now = upgradeInstall();
     const bool running = m_job.busy() && m_job.kind() == Job::Kind::Upgrade;
 
     sectionHeading("01", "THIS INSTALL");
-    if (!m_install.primary) {
+    if (!now.primary) {
         readout("STATUS", "Install the game first (or repair it).", color::warning, px(150));
-        if (hudButton("BACK", { px(160), px(48) }, Style::Normal)) goTo(Page::Fsw);
+        if (hudButton("BACK", { px(160), px(48) }, Style::Normal)) goTo(back);
         return;
     }
     {
         std::string with;
-        for (const auto* r : m_install.upgradedWith) with += (with.empty() ? "" : ", ") + std::string(r->name);
-        std::string version = m_install.primary->name;
-        if (m_install.base && m_install.base != m_install.primary) version += std::string("  (") + tr("installed from") + " " + m_install.base->name + ")";
+        for (const auto* r : now.upgradedWith) with += (with.empty() ? "" : ", ") + std::string(r->name);
+        std::string version = now.primary->name;
+        if (now.base && now.base != now.primary) version += std::string("  (") + tr("installed from") + " " + now.base->name + ")";
         readout("VERSION", version, color::text, px(150));
         if (!with.empty()) readout("UPGRADED WITH", with, color::text, px(150));
         std::string levels;
         int n = 0;
-        for (int i = 0; i < install::kLevelCount; ++i) n += m_install.levelSource[size_t(i)] != nullptr;
+        for (int i = 0; i < install::kLevelCount; ++i) n += now.levelSource[size_t(i)] != nullptr;
         for (int i = 0; i < install::kLevelCount; ++i)
-            if (!m_install.levelSource[size_t(i)]) levels += (levels.empty() ? "" : ", ") + std::string(install::kLevels[i].title);
-        readout("LEVELS", std::to_string(n) + " " + tr("of") + " " + std::to_string(install::kLevelCount) +
+            if (!now.levelSource[size_t(i)]) levels += (levels.empty() ? "" : ", ") + std::string(install::kLevels[i].title);
+        if (!m_upgradeTh) readout("LEVELS", std::to_string(n) + " " + tr("of") + " " + std::to_string(install::kLevelCount) +
                               (levels.empty() ? std::string() : std::string("  (") + tr("missing:") + " " + levels + ")"),
                 color::text, px(150));
-        readout("SIZE", formatBytes(m_diskBytes), color::text, px(150));
+        readout("SIZE", formatBytes(m_upgradeTh ? m_thBytes : m_diskBytes), color::text, px(150));
     }
     ImGui::Dummy({ 1, px(8) });
 
@@ -1143,27 +1321,31 @@ void App::pageUpgrade() {
         readout("SIZE", m_resultSizes, color::text, px(150));
         if (!m_jobResult.empty()) wrappedText(fonts().monoSmall, color::muted, "> " + m_jobResult);
         ImGui::Dummy({ 1, px(8) });
-        if (hudButton("DONE", { px(200), px(52) }, Style::Cta)) m_resultLines.clear(), goTo(Page::Fsw);
+        if (hudButton("DONE", { px(200), px(52) }, Style::Cta)) m_resultLines.clear(), goTo(back);
         if (m_focusPrimary) ImGui::SetKeyboardFocusHere(-1), m_focusPrimary = false;
         return;
     }
 
     sectionHeading("02", "SOURCE");
     if (m_scanFuture.valid() && m_scanFuture.wait_for(std::chrono::seconds(0)) == std::future_status::ready) m_candidates = m_scanFuture.get();
-    const float browseW = px(150);
-    ImGui::PushFont(fonts().mono);
-    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - browseW - px(12));
-    ImGui::InputTextWithHint("##upgrade", tr("Disc image, GOG .exe, PC game folder or another install folder"), m_upgradePath, sizeof m_upgradePath);
-    ImGui::PopFont();
-    ImGui::SameLine(0, px(12));
-    if (hudButton("BROWSE##upgrade", { browseW, ImGui::GetFrameHeight() }, Style::Normal)) {
-        m_browser.open = true;
-        m_browser.folders = false;
-        m_browser.target = 5;
-        const fs::path current = pathFromUtf8(m_upgradePath);
-        std::error_code ec;
-        m_browser.dir = fs::is_directory(current.parent_path(), ec) ? current.parent_path() : fs::path(std::getenv("HOME") ? std::getenv("HOME") : ".");
-        m_browser.entries.clear();
+    if (!platform::folders) {
+        pickedFile(m_upgradePath);
+    } else {
+        const float browseW = px(150);
+        ImGui::PushFont(fonts().mono);
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - browseW - px(12));
+        ImGui::InputTextWithHint("##upgrade", tr("Disc image, GOG .exe, PC game folder or another install folder"), m_upgradePath, sizeof m_upgradePath);
+        ImGui::PopFont();
+        ImGui::SameLine(0, px(12));
+        if (hudButton("BROWSE##upgrade", { browseW, ImGui::GetFrameHeight() }, Style::Normal)) {
+            m_browser.open = true;
+            m_browser.folders = false;
+            m_browser.target = 5;
+            const fs::path current = pathFromUtf8(m_upgradePath);
+            std::error_code ec;
+            m_browser.dir = fs::is_directory(current.parent_path(), ec) ? current.parent_path() : fs::path(std::getenv("HOME") ? std::getenv("HOME") : ".");
+            m_browser.entries.clear();
+        }
     }
     // the preview, on a worker whenever the path changes
     if (m_previewFuture.valid() && m_previewFuture.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
@@ -1176,9 +1358,9 @@ void App::pageUpgrade() {
         m_preview = {};
         if (m_upgradePath[0]) {
             const fs::path source = pathFromUtf8(m_upgradePath);
-            const install::InstallState state = m_install;
-            m_previewFuture = std::async(std::launch::async, [source, state] {
-                auto src = install::identifyUpgradeSource(source);
+            const install::InstallState state = now;
+            m_previewFuture = std::async(std::launch::async, [source, state, th = m_upgradeTh] {
+                auto src = install::identifyUpgradeSource(source, th);
                 install::UpgradePlan plan;
                 if (src.release) plan = install::planUpgrade(state, *src.release);
                 return std::pair{ src, plan };
@@ -1194,7 +1376,7 @@ void App::pageUpgrade() {
     std::vector<fs::path> found;
     for (const Candidate& c : m_candidates)
         if (c.check.kind == install::DiscCheck::Kind::Supported) found.push_back(c.path);
-    for (const auto& c : upgradeCandidates(launcher::installDir(m_settings))) found.push_back(c);
+    for (const auto& c : upgradeCandidates(launcher::installDir(m_settings), m_upgradeTh)) found.push_back(c);
     if (!found.empty()) {
         ImGui::PushFont(fonts().monoSmall);
         ImGui::PushStyleColor(ImGuiCol_Text, vec(color::muted));
@@ -1224,7 +1406,7 @@ void App::pageUpgrade() {
         startUpgradeWith();
     if (m_focusPrimary) ImGui::SetKeyboardFocusHere(ready && m_preview.worthwhile() ? -1 : 0), m_focusPrimary = false;
     ImGui::SameLine(0, px(16));
-    if (hudButton("BACK", { px(160), px(56) }, Style::Normal)) goTo(Page::Fsw);
+    if (hudButton("BACK", { px(160), px(56) }, Style::Normal)) goTo(back);
     if (!m_jobResult.empty() && !m_jobResultOk) wrappedText(fonts().mono, color::danger, "> " + m_jobResult);
     browserPopup();
 }
@@ -1233,29 +1415,163 @@ void App::pageTenHammers() {
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     const float width = ImGui::GetContentRegionAvail().x;
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const float heroH = std::min(px(250), ImGui::GetContentRegionAvail().y * 0.36f);
-    const ImVec2 ha = origin, hb{ origin.x + width, origin.y + heroH };
-    dl->AddRectFilled(ha, hb, u32(color::surface, 0.55f));
-    drawGrid(dl, ha, hb, px(24), 0.04f);
-    drawBrackets(dl, ha, hb, px(18), u32(color::muted), px(2));
-    drawLogo(dl, m_logoTh, { ha.x + px(30), ha.y + px(22) }, { hb.x - px(30), hb.y - px(22) }, 0.8f);
-    // "COMING LATER" stamp
-    ImFont* f = fonts().title;
-    const float fs = f->FontSize * f->Scale;
-    const char* stamp = tr("COMING LATER");
-    const ImVec2 ts = f->CalcTextSizeA(fs, FLT_MAX, 0, stamp);
-    const ImVec2 sa{ hb.x - ts.x - px(60), hb.y - ts.y - px(40) }, sb{ hb.x - px(30), hb.y - px(22) };
-    dl->AddRectFilled(sa, sb, u32(color::bg, 0.75f));
-    dl->AddRect(sa, sb, u32(color::warning), 0, 0, px(3));
-    dl->AddText(f, fs, { sa.x + px(15), sa.y + px(9) }, u32(color::warning), stamp);
-    ImGui::Dummy({ width, heroH + px(18) });
+    if (!m_compact) {  // (as on the first game's page)
+        const float heroH = std::min(px(250), ImGui::GetContentRegionAvail().y * 0.36f);
+        const ImVec2 ha = origin, hb{ origin.x + width, origin.y + heroH };
+        dl->AddRectFilled(ha, hb, u32(color::surface, 0.55f));
+        drawGrid(dl, ha, hb, px(24), 0.04f);
+        drawBrackets(dl, ha, hb, px(18), u32(color::accent), px(2));
+        drawLogo(dl, m_logoTh, { ha.x + px(30), ha.y + px(22) }, { hb.x - px(30), hb.y - px(40) });
+        const std::string release = m_thState.kind == install::VerifyReport::Kind::NotInstalled ? tr("NOT INSTALLED") : m_thRelease->manifest.disc.title;
+        drawTag(dl, { ha.x + px(14), hb.y - px(30) }, (release + "  //  " + tr("NATIVE PORT")).c_str(), color::text2);
+        ImGui::Dummy({ width, heroH + px(18) });
+    }
 
-    sectionHeading("01", "STATUS");
-    readout("STATUS", "NOT INSTALLABLE YET", color::warning);
-    readout("PLAN", "The port of Full Spectrum Warrior: Ten Hammers follows the first game in this launcher.", color::text);
-    ImGui::Dummy({ 1, px(10) });
-    hudButton("INSTALL", { px(260), px(56) }, Style::Cta, false);
-    if (m_focusPrimary) m_focusPrimary = false;
+    const fs::path dir = launcher::thInstallDir(m_settings);
+    const bool installed = m_thState.kind == install::VerifyReport::Kind::Ok;
+    const bool anyFiles = m_thState.kind != install::VerifyReport::Kind::NotInstalled;
+    const auto statusColumn = [&](const char* index) {
+        sectionHeading(index, "STATUS");
+        if (installed) readout("STATUS", "INSTALLED", color::success);
+        else if (m_thState.kind == install::VerifyReport::Kind::Damaged)
+            readout("STATUS", tr("DAMAGED (") + std::to_string(m_thState.bad.size()) + " " + tr("FILES") + ")", color::danger);
+        else readout("STATUS", anyFiles ? "INCOMPLETE (INTERRUPTED)" : "NOT INSTALLED", anyFiles ? color::danger : color::warning);
+        if (platform::folders) readout("LOCATION", pathToUtf8(dir), color::text);
+        if (anyFiles) {
+            const auto& manifest = m_thRelease->manifest;
+            readout("INSTALL", manifest.disc.title, color::text);
+            readout("DATA", formatBytes(install::totalBytes(manifest)) + "  /  " + std::to_string(manifest.files.size()) + " " + tr("FILES"), color::text);
+            std::string with;
+            for (const auto* r : m_thInstall.upgradedWith) with += (with.empty() ? "" : ", ") + std::string(r->name);
+            if (!with.empty()) readout("UPGRADED WITH", with, color::text);
+        }
+        if (m_playing) readout("RUNTIME", "RUNNING", color::success);
+        else if (platform::tools) readout("RUNTIME", m_thRuntime.empty() ? std::string("NOT BUILT YET") : pathToUtf8(m_thRuntime), m_thRuntime.empty() ? color::warning : color::text);
+        if (installed && !m_job.busy()) {
+            const auto rateText = [](int i) {
+                const auto& rate = display::rates[i];
+                return rate.fps ? std::to_string(rate.fps) : std::string(tr(rate.vsync ? "Display's rate" : "Unlocked"));
+            };
+            if (m_thRate < 0) m_thRate = launcher::loadThFrameRate();
+            ImGui::AlignTextToFramePadding();
+            ImGui::PushFont(fonts().bodyBold);
+            ImGui::TextUnformatted(tr("Frame rate cap"));
+            ImGui::PopFont();
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", tr("Frames shown per second. The game itself always runs at 30 steps per second: a higher rate only looks smoother."));
+            ImGui::SameLine(px(230));
+            ImGui::SetNextItemWidth(std::min(px(260), ImGui::GetContentRegionAvail().x));
+            if (ImGui::BeginCombo("##thfps", rateText(m_thRate).c_str())) {
+                for (int i = 0; i < int(std::size(display::rates)); ++i)
+                    if (ImGui::Selectable(rateText(i).c_str(), i == m_thRate)) launcher::saveThFrameRate(m_thRate = i);
+                ImGui::EndCombo();
+            }
+        }
+    };
+    const auto ordersColumn = [&](const char* index) {
+        sectionHeading(index, "ORDERS");
+        const float bw = std::min(ImGui::GetContentRegionAvail().x - px(8), px(420));
+        if (m_job.busy()) {
+            jobPanel(false);
+            return;
+        }
+        const float half = std::floor((bw - px(12)) * 0.5f);
+        if (installed) {
+            const bool canPlay = !m_thRuntime.empty() && !m_playing;
+            if (hudButton(m_playing ? "IN GAME" : "PLAY", { bw, px(56) }, Style::Cta, canPlay)) {
+                std::string error;
+                m_playing = m_child.start(m_thRuntime, launcher::runtimeArguments(dir, launcher::thIniPath()), &error);
+                m_status = m_playing ? "Game started." : error;
+                m_statusColor = m_playing ? color::success : color::danger;
+            }
+            if (m_focusPrimary && canPlay) ImGui::SetKeyboardFocusHere(-1), m_focusPrimary = false;
+        }
+        if (!installed || m_thReinstall) {
+            if (!platform::folders) {
+                wrappedText(fonts().caption, color::muted, "Choose your copy of Ten Hammers: an Xbox or PS2 disc image (ISO).");
+                pickedFile(m_thPath);
+            } else {
+                wrappedText(fonts().caption, color::muted, "Choose your copy of Ten Hammers: an Xbox or PS2 disc image, the folder of the Steam version, or the GOG installer with its .bin files.");
+                ImGui::PushFont(fonts().mono);
+                ImGui::SetNextItemWidth(bw);
+                ImGui::InputTextWithHint("##thsource", tr("Path to the Ten Hammers image, folder or installer"), m_thPath, sizeof m_thPath);
+                ImGui::PopFont();
+            }
+            if (platform::folders && !m_thLooked && !screenshotMode()) {  // Steam's copy, if it is there
+                m_thLooked = true;
+                if (const auto found = upgradeCandidates({}, true); !m_thPath[0] && !found.empty())
+                    std::snprintf(m_thPath, sizeof m_thPath, "%s", pathToUtf8(found.front()).c_str());
+            }
+            if (m_thChecked != m_thPath) {  // (names and sizes, one file's sum for a PC folder: quick enough for the frame)
+                m_thChecked = m_thPath;
+                m_thCheck = m_thPath[0] ? install::checkDisc(pathFromUtf8(m_thPath), install::thManifest()) : install::DiscCheck{};
+            }
+            const bool supported = m_thCheck.kind == install::DiscCheck::Kind::Supported;
+            if (m_thPath[0]) wrappedText(fonts().mono, supported ? color::success : color::danger, "> " + install::describe(m_thCheck));
+            if (platform::folders && hudButton("BROWSE", { half, 0 }, Style::Normal)) {
+                m_browser.open = true;
+                m_browser.folders = false;
+                m_browser.target = 6;
+                std::error_code ec;
+                const fs::path current = pathFromUtf8(m_thPath);
+                m_browser.dir = fs::is_directory(current, ec) ? current : fs::path(std::getenv("HOME") ? std::getenv("HOME") : ".");
+                m_browser.entries.clear();
+            }
+            if (platform::folders) ImGui::SameLine(0, px(12));
+            if (hudButton(anyFiles ? "REPAIR##th" : "INSTALL", { platform::folders ? half : bw, 0 }, Style::Cta, supported)) {
+                m_jobResult.clear();
+                m_thReinstall = false;
+                m_focusPrimary = true;  // onto Cancel
+                m_job.startInstallTh(pathFromUtf8(m_thPath), dir, m_game.prepared);
+            }
+            if (m_focusPrimary) ImGui::SetKeyboardFocusHere(-1), m_focusPrimary = false;
+        } else {
+            if (hudButton("UPGRADE WITH...", { bw, 0 }, Style::Normal, !m_playing)) openUpgrade(true);
+            if (hudButton("REPAIR", { half, 0 }, Style::Normal)) {
+                // from every release it was made from, when they are still where they were; else the page asks
+                const auto sources = install::repairSources(dir);
+                if (sources.size() > 1 && std::ranges::all_of(sources, [](const auto& from) { return !from.path.empty() && install::sourceExists(from.path); })) {
+                    m_jobResult.clear();
+                    m_focusPrimary = true;  // onto Cancel
+                    m_job.startInstallTh({}, dir, m_game.prepared);
+                } else {
+                    std::snprintf(m_thPath, sizeof m_thPath, "%s", pathToUtf8(install::installSource(dir)).c_str());
+                    m_thReinstall = true;
+                }
+            }
+            ImGui::SameLine(0, px(12));
+        }
+        if (anyFiles) {
+            if (hudButton("VERIFY", { half, 0 }, Style::Normal)) {
+                m_jobResult.clear();
+                m_focusPrimary = true;
+                m_job.startVerify(dir, m_thRelease->manifest);
+            }
+            if (!installed || m_thReinstall) ImGui::SameLine(0, px(12));  // (two in a row; REPAIR stands before VERIFY)
+            if (platform::folders) {
+                if (hudButton("OPEN FOLDER", { half, 0 }, Style::Normal) && !launcher::openFolder(dir))
+                    m_status = "Cannot open the folder.", m_statusColor = color::danger;
+                if (installed && !m_thReinstall) ImGui::SameLine(0, px(12));
+            }
+            if (hudButton("UNINSTALL", { half, 0 }, Style::Danger, !m_playing)) m_confirmUninstall = true;
+        }
+        if (!m_jobResult.empty()) wrappedText(fonts().mono, m_jobResultOk ? color::success : color::danger, "> " + m_jobResult);
+    };
+    if (m_compact && width < px(620)) {  // one column: what the player does first
+        ordersColumn("01");
+        ImGui::Dummy({ 1, px(8) });
+        statusColumn("02");
+    } else {
+        ImGui::BeginChild("##thstatus", { std::max(px(m_compact ? 300 : 360), width * 0.56f), 0 }, false, ImGuiWindowFlags_NavFlattened);
+        statusColumn("01");
+        ImGui::EndChild();
+        ImGui::SameLine(0, px(32));
+        ImGui::BeginChild("##thactions", { 0, 0 }, false, ImGuiWindowFlags_NavFlattened);
+        ordersColumn("02");
+        ImGui::EndChild();
+    }
+    browserPopup();
+    uninstallPopup();
 }
 
 void App::pageVita() {
@@ -1267,9 +1583,27 @@ void App::pageVita() {
         jobPanel(false);
         return;
     }
+    // The texts name the first game's files: the same ones with the other names for Ten Hammers
+    const auto own = [&](const char* text) {
+        std::string out = tr(text);
+        if (!m_vitaTh) return out;
+        for (const auto& [from, to] : {std::pair<std::string, std::string>{"data/FSW", "data/FSWTH"}, {"FSW.vpk", "FSWTH.vpk"},
+                                       {"Full Spectrum Warrior", "Full Spectrum Warrior: Ten Hammers"}})
+            for (size_t at = 0; (at = out.find(from, at)) != out.npos; at += to.size()) out.replace(at, from.size(), to);
+        return out;
+    };
+    const float half = (ImGui::GetContentRegionAvail().x - px(12)) * 0.5f;
+    if (hudButton("FULL SPECTRUM WARRIOR##vita", {half, 0}, m_vitaTh ? Style::Normal : Style::Cta) && m_vitaTh) m_vitaTh = false, m_vitaResult.clear();
+    ImGui::SameLine(0, px(12));
+    if (hudButton("TEN HAMMERS##vita", {half, 0}, m_vitaTh ? Style::Cta : Style::Normal) && !m_vitaTh) m_vitaTh = true, m_vitaResult.clear();
+    wrappedText(fonts().caption, color::text2, "Each game is an application of its own with its own folder on the Vita. Both can use the same output folder.");
     sectionHeading("01", "GAME INSTALLATION");
-    const bool selected = m_state.kind == install::VerifyReport::Kind::Ok && m_install.primary;
-    if (selected) {
+    const bool selected = m_vitaTh ? m_thState.kind == install::VerifyReport::Kind::Ok : m_state.kind == install::VerifyReport::Kind::Ok && m_install.primary;
+    if (selected && m_vitaTh) {
+        const bool ps2 = m_thRelease->platform == install::ThRelease::Platform::Ps2;
+        readout("INSTALL", m_thRelease->manifest.disc.title);
+        readout("MOVIES", std::string(ps2 ? "PSS / IPU" : "Bink") + " > AVC");
+    } else if (selected) {
         const auto family = m_install.primary->family;
         const bool ps2 = family == install::Family::Ps2;
         std::string video = ps2 ? "PSS / IPU" : family == install::Family::Pc ? "Bink" : "XMV";
@@ -1291,7 +1625,7 @@ void App::pageVita() {
     sectionHeading("02", "OUTPUT FOLDER");
     wrappedText(fonts().caption, color::text2, "Choose a folder on this computer or the root of a card mounted over USB with VitaShell.");
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - px(164));
-    ImGui::InputTextWithHint("##output", tr("Folder for data/FSW"), m_vitaOutput, sizeof m_vitaOutput);
+    ImGui::InputTextWithHint("##output", own("Folder for data/FSW").c_str(), m_vitaOutput, sizeof m_vitaOutput);
     ImGui::SameLine(0, px(12));
     if (hudButton("BROWSE", {px(150), ImGui::GetFrameHeight()}, Style::Normal)) {
         m_browser.open = m_browser.folders = true;
@@ -1302,14 +1636,14 @@ void App::pageVita() {
     ImGui::Dummy({1, px(8)});
     if (hudButton("PREPARE", {px(200), px(48)}, Style::Cta, selected && *m_vitaOutput && !m_job.busy())) {
         m_vitaResult.clear();
-        m_job.startVita(launcher::dataDir(m_settings), pathFromUtf8(m_vitaOutput));
+        m_job.startVita(m_vitaTh ? launcher::thInstallDir(m_settings) : launcher::dataDir(m_settings), pathFromUtf8(m_vitaOutput));
     }
     sectionHeading("03", "APPLICATION PACKAGE");
-    wrappedText(fonts().caption, color::text2, "Save FSW.vpk in the output folder. Use a local build until a release is published.");
+    wrappedText(fonts().caption, color::text2, own("Save FSW.vpk in the output folder. Use a local build until a release is published."));
     const bool enabled = *m_vitaOutput && !m_job.busy();
     if (hudButton("DOWNLOAD", {px(200), 0}, Style::Normal, enabled)) {
         m_vitaResult.clear();
-        m_job.startVpk(pathFromUtf8(m_vitaOutput), {}, m_settings);
+        m_job.startVpk(m_vitaTh, pathFromUtf8(m_vitaOutput), {}, m_settings);
     }
     ImGui::SameLine(0, px(12));
     if (hudButton("USE LOCAL VPK FILE", {px(260), 0}, Style::Normal, enabled)) {
@@ -1321,22 +1655,53 @@ void App::pageVita() {
     }
     if (!m_vitaResult.empty()) wrappedText(fonts().caption, color::text, m_vitaResult.c_str());
     sectionHeading("04", "ON THE VITA");
-    wrappedText(fonts().caption, color::text2, "Install the VPK with VitaShell. Copy data/FSW to ux0:data/FSW if you prepared it on the computer. Start Full Spectrum Warrior from the home screen.");
+    wrappedText(fonts().caption, color::text2, own("Install the VPK with VitaShell. Copy data/FSW to ux0:data/FSW if you prepared it on the computer. Start Full Spectrum Warrior from the home screen."));
     browserPopup();
+}
+
+bool App::takePicked(char (&path)[2048]) {
+    const auto file = platform::picked();
+    if (!file) return false;
+    m_pickError = file->error;
+    std::snprintf(path, sizeof path, "%s", file->path.c_str());
+    return true;
+}
+
+void App::pickedFile(char (&path)[2048]) {
+    takePicked(path);
+    if (const auto copy = platform::copying()) {
+        wrappedText(fonts().caption, color::text2, "The file comes from an online service or app: it is copied to this device first.");
+        progressBar(copy->total ? float(double(copy->done) / double(copy->total)) : 0.0f, { ImGui::GetContentRegionAvail().x - px(8), px(18) });
+        readout("COPYING", formatBytes(copy->done) + (copy->total ? " / " + formatBytes(copy->total) : ""), color::text, px(110));
+        if (hudButton("CANCEL##copy", { px(180), 0 }, Style::Danger)) platform::cancelCopy();
+        return;
+    }
+    readout("FILE", path[0] ? platform::displayName(path) : "-", color::text, px(110));
+    if (!m_pickError.empty()) wrappedText(fonts().caption, color::danger, m_pickError);
+    if (hudButton("CHOOSE FILE", { px(260), 0 }, path[0] ? Style::Normal : Style::Cta)) {
+        m_pickError.clear();
+        platform::pickFile();
+    }
 }
 
 void App::pageInstall() {
     ImGui::PushFont(fonts().title);
     ImGui::TextUnformatted(tr("INSTALL OR REPAIR"));
     ImGui::PopFont();
-    wrappedText(fonts().caption, color::text2,
-                "Choose a European or USA Xbox ISO, PS2 ISO (SLES-53114 or SLUS-21145), GOG 2.1.0.7 offline installer or PC game folder. The launcher copies "
-                "the files the port uses and checks each one by SHA-256. Files that are already right are kept. The install then packs them into "
-                "the native packages (shared library + one package per level).");
+    if (!platform::folders) {
+        wrappedText(fonts().caption, color::text2,
+                    "Choose an Xbox ISO (Europe, USA or Asia), a PS2 ISO (Europe, USA, Japan or Korea) or the GOG 2.1.0.7 offline installer. "
+                    "The launcher reads the file where it is, copies what the game needs and checks every file. Keep the launcher open until it is done.");
+    } else {
+        wrappedText(fonts().caption, color::text2,
+                    "Choose an Xbox ISO (Europe, USA or Asia), a PS2 ISO (Europe, USA, Japan or Korea), the GOG 2.1.0.7 offline installer or a PC game folder. "
+                    "The launcher copies the files the port uses and checks each one by SHA-256. Files that are already right are kept. The install then packs them into "
+                    "the native packages (shared library + one package per level).");
+    }
     ImGui::Dummy({ 1, px(10) });
 
     if (m_job.busy() && m_job.kind() == Job::Kind::Install) {
-        sectionHeading("03", m_job.progress().packing ? "PACKING" : "EXTRACTION");
+        sectionHeading("03", m_job.progress().preparing ? "PREPARING" : m_job.progress().packing ? "PACKING" : "EXTRACTION");
         jobPanel(true);
         return;
     }
@@ -1352,20 +1717,24 @@ void App::pageInstall() {
                     break;
                 }
     }
-    const float browseW = px(150);
-    ImGui::PushFont(fonts().mono);
-    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - browseW - px(12));
-    ImGui::InputTextWithHint("##image", tr("Path to ISO, GOG .exe or PC folder"), m_imagePath, sizeof m_imagePath);
-    ImGui::PopFont();
-    ImGui::SameLine(0, px(12));
-    if (hudButton("BROWSE", { browseW, ImGui::GetFrameHeight() }, Style::Normal)) {
-        m_browser.open = true;
-        m_browser.folders = false;
-        m_browser.target = 0;
-        const fs::path current = m_imagePath;
-        std::error_code ec;
-        m_browser.dir = fs::is_directory(current.parent_path(), ec) ? current.parent_path() : fs::path(std::getenv("HOME") ? std::getenv("HOME") : ".");
-        m_browser.entries.clear();
+    if (!platform::folders) {
+        pickedFile(m_imagePath);
+    } else {
+        const float browseW = px(150);
+        ImGui::PushFont(fonts().mono);
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - browseW - px(12));
+        ImGui::InputTextWithHint("##image", tr("Path to ISO, GOG .exe or PC folder"), m_imagePath, sizeof m_imagePath);
+        ImGui::PopFont();
+        ImGui::SameLine(0, px(12));
+        if (hudButton("BROWSE", { browseW, ImGui::GetFrameHeight() }, Style::Normal)) {
+            m_browser.open = true;
+            m_browser.folders = false;
+            m_browser.target = 0;
+            const fs::path current = m_imagePath;
+            std::error_code ec;
+            m_browser.dir = fs::is_directory(current.parent_path(), ec) ? current.parent_path() : fs::path(std::getenv("HOME") ? std::getenv("HOME") : ".");
+            m_browser.entries.clear();
+        }
     }
     // check the image whenever the path changes (on a worker: hashing the executable takes a moment on slow drives)
     if (m_checkFuture.valid() && m_checkFuture.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
@@ -1417,23 +1786,35 @@ void App::pageInstall() {
     fs::path probe = dest;
     while (!probe.empty() && !fs::exists(probe, ec) && probe.has_parent_path() && probe != probe.parent_path()) probe = probe.parent_path();
     const fs::space_info space = fs::space(probe.empty() ? fs::path(".") : probe, ec);
-    readout("FOLDER", pathToUtf8(dest), color::text, px(110));
+    if (platform::folders) readout("FOLDER", pathToUtf8(dest), color::text, px(110));
     readout("NEEDED", formatBytes(bytes) + (installOptions.keepPlain ? std::string() : std::string(" ") + tr("at most, while packing")) + "  (" +
                           (ec ? std::string(tr("free space unknown")) : formatBytes(space.available) + " " + tr("free")) + ")",
             !ec && space.available < bytes ? color::danger : color::text, px(110));
-    ImGui::PushFont(fonts().caption);
-    ImGui::PushStyleColor(ImGuiCol_Text, vec(color::muted));
-    ImGui::TextUnformatted(tr("Change the folder in Settings."));
-    ImGui::PopStyleColor();
-    ImGui::PopFont();
+    if (platform::folders) {
+        ImGui::PushFont(fonts().caption);
+        ImGui::PushStyleColor(ImGuiCol_Text, vec(color::muted));
+        ImGui::TextUnformatted(tr("Change the folder in Settings."));
+        ImGui::PopStyleColor();
+        ImGui::PopFont();
+    }
     ImGui::Dummy({ 1, px(6) });
     // The install ends packed (notes/ASSETS.md): the shared library + one package per level. Advanced: plain files.
-    readout("FORMAT", m_settings.keepPlainFiles ? "Plain files (as on the source)" : "Native packages (shared library + one package per level)",
-            color::text, px(110));
-    if (ImGui::Checkbox(tr("Keep plain files (advanced)"), &m_settings.keepPlainFiles)) launcher::saveLauncherSettings(m_settings);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("%s", tr("Off: the install ends with the pack step (less disk, faster loads; mods and Vita work either way).\n"
-                                   "On: the files stay as they are on the source."));
+    // (a small window has no room for both rows: INSTALL stays in sight)
+    if (!m_compact) {
+        readout("FORMAT", m_settings.keepPlainFiles ? "Plain files (as on the source)" : "Native packages (shared library + one package per level)",
+                color::text, px(110));
+    }
+    if (supported && m_game.prepared && !m_compact) {
+        // The cache is optional. Show its approximate installed size separately
+        // from the space needed to complete a verified source install.
+        const int mib = m_check.pc() ? 1590 : m_check.source == install::DiscCheck::Source::Xbox ? 915 : 390;
+        readout("Prepared levels", "~" + formatBytes(uint64_t(mib) << 20), color::text, px(180));
+    }
+    if (platform::tools) {
+        if (ImGui::Checkbox(tr("Keep plain files (advanced)"), &m_settings.keepPlainFiles)) launcher::saveLauncherSettings(m_settings);
+        help("Off: the install ends with the pack step (less disk, faster loads; mods and Vita work either way).\n"
+             "On: the files stay as they are on the source.");
+    }
     ImGui::Dummy({ 1, px(10) });
 
     if (otherRelease) {
@@ -1452,7 +1833,7 @@ void App::pageInstall() {
                     std::string("This folder holds ") + m_install.primary->name + ". " + install::releaseOf(m_check.dataManifest())->name +
                         " upgrades it: the better levels, textures, models and sound, and what the install lacks, in the same one install.");
     if (!m_jobResult.empty()) wrappedText(fonts().mono, m_jobResultOk ? color::success : color::danger, "> " + m_jobResult);
-    gameFilesSection(launcher::dataDir(m_settings));
+    if (platform::tools) gameFilesSection(launcher::dataDir(m_settings));
     browserPopup();
 }
 
@@ -1483,7 +1864,7 @@ void App::gameFilesSection(const fs::path& dest) {
     const bool idle = !m_job.busy() && !m_assetToolRunning && !m_playing;
     if (hudButton("PACK FILES", { px(220), px(44) }, Style::Normal, idle && !packed)) {
         m_jobResult.clear();
-        m_job.startPack(dest);
+        m_job.startPack(dest, m_game.prepared);
     }
     ImGui::SameLine(0, px(12));
     auto runTool = [&](const char* what, std::vector<std::string> args) {
@@ -1509,37 +1890,48 @@ void App::gameFilesSection(const fs::path& dest) {
         launcher::openFolder(install::modsDir(dest));
 }
 
+// A setting's name, its control beside it, or below it where the page is narrow.
+void App::settingLabel(const char* text, const char* about) {
+    const bool beside = !m_compact || ImGui::GetContentRegionAvail().x > px(560);
+    if (beside) ImGui::AlignTextToFramePadding();
+    ImGui::PushFont(fonts().bodyBold);
+    ImGui::TextUnformatted(tr(text));
+    ImGui::PopFont();
+    if (about) help(about);
+    if (beside) ImGui::SameLine(px(230));
+}
+
 void App::pageSettings() {
     ImGui::PushFont(fonts().title);
     ImGui::TextUnformatted(tr("SETTINGS"));
     ImGui::PopFont();
     ImGui::Dummy({ 1, px(4) });
     bool saveLauncher = false, saveGame = false;
-    const float labelW = px(230);
-    auto label = [&](const char* text, const char* help = nullptr) {
-        ImGui::AlignTextToFramePadding();
-        ImGui::PushFont(fonts().bodyBold);
-        ImGui::TextUnformatted(tr(text));
-        ImGui::PopFont();
-        if (help && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(help));
-        ImGui::SameLine(labelW);
-    };
+    const auto label = [this](const char* text, const char* about = nullptr) { settingLabel(text, about); };
     auto combo = [&](const char* id, int* value, const std::vector<std::string>& items) {
         bool changed = false;
         ImGui::SetNextItemWidth(std::min(px(420), ImGui::GetContentRegionAvail().x));
         if (ImGui::BeginCombo(id, tr(items[size_t(*value)].c_str()))) {
             for (size_t i = 0; i < items.size(); ++i) {
-                if (ImGui::Selectable((tr(items[i]) + "##" + std::to_string(i)).c_str(), int(i) == *value)) *value = int(i), changed = true;
+                if (listRow((tr(items[i]) + "##" + std::to_string(i)).c_str(), int(i) == *value)) *value = int(i), changed = true;
                 if (int(i) == *value) ImGui::SetItemDefaultFocus();
             }
             ImGui::EndCombo();
         }
+        if (m_focusPrimary && !platform::folders) ImGui::SetKeyboardFocusHere(-1), m_focusPrimary = false;
         return changed;
     };
+    int section = 0;
+    auto heading = [&](const char* title) {
+        char index[4];
+        std::snprintf(index, sizeof index, "%02d", ++section % 100);
+        sectionHeading(index, title);
+    };
+    if (platform::phone) wrappedText(fonts().caption, color::muted, "Hold a finger on a name to read what it does.");
 
-    sectionHeading("01", "INSTALLATION");
-    label("Install location");
-    {
+    if (platform::folders) {
+        heading("INSTALLATION");
+        label("Install location");
         if (!ImGui::IsAnyItemActive() || !m_installDirEdit[0])
             std::snprintf(m_installDirEdit, sizeof m_installDirEdit, "%s", pathToUtf8(launcher::installDir(m_settings)).c_str());
         ImGui::PushFont(fonts().mono);
@@ -1574,14 +1966,19 @@ void App::pageSettings() {
     }
     ImGui::Dummy({ 1, px(8) });
 
-    sectionHeading("02", "GAME");
+    heading("GAME");
     {
         label("Language", "The game's language. \"System language\" follows the system's language (English when the game does not have it). The game's Audio menu changes it too.");
-        // the install's language packages (mod languages too); the disc's five before an install
+        // the install's language packages (mod languages too) and the languages every install has the menus of; all
+        // of the game's before an install
         std::vector<std::pair<std::string, std::string>> languages;  // code, name
         for (const auto& l : m_languages) languages.emplace_back(l.code, l.name);
-        if (languages.empty())
-            for (const auto& l : launcher::kGameLanguages) languages.emplace_back(l.code, l.name);
+        const bool installed = !languages.empty();
+        for (const auto& l : launcher::kGameLanguages) {
+            const std::string_view code = l.code;
+            if (installed && code != "ENG" && code != "JPN" && code != "KOR") continue;
+            if (std::ranges::none_of(languages, [&](const auto& have) { return have.first == code; })) languages.emplace_back(l.code, l.name);
+        }
         std::string system = "English";
         for (const auto& [code, name] : languages)
             if (launcher::systemGameLanguage() == code) system = name;
@@ -1596,10 +1993,17 @@ void App::pageSettings() {
             m_game.language = value == 0 ? "system" : size_t(value) <= languages.size() ? languages[size_t(value) - 1].first : m_game.language;
             saveGame = true;
         }
+        label("Start-up film", "What both games show before the title. New: our own film, with short flashes and picture noise. Original logos: the films of the installed copy. Any key or button skips it.");
+        int film = int(m_game.graphics.startFilm);
+        if (combo("##startfilm", &film, { "New", "Original logos", "Off" })) {
+            m_game.graphics.startFilm = StartFilm(film);
+            launcher::saveThStartFilm(m_game.graphics.startFilm);
+            saveGame = true;
+        }
     }
     ImGui::Dummy({ 1, px(8) });
 
-    sectionHeading("03", "DISPLAY");
+    heading("DISPLAY");
     wrappedText(fonts().caption, color::muted, "Stored for the game runtime, which reads them when it starts (fsw.ini). Wider screens show more of the scene, never a stretched picture.");
     {
         display::Screen screen;
@@ -1637,7 +2041,7 @@ void App::pageSettings() {
                 saveGame = true;
             }
         };
-        resolution(true);
+        if (platform::windows) resolution(true);
         auto scaling = [&](const char* name, const char* id, bool& enabled) {
             label(name);
             int on = enabled;
@@ -1646,10 +2050,28 @@ void App::pageSettings() {
         scaling("FSR 1 upscaling", "##fsr", m_game.fsr);
         scaling("Dynamic resolution", "##dynamic", m_game.dynamic);
         if (!m_game.fsr && !m_game.dynamic) resolution(false);
-        label("Window mode");
-        int mode = int(m_game.windowMode);
-        if (combo("##windowmode", &mode, { "Windowed", "Borderless fullscreen", "Exclusive fullscreen" }))
-            m_game.windowMode = launcher::WindowMode(mode), saveGame = true;
+        if (platform::windows) {
+            label("Window mode");
+            int mode = int(m_game.windowMode);
+            if (combo("##windowmode", &mode, { "Windowed", "Borderless fullscreen", "Exclusive fullscreen" }))
+                m_game.windowMode = launcher::WindowMode(mode), saveGame = true;
+        }
+        if (platform::openXr) {
+            label("OpenXR");
+            if (combo("##vrview", &m_settings.vrView, { "Off", "First person", "Close third person" }))
+                saveLauncher = true;
+        }
+        if (m_settings.vrView) {
+            label("VR input");
+            if (combo("##vrinput", &m_settings.vrInput, { "Automatic", "Prefer hands", "Controllers" }))
+                saveLauncher = true;
+            label("VR posture");
+            int seated = m_settings.vrSeated;
+            if (combo("##vrposture", &seated, { "Standing", "Seated" })) m_settings.vrSeated = seated, saveLauncher = true;
+            label("VR turn");
+            int smooth = m_settings.vrSmooth;
+            if (combo("##vrturn", &smooth, { "Snap", "Smooth" })) m_settings.vrSmooth = smooth, saveLauncher = true;
+        }
         label("V-Sync");
         int vs = m_game.vsync ? 1 : 0;
         if (combo("##vsync", &vs, { "Off", "On" })) m_game.vsync = vs == 1, saveGame = true;
@@ -1674,11 +2096,18 @@ void App::pageSettings() {
         label("Colours", "PC: the PC release's contrast. PS2: the PS2's brighter look. Port: the colours as drawn.");
         int tone = m_game.colours == 1 ? 1 : m_game.colours == 0 ? 2 : 0;
         if (combo("##colours", &tone, { "PC", "PS2", "Port" })) m_game.colours = tone == 1 ? 1 : tone == 2 ? 0 : 2, saveGame = true;
+        label("Prepared levels", "Original models and textures per level");
+        int prepared = m_game.prepared ? 1 : 0;
+        if (combo("##prepared", &prepared, { "Off", "On" })) {
+            m_game.prepared = prepared != 0;
+            saveGame = true;
+            prepareIfNeeded();
+        }
         label("Game rate", "The game's frame rate. 60 Hz runs like the USA (NTSC) release; 50 Hz like the European (PAL) "
                            "one. The game's speed is the same.");
         int rate = m_game.simHz == 50 ? 1 : 0;
         if (combo("##simhz", &rate, { "60 Hz (NTSC)", "50 Hz (PAL)" })) m_game.simHz = rate ? 50 : 60, saveGame = true;
-        // The game's PC options (fsw/game/pc_options.h; also on the game's own page, F2): the PS2 picture by default,
+        // The game's PC options (fsw/game/pc_options.h; also in the game's Options > Video): the PS2 picture by default,
         // the PC version's detail settings to choose.
         game::PcOptions& g = m_game.graphics;
         label("HUD aspect ratio", "Set the width of the fixed HUD panels. Markers above soldiers follow the scene.");
@@ -1689,11 +2118,19 @@ void App::pageSettings() {
                                "75: the PS2 version. 80: the PC version's wider view.");
         {
             int fov = g.fieldOfView;
-            ImGui::SetNextItemWidth(std::min(px(420), ImGui::GetContentRegionAvail().x));
-            if (ImGui::SliderInt("##fieldofview", &fov, game::PcOptions::kMinFieldOfView, game::PcOptions::kMaxFieldOfView,
-                                 fov == game::PcOptions::kPs2FieldOfView ? "%d (PS2)" :
-                                 fov == game::PcOptions::kPcFieldOfView ? "%d (PC)" : "%d"))
-                g.fieldOfView = fov, saveGame = true;
+            if (platform::phone) {  // (a finger that starts to scroll on a slider would move it)
+                std::vector<std::string> angles;
+                for (int a = game::PcOptions::kMinFieldOfView; a <= game::PcOptions::kMaxFieldOfView; ++a)
+                    angles.push_back(std::to_string(a) + (a == game::PcOptions::kPs2FieldOfView ? " (PS2)" : a == game::PcOptions::kPcFieldOfView ? " (PC)" : ""));
+                int at = fov - game::PcOptions::kMinFieldOfView;
+                if (combo("##fieldofview", &at, angles)) g.fieldOfView = at + game::PcOptions::kMinFieldOfView, saveGame = true;
+            } else {
+                ImGui::SetNextItemWidth(std::min(px(420), ImGui::GetContentRegionAvail().x));
+                if (ImGui::SliderInt("##fieldofview", &fov, game::PcOptions::kMinFieldOfView, game::PcOptions::kMaxFieldOfView,
+                                     fov == game::PcOptions::kPs2FieldOfView ? "%d (PS2)" :
+                                     fov == game::PcOptions::kPcFieldOfView ? "%d (PC)" : "%d"))
+                    g.fieldOfView = fov, saveGame = true;
+            }
         }
         label("Level fog", "The level's distance fog. Off: no level fog (the fog of war and the screen effects stay).");
         int fog = g.levelFog ? 0 : 1;
@@ -1745,7 +2182,7 @@ void App::pageSettings() {
     }
     ImGui::Dummy({ 1, px(8) });
 
-    sectionHeading("04", "INPUT");
+    heading("INPUT");
     {
         label("Button prompts", "Which controller's icons the launcher and the game show. Automatic follows the device used last.");
         int value = int(m_settings.prompts);
@@ -1757,12 +2194,12 @@ void App::pageSettings() {
     }
     ImGui::Dummy({ 1, px(8) });
 
-    sectionHeading("05", "LAUNCHER");
+    heading("LAUNCHER");
     {
         label("Launcher language",
               "The launcher's language. \"System language\" follows the system's language (English when the launcher does not have it).");
         {
-            const std::string systemCode = launcher::systemLauncherLanguage();
+            const std::string systemCode = launcher::systemGameLanguage();
             std::string system = "English";
             for (const auto& l : launcher::kLauncherLanguages)
                 if (systemCode == l.code) system = l.name;
@@ -1784,37 +2221,44 @@ void App::pageSettings() {
         for (size_t i = 0; i < std::size(scales); ++i)
             if (scales[i] == m_settings.uiScalePercent) value = int(i);
         if (combo("##uiscale", &value, { "Automatic", "100%", "125%", "150%", "175%", "200%" })) m_settings.uiScalePercent = scales[value], saveLauncher = true;
-        label("Game runtime", "The fsw executable Play starts. Empty: the one next to the launcher.");
-        if (!ImGui::IsAnyItemActive() || !m_runtimeEdit[0]) std::snprintf(m_runtimeEdit, sizeof m_runtimeEdit, "%s", pathToUtf8(m_settings.runtimePath).c_str());
-        ImGui::PushFont(fonts().mono);
-        ImGui::SetNextItemWidth(std::max(px(200), ImGui::GetContentRegionAvail().x - px(170)));
-        if (ImGui::InputTextWithHint("##runtime", tr("next to the launcher"), m_runtimeEdit, sizeof m_runtimeEdit, ImGuiInputTextFlags_EnterReturnsTrue)) {
-            m_settings.runtimePath = pathFromUtf8(m_runtimeEdit);
-            saveLauncher = true;
+        if (platform::tools) {
+            label("Game runtime", "The fsw executable Play starts. Empty: the one next to the launcher.");
+            if (!ImGui::IsAnyItemActive() || !m_runtimeEdit[0]) std::snprintf(m_runtimeEdit, sizeof m_runtimeEdit, "%s", pathToUtf8(m_settings.runtimePath).c_str());
+            ImGui::PushFont(fonts().mono);
+            ImGui::SetNextItemWidth(std::max(px(200), ImGui::GetContentRegionAvail().x - px(170)));
+            if (ImGui::InputTextWithHint("##runtime", tr("next to the launcher"), m_runtimeEdit, sizeof m_runtimeEdit, ImGuiInputTextFlags_EnterReturnsTrue)) {
+                m_settings.runtimePath = pathFromUtf8(m_runtimeEdit);
+                saveLauncher = true;
+            }
+            ImGui::PopFont();
+            ImGui::SameLine();
+            if (hudButton("BROWSE##rt", { px(150), ImGui::GetFrameHeight() }, Style::Normal)) {
+                m_browser.open = true;
+                m_browser.folders = false;
+                m_browser.target = 2;
+                m_browser.dir = executableDir();
+                m_browser.entries.clear();
+            }
+            readout("CONFIG", pathToUtf8(launcher::configDir()), color::text2, px(230));
         }
-        ImGui::PopFont();
-        ImGui::SameLine();
-        if (hudButton("BROWSE##rt", { px(150), ImGui::GetFrameHeight() }, Style::Normal)) {
-            m_browser.open = true;
-            m_browser.folders = false;
-            m_browser.target = 2;
-            m_browser.dir = executableDir();
-            m_browser.entries.clear();
-        }
-        readout("CONFIG", pathToUtf8(launcher::configDir()), color::text2, labelW);
     }
-    sectionHeading("06", "PLAYSTATION VITA");
-    auto field = [&](const char* title, const char* id, auto& buffer, std::string& value) {
-        label(title);
-        if (!ImGui::IsAnyItemActive()) std::snprintf(buffer, sizeof buffer, "%s", value.c_str());
-        ImGui::SetNextItemWidth(-1);
-        if (ImGui::InputText(id, buffer, sizeof buffer)) value = buffer;
-        if (ImGui::IsItemDeactivatedAfterEdit()) saveLauncher = true;
-    };
-    field("GitHub asset URL", "##asset", m_assetUrl, m_settings.vitaUrl);
-    field("VPK SHA-256", "##hash", m_expected, m_settings.vitaSha256);
-    wrappedText(fonts().caption, color::text2, "Enter a lowercase SHA-256 to pin a build. Leave blank to fetch the release .sha256 on download. Only use local files you trust.");
-    sectionHeading("07", "ONLINE");
+    if (platform::vita) {
+        heading("PLAYSTATION VITA");
+        auto field = [&](const char* title, const char* id, auto& buffer, std::string& value) {
+            label(title);
+            if (!ImGui::IsAnyItemActive()) std::snprintf(buffer, sizeof buffer, "%s", value.c_str());
+            ImGui::SetNextItemWidth(-1);
+            if (ImGui::InputText(id, buffer, sizeof buffer)) value = buffer;
+            if (ImGui::IsItemDeactivatedAfterEdit()) saveLauncher = true;
+        };
+        field("GitHub asset URL", "##asset", m_assetUrl, m_settings.vitaUrl);
+        field("VPK SHA-256", "##hash", m_expected, m_settings.vitaSha256);
+        const std::string url = std::string("Ten Hammers: ") + tr("GitHub asset URL"), sum = std::string("Ten Hammers: ") + tr("VPK SHA-256");
+        field(url.c_str(), "##thasset", m_thAssetUrl, m_settings.vitaThUrl);
+        field(sum.c_str(), "##thhash", m_thExpected, m_settings.vitaThSha256);
+        wrappedText(fonts().caption, color::text2, "Enter a lowercase SHA-256 to pin a build. Leave blank to fetch the release .sha256 on download. Only use local files you trust.");
+    }
+    heading("ONLINE");
     if (m_logoSpy.id) {  // the WarriorSpy logo (tools/brand), left-aligned under the heading
         const float h = px(48);
         const float w = h * (m_logoSpy.u1 - m_logoSpy.u0) * float(m_logoSpy.width) /
@@ -1833,11 +2277,12 @@ void App::pageSettings() {
         int on = m_game.upnp ? 1 : 0;
         if (combo("##upnp", &on, { "Off", "On" })) m_game.upnp = on != 0, saveGame = true;
     }
-    sectionHeading("08", "UPDATES");
+    heading("UPDATES");
     updatesSection();
     if (saveLauncher) {
         launcher::saveLauncherSettings(m_settings);
         refreshInstallState();
+        prepareIfNeeded();
         m_status = "Settings saved.";
         m_statusColor = color::text2;
     }
@@ -1916,8 +2361,14 @@ std::string App::updateBlocker() const {
 
 void App::startUpdateDownload() {
     if (m_update.phase != Updates::Phase::Available || !updateBlocker().empty()) return;
-    m_update.phase = Updates::Phase::Downloading;
     m_update.downloadError.clear();
+    m_update.installing = false;
+    std::error_code ec;
+    if (m_update.plan && fs::exists(m_update.plan->source, ec)) {  // (Android's installer again)
+        m_update.phase = Updates::Phase::Ready;
+        return;
+    }
+    m_update.phase = Updates::Phase::Downloading;
     m_update.done->store(0);
     m_update.total->store(0);
     m_update.cancel->store(false);
@@ -1958,6 +2409,24 @@ void App::pollUpdate() {
             m_statusColor = m_update.cancel->load() ? color::text2 : color::danger;
         }
     }
+    if (m_update.phase == Phase::Ready && m_update.plan && m_update.plan->kind == update::Kind::AndroidPackage) {
+        if (!updateBlocker().empty() && !m_update.installing) return;
+        m_update.installState = m_update.installing ? platform::installState() : "allowed";
+        const std::string& state = m_update.installState;
+        if (state == "allowed") {
+            update::writeResult(*m_update.plan, true, {});
+            platform::installUpdate(pathToUtf8(m_update.plan->source));
+            m_update.installing = true;
+            m_update.installState = platform::installState();
+        } else if (state != "working" && state != "permission" && state != "confirm") {
+            m_update.phase = Phase::Available;
+            m_update.downloadError = state;
+            (void)update::takeResult();  // (said here, not at the next start)
+            m_status = "The update failed. The previous version was kept.";
+            m_statusColor = color::danger;
+        }
+        return;
+    }
     // downloaded and checked: the launcher closes and comes back as the new version once no game or task runs
     if (m_update.phase == Phase::Ready && updateBlocker().empty() && !screenshotMode() && !m_restartForUpdate) {
         m_restartForUpdate = true;
@@ -1975,6 +2444,9 @@ void App::updatePopup() {
     if (ImGui::BeginPopupModal("##update", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) {
         const ImVec2 wa = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
         const bool failed = m_update.phase == Phase::Available && !m_update.downloadError.empty();
+        const float screenH = ImGui::GetIO().DisplaySize.y;
+        // (on a small screen the notes give way, so the buttons are in sight)
+        const float notesH = std::max(px(80), std::min({ px(300), screenH * 0.4f, screenH - px(16) - m_update.dialogRest }));
         drawBrackets(ImGui::GetWindowDrawList(), wa, { wa.x + ws.x, wa.y + ws.y }, px(14), u32(failed ? color::danger : color::accent), px(2));
         ImGui::PushFont(fonts().heading);
         ImGui::TextUnformatted(tr(failed ? "UPDATE FAILED" : "UPDATE AVAILABLE"));
@@ -1995,7 +2467,7 @@ void App::updatePopup() {
             ImGui::PopStyleColor();
             ImGui::PopFont();
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { px(14), px(10) });
-            ImGui::BeginChild("##notes", { 0, std::min(px(300), ImGui::GetIO().DisplaySize.y * 0.4f) }, true, ImGuiWindowFlags_AlwaysUseWindowPadding);
+            ImGui::BeginChild("##notes", { 0, notesH }, true, ImGuiWindowFlags_AlwaysUseWindowPadding);
             for (const NoticeBlock& block : noticeBlocks(m_update.release.notes)) {
                 if (block.heading) {
                     ImGui::PushFont(fonts().bodyBold);
@@ -2024,10 +2496,27 @@ void App::updatePopup() {
         }
         ImGui::Dummy({ 1, px(6) });
         const bool selfUpdate = m_update.install.kind != update::Kind::Unsupported;
-        if (m_update.phase == Phase::Downloading || m_update.phase == Phase::Ready) {
+        const auto later = [&] {  // Android's installer gives up on this package, or the player on the question
+            m_update.phase = Phase::Available;
+            (void)update::takeResult();
+            ImGui::CloseCurrentPopup();
+        };
+        if (m_update.phase == Phase::Ready && m_update.installing && m_update.installState != "working") {
+            const bool permission = m_update.installState == "permission";
+            wrappedText(fonts().body, color::warning,
+                        permission ? "Android has to allow this launcher to install its updates. Switch it on for FSW Launcher in the settings that open, then come back."
+                                   : "Confirm the update in Android's window.");
+            ImGui::Dummy({ 1, px(6) });
+            if (hudButton(permission ? "OPEN SETTINGS" : "TRY AGAIN", { px(260), 0 }, Style::Cta)) {
+                if (permission) platform::openInstallSetting();
+                else m_update.installing = false;
+            }
+            ImGui::SameLine(0, px(12));
+            if (hudButton("LATER", { px(200), 0 }, Style::Normal) || m_back) later();
+        } else if (m_update.phase == Phase::Downloading || m_update.phase == Phase::Ready) {
             const uint64_t done = m_update.done->load(), total = m_update.total->load();
             ImGui::PushFont(fonts().mono);
-            const std::string line = std::string(tr(m_update.phase == Phase::Ready ? "RESTARTING" : "DOWNLOADING")) + "  " + formatBytes(done) +
+            const std::string line = std::string(tr(m_update.phase != Phase::Ready ? "DOWNLOADING" : platform::phone ? "INSTALLING" : "RESTARTING")) + "  " + formatBytes(done) +
                                      (total ? std::string(" / ") + formatBytes(total) : std::string());
             ImGui::TextUnformatted(line.c_str());
             ImGui::PopFont();
@@ -2044,8 +2533,10 @@ void App::updatePopup() {
                 readout("RELEASE PAGE", update::kReleasesPage, color::text, labelW);
                 ImGui::Dummy({ 1, px(6) });
             } else {
-                wrappedText(fonts().caption, color::text2,
-                            "The launcher downloads the new version, checks it and restarts. Your game, saves and settings stay as they are.");
+                wrappedText(fonts().caption, color::text2, platform::phone
+                            ? "The launcher downloads the new version and checks it, then Android installs it and closes the launcher. "
+                              "Open it again afterwards. Your game, saves and settings stay as they are."
+                            : "The launcher downloads the new version, checks it and restarts. Your game, saves and settings stay as they are.");
                 const std::string blocker = updateBlocker();
                 if (!blocker.empty()) wrappedText(fonts().caption, color::warning, blocker);
                 ImGui::Dummy({ 1, px(6) });
@@ -2055,6 +2546,8 @@ void App::updatePopup() {
             if (hudButton("LATER", { px(200), 0 }, Style::Normal)) ImGui::CloseCurrentPopup();
         }
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere(-1);
+        if (!failed) m_update.dialogRest = ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y + px(20) - notesH;
+        if (m_back && m_update.phase != Phase::Downloading && m_update.phase != Phase::Ready) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
     ImGui::PopStyleVar();
@@ -2063,21 +2556,15 @@ void App::updatePopup() {
 // Settings > UPDATES: the check at start (on / off), this version, CHECK FOR UPDATES and what it found.
 void App::updatesSection() {
     using Phase = Updates::Phase;
-    const float labelW = px(230);
-    ImGui::AlignTextToFramePadding();
-    ImGui::PushFont(fonts().bodyBold);
-    ImGui::TextUnformatted(tr("Check for updates at start"));
-    ImGui::PopFont();
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("%s", tr("The Linux AppImage and the Windows portable package look for a newer release on GitHub when the launcher starts."));
-    ImGui::SameLine(labelW);
+    settingLabel("Check for updates at start",
+                 "The launcher looks for a newer release on GitHub when it starts.");
     {
         int on = m_settings.checkUpdates ? 1 : 0;
         ImGui::SetNextItemWidth(std::min(px(420), ImGui::GetContentRegionAvail().x));
         const char* items[] = { "Off", "On" };
         if (ImGui::BeginCombo("##checkupdates", tr(items[on]))) {
             for (int i = 0; i < 2; ++i)
-                if (ImGui::Selectable((std::string(tr(items[i])) + "##u" + std::to_string(i)).c_str(), i == on) && i != on) {
+                if (listRow((std::string(tr(items[i])) + "##u" + std::to_string(i)).c_str(), i == on) && i != on) {
                     m_settings.checkUpdates = i == 1;
                     launcher::saveLauncherSettings(m_settings);
                     m_status = "Settings saved.";
@@ -2086,7 +2573,7 @@ void App::updatesSection() {
             ImGui::EndCombo();
         }
     }
-    readout("VERSION", VersionLabel(), color::text, labelW);
+    readout("VERSION", VersionLabel(), color::text, px(230));
     if (m_update.install.kind == update::Kind::Unsupported) wrappedText(fonts().caption, color::text2, updateMessage(m_update.install.reason));
     ImGui::Dummy({ 1, px(4) });
     const bool busy = m_update.phase == Phase::Checking || m_update.phase == Phase::Downloading || m_update.phase == Phase::Ready;
@@ -2109,8 +2596,11 @@ void App::updatesSection() {
 }
 
 void App::uninstallPopup() {
+    const bool th = m_page == Page::TenHammers;
+    const fs::path dir = th ? launcher::thInstallDir(m_settings) : launcher::dataDir(m_settings);
+    const auto& manifest = install::installedManifest(dir);
     if (m_confirmUninstall) ImGui::OpenPopup("##uninstall"), m_confirmUninstall = false;
-    ImGui::SetNextWindowSize({ px(560), 0 });
+    ImGui::SetNextWindowSize({ std::min(px(560), ImGui::GetIO().DisplaySize.x - px(40)), 0 });
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { px(24), px(20) });
     if (ImGui::BeginPopupModal("##uninstall", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) {
         const ImVec2 wa = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
@@ -2118,22 +2608,26 @@ void App::uninstallPopup() {
         ImGui::PushFont(fonts().heading);
         ImGui::TextUnformatted(tr("UNINSTALL?"));
         ImGui::PopFont();
-        wrappedText(fonts().body, color::text2,
-                    "Removes the installed game files (" + formatBytes(m_diskBytes) + ") from " +
-                        pathToUtf8(launcher::dataDir(m_settings)) + ". Your settings and other files in the folder stay.");
+        if (!platform::folders) {
+            wrappedText(fonts().body, color::text2, "Removes the installed game files. Your settings and saves stay.");
+        } else {
+            wrappedText(fonts().body, color::text2,
+                        "Removes the installed game files (" + formatBytes(th ? install::totalBytes(manifest) : m_diskBytes) + ") from " +
+                            pathToUtf8(dir) + ". Your settings and other files in the folder stay.");
+        }
         ImGui::Dummy({ 1, px(8) });
         if (hudButton("REMOVE", { px(200), 0 }, Style::Danger)) {
             std::string error;
-            if (install::uninstall(launcher::dataDir(m_settings), &error,
-                                   install::installedManifest(launcher::dataDir(m_settings)))) m_status = "Game files removed.", m_statusColor = color::text2;
+            if (install::uninstall(dir, &error, manifest)) m_status = "Game files removed.", m_statusColor = color::text2;
             else m_status = error, m_statusColor = color::danger;
-            m_lastVerify.clear();
+            if (!th) m_lastVerify.clear();
             m_jobResult.clear();
             refreshInstallState();
+            m_focusPrimary = true;
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine(0, px(12));
-        if (hudButton("KEEP", { px(200), 0 }, Style::Normal)) ImGui::CloseCurrentPopup();
+        if (hudButton("KEEP", { px(200), 0 }, Style::Normal) || m_back) ImGui::CloseCurrentPopup();
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere(-1);
         ImGui::EndPopup();
     }
@@ -2141,7 +2635,7 @@ void App::uninstallPopup() {
 }
 
 void App::browserPopup() {
-    if (m_browser.open) ImGui::OpenPopup("##browser"), m_browser.open = false;
+    if (m_browser.open) ImGui::OpenPopup("##browser"), m_browser.open = m_browser.hidden = false;
     const ImVec2 display = ImGui::GetIO().DisplaySize;
     ImGui::SetNextWindowSize({ std::min(px(900), display.x - px(80)), std::min(px(560), display.y - px(80)) });
     ImGui::SetNextWindowPos({ display.x * 0.5f, display.y * 0.5f }, ImGuiCond_Always, { 0.5f, 0.5f });
@@ -2157,9 +2651,12 @@ void App::browserPopup() {
     ImGui::PopFont();
     std::error_code ec;
     if (m_browser.entries.empty()) {
+        // inside a hidden folder (Steam's is ~/.local/share/Steam) the hidden ones are shown too, and so on the way up from it
+        for (const fs::path& part : m_browser.dir) m_browser.hidden |= pathToUtf8(part).starts_with('.') && part != ".";
+        const bool hidden = m_browser.hidden;
         for (fs::directory_iterator it(m_browser.dir, fs::directory_options::skip_permission_denied, ec), end; it != end && !ec; it.increment(ec)) {
             const std::string name = it->path().filename().string();
-            if (name.empty() || name[0] == '.') continue;
+            if (name.empty() || (name[0] == '.' && !hidden)) continue;
             const bool dir = it->is_directory(ec);
             std::string ext = it->path().extension().string();
             for (char& c : ext) c = char(std::tolower(static_cast<unsigned char>(c)));
@@ -2199,17 +2696,18 @@ void App::browserPopup() {
     }
     ImGui::PopFont();
     ImGui::EndChild();
-    if (m_browser.folders || m_browser.target == 0 || m_browser.target == 5) {
+    if (m_browser.folders || m_browser.target == 0 || m_browser.target == 5 || m_browser.target == 6) {
         if (hudButton("USE THIS FOLDER", { px(260), 0 }, Style::Cta)) chosen = m_browser.target == 1 ? m_browser.dir / "fsw" : m_browser.dir;
         ImGui::SameLine(0, px(12));
     }
     if (hudButton("CANCEL##browser", { px(180), 0 }, Style::Normal)) close = true;
     if (!chosen.empty()) {
         if (m_browser.target == 0) std::snprintf(m_imagePath, sizeof m_imagePath, "%s", pathToUtf8(chosen).c_str());
+        else if (m_browser.target == 6) std::snprintf(m_thPath, sizeof m_thPath, "%s", pathToUtf8(chosen).c_str());
         else if (m_browser.target == 5) std::snprintf(m_upgradePath, sizeof m_upgradePath, "%s", pathToUtf8(chosen).c_str());
         else if (m_browser.target == 4) {
             m_vitaResult.clear();
-            m_job.startVpk(pathFromUtf8(m_vitaOutput), chosen, m_settings);
+            m_job.startVpk(m_vitaTh, pathFromUtf8(m_vitaOutput), chosen, m_settings);
         }
         else if (m_browser.target == 3) std::snprintf(m_vitaOutput, sizeof m_vitaOutput, "%s", pathToUtf8(chosen).c_str());
         else if (m_browser.target == 1) {
@@ -2240,18 +2738,21 @@ void App::frame(float width, float height) {
     ImGui::Begin("##root", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                      ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoBringToFrontOnFocus);
-    const float topH = px(60), barH = px(50), railW = std::min(px(300), width * 0.3f);
+    // (inside what a phone's camera cutout leaves free; the bars' backgrounds go to the edges)
+    const float left = m_metrics.left, right = width - m_metrics.right;
+    const float topH = m_metrics.top + px(m_compact ? 44 : 60), barTop = height - m_metrics.bottom - px(m_compact ? 32 : 50);
+    const float railR = left + std::min(px(m_compact ? 210 : 300), (right - left) * 0.3f);
     // rail
     ImGui::SetCursorScreenPos({ 0, topH });
-    ImGui::BeginChild("##rail", { railW, height - topH - barH }, false, ImGuiWindowFlags_NavFlattened | ImGuiWindowFlags_NoScrollbar);
-    drawRail({ 0, topH }, { railW, height - barH });
+    ImGui::BeginChild("##rail", { railR, barTop - topH }, false, ImGuiWindowFlags_NavFlattened | ImGuiWindowFlags_NoScrollbar);
+    drawRail({ left, topH }, { railR, barTop });
     ImGui::EndChild();
     // page: centred, at most 1500 units wide (32:9 shows the background around it, never a stretched page)
-    const float areaX = railW, areaW = width - railW;
-    const float pageW = std::min(areaW - px(80), px(1500));
-    const float pageX = areaX + (areaW - pageW) * 0.5f;
-    ImGui::SetCursorScreenPos({ pageX, topH + px(28) });
-    ImGui::BeginChild("##page", { pageW, height - topH - barH - px(44) }, false, ImGuiWindowFlags_NavFlattened);
+    const float areaW = right - railR;
+    const float pageW = std::min(areaW - px(m_compact ? 40 : 80), px(1500));
+    const float pageX = railR + (areaW - pageW) * 0.5f;
+    ImGui::SetCursorScreenPos({ pageX, topH + px(m_compact ? 16 : 28) });
+    ImGui::BeginChild("##page", { pageW, barTop - topH - px(m_compact ? 22 : 44) }, false, ImGuiWindowFlags_NavFlattened);
     switch (m_page) {
     case Page::Fsw: pageFsw(); break;
     case Page::TenHammers: pageTenHammers(); break;
@@ -2265,21 +2766,32 @@ void App::frame(float width, float height) {
     updatePopup();
     // top bar and prompt bar on top of everything in the root window
     ImGui::SetCursorScreenPos({ 0, 0 });
-    drawTopBar({ 0, 0 }, { width, topH });
-    drawPromptBar({ 0, height - barH }, { width, height });
+    drawTopBar({ left, m_metrics.top }, { right, topH });
+    drawPromptBar({ left, barTop }, { right, height - m_metrics.bottom });
     ImGui::End();
 }
 
 void App::updateScale(float logicalW, float logicalH, float rasterScale) {
-    float scale;
-    if (m_settings.uiScalePercent > 0) scale = float(m_settings.uiScalePercent) / 100.0f;
+    float scale, touch = 0;
+    m_metrics = platform::metrics();
+    if (const float density = m_metrics.density; density > 0) {
+        // A phone: sizes in dp, a little smaller than on a computer, times the system's text size, as long as the
+        // page keeps enough room.
+        const float w = logicalW - m_metrics.left - m_metrics.right, h = logicalH - m_metrics.top - m_metrics.bottom;
+        scale = m_settings.uiScalePercent > 0 ? float(m_settings.uiScalePercent) / 100.0f
+                                              : std::clamp(std::min(w / 1280.0f, h / 720.0f) / density, 0.82f, 2.0f);
+        scale = std::min({ scale * m_metrics.fontScale * density, w / 620.0f, h / 330.0f });
+        touch = std::ceil(48 * density);
+        m_compact = w / scale < 1100 || h / scale < 620;
+    } else if (m_settings.uiScalePercent > 0) scale = float(m_settings.uiScalePercent) / 100.0f;
     else scale = std::clamp(std::floor(std::min(logicalW / 1280.0f, logicalH / 720.0f) * 4.0f) / 4.0f, 1.0f, 3.0f);
     // a Japanese / Korean launcher language adds its glyphs to the atlas (theme.cpp), so a language change rebuilds it
     const std::string language = launcher::l10n::language();
-    if (scale == m_scale && rasterScale == m_rasterScale && language == m_fontLanguage) return;
+    if (scale == m_scale && touch == theme().touch && rasterScale == m_rasterScale && language == m_fontLanguage) return;
     m_scale = scale;
     m_rasterScale = rasterScale;
     m_fontLanguage = language;
+    theme().touch = touch;
     loadFonts(scale, rasterScale, language);
     applyStyle(scale);
     ImGui_ImplOpenGL3_DestroyFontsTexture();
@@ -2305,6 +2817,13 @@ static bool initWindowSystem() {
     glfwInitHint(GLFW_PLATFORM, GLFW_ANY_PLATFORM);
 #endif
     return glfwInit() == GLFW_TRUE;
+}
+
+void App::loadImages() {
+    m_logoFsw = loadTexture(Asset::LogoFsw);
+    m_logoTh = loadTexture(Asset::LogoTenHammers);
+    m_logoSpy = loadTexture(Asset::LogoWarriorSpy);
+    loadPromptAtlases();
 }
 
 int App::run() {
@@ -2357,19 +2876,17 @@ int App::run() {
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
     Input::instance().attach(m_window);
     ImGui_ImplGlfw_InitForOpenGL(m_window, true);
-    ImGui_ImplOpenGL3_Init("#version 330");
+    ImGui_ImplOpenGL3_Init(platform::phone ? "#version 300 es" : "#version 330");
 
-    m_logoFsw = loadTexture(Asset::LogoFsw);
-    m_logoTh = loadTexture(Asset::LogoTenHammers);
-    m_logoSpy = loadTexture(Asset::LogoWarriorSpy);
-    loadPromptAtlases();
+    loadImages();
 
     m_settings = launcher::loadLauncherSettings();
     launcher::l10n::setLanguage(launcher::launcherLanguage(m_settings));
     launcher::migrateInstall(m_settings);  // an older launcher's per-release folder becomes the one install
-    m_game = launcher::loadGameSettings();
+    m_game = loadGame();
     if (!fs::exists(launcher::gameIniPath())) launcher::saveGameSettings(m_game);  // the runtime finds every key
     refreshInstallState();
+    prepareIfNeeded();
     if (!m_settings.lastImage.empty()) std::snprintf(m_imagePath, sizeof m_imagePath, "%s", pathToUtf8(m_settings.lastImage).c_str());
     // the self-update: what the last one did, its leftovers, then (release packages, unless turned off) the check
     m_update.install = update::detectInstall();
@@ -2390,13 +2907,14 @@ int App::run() {
     int frames = 0, shotFrames = 0;
     if (screenshotMode()) {
         if (!m_options.iso.empty()) std::snprintf(m_imagePath, sizeof m_imagePath, "%s", m_options.iso.c_str());
+        if (m_options.page.starts_with("tenhammers-")) m_options.page.erase(0, 11), m_upgradeTh = true;
         const std::string& page = m_options.page;
         if (page == "tenhammers") m_page = Page::TenHammers;
-        else if (page == "install" || page == "install-progress" || page == "install-packing" || page == "install-live") m_page = Page::Install;
+        else if (page == "install" || page == "install-progress" || page == "install-packing" || page == "install-preparing" || page == "install-live") m_page = Page::Install;
         else if (page == "upgrade" || page == "upgrade-run" || page == "upgrade-result") {
             m_page = Page::Upgrade;
             std::snprintf(m_upgradePath, sizeof m_upgradePath, "%s", m_options.iso.c_str());
-        } else if (page == "vita") m_page = Page::Vita;
+        } else if (page == "vita" || page == "vita-th") m_page = Page::Vita, m_vitaTh = page == "vita-th";
         else if (page == "settings") m_page = Page::Settings;
         else if (page == "settings-updates") {
             // fixture: Settings scrolled to UPDATES after a check that found a new release (nothing is downloaded)
@@ -2438,6 +2956,14 @@ int App::run() {
             p.fileIndex = 4;
             p.file = "BOLT/MMIVIDEF.BLT";
             m_job.showFixture(Job::Kind::Install, p, 7.4);
+        } else if (page == "install-preparing") {
+            install::Progress p;
+            p.preparing = true;
+            p.phase = install::Progress::Phase::Copying;
+            p.bytesTotal = p.fileCount = 15;
+            p.bytesDone = p.fileIndex = 7;
+            p.file = "Chapters/Chapter4_2.PAK";
+            m_job.showFixture(Job::Kind::Install, p, 4.0);
         } else if (page == "install-packing") {
             // fixture: the pack step that ends an install, part way
             install::Progress p;
@@ -2475,11 +3001,20 @@ int App::run() {
         // focus follows the D-pad / stick without lag; otherwise wait for keyboard / mouse events.
         if (screenshotMode()) glfwPollEvents();
         else if (windowAway) glfwWaitEventsTimeout(0.1);
-        else if (m_job.busy() || Input::instance().padPresent()) glfwWaitEventsTimeout(1.0 / 120.0);
+        else if (m_job.busy() || Input::instance().padPresent() || m_touchScroll.moving()) glfwWaitEventsTimeout(1.0 / 120.0);
+        else if (GImGui->InputEventsQueue.Size) glfwPollEvents();  // (a frame takes only one press or letter of a key)
         else glfwWaitEventsTimeout(0.25);
         pollJob();
         pollPlay();
         pollUpdate();
+        // (the system may close the launcher behind its file picker: the choice then reaches a new launcher)
+        if (m_page != Page::Install && m_page != Page::Upgrade && m_page != Page::TenHammers && takePicked(m_imagePath)) {
+            const bool th = install::checkDisc(pathFromUtf8(m_imagePath), install::thManifest()).kind == install::DiscCheck::Kind::Supported;
+            if (th) std::snprintf(m_thPath, sizeof m_thPath, "%s", m_imagePath), *m_imagePath = 0;
+            goTo(th ? Page::TenHammers : Page::Install);
+        }
+        if (const bool awake = m_job.busy() || m_update.phase == Updates::Phase::Downloading; awake != m_awake)
+            platform::keepAwake(m_awake = awake);
 
         // While the game runs the launcher steps aside (hidden, no input read: the pad belongs to the game) and comes
         // back when it quits, like SafeHouse's launcher. GLFW doesn't hide a full screen window, so it leaves full
@@ -2521,6 +3056,11 @@ int App::run() {
         glfwGetWindowSize(m_window, &winW, &winH);
         if (screenshotMode()) fbW = winW = m_options.width, fbH = winH = m_options.height;
         if (fbW <= 0 || fbH <= 0) continue;
+        if (platform::takeContextLost()) {
+            ImGui_ImplOpenGL3_DestroyDeviceObjects();
+            loadImages();
+            m_scale = 0;  // (the fonts too)
+        }
         updateScale(float(winW), float(winH), winW > 0 ? float(fbW) / float(winW) : 1.0f);
 
         ImGui_ImplOpenGL3_NewFrame();
@@ -2534,6 +3074,8 @@ int App::run() {
             io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
         }
         const PadEdges pad = Input::instance().update(int(m_settings.prompts));
+        if (Input::instance().lastDevice() != Device::Mouse) GImGui->NavDisableHighlight = false;  // the button in brackets takes the first A or Enter, not only after an arrow
+        const bool popupBefore = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
         ImGui::NewFrame();
         if (screenshotMode() && Input::instance().lastDevice() != Device::Mouse) {
             // show the focus as after pad / keyboard use
@@ -2543,21 +3085,29 @@ int App::run() {
         }
 
         // page switching and back
-        const bool popup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
+        // (Back closes an open list in NewFrame: it is not Back for the page too)
+        const bool popup = popupBefore || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
+        const bool escape = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+        m_back = platform::phone && (pad.back || escape);
         if (!popup && !io.WantTextInput) {
-            static const Page order[] = { Page::Fsw, Page::TenHammers, Page::Vita, Page::Settings, Page::About };
-            int index = 0;
-            for (int i = 0; i < 5; ++i)
+            Page order[5] = { Page::Fsw };
+            int count = 1, index = 0;
+            order[count++] = Page::TenHammers;
+            if (platform::vita) order[count++] = Page::Vita;
+            for (Page p : { Page::Settings, Page::About }) order[count++] = p;
+            for (int i = 0; i < count; ++i)
                 if (order[i] == (m_page == Page::Install || m_page == Page::Upgrade ? Page::Fsw : m_page)) index = i;
             const bool prev = pad.lb || ImGui::IsKeyPressed(ImGuiKey_PageUp, false);
             const bool next = pad.rb || ImGui::IsKeyPressed(ImGuiKey_PageDown, false);
             const bool installRunning = m_job.busy() && m_job.kind() == Job::Kind::Install && m_page == Page::Install;
-            if (prev && !installRunning) goTo(order[(index + 4) % 5]);
-            if (next && !installRunning) goTo(order[(index + 1) % 5]);
-            if ((pad.back || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) && m_page != Page::Fsw && !installRunning) goTo(Page::Fsw);
+            if (prev && !installRunning) goTo(order[(index + count - 1) % count]);
+            if (next && !installRunning) goTo(order[(index + 1) % count]);
+            if ((pad.back || escape) && m_page != Page::Fsw && !installRunning) goTo(Page::Fsw);
+            else if (escape && m_page == Page::Fsw) platform::background();
         }
 
         frame(io.DisplaySize.x, io.DisplaySize.y);
+        m_touchScroll.update();
         ImGui::Render();
         if (screenshotMode()) glBindFramebuffer(GL_FRAMEBUFFER, fbo);
         glViewport(0, 0, fbW, fbH);

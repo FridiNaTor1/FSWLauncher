@@ -16,7 +16,7 @@
       replace the folder's files through the helper (fsw-launcher.exe --apply-update in .update/helper), keep the
       player's own file in the folder and start the launcher again. A damaged download is refused first.
 
-  tools/release/test_update.py serve DIR --version X.Y.Z [--port N] [--wrong-hash] [--cut]
+  tools/release/test_update.py serve DIR --version X.Y.Z [--port N] [--wrong-hash] [--cut] [--rate KB/s]
       Serves the packages in DIR as the latest release at http://127.0.0.1:N/releases/latest, for testing real
       packages by hand (Windows too): FSW_UPDATE_URL=<that URL> fsw-launcher --update --restart.
 
@@ -51,6 +51,7 @@ class Release:
         self.folder, self.version, self.date = pathlib.Path(folder), version, date
         self.wrong_hash = False
         self.cut = False
+        self.rate = 0  # KB/s, 0: as fast as it goes
         self.port = 0
 
     def manifest(self):
@@ -80,7 +81,8 @@ def serve(release):
             pass
 
         def do_GET(self):
-            base = f'http://127.0.0.1:{self.server.server_address[1]}'
+            # (the client's own name for this machine: an Android emulator's is 10.0.2.2)
+            base = 'http://' + (self.headers.get('Host') or f'127.0.0.1:{self.server.server_address[1]}')
             if self.path == '/releases/latest':
                 body = json.dumps(release.api(base)).encode()
             elif self.path == '/files/' + release_manifest.MANIFEST:
@@ -105,8 +107,13 @@ def serve(release):
             self.send_response(200)
             self.send_header('Content-Length', str(len(body)))
             self.end_headers()
-            self.wfile.write(body)
+            step = release.rate * 1024 // 10 or len(body)
+            for at in range(0, len(body), step):
+                self.wfile.write(body[at:at + step])
+                if release.rate:
+                    time.sleep(0.1)
 
+    socketserver.ThreadingTCPServer.allow_reuse_address = True  # (the same --port again right away)
     server = socketserver.ThreadingTCPServer(('127.0.0.1', release.port), Handler)
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -370,9 +377,10 @@ def main():
         ap.add_argument('--port', type=int, default=8765)
         ap.add_argument('--wrong-hash', action='store_true')
         ap.add_argument('--cut', action='store_true')
+        ap.add_argument('--rate', type=int, default=0, help='KB/s, for a look at the download')
         a = ap.parse_args()
         release = Release(a.dir, a.version)
-        release.port, release.wrong_hash, release.cut = a.port, a.wrong_hash, a.cut
+        release.port, release.wrong_hash, release.cut, release.rate = a.port, a.wrong_hash, a.cut, a.rate
         serve(release)
         print(f'FSW_UPDATE_URL=http://127.0.0.1:{a.port}/releases/latest  (Ctrl+C stops)', flush=True)
         try:

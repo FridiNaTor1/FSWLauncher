@@ -28,6 +28,7 @@
 #include "game/hud_config.h"
 #include "game/ragdoll.h"
 #include "main/level.h"
+#include "platform/key_names.h"
 #include "scene/viewport.h"
 
 namespace fsw::render {
@@ -37,7 +38,7 @@ class DisplayList;
 namespace fsw::scene { struct RenderStats; }
 
 namespace fsw::game {
-int KeyAtlasCell(int key);
+inline int KeyAtlasCell(int key) { return keys::atlasCell(key); }
 
 class CProp;
 class ZeroWorld;
@@ -78,10 +79,35 @@ struct HUDPlace {
     }
 };
 
+// A headset shows a part of the HUD as a thing with depth: `place` takes the camera-relative axes (depth, up, right) to
+// metres on a face (right, up, towards the eyes), whose list spatial::mount puts into the level (y down there, as in a frame).
+struct HUDSolid {
+    scene::Mat4 place;
+    int near = -1, pressed = -1;  // the panel (N, W, S, E) before a finger, and the one it presses
+    float sink = 0;               // how far a pressed one goes in (along the depth)
+    float light = 1;              // how bright: a display in the dark is turned down
+    float back = 1;               // how much darker than the original's the cells are inside,
+    int layers = 1;               // whose picture lets some of the level through: so many times
+    float rest = 0;               // the least opacity of what is not chosen
+    float tilt = 1;               // how much of the lean towards the chosen one
+    float glow = 0;               // how much whiter the chosen one is
+    int none = -1;                // a panel that is of no use here
+    // The middle and the width of the weapon and of its per cent, which stand by themselves
+    scene::Vec3 weapon, ammo;
+    float weaponWide = 0, ammoWide = 0;
+    float edge = 0, edgeAlpha = 0;  // their dark edge, in metres
+    bool edged = false;
+    scene::Vec3 Around(int i) const {
+        const float d = edge * 0.70710678f;
+        return {i & 1 ? d : -d, i & 2 ? d : -d, 0};
+    }
+};
+
 // What a Submit draws into: the frame's display list, the widget's widescreen anchor.
 struct HUDCanvas {
     render::DisplayList* list = nullptr;
     render::Anchor anchor = render::Anchor::Centre;
+    const HUDSolid* solid = nullptr;
 };
 
 class CHUDSubtitleManager {
@@ -268,6 +294,7 @@ public:
     const CProp* FindTrainingProp(const char* instanceName) const;
     void SetTrainingPropRaised(const char* instanceName, bool raised);
     bool TrainingPropDown(uint32_t name) const;
+    bool TrainingPropRaised(uint32_t name) const;
     void ApplyTrainingForce(const scene::Vec3& pos, float radius, float strength);
     void ApplyTrainingHavokExplosion(const scene::Vec3& pos, float size, float force);
     void ClearTrainingProps();
@@ -322,6 +349,7 @@ void HUDWidgetsSetup();
 // widgets (busy indicator, D-pad guide, info text, compass box and objective box);
 // then FUN_0030b000's compass strip (CUICompass).
 void SubmitHUD(render::DisplayList& list);
+void SubmitHeadset(render::DisplayList& list);
 void SubmitReplay(const HUDCanvas& c, uint32_t time, uint32_t duration, bool paused, bool fast);
 
 }  // namespace fsw::game

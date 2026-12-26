@@ -114,6 +114,7 @@ private:
     std::vector<COriMassParticle::Vertex> m_verts;  // +0x10 (+0x1c the count)
     std::shared_ptr<scene::XBoxMesh> m_mesh;        // +0x20 / +0x24: the descriptor (format 0x104) and material
     int m_object = -1;
+    render::Thing m_which;  // (the port: render::PoseId::which)
 };
 
 // The CPhysicalWorld particle groups (AddParticleGroup / RemoveParticleGroup): CPhysicalWorld::Evolve steps them

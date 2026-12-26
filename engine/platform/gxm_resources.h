@@ -1,5 +1,5 @@
 #pragma once
-#include "render/display_list.h"
+#include "platform/gxm_texture.h"
 #include <psp2/gxm.h>
 #include <array>
 
@@ -25,19 +25,15 @@ struct Mesh {
     // Absolute position maxima across all rigid slots, fourth lane unused.
     std::array<float, 4> extent{};
     bool hasLighting = false;
-    uint8_t minAlpha = 0;  // RGBA colour streams only
+    // RGBA colour streams only: the lowest and highest alpha, the highest colour channel.
+    uint8_t minAlpha = 0, maxAlpha = 255, maxColour = 255;
     uint64_t version = 0;
 };
 
 // [vita] swizzle_textures (default 1): upload power-of-two static
-// textures in the GPU's swizzled layout (Swizzle in gxm_resources.cpp;
+// textures in the GPU's swizzled layout (Swizzle in gxm_texture.h;
 // the self-test checks that layout on the console). 0: linear.
 inline bool swizzleTextures = true;
-// The linear layout (rows padded to eight pixels, levels in sequence) to
-// the swizzled one, and the swizzled size.
-size_t SwizzledBytes(unsigned width, unsigned height, size_t levels, unsigned bits);
-void Swizzle(const uint8_t* linear, uint8_t* swizzled, unsigned width, unsigned height, size_t levels, unsigned bits);
-
 // Lifetime is bounded by the GXM context and the stores. Call prepare
 // outside a scene, before submitting draws from the shown list. Memory a
 // queued frame may read is released once frame `completed` has finished.
@@ -49,6 +45,8 @@ public:
     ~Resources();
     bool prepare(const render::DisplayList& list, render::TextureStore& textures, render::MeshStore& meshes,
                  unsigned completed, unsigned frame);
+    // What the stores have destroyed leaves GPU memory now, not with the next picture. The GPU must be idle.
+    void releaseDestroyed(render::TextureStore& textures, render::MeshStore& meshes);
     const Texture* texture(render::TextureId id) const;
     // One texture now, outside a scene (TextureStore::uploadNow).
     bool upload(render::TextureStore& textures, render::TextureId id);

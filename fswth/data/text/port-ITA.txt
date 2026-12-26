@@ -1,0 +1,266 @@
+# The port's wording over game-ITA.txt: no console, WarriorSpy in place of Xbox Live, and entries of its own
+ui.bkgd.signinsuccessful	Connesso a WarriorSpy come %1
+ui.general.controllerlost.heading2	Il controller %1 è scollegato. Ricollegalo o usa la tastiera, poi premi {)} per continuare.
+ui.general.xboxduplicatesignin.heading1	Sei stato disconnesso da WarriorSpy perché un'altra persona ha usato il tuo account. Premi {A} per continuare.
+ui.general.xboxpasscodeinvalid.heading	Codice errato. Premi {A} per riprovare o {B} per scegliere un altro account.
+ui.ingameshell.save.saving.heading	Salvataggio... Non chiudere il gioco.
+ui.nwerrors.no_network_connection	Nessuna connessione di rete. Controllala e riprova.
+ui.nwerrors.no_network_connection_service	La connessione a WarriorSpy è stata interrotta. Premi {A} per continuare.
+ui.nwerrors.xonline_e_logon_cannot_access_service	Impossibile connettersi a WarriorSpy. Controlla la connessione di rete. Premi {A} per continuare.
+ui.nwerrors.xonline_e_logon_kicked_by_duplicate_logon	Sei stato disconnesso da WarriorSpy perché un'altra persona ha usato il tuo account. Premi {A} per continuare.
+ui.nwerrors.xonline_e_logon_no_network_connection	Impossibile connettersi a WarriorSpy. Controlla la connessione di rete. Premi {A} per continuare.
+ui.nwerrors.xonline_e_logon_servers_too_busy	Il servizio WarriorSpy è molto occupato. Riprova più tardi.
+ui.nwerrors.xonline_e_logon_update_required	Questa versione del gioco è troppo vecchia per WarriorSpy. Aggiorna il gioco per giocare online.
+ui.nwerrors.xonline_e_logon_user_account_requires_management	Hai un messaggio importante da WarriorSpy. Premi {A} per leggerlo o {B} per annullare.
+ui.nwerrors.xonline_s_logon_user_has_message	Hai un nuovo messaggio. Premi {A} per leggerlo ora o {B} per leggerlo più tardi.
+ui.shell.cooptype.xbox	ONLINE
+ui.shell.crossinvitediskinsertmsg.heading	Avvia %1.
+ui.shell.diskspacewarning.heading	Lo spazio su disco non è sufficiente per creare un nuovo profilo. Devi liberare altri %1 blocchi. Premi {A} per continuare con un profilo esistente.
+ui.shell.diskspacewarning.heading1	Lo spazio su disco non è sufficiente per creare un nuovo profilo. Devi liberare altri %1 blocchi. Premi {A} per continuare con un profilo esistente.
+ui.shell.diskspacewarning.profilewarning	Lo spazio su disco non è sufficiente per creare un nuovo profilo. Premi {A} per continuare.
+ui.shell.diskspacewarning.replaywarning	Lo spazio su disco non è sufficiente per salvare un nuovo replay. Premi {A} per continuare.
+ui.shell.diskspacewarning.savewarning	Lo spazio su disco non è sufficiente per salvare. Premi {A} per continuare.
+ui.shell.diskspacewarning.startupspacewarning	Lo spazio su disco non è sufficiente. Devi liberare altri %1 blocchi.
+ui.shell.gamespy.heading	ONLINE
+ui.shell.langames.heading	LAN
+ui.shell.mainmenu.xboxlive	ONLINE
+ui.shell.multiplayer.gamespy	ONLINE
+ui.shell.multiplayer.lan	LAN
+ui.shell.multiplayer.splitscreen	SCHERMO DIVISO
+ui.shell.multiplayer.systemlink	LAN
+ui.shell.multiplayer.xboxlive	ONLINE
+ui.shell.profileexcessui.heading	Ci sono più di 16 profili. Full Spectrum Warrior: Ten Hammers mostrerà solo i primi 16.
+ui.shell.savespacewarning.heading	Lo spazio su disco non è sufficiente per salvare. Devi liberare altri %1 blocchi. Premi {A} per continuare senza salvare.
+ui.shell.xboptions.heading	OPZIONI
+ui.shell.xbox.chooseaccounts.heading	SCEGLI UN ACCOUNT WARRIORSPY
+ui.shell.xbox.createaccountconfirm.heading	Vuoi creare un account WarriorSpy? Premi {A} per continuare o {B} per tornare al menu precedente.
+ui.shell.xbox.loggingin.heading	Connessione a WarriorSpy.
+ui.shell.xbox.logginginfailed.heading	Al momento non è possibile connettersi a WarriorSpy.
+ui.shell.xbox.mainmenu.heading	ONLINE
+ui.shell.xbox.signoutconfirm.heading	Vuoi davvero disconnetterti da WarriorSpy?
+ui.shell.xbox.silentlogin.heading	Connessione a WarriorSpy.
+ui.port.display.entry	SCHERMO
+ui.port.display.heading	OPZIONI SCHERMO
+ui.port.display.window	MODALITÀ FINESTRA
+ui.port.display.windowed	IN FINESTRA
+ui.port.display.borderless	INTERO SENZA BORDI
+ui.port.display.fullscreen	INTERO ESCLUSIVO
+ui.port.display.resolution	RISOLUZIONE
+ui.port.display.standard	1280 x 720
+ui.port.display.desktop	DESKTOP
+ui.port.display.framerate	LIMITE FOTOGRAMMI
+ui.port.display.displayrate	DELLO SCHERMO
+ui.port.display.unlimited	SENZA LIMITE
+ui.port.display.smooth	MOVIMENTO FLUIDO
+ui.port.display.language	LINGUA
+ui.port.display.thislanguage	ITALIANO
+ui.port.display.picture	IMMAGINE ...
+ui.port.display.pictureheading	OPZIONI IMMAGINE
+ui.port.display.sharpfonts	CARATTERI NITIDI
+ui.port.display.hud	FORMATO HUD
+ui.port.display.view	CAMPO VISIVO
+ui.port.display.wholescreen	SCHERMO
+ui.port.display.off	NO
+ui.port.display.antialiasing	ANTI-ALIASING
+ui.port.display.rendering	RENDERING ...
+ui.port.display.renderingheading	OPZIONI RENDERING
+ui.port.display.dynamic	RISOL. DINAMICA
+ui.port.display.target	FPS DESIDERATI
+ui.port.display.minimum	SCALA MINIMA
+ui.port.display.scale	SCALA RENDERING
+ui.port.display.fsr	UPSCALING FSR 1
+ui.port.display.anisotropy	ANISOTROPIA
+ui.port.display.isdynamic	DINAMICA
+ui.port.display.details	DETTAGLI ...
+ui.port.display.detailsheading	OPZIONI DETTAGLI
+ui.port.display.shadows	OMBRE
+ui.port.display.bloom	BLOOM
+ui.port.display.specular	RIFLESSI
+ui.port.display.startfilm	FILMATO INIZIALE
+ui.port.display.new	NUOVO
+ui.port.display.original	ORIGINALE
+ui.port.account.other	ACCEDI CON UN ALTRO ACCOUNT
+ui.port.account.select	SCEGLI ACCOUNT
+ui.port.account.heading	ACCOUNT WARRIORSPY
+ui.port.account.name	NOME
+ui.port.account.password	PASSWORD
+ui.port.account.signin	ACCEDI
+ui.port.account.create	CREA QUESTO ACCOUNT
+ui.port.account.nameheading	INSERISCI IL NOME
+ui.port.account.passwordheading	INSERISCI LA PASSWORD
+ui.port.account.write	{Y} PASSA DALLE MAIUSCOLE ALLE MINUSCOLE
+ui.port.account.signingin	Accesso in corso...
+ui.port.account.denied	Nome o password errati.
+ui.port.account.inuse	Questo account è in uso su un altro dispositivo.
+ui.port.account.needspassword	Inserisci la password di questo account.
+ui.port.account.both	Servono un nome e una password.
+ui.port.account.short	Una nuova password richiede almeno 8 caratteri.
+ui.port.account.namerule	Nuovo nome: da 3 a 16 lettere e cifre, prima una lettera.
+ui.port.account.unreachable	Account non accessibili, ma nulla è perso.
+ui.port.split.level	MISSIONE
+ui.port.split.side	LA TUA SQUADRA
+ui.port.split.windows	DISPOSIZIONE
+ui.port.split.automatic	AUTOMATICA
+ui.port.split.beside	AFFIANCATE
+ui.port.split.above	UNA SOPRA L'ALTRA
+ui.port.split.quarters	QUARTI
+ui.port.split.wide	LARGA PER IL GIOCATORE 1
+ui.port.split.row	TUTTE AFFIANCATE
+ui.port.split.begin	INIZIA
+ui.port.split.continue	CONTINUA
+ui.port.split.player	GIOCATORE %1
+ui.port.split.keyboard	TASTIERA E MOUSE
+ui.port.split.controller	CONTROLLER
+ui.port.split.join	{A} o Invio su un altro dispositivo per partecipare.
+ui.port.split.men	UOMINI
+ui.port.split.enemies	NEMICI
+ui.port.split.losses	PERDITE
+ui.port.controls.inverttilt	INVERTI VISUALE SU/GIÙ
+ui.port.controls.invertpan	INVERTI VISUALE SX/DX
+ui.port.controls.lookspeed	VELOCITÀ VISUALE
+ui.port.adhoc.heading	AD HOC
+ui.port.adhoc.connecting	Apertura della rete ad hoc...
+ui.port.adhoc.failed	Impossibile avviare la modalità ad hoc. Verifica che il Wi-Fi sia attivo e la modalità aereo disattivata, poi riprova.
+ui.port.net.differs	Le partite non corrispondono più. La sessione è terminata.
+ui.port.net.save	Il salvataggio dell'host non è utilizzabile qui. L'host continua senza di te.
+ui.port.net.denied.full	La partita è al completo.
+ui.port.net.denied.locked	La missione è già iniziata.
+ui.port.net.denied.running	La missione è in corso. L'host è stato avvisato: tornati nella lobby, potrete continuare insieme dall'ultimo salvataggio.
+ui.port.net.denied.round	Un round è in corso. Potrai unirti quando sarà finito.
+ui.port.net.denied.version	L'host ha un'altra versione del gioco. Aggiornate entrambe dal launcher.
+ui.port.net.denied.banned	L'host ti ha rimosso da questa partita.
+ui.port.net.denied.content	I file di questa missione non sono gli stessi dell'host. Serve la stessa edizione di Ten Hammers per entrambi.
+ui.port.net.denied.noanswer	L'host non risponde.
+ui.port.net.new	NUOVA PARTITA
+ui.port.net.saved	PARTITA SALVATA
+ui.port.net.wants	%1 vuole unirsi: terminando la partita si torna nella lobby con l'ultimo salvataggio
+ui.port.leaderboards.noserver	Le classifiche non sono raggiungibili. Controlla la connessione e riprova.
+ui.port.leaderboards.none	WarriorSpy al momento non ha classifiche.
+ui.port.save.older	Questo salvataggio è di una versione precedente del gioco e non può essere caricato.
+ui.port.save.newer	Questo salvataggio è di una versione più recente del gioco. Aggiorna il gioco dal launcher.
+ui.port.level.memory	La memoria non basta per questa missione. I salvataggi sono al sicuro. Premi {A} per continuare e riavvia il gioco se succede di nuovo.
+ui.port.voice.chat	CHAT VOCALE
+ui.port.voice.off	NO
+ui.port.voice.open	MICROFONO APERTO
+ui.port.voice.talk	TIENI PREMUTO %1
+ui.port.controls.layout	COMANDI
+ui.port.controls.keys	TASTIERA E MOUSE
+ui.port.controls.buttons	PULSANTI DEL CONTROLLER
+ui.port.controls.deadzone	ZONA MORTA LEVETTE
+ui.port.controls.style	IMMAGINI PULSANTI
+ui.port.controls.touchhints	AIUTI TOUCH
+ui.port.style.auto	AUTOMATICO
+ui.port.style.xbox	XBOX
+ui.port.style.playstation	PLAYSTATION
+ui.port.style.ps4	PLAYSTATION 4
+ui.port.style.ps5	PLAYSTATION 5
+ui.port.style.nintendo	NINTENDO
+ui.port.style.steamdeck	STEAM DECK
+ui.port.style.steamcontroller	STEAM CONTROLLER
+ui.port.style.steamcontroller2026	STEAM CONTROLLER (2026)
+ui.port.style.vita	PS VITA
+ui.port.situation.team	SQUADRA
+ui.port.situation.movement	CURSORE DI MOVIMENTO
+ui.port.situation.target	SETTORE DI FUOCO
+ui.port.situation.grenade	GRANATA
+ui.port.situation.precision	FUOCO DI PRECISIONE
+ui.port.situation.radial	MENU ORDINI
+ui.port.situation.radar	RADAR
+ui.port.situation.vehicle	VEICOLO
+ui.port.situation.vehiclecursor	CURSORE DEL VEICOLO
+ui.port.command.pause	Pausa
+ui.port.command.reports	Rapporti
+ui.port.command.soldier_up	Soldato in alto
+ui.port.command.soldier_down	Soldato in basso
+ui.port.command.soldier_left	Soldato a sinistra
+ui.port.command.soldier_right	Soldato a destra
+ui.port.command.soldiers	Seleziona soldato
+ui.port.command.choose	Scegli
+ui.port.command.zoom	Zoom
+ui.port.command.switch_teams	Scambia squadre
+ui.port.command.precision_aim	Fuoco di precisione
+ui.port.command.frag_grenade	Granata a frammentazione
+ui.port.command.smoke_grenade	Granata fumogena
+ui.port.command.interact	Interagisci
+ui.port.command.take_cover	Mettiti al riparo
+ui.port.command.set_fallback	Fissa punto di ripiego
+ui.port.command.fallback	Ripiega
+ui.port.command.fire_menu	Ordini di fuoco
+ui.port.command.move_cursor	Cursore di movimento
+ui.port.command.cover_menu	Annulla fuoco / riparo
+ui.port.command.reload_menu	Ricarica / girati
+ui.port.command.team1	Coppia 1
+ui.port.command.team2	Coppia 2
+ui.port.command.confirm	Dai l'ordine
+ui.port.command.cancel	Annulla
+ui.port.command.leave	Annulla
+ui.port.command.order_type	Ordine all'altra squadra
+ui.port.command.hot_move	Avanza sparando
+ui.port.command.grenade_axis	Cambia lancio
+ui.port.command.stop_vehicle	Ferma il veicolo
+ui.port.command.camera	Controlla telecamera
+ui.port.command.aim	Muovi cursore
+ui.port.command.rightstick	Pulsante levetta destra
+ui.port.bind.mouse	MOUSE
+ui.port.bind.cursors	CURSORI E MENU
+ui.port.bind.weapons	ARMI
+ui.port.bind.orders	ORDINI RAPIDI
+ui.port.bind.view	VISTA E RADIO
+ui.port.bind.reset	RIPRISTINA PREDEFINITI
+ui.port.bind.ascontroller	COME IL CONTROLLER
+ui.port.bind.yes	SÌ
+ui.port.bind.no	NO
+ui.port.bind.presskey	%1: premi un tasto o un pulsante del mouse.
+ui.port.bind.pressbutton	%1: premi un pulsante del controller.
+ui.port.bind.taken	%1 era assegnato a: %2.
+ui.port.bind.now	%1: ora %2.
+ui.port.bind.nokey	%1: nessun tasto.
+ui.port.bind.restored	Impostazioni predefinite ripristinate.
+ui.port.leftout.profile	Lo stato più recente del profilo era danneggiato. Viene usato quello precedente.
+ui.port.leftout.priority	L'elenco delle priorità del profilo era danneggiato e viene escluso.
+ui.port.leftout.score	I punteggi del profilo erano danneggiati e vengono esclusi.
+ui.port.leftout.save	La partita salvata era danneggiata e viene esclusa.
+ui.port.leftout.coopsave	La partita co-op salvata era danneggiata e viene esclusa.
+ui.port.leftout.replacements	I rimpiazzi salvati erano danneggiati e vengono esclusi.
+ui.port.leftout.replay	Il replay %1 era danneggiato e viene escluso.
+ui.port.leftout.more	Altri file danneggiati ed esclusi: %1.
+ui.port.leftout.rest	Il resto del profilo funziona. Premi {A} per continuare.
+ui.port.mp.connectionlost	Connessione interrotta. Ora guidi entrambe le squadre.
+ui.port.mp.partnerleft	Il tuo compagno ha lasciato la partita. Ora guidi entrambe le squadre.
+ui.port.discord.join	UNISCITI SU DISCORD!
+ui.port.discord.open	APRI IL LINK
+ui.port.discord.back	INDIETRO
+ui.port.discord.failed	Impossibile aprire il link.
+ui.port.cloud.heading	SALVATAGGIO ONLINE
+ui.port.cloud.legendupload	{L} CARICA
+ui.port.cloud.legenddownload	{R} SCARICA
+ui.port.cloud.upload	CARICA
+ui.port.cloud.download	SCARICA
+ui.port.cloud.connecting	Connessione a WarriorSpy...
+ui.port.cloud.uploading	Caricamento del profilo %1 su WarriorSpy...
+ui.port.cloud.downloading	Download del profilo %1 da WarriorSpy...
+ui.port.cloud.confirmupload	Caricare il profilo %1 su WarriorSpy?\nQuesto sistema: %2\nWarriorSpy: %3
+ui.port.cloud.confirmreplace	Caricare il profilo %1 su WarriorSpy?\nQuesto sistema: %2\nWarriorSpy: %3\nIl profilo su WarriorSpy verrà sostituito.
+ui.port.cloud.confirmdownload	Scaricare il profilo %1 da WarriorSpy?\nWarriorSpy: %2\nQuesto sistema: %3
+ui.port.cloud.confirmbackup	Scaricare il profilo %1 da WarriorSpy?\nWarriorSpy: %2\nQuesto sistema: %3\nIl profilo di questo sistema verrà sostituito. Ne viene conservata una copia di backup.
+ui.port.cloud.slot	%1, salvato il %2 su %3
+ui.port.cloud.slotnone	nessun profilo salvato
+ui.port.cloud.local	%1, salvato il %2
+ui.port.cloud.localnone	nessun profilo con questo nome
+ui.port.cloud.uploaded	Il profilo %1 è stato caricato su WarriorSpy.
+ui.port.cloud.downloaded	Il profilo %1 è stato scaricato da WarriorSpy.
+ui.port.cloud.empty	Nessun profilo salvato su WarriorSpy per questo account.
+ui.port.cloud.denied	Nome utente o password errati.
+ui.port.cloud.limited	Troppe richieste. Attendi qualche minuto e riprova.
+ui.port.cloud.full	Al momento WarriorSpy non ha spazio per altri salvataggi. Riprova più tardi.
+ui.port.cloud.toolarge	Questo profilo è troppo grande per WarriorSpy. Elimina alcuni replay e riprova.
+ui.port.cloud.suspended	Questo account è disattivato.
+ui.port.cloud.failed	Impossibile trasferire il profilo. Controlla la connessione di rete e riprova.
+ui.port.cloud.damaged	Il profilo su WarriorSpy è danneggiato e non è stato installato.
+ui.port.cloud.newer	Il profilo su WarriorSpy proviene da una versione più recente del gioco. Aggiorna il gioco e riprova.
+ui.port.cloud.older	Il profilo su WarriorSpy proviene da una versione precedente del gioco che questa non può leggere.
+ui.port.cloud.noroom	Non c'è spazio per un altro profilo. Elimina un profilo e riprova.
+ui.port.cloud.notwritten	Impossibile scrivere il profilo. Libera spazio e riprova.
+ui.port.cloud.unreadable	Il profilo di questo sistema non può essere letto.
+ui.port.cloud.unavailable	I salvataggi online di Ten Hammers non sono ancora disponibili su questo server.
+ui.port.cloud.foreign	Il salvataggio su WarriorSpy è di un altro gioco. Resta invariato.

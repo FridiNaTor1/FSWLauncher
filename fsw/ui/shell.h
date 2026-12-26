@@ -72,10 +72,13 @@ bool TakeRebootRequest(char* pakPath, size_t n, int* reason);
 void ReloadTrainingLesson(bool resume = false);
 void LoadNextTrainingLesson();
 void DeployOnlineMission(uint32_t mission);
-void UpdatePartnerWait(bool waiting, uint32_t clockMs);
+// `seconds`: from the box to the partner's leaving; the last eleven are the original's.
+void UpdatePartnerWait(bool waiting, uint32_t clockMs, uint32_t seconds = 11);
 void OnlinePartnerLeft(bool movieTimeout = false);
 void ExitOnlineMission();
 void ReloadFailedMission();
+// The mission is over, the menu opens with this text (a key of data/text) in a box.
+void LeaveMission(const char* notice);
 // CUIFunctionHelper::Reboot 0x1d2aa8 with a reason (1: reload the level).
 void RequestReboot(int reason);
 // CLoadSaveManager::QueueSaveRebootLoad 0x1ac9f0: after a save point's save the level reloads from that save (the

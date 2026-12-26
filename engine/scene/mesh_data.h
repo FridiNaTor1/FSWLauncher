@@ -40,23 +40,29 @@ struct IndexRun {
 };
 
 struct MeshGeometry {
-    std::vector<render::MeshVertex> vertices;
-    std::vector<uint32_t> indices;
-    std::vector<IndexRun> runs;
-    bool skinned = false;
     struct Bounds {
         Vec3 centre, half;
         bool ready = false;
     };
+    // First, with `dynamic`: the submission of a visible tree reads nothing else.
     mutable Bounds bounds;  // static model-space vertices only
+    bool dynamic = false;  // CPU-updated vertices cannot be part of an immutable device batch
+    bool skinned = false;
+    std::vector<render::MeshVertex> vertices;
+    std::vector<uint32_t> indices;
+    std::vector<IndexRun> runs;
     void measureBounds() const;
+    mutable bool closed = false;  // a shadow volume without a hole (checkClosed in shadow_volume.h has looked)
     // ZeroPaletteMesh groups rigid pieces. An empty vector retains
     // ordinary skin submission for blends and cross-part triangles.
     std::vector<Bounds> parts;
     void measureParts(unsigned bones);
+    // Per bone how far from its origin a vertex with a share in it lies: the whole skin stays within these spheres and
+    // between them. Empty: unknown.
+    mutable std::vector<float> reach;
+    void measureReach(const Mat4* bind, size_t bones) const;
     // The immutable vertex stream fixes the required palette size.
     mutable int requiredBones = -1;
-    bool dynamic = false;  // CPU-updated vertices cannot be part of an immutable device batch
     mutable render::MeshBufferId gpu = 0;  // the MeshStore copy (made when first drawn)
     // render::meshBatchLimit copies of the vertices, copy j selecting transform slot j, and of the indices (a run of
     // the same small mesh drawn for consecutive objects in one draw: DisplayList::extendMeshDraw)

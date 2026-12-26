@@ -1,5 +1,6 @@
 #include "vita.h"
 #include "platform/vita_pack.h"
+#include "platform/vita_formats.h"
 #include "media/bink.h"
 #include "media/pss.h"
 #include <algorithm>

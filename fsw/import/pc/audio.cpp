@@ -2,95 +2,37 @@
 #include "assets/overrides.h"
 #include "assets/vfs.h"
 #include "import/pc/files.h"
+#include "import/xbox/xact.h"
 #include "interface/crc.h"
 #include "platform/iso9660.h"
 #include "platform/sha256.h"
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <list>
 #include <mutex>
+#include <thread>
 
 namespace fsw::pc {
 namespace {
 uint16_t half(Bytes b, size_t i) { return b[i] | (b[i+1] << 8); }
 uint32_t word(Bytes b, size_t i) { return half(b,i) | uint32_t(half(b,i+2)) << 16; }
 bool fits(Bytes b, size_t i, size_t n) { return i <= b.size() && n <= b.size() - i; }
-std::string name(Bytes b, size_t i, size_t n) {
-    if (!fits(b, i, n)) return {};
-    auto p = reinterpret_cast<const char*>(b.data()+i);
-    return {p, std::find(p, p+n, '\0')};
-}
-
-int channels(uint32_t f) { return (f >> 2) & 7; }
-int rate(uint32_t f) { return (f >> 5) & 0x3ffffff; }
-size_t frames(size_t n, uint32_t f) {
-    const int c = channels(f);
-    if ((c != 1 && c != 2) || !rate(f) || rate(f) > 65535) return 0;
-    if ((f & 3) == 1 && !(n % (36*c))) return n / (36*c) * 64;
-    if (!(f & 3) && (f >> 31) && !(n % (2*c))) return n / (2*c);
-    return 0;
-}
-
-// Xbox IMA blocks have one header per channel followed by alternating
-// four-byte groups. The predictor is frame zero, the last nibble is padding.
-int nibble(int code, int& index, int predictor) {
-    static constexpr int step[] = {7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,50,55,60,66,73,
-        80,88,97,107,118,130,143,157,173,190,209,230,253,279,307,337,371,408,449,494,544,598,658,724,796,
-        876,963,1060,1166,1282,1411,1552,1707,1878,2066,2272,2499,2749,3024,3327,3660,4026,4428,4871,
-        5358,5894,6484,7132,7845,8630,9493,10442,11487,12635,13899,15289,16818,18500,20350,22385,24623,
-        27086,29794,32767};
-    static constexpr int change[] = {-1,-1,-1,-1,2,4,6,8};
-    const int s = step[index];
-    int diff = s >> 3;
-    if (code & 1) diff += s >> 2;
-    if (code & 2) diff += s >> 1;
-    if (code & 4) diff += s;
-    index = std::clamp(index + change[code & 7], 0, 88);
-    return std::clamp(predictor + (code & 8 ? -diff : diff), -32768, 32767);
-}
+int channels(uint32_t f) { return import::xbox::WaveChannels(f); }
+int rate(uint32_t f) { return import::xbox::WaveRate(f); }
+size_t frames(size_t n, uint32_t f) { return import::xbox::WaveFrames(n, f); }
 }  // namespace
 
-bool decodeWave(Bytes b, uint32_t f, audio::SoundData& out) {
-    const size_t n = frames(b.size(), f);
-    if (!n) return false;
-    out = {};
-    out.rate = rate(f);
-    const int count = channels(f);
-    out.channels.resize(count);
-    for (int ch = 0; ch < count; ++ch) {
-        auto& pcm = out.channels[ch].pcm;
-        pcm.reserve(n);
-        if (!(f & 3)) {
-            for (size_t i = 0; i < n; ++i) pcm.push_back(int16_t(half(b, 2*(i*count+ch))));
-            continue;
-        }
-        for (size_t i = 0; i < b.size(); i += 36*count) {
-            int pred = int16_t(half(b, i+4*ch));
-            int index = b[i+4*ch+2];
-            if (index > 88) return false;
-            pcm.push_back(int16_t(pred));
-            for (int k = 0; k < 63; ++k) {
-                const int byte = b[i + 4*((1+k/8)*count+ch) + k%8/2];
-                pred = nibble((byte >> (4*(k%2))) & 15, index, pred);
-                pcm.push_back(int16_t(pred));
-            }
-        }
-    }
-    return true;
-}
+bool decodeWave(Bytes b, uint32_t f, audio::SoundData& out) { return import::xbox::DecodeWave(b, f, out); }
 
 bool Audio::bank(Bytes b, const std::filesystem::path& path, uint64_t length, uint64_t at) {
-    if (b.size() < 80 || word(b,0) != 0x444e4257 || word(b,4) != 3 || word(b,8) != 40) return false;
-    const auto count = word(b,44), base = word(b,32), dir = word(b,16);
-    if (!count || count > 65536 || !fits(b,dir,24*count) || uint64_t(base)+word(b,36) > length) return false;
-    auto& ids = banks[name(b,48,16)];
-    for (unsigned j = 0; j < count; ++j) {
-        const size_t i = dir + 24*j;
-        const auto f = word(b,i+4), off = word(b,i+8), size = word(b,i+12);
-        if (uint64_t(off)+size > word(b,36) || !frames(size,f)) return false;
-        Wave wave{path, {}, uint32_t(at+base+off), size, f, float(frames(size,f))/rate(f)};
-        if (word(b,i+20) && uint64_t(word(b,i+16))+word(b,i+20) == size)
-            wave.loopStart = frames(word(b,i+16),f);
+    import::xbox::WaveBank bank;
+    if (!import::xbox::ReadWaveBank(b, length, bank)) return false;
+    auto& ids = banks[bank.name];
+    for (const auto& e : bank.entries) {
+        const auto f = e.format, size = e.size;
+        Wave wave{path, {}, uint32_t(at+bank.dataOffset+e.offset), size, f, float(frames(size,f))/rate(f)};
+        if (e.loopSize && uint64_t(e.loopStart)+e.loopSize == size) wave.loopStart = frames(e.loopStart,f);
         if (path.empty()) {
             auto data = b.subspan(wave.offset, size);
             wave.data.assign(data.begin(), data.end());
@@ -113,20 +55,125 @@ void waveKey(Bytes b, uint32_t f, uint8_t key[32]) {
     h.digest(key);
 }
 
-// The prepared level leaves its wave banks on the memory card. An
-// ImageFile reads a 64 KiB block even for a small effect. Retain
-// recently used encoded bytes within a fixed budget. This directory
-// ends at the last in-pak wave, before loadFolder adds music.
+namespace {
+// Decoded a piece at a time, so that the Vita's reader thread lets others have its core in between: the world builder
+// has the same priority there and waits for as long as this runs (60 ms for a voice line of ten seconds).
+bool decodeInPieces(Bytes b, uint32_t format, audio::SoundData& out) {
+    const size_t piece = ((format & 3) == 1 ? 36u * 64 : 2u * 8192) * size_t(channels(format));
+    if (b.size() <= piece) return decodeWave(b, format, out);
+    out = {};
+    out.rate = rate(format);
+    out.channels.resize(size_t(channels(format)));
+    for (auto& ch : out.channels) ch.pcm.reserve(frames(b.size(), format));
+    audio::SoundData part;
+    for (size_t at = 0; at < b.size(); at += piece) {
+        if (!decodeWave(b.subspan(at, std::min(piece, b.size() - at)), format, part)) return false;
+        for (size_t ch = 0; ch < out.channels.size(); ++ch)
+            out.channels[ch].pcm.insert(out.channels[ch].pcm.end(), part.channels[ch].pcm.begin(), part.channels[ch].pcm.end());
+#ifdef __vita__
+        std::this_thread::sleep_for(std::chrono::microseconds(100));  // (yield does nothing in its library)
+#endif
+    }
+    return true;
+}
+
+// How a voice repeats the decoded wave: the Xbox stores the repeated part separately.
+void setPasses(audio::SoundData& sound, unsigned repeats, size_t loopStart, bool xbox) {
+    for (auto& ch : sound.channels) {
+        if (xbox && repeats) {
+            ch.loop = ch.pcm;
+            ch.endRepeats = true;
+        } else {
+            ch.repeats = repeats;
+            ch.loopStart = loopStart;
+        }
+    }
+}
+}  // namespace
+
+// What a level keeps of the waves it plays from its own file.
 struct Audio::BankCache {
     struct Entry {
         std::list<size_t>::iterator position;
         std::vector<uint8_t> bytes;
+        std::list<size_t>::iterator played;
+        std::shared_ptr<const audio::SoundData> sound;
+        unsigned repeats = 0;
     };
-    std::mutex mutex;
-    size_t remaining = 1024 * 1024;
+    std::mutex mutex;  // the lists below; never held while reading or decoding
+    // A cold effect needs a separate file open and card read. While the
+    // prepared level's main block is still resident, seed the cache with its
+    // small effects. Leave room for larger effects encountered during combat.
+    // Only the in-pak directory is eligible, before loadFolder adds music.
+    size_t remaining = 4 * 1024 * 1024;
     std::vector<Entry> entries;
     std::list<size_t> recent;
-    explicit BankCache(size_t count) : entries(count) {}
+    // A burst plays the same few waves many times a second. Its voices share one decoded copy instead of allocating
+    // and decoding the wave for each of them. The copy outlives its voices up to this budget, the oldest goes first.
+    static constexpr size_t kSoundBytes = 4 * 1024 * 1024;
+    size_t soundBytes = 0;
+    std::list<size_t> sounds;
+
+    BankCache(const std::vector<Wave>& waves, Bytes pak) : entries(waves.size()) {
+        for (size_t i = 0; i < waves.size(); ++i) {
+            const auto& w = waves[i];
+            if (w.size <= 32 * 1024 && w.size <= remaining && fits(pak, w.offset, w.size))
+                remember(i, pak.subspan(w.offset, w.size));
+        }
+    }
+
+    bool recall(size_t index, std::vector<uint8_t>& bytes) {
+        std::lock_guard lock(mutex);
+        auto& entry = entries[index];
+        if (entry.bytes.empty()) return false;
+        recent.splice(recent.begin(), recent, entry.position);
+        bytes = entry.bytes;
+        return true;
+    }
+    void remember(size_t index, Bytes data) {
+        std::lock_guard lock(mutex);
+        if (!entries[index].bytes.empty()) return;
+        while (remaining < data.size() && !recent.empty()) {
+            auto& victim = entries[recent.back()];
+            remaining += victim.bytes.size();
+            std::vector<uint8_t>().swap(victim.bytes);
+            recent.pop_back();
+        }
+        if (data.size() <= remaining) {
+            recent.push_front(index);
+            auto& entry = entries[index];
+            entry.position = recent.begin();
+            entry.bytes.assign(data.begin(), data.end());
+            remaining -= data.size();
+        }
+    }
+
+    std::shared_ptr<const audio::SoundData> find(size_t index, unsigned repeats) {
+        std::lock_guard lock(mutex);
+        auto& entry = entries[index];
+        if (!entry.sound || entry.repeats != repeats) return {};
+        sounds.splice(sounds.begin(), sounds, entry.played);
+        return entry.sound;
+    }
+    void keep(size_t index, unsigned repeats, const std::shared_ptr<const audio::SoundData>& sound) {
+        const size_t size = sound->Bytes();
+        if (size > kSoundBytes / 4) return;
+        std::lock_guard lock(mutex);
+        auto& entry = entries[index];
+        if (entry.sound) forget(index);
+        while (soundBytes + size > kSoundBytes) forget(sounds.back());
+        sounds.push_front(index);
+        entry.played = sounds.begin();
+        entry.sound = sound;
+        entry.repeats = repeats;
+        soundBytes += size;
+    }
+    void forget(size_t index) {
+        auto& entry = entries[index];
+        soundBytes -= entry.sound->Bytes();
+        sounds.erase(entry.played);
+        entry.sound.reset();
+    }
 };
 
 bool Audio::encoded(size_t index, std::vector<uint8_t>& bytes, uint32_t& format) const {
@@ -137,39 +184,27 @@ bool Audio::encoded(size_t index, std::vector<uint8_t>& bytes, uint32_t& format)
         bytes = wave.data;
         return true;
     }
-    auto read = [&] {
-        iso::ImageFile file;
-        bytes.resize(wave.size);
-        return file.open(wave.path) && file.read(wave.offset, bytes.data(), wave.size, false);
-    };
-    if (!cache || index >= cache->entries.size() || wave.size >= kStreamBytes) return read();
-    std::lock_guard lock(cache->mutex);
-    auto& entry = cache->entries[index];
-    auto& recent = cache->recent;
-    if (!entry.bytes.empty()) {
-        recent.splice(recent.begin(), recent, entry.position);
-        bytes = entry.bytes;
-        return true;
-    }
-    if (!read()) return false;
-    while (cache->remaining < wave.size && !recent.empty()) {
-        auto& victim = cache->entries[recent.back()];
-        cache->remaining += victim.bytes.size();
-        std::vector<uint8_t>().swap(victim.bytes);
-        recent.pop_back();
-    }
-    if (wave.size <= cache->remaining) {
-        recent.push_front(index);
-        entry.position = recent.begin();
-        entry.bytes = bytes;
-        cache->remaining -= wave.size;
-    }
+    return read(cache.get(), index, wave, bytes);
+}
+
+// The encoded bytes of a wave that is in a file, from the level's cache or the file.
+bool Audio::read(BankCache* cache, size_t index, const Wave& wave, std::vector<uint8_t>& bytes) {
+    const bool cached = cache && index < cache->entries.size() && wave.size < kStreamBytes;
+    if (cached && cache->recall(index, bytes)) return true;
+    iso::ImageFile file;
+    bytes.resize(wave.size);
+    if (!file.open(wave.path) || !file.read(wave.offset, bytes.data(), wave.size, false)) return false;
+    if (cached) cache->remember(index, bytes);
     return true;
 }
 
 std::shared_ptr<const audio::SoundData> Audio::wave(uint32_t id, unsigned repeats) const {
     if (id-First >= waves.size()) return {};
     const auto& wave = waves[id-First];
+    // (a replacement from the owner's assets is converted each time)
+    const bool shared = cache && id - First < cache->entries.size() && !assets::HasAssets(assets::kSoundOverride);
+    if (shared)
+        if (auto sound = cache->find(id - First, repeats)) return sound;
     std::vector<uint8_t> data;
     uint32_t format;
     if (!wave.path.empty() && !encoded(id - First, data, format)) return {};
@@ -189,16 +224,45 @@ std::shared_ptr<const audio::SoundData> Audio::wave(uint32_t id, unsigned repeat
             for (size_t i = ch; i < pcm.size(); i += count) result->channels[ch].pcm.push_back(pcm[i]);
         if (loopStart >= result->channels[0].pcm.size()) loopStart = 0;
     } else if (!decodeWave(bytes, wave.format, *result)) return {};
-    for (auto& ch : result->channels) {
-        if (xbox && repeats) {
-            ch.loop = ch.pcm;
-            ch.endRepeats = true;
-        } else {
-            ch.repeats = repeats;
-            ch.loopStart = loopStart;
-        }
-    }
+    setPasses(*result, repeats, loopStart, xbox);
+    if (shared) cache->keep(id - First, repeats, result);
     return result;
+}
+
+// A wave on its way from the card. It holds all it needs: the level can be gone when the reader thread gets to it.
+class Audio::Loader final : public audio::SoundLoader {
+public:
+    Loader(std::shared_ptr<BankCache> cache, size_t index, const Wave& wave, unsigned repeats, bool xbox)
+        : m_cache(std::move(cache)), m_index(index),
+          m_wave{wave.path, {}, wave.offset, wave.size, wave.format, wave.seconds, wave.loopStart}, m_repeats(repeats),
+          m_xbox(xbox) {}
+    std::shared_ptr<const audio::SoundData> Load() override {
+        const bool shared = m_cache && m_index < m_cache->entries.size();
+        if (shared)  // (another voice's loader was faster)
+            if (auto sound = m_cache->find(m_index, m_repeats)) return sound;
+        std::vector<uint8_t> bytes;
+        auto result = std::make_shared<audio::SoundData>();
+        if (!read(m_cache.get(), m_index, m_wave, bytes) || !decodeInPieces(bytes, m_wave.format, *result)) return {};
+        setPasses(*result, m_repeats, m_wave.loopStart, m_xbox);
+        if (shared) m_cache->keep(m_index, m_repeats, result);
+        return result;
+    }
+
+private:
+    std::shared_ptr<BankCache> m_cache;
+    size_t m_index;
+    Wave m_wave;
+    unsigned m_repeats;
+    bool m_xbox;
+};
+
+Audio::Request Audio::request(uint32_t id, unsigned repeats) const {
+    if (id - First >= waves.size() || assets::HasAssets(assets::kSoundOverride)) return {};
+    const auto& wave = waves[id - First];
+    if (wave.path.empty() || !frames(wave.size, wave.format)) return {};
+    if (cache && id - First < cache->entries.size())
+        if (auto sound = cache->find(id - First, repeats)) return {std::move(sound), {}};
+    return {{}, std::make_shared<Loader>(cache, id - First, wave, repeats, xbox)};
 }
 
 namespace {
@@ -294,173 +358,55 @@ std::unique_ptr<audio::StreamSource> Audio::stream(uint32_t id, unsigned repeats
 }
 
 bool Audio::soundBank(Bytes b, Bytes hashes) {
-    if (b.size() < 56 || word(b,0) != 0x4b424453 || half(b,4) != 11) return false;
-    const auto count = half(b,30), sounds = half(b,28), refs = half(b,34);
-    if (!fits(b,56,20*(count+sounds)) || !fits(b,word(b,8),16*refs) ||
-        (!hashes.empty() && hashes.size() != size_t(count)*4)) return false;
-    const auto prefix = name(b,40,16);
+    import::xbox::SoundBank bank;
+    if (!import::xbox::ReadSoundBankNames(b, bank)) return false;
+    std::vector<const std::vector<uint32_t>*> groups;
+    for (const auto& name : bank.waveBanks) {
+        auto it = banks.find(name);
+        groups.push_back(it == banks.end() ? nullptr : &it->second);
+    }
+    const import::xbox::SoundBankOptions options{hashes, xbox, [&](unsigned group, unsigned wave) -> uint32_t {
+        return groups[group] && wave < groups[group]->size() ? First + (*groups[group])[wave] : 0;
+    }};
+    if (!import::xbox::ReadSoundBank(b, options, bank)) return false;
+    const auto& prefix = bank.name;
     soundBanks.insert(CalcLowerCRC(prefix.c_str()));
     const unsigned category = prefix == "Speech" ? 0x20 : prefix == "Music" ? 0x10 :
                               prefix == "Menu" || prefix == "mapZoom" ? 0x40 : 8;
-    std::vector<const std::vector<uint32_t>*> groups;
-    for (unsigned j = 0; j < refs; ++j) {
-        auto it = banks.find(name(b,word(b,8)+16*j,16));
-        groups.push_back(it == banks.end() ? nullptr : &it->second);
-    }
-    // Cue, compact sound and play-event lists share the selector at 0x102f9f00.
-    std::unordered_map<size_t, std::shared_ptr<xact::Choices>> lists;
-    auto choices = [&](size_t off, xact::Choices& out, auto resolve) {
-        if (!fits(b,off,4)) return false;
-        const unsigned header = word(b,off), n = header & 0x1fff;
-        if (!fits(b,off+4,8*n)) return false;
-        out.mode = (header >> 13) & 15;
-        out.previous = (header >> 17) & 0x1fff;
-        out.pinned = header & 0x40000000;
-        for (unsigned i = 0; i < n; ++i) {
-            const size_t p = off+4+i*8;
-            const auto index = resolve(word(b,p));
-            out.entries.push_back({index,half(b,p+4),half(b,p+6)});
-        }
-        return true;
-    };
-    auto waveIndex = [&](uint32_t ref) -> unsigned {
-        unsigned group = ref >> 16, wave = ref & 65535;
-        if (group >= groups.size() || !groups[group] || wave >= groups[group]->size()) return 0;
-        return First + (*groups[group])[wave];
-    };
-    auto waveList = [&](uint32_t ref, bool variation) {
-        if (variation && lists.count(ref)) return lists.at(ref);
-        auto list = std::make_shared<xact::Choices>();
-        if (variation) {
-            if (choices(ref,*list,waveIndex)) lists.emplace(ref,list);
-        } else list->entries.push_back({waveIndex(ref),0,9999});
-        return list;
-    };
-    for (unsigned i = 0; i < count; ++i) {
-        const size_t pos = 56+20*i;
-        auto key = word(b,pos+4);
-        if (key >= b.size()) return false;
-        const auto full = prefix+"::"+name(b,key,std::min<size_t>(256,b.size()-key));
-        const auto crc = hashes.empty() ? CalcLowerCRC(full.c_str()) : word(hashes,4*i);
-        auto& cue = cues[crc];
-        cue.crc = crc;
-        xact::Cue compiled;
-        auto sound = [&](unsigned j) -> unsigned {
-            if (j >= sounds) return ~0u;
-            const size_t s = 56+20*(count+j);
+    for (auto& row : bank.cues) {
+        if (row.sounds.empty()) continue;
+        auto& cue = cues[row.crc];
+        cue.crc = row.crc;
+        for (const auto& sound : row.sounds) {
             mma::Variant var;
-            var.atten = int16_t(half(b,s+4));
+            var.atten = sound.attenuation;
             var.flags = category;
-            if (b[s+11] & 1) {
-                var.flags |= 4;
-                const size_t desc = size_t(word(b,16))+40*half(b,s+12);
-                if (fits(b,desc,24)) {
-                    float dist[4];
-                    std::memcpy(dist,b.data()+desc+8,sizeof dist);
-                    if (dist[0] >= 0 && dist[1] > dist[0] && dist[1] <= 100000) {
-                        var.dist0 = int(dist[0]);
-                        var.dist1 = int(dist[1]);
-                        if (dist[3] >= 0 && dist[3] < 1000) var.value = int(dist[3]*4096);
-                    }
-                }
+            if (sound.flags & 1) var.flags |= 4;
+            const float* dist = sound.distance;
+            if (sound.hasDistance && dist[0] >= 0 && dist[1] > dist[0] && dist[1] <= 100000) {
+                var.dist0 = int(dist[0]);
+                var.dist1 = int(dist[1]);
+                if (dist[3] >= 0 && dist[3] < 1000) var.value = int(dist[3]*4096);
             }
-            xact::Sound program;
-            program.volume = std::max(-6400, -16 * int(half(b,s+4) & 511));
-            program.boost = b[s+11] & 2;
-            program.pitch = int16_t(half(b,s+6));
-            auto play = [&](xact::Event& event, uint32_t ref, bool variation, unsigned track) {
-                event.waves = waveList(ref,variation);
-                for (auto entry : event.waves->entries) {
-                    if (!entry.index) continue;
-                    mma::Sample sample;
-                    sample.member = entry.index;
-                    // CAIOrator::Update 0x100c9730 passes the selected SDBK
-                    // sound index to both head animation and subtitle lookup.
-                    sample.soundIndex = uint16_t(j);
-                    sample.track = uint8_t(track);
-                    sample.loops = uint8_t(std::min(event.repeats,255u));
-                    sample.flags = event.repeats ? mma::kLoop : 0;
-                    sample.length = waves[entry.index-First].seconds;
-                    var.samples.push_back(sample);
-                }
-            };
-            const size_t start = word(b,s);
-            // SDBK v11, 0x102e5900: compact variations use the same
-            // selector and wave references on Xbox and PC. Only full
-            // track events have the Xbox-specific packed opcode below.
-            const auto flags = b[s+11];
-            if (flags & (8 | 16)) {
-                program.tracks.resize(1);
-                play(program.tracks.front().emplace_back(),uint32_t(start),!(flags & 8),0);
-            } else if (fits(b,start,4*b[s+8])) {
-                unsigned track = 0;
-                for (unsigned k = 0; k < b[s+8] && track < 32; ++k) {
-                    auto& events = program.tracks.emplace_back();
-                    const auto descriptor = word(b,start+4*k);
-                    size_t p = descriptor >> 8;
-                    const size_t before = var.samples.size();
-                    for (unsigned e = 0; e < (descriptor & 255) && fits(b,p,8); ++e) {
-                        const auto len = b[p+4], options = b[p+5];
-                        if (!fits(b,p+8,len)) break;
-                        auto range = [&](size_t off) -> xact::Range {
-                            return {int16_t(half(b,p+off)),int16_t(half(b,p+off+2))};
-                        };
-                        xact::Event ev;
-                        ev.time = word(b,p) >> 8;
-                        const int type = xbox ? b[p] & 31 : b[p];
-                        if (type <= 1 && len >= 4) {
-                            ev.repeats = half(b,p+6);
-                            if (type == 1 && len >= 12) {
-                                ev.kind = xact::Event::PlayVariation;
-                                ev.pitch = range(12);
-                                ev.volume = range(16);
-                            }
-                            play(ev,word(b,p+8),options & 4,track);
-                        } else if (type == 3) ev.kind = xact::Event::Stop;
-                        else if ((type == 4 || type == 5) && len >= 8) {
-                            ev.kind = type == 4 ? xact::Event::Pitch : xact::Event::Volume;
-                            (type == 4 ? ev.pitch : ev.volume) = range(8);
-                            ev.relative = options & 16;
-                            ev.ramp = options & 32;
-                            ev.duration = word(b,p+12) >> 8;
-                        } else if (type == 12) {
-                            ev.kind = xact::Event::Loop;
-                            ev.repeats = half(b,p+6);
-                        } else if (type == 16 && len >= 32) {
-                            ev.kind = xact::Event::Sends;
-                            for (size_t q = p+8; q < p+40; q += 4)
-                                if (half(b,q) < 6) ev.sends[half(b,q)] = int16_t(half(b,q+2));
-                        } else {
-                            // Unhandled opcodes still advance the event clock
-                            // and can mark the timed end of a loop.
-                            ev.kind = xact::Event::Marker;
-                        }
-                        events.push_back(std::move(ev));
-                        p += 8+len;
-                    }
-                    if (var.samples.size() != before) ++track;
-                }
+            for (const auto& play : sound.plays) {
+                mma::Sample sample;
+                sample.member = play.wave;
+                // CAIOrator::Update 0x100c9730 passes the selected SDBK
+                // sound index to both head animation and subtitle lookup.
+                sample.soundIndex = sound.index;
+                sample.track = play.track;
+                sample.loops = uint8_t(std::min(play.repeats,255u));
+                sample.flags = play.repeats ? mma::kLoop : 0;
+                sample.length = waves[play.wave-First].seconds;
+                var.samples.push_back(sample);
             }
-            if (var.samples.empty()) return ~0u;
-            const auto index = unsigned(cue.variants.size());
             cue.variants.push_back(std::move(var));
-            compiled.sounds.push_back(std::move(program));
-            return index;
-        };
-        const auto index = half(b,pos+2);
-        if (index == 65535) {
-            const auto transition = word(b,pos+16);
-            if ((transition & 0x7ffffff) != 0x7ffffff) compiled.variable = transition >> 27;
-            choices(word(b,pos+8),compiled.choices,sound);
-        } else compiled.choices.entries.push_back({sound(index),0,9999});
-        if (cue.variants.empty()) cues.erase(crc);
-        else {
-            // The catalogue keeps all recordings. The PC hash lookup
-            // (0x102e3940) uses the first matching row's selector only.
-            auto [it,inserted] = programs.try_emplace(crc,std::move(compiled));
-            if (!inserted) for (auto& alternate : compiled.sounds)
-                it->second.sounds.push_back(std::move(alternate));
         }
+        // The catalogue keeps all recordings. The PC hash lookup
+        // (0x102e3940) uses the first matching row's selector only.
+        auto [it,inserted] = programs.try_emplace(row.crc,std::move(row.program));
+        if (!inserted) for (auto& alternate : row.program.sounds)
+            it->second.sounds.push_back(std::move(alternate));
     }
     return true;
 }
@@ -475,7 +421,7 @@ bool Audio::load(const Pak& pak, const std::filesystem::path& source) {
         const uint64_t at = from.empty() ? 0 : uint64_t(b.data() - pak.file().data());
         if (b.size() >= 4 && word(b,0) == 0x444e4257 && !bank(b,from,b.size(),at)) return false;
     }
-    if (!from.empty()) cache = std::make_shared<BankCache>(waves.size());
+    if (!from.empty()) cache = std::make_shared<BankCache>(waves, pak.file());
     if (!loadFolder()) return false;
     for (unsigned i = 0; i < pak.count(Pak::SoundBank); ++i) {
         auto rec = pak.record(Pak::SoundBank,i);
@@ -486,10 +432,14 @@ bool Audio::load(const Pak& pak, const std::filesystem::path& source) {
     return true;
 }
 
-bool Audio::loadShared() {
-    const bool wasXbox = xbox;  // (the last level's: the shell's on every install that has the shared banks)
+void Audio::release() {
+    const bool wasXbox = xbox;
     *this = {};
     xbox = wasXbox;
+}
+
+bool Audio::loadShared() {
+    release();  // (xbox stays the last level's: the shell's on every install that has the shared banks)
     return loadFolder();
 }
 

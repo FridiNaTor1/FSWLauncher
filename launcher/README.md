@@ -5,20 +5,21 @@ Installs Full Spectrum Warrior from the owner's Xbox or PS2 ISO, PC game folder 
 ## Command line (headless, for scripts and tests)
 ```
 fsw-launcher --install <source>   [--dest <dir>] [--keep-plain]   install or repair (files already right are kept),
-                                  then pack into the native packages (notes/ASSETS.md) unless --keep-plain
+                                  then pack into the native packages unless --keep-plain
+fsw-launcher --prepare [<dir>]                   rebuild full-detail models and textures for Vulkan
 fsw-launcher --verify [<dir>]                    check every file's size and SHA-256 and the install marker
 fsw-launcher --check <source>                    identify the game source
 fsw-launcher --uninstall [<dir>]                 remove the installed files (other files in the folder stay)
 fsw-launcher --upgrade-with <source> [--dest <dir>] [--preview]   upgrade the one install with another release (disc
                                   image, PC folder, GOG .exe or another install): what is better there, every level
-                                  the install lacks; --preview prints the gains only (notes/ASSETS.md section 8)
+                                  the install lacks; --preview prints the gains only
 fsw-launcher --repair [<dir>] [--source <source>]...   repair every source of an (upgraded) install: the PS2 levels
                                   from their release, the primary from its own; recorded sources are used, --source
-                                  gives one now (notes/ASSETS.md section 8, Repair)
+                                  gives one now
 fsw-launcher --import-epilogue3 <PS2 install> [--dest <dir>]   old name: the same as --upgrade-with <PS2 install>
 fsw-launcher --print-manifest <iso>              print launcher/core/fsw_manifest.h for a disc (developers)
 fsw-launcher --quiet ...                         no progress lines on stderr
-fsw-launcher --check-update                      look for a newer release (RELEASING.md): exit 0 (newer or not),
+fsw-launcher --check-update                      look for a newer release: exit 0 (newer or not),
                                   4 no answer from GitHub
 fsw-launcher --update [--restart]                the same, then download, check (size, SHA-256) and install it in
                                   place (AppImage, Windows portable or Mac app); --restart starts the new version.
@@ -29,16 +30,30 @@ Exit codes: 0 ok, 1 verification failed (missing / incomplete / damaged), 2 bad 
 (not the supported disc, unreadable, or data that does not match the manifest), 4 I/O error / not enough space /
 folder busy, 5 cancelled (SIGINT / SIGTERM).
 
-Updates (launcher/core/update.h, RELEASING.md): release packages check GitHub's latest release at start (Settings >
+Updates (launcher/core/update.h): release packages check GitHub's latest release at start (Settings >
 Updates, on by default) and update themselves on the player's OK. `FSW_UPDATE_URL` points the check at another
 "latest release" API URL (tests: `tools/release/test_update.py`); with it any build checks.
 
 Screenshot hook (hidden window, offscreen framebuffer): `fsw-launcher --screenshot <png> --size WxH --page
-game|tenhammers|install|install-progress|install-live|upgrade|upgrade-run|upgrade-result|vita|settings|settings-updates|update|update-progress|update-failed|about [--device pad|keyboard|mouse] [--iso <image>]`.
+game|tenhammers|tenhammers-upgrade|tenhammers-upgrade-run|tenhammers-upgrade-result|install|install-progress|install-preparing|install-live|upgrade|upgrade-run|upgrade-result|vita|vita-th|settings|settings-updates|update|update-progress|update-failed|about [--device pad|keyboard|mouse] [--iso <image>]`.
 `install-progress` is a fixed fixture (nothing runs); `install-live` starts a real install and shots it at 40 %,
 closing the window then cancels it. `upgrade` is the UPGRADE WITH... page with `--iso` as the source (the preview);
 `upgrade-run` starts that upgrade and shots it at 40 % (closing cancels it), `upgrade-result` runs it to the end
 and shots the result summary (it changes the install in the settings: use a private copy).
+
+## Ten Hammers
+
+The Ten Hammers page installs any release into its own folder (`games/fswth`), files as they are: an Xbox image (USA, Europe,
+Germany) or its folder, a PS2 image (USA, Europe, Germany, Japan, Korea), the Steam folder, GOG's offline installer 2.1.0.6
+with its .bin files beside it. `--install`, `--check`, `--verify` and `--uninstall` see from the files which game they have. The
+manifests are `core/th_manifest.h`; executables, `media/` and debug symbols are left out. PLAY starts `fswth` next to the launcher.
+
+UPGRADE WITH... works as for the first game (next sections), with `core/upgrade_th.cpp` for what each release has. PC goes over
+Xbox and Xbox over PS2 as a whole, for the textures of the levels lie in one file together; between PS2 releases the one with more
+languages. What only the other release has is kept beside it file by file (`[files]` in `fsw_upgrade.ini`): the Xbox's two
+attract films (the PC has none), the PS2's own one, and for GOG the undamaged speech bank. Verify and repair know from which
+release each file is. The game shows the attract films that there are by turns. Tried with images: PS2 USA, then Xbox USA, then
+Steam; GOG, then Steam, PS2 Europe and Xbox Germany.
 
 ## PC data
 
@@ -49,7 +64,7 @@ commands remain available. To resume after cancellation, run Install again with 
 ## One install, UPGRADE WITH... (2026-12-15)
 There is one install folder (the settings' install folder), whatever release it came from. A second release the
 player owns does not get its own folder: UPGRADE WITH... on the game page (or `--upgrade-with`) takes what is better
-there and every level the install lacks (notes/ASSETS.md section 8, launcher/core/upgrade.h). Installing a
+there and every level the install lacks (launcher/core/upgrade.h). Installing a
 different release into a folder that holds one already is refused with that hint. Installs of older launchers in the
 `pc`, `ps2-usa` and `xbox-*` subfolders: the one the old settings selected becomes the install at start when the
 folder has none (`launcher::migrateInstall`, a rename); the game page lists the others with REMOVE OLD INSTALLS, and
@@ -61,12 +76,45 @@ PS2 USA (SLUS-21145) has `SLUS_211.45`, `BOLT/MMIVIDUS.BLT` and English text. Th
 1,679,148,161 bytes. See `core/ps2_usa_manifest.h`. Set `FSW_TEST_PS2_USA_INSTALL` to such an install for the US
 route tests.
 
+PS2 Japan (SLPM-66263) has `SLPM_662.63`, `BOLT/MMIVIDJP.BLT`, `LANGUAGE/TEXT_JAP.LNG` and `JAPANESE.FON`; PS2 Korea
+(SLKA-25264) `SLKA_252.64`, `BOLT/MMIVIDKR.BLT`, `TEXT_KOR.LNG` and `KOREAN.FON`: 28 files each
+(`core/ps2_japan_manifest.h`, `core/ps2_korea_manifest.h`). Set `FSW_TEST_IMAGES` to the folders with disc images
+(separated by `:`) for the `release_image_*` tests, one per disc release.
+
 The European disc's own paths and names (upper case, as on the disc): `SLES_531.14`, `SYSTEM.CNF`, `FSW.BLT`, `MODULES.BLT`,
 `BOLT/*.BLT`, `CINEMATI/*.CIN`, `VIDEO/*.PSS`, `LANGUAGE/TEXT_*.LNG` (35 files, 1,748,028,486 bytes; list with hashes
 in `core/fsw_manifest.h`). Not copied: `DNAS300.IMG`, `NETGUI.ELF`, `NETGUI/`, `CNF/`, `MODULES/*.IRX`.
 `fsw_install.ini` is the marker: removed before an install / repair / uninstall changes anything and written last,
 after every file matched, so a folder without it is never a good install. Files are written as `<name>.part` and
 renamed once their SHA-256 matched. An install, repair or uninstall holds an exclusive `flock` on the folder.
+
+## Prepared levels
+
+The desktop and Android launchers prepare models and textures in
+`prepared/` inside the install. This runs after installation or upgrade
+and when the format changes. Keep the source files or their native
+packages in place. The game still uses them for scripts, collision,
+audio and other original data. Allow roughly 390 MiB of extra space
+for PS2, 915 MiB for Xbox or 1.6 GiB for PC. A rebuild needs space for
+the replacement images while the old set is still in use.
+
+Turn off **Prepared levels** in desktop settings or put `prepared = 0`
+under `[game]` in fsw.ini to use the original importer and skip
+automatic preparation. You can then remove the generated directory
+with the launcher and game closed. A missing or outdated file, a
+failed read or a texture override also leaves source import available.
+Run `fsw-launcher --prepare` to regenerate the files explicitly.
+The Vita export has its own format and settings.
+
+## Android
+
+Phones and tablets run this launcher (`launcher/ui`, `launcher/core`) as `liblauncher.so` in `MainActivity`; the game is
+`GameActivity` in its own process. `ui/platform.h` has everything that depends on the system: what a phone does not offer
+(`folders`, `windows`, `tools`, `vita`, `openXr`) and the calls (file picker, keep awake, cutouts, touch).
+`ui/platform.cpp` is the computers' side, `android/launcher_platform.cpp` with `MainActivity.java` the phone's.
+`android/glfw_sdl.cpp` implements the part of GLFW that the window uses over SDL. `ChildProcess::start` gives `GameActivity`
+the game's name (`fsw` or `fswth`): the library it loads and the files it uses. The Quest package keeps a small Java
+launcher (`android/java-quest`, `android/installer.cpp`).
 
 ## Runtime contract (Play)
 Play starts the runtime `fsw` (`fsw.exe` on Windows) next to the launcher, or the path in Settings > Launcher > Game
@@ -76,7 +124,7 @@ fsw --data <install dir> --settings <config dir>/fsw.ini
 ```
 - `--data`: the install folder above (verified by the launcher's marker; the runtime may check `fsw_install.ini`).
 - `--settings`: the game settings the launcher edits, INI:
-  `[game] language = system|ENG|FRE|GER|ITA|SPA` (system: the game's own language menu, "Choose in game" in
+  `[game] language = system|ENG|FRE|GER|ITA|SPA|RUS|JPN|KOR` (system: the game's own language menu, "Choose in game" in
   the launcher; a code skips it),
   `[display] width, height` (0 0: desktop), `window_mode = windowed|borderless|fullscreen`, `vsync = 0|1`,
   `fps_limit` (0: none), `[input] button_prompts = auto|xbox|playstation|nintendo|steamdeck`,
@@ -101,12 +149,32 @@ To use Steam Input directly, add the runtime as a non-Steam game. Set its launch
 `--data "<install dir>" --settings "<config dir>/fsw.ini"` and enable Steam Input for that shortcut.
 You can also add the launcher as a non-Steam shortcut and use Play from its window.
 
-## In-game PC options
+## Options in the game
 
-Press F2, or press the controller's Select/View button in Options, Controls or the pause menu.
-Switch pages with Tab or the shoulder buttons. Use the arrow keys or D-pad to select a setting, then
-Enter or the south face button to change it. When rebinding a keyboard slot, press the new key, mouse
-button or wheel direction. Delete clears a slot. Closing the page saves to `fsw.ini`.
+Everything is under Options, in the main menu and in the pause menu (also during co-op):
+
+- Video: brightness, field of view and quality. Display has the window, resolution, HUD aspect ratio, frame cap and
+  colours, Advanced the detail settings, level fog and draw distance, Rendering the scaling and filters, PC extras the
+  rest.
+- Controls: vibration and camera axes, then the mapping tables. In Keyboard / mouse every command has three keys. Choose
+  a cell with the mouse, the arrow keys or the D-pad, press Enter or the south face button (or click it), then press the
+  new key, mouse button or wheel direction. Esc or ten seconds without a key cancel, Delete clears. A key that another
+  command had changes places with the old one, and the page names that command. Controller has a column for each split
+  screen player.
+
+Changes are saved to `fsw.ini` at once.
+
+### Keys of the port
+
+| Key | |
+|---|---|
+| F9 | the debug menu |
+| F12 | a screenshot, in the user data folder's `FSWLauncher/screenshots` |
+| Alt+Enter | fullscreen / window |
+| V | talk in co-op with "Push to talk" (`fsw.ini` `[audio] voice_key`) |
+
+None of them is bound in the game by default. A key that you bind to a command only does the command: with F9 bound, the
+debug menu does not open. With Enter or the Alt key bound, Alt+Enter does nothing.
 
 ## Xbox data
 
@@ -120,7 +188,7 @@ XMV playback needs FFmpeg with the XMV demuxer and WMV2 decoder.
 
 ### Developer squad controls
 
-Use F1 during play for **Soldiers can't die**, **Infinite downs** and
+Use the debug menu (F9) during play for **Soldiers can't die**, **Infinite downs** and
 **Squad roster**. The first prevents damage. Infinite downs allows
 injuries and pickup, pauses the aid countdown and disables squad loss.
 Turning it off resumes the countdown and checks the current casualty

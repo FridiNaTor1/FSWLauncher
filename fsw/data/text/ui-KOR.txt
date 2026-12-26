@@ -17,7 +17,7 @@ Display	디스플레이
 Advanced	고급
 Rendering	렌더링
 Brightness	밝기
-Quality	품질
+Quality	화질
 Texture detail	텍스처 세부 묘사
 Environment detail	환경 세부 묘사
 Character detail	캐릭터 세부 묘사
@@ -50,31 +50,31 @@ Colours	색상
 Port	이식판
 Sharp fonts	선명한 글꼴
 Original menu textures	원본 메뉴 텍스처
-Lowest	최저
-Lower	낮음
-Normal	보통
-Low	낮음
-Medium	중간
-High	높음
-Highest	최고
-Custom	사용자 지정
+Lowest	아주 단순하게
+Lower	단순하게
+Normal	일반
+Low	낮은 수준으로
+Medium	보통
+High	자세히
+Highest	아주 자세히
+Custom	사용자 정의
 Original	원본
 Nearest	최근접
 Linear	선형
 Default	기본값
 Dynamic	동적
 Native	기본
-On	켬
-Off	끔
+On	켜기
+Off	끄기
 AUDIO	오디오
 Disable sound	소리 끄기
 Quality level	품질 수준
 Sound effects	효과음
-Music	음악
-Speech	음성
+Music	배경 음악
+Speech	대화
 Sound type	사운드 유형
 Mono	모노
-Stereo 3D	스테레오 3D
+Stereo 3D	Stereo 3D
 Subtitles	자막
 Language	언어
 Co-op voice: N/A	협동 음성: 없음
@@ -90,7 +90,7 @@ WarriorSpy protocol reference   OpenSpy	WarriorSpy 프로토콜 참고   OpenSpy
 Split Screen	화면 분할
 Online	온라인
 ONLINE	온라인
-Deploy	출격
+Deploy	시작
 No missions installed	설치된 임무 없음
 Mission unavailable	임무를 이용할 수 없음
 Host has an older game version	호스트의 게임 버전이 더 오래됨
@@ -108,25 +108,22 @@ WarriorSpy ACCOUNT	WarriorSpy 계정
 WarriorSpy LIVE LOBBY	WarriorSpy 대기실
 Create WarriorSpy Account	WarriorSpy 계정 만들기
 Login To WarriorSpy Account	WarriorSpy 계정에 로그인
-Disconnect From Network	네트워크 연결 끊기
+Disconnect From Network	네트워크 연결 해제
 ENTER USERNAME	사용자 이름 입력
-ENTER PASSWORD	비밀번호 입력
+ENTER PASSWORD	패스워드 입력
 ENTER GAME SEARCH FILTER	게임 검색 필터 입력
 Space	공백
 Del	삭제
 Unknown	알 수 없음
 Chat	채팅
-Create Replay	리플레이 만들기
-Continue solo	혼자 계속하기
+Create Replay	리플레이 파일 만들기
+Continue solo	혼자 진행하기
 Mission complete. The session has ended.	임무 완료. 세션이 종료되었습니다.
 Your teammate left. You can continue offline without saving.	팀원이 나갔습니다. 저장 없이 오프라인으로 계속할 수 있습니다.
 Your teammate left. This chapter is locked at this difficulty. You can continue without saving.	팀원이 나갔습니다. 이 난이도에서는 이 챕터가 잠겨 있습니다. 저장 없이 계속할 수 있습니다.
 # controller / keyboard page: player selector and status lines
 Player 1	플레이어 1
 Player 2	플레이어 2
-Player 1 controller defaults restored	플레이어 1 컨트롤러: 기본값 복원
-Player 2 controller defaults restored	플레이어 2 컨트롤러: 기본값 복원
-Keyboard and mouse defaults restored	키보드와 마우스: 기본값 복원
 Ad Hoc	애드혹
 Disconnect	연결 끊기
 # LAN co-op (network/lan.h)
@@ -136,6 +133,8 @@ PC EXTRAS	PC판 추가 요소
 PC extras	PC판 추가 요소
 Stressed voices	스트레스 음성
 Lasting bullet holes	총탄 자국 유지
+Start-up film	시작 영상
+New	새 영상
 Visible flies	보이는 파리
 Burning buildings	불타는 건물
 Faster AI awareness	더 빠른 AI 인지
@@ -146,3 +145,324 @@ Auto	자동
 # the Online menu's Discord screen (ui/discord_menu.h)
 Join our Discord!	디스코드에 참여하세요!
 Open Link	링크 열기
+# the control, voice and network game captions
+Co-op voice: Off	협동 음성: 끔
+Co-op voice: Open mic	협동 음성: 항상 켬
+Co-op voice: Push to talk	협동 음성: 눌러서 말하기
+L2  Report	L2  보고
+L3  Formation	L3  대형
+Keyboard / mouse	키보드 / 마우스
+Controller	컨트롤러
+VR hand signals	VR 수신호
+VR controllers	VR 컨트롤러
+R1 (unused)	R1 (사용 안 함)
+Browse games	게임 찾기
+Host game	게임 호스트
+Sign out	로그아웃
+Message	메시지
+Mission version mismatch	임무 버전이 다릅니다
+Checkpoint unavailable	세이브 포인트가 없습니다
+Ready	준비 완료
+Unready	준비 취소
+   Ready	   준비 완료
+Alpha	알파
+Bravo	브라보
+Connection: LAN	연결: LAN
+The host left the game.	호스트가 게임에서 나갔습니다.
+The host removed you from the game.	호스트가 게임에서 내보냈습니다.
+Please wait...	잠시만 기다려 주십시오...
+OK	확인
+Zoom	확대/축소
+Pause	일시 정지
+Select	선택
+Take cover	엄호
+Frag grenade	세열 수류탄
+Smoke grenade	연막탄
+# the Controls pages and the level options
+Level fog	레벨 안개
+Draw distance	표시 거리
+VR HAND SIGNALS	VR 수신호
+VR CONTROLLERS	VR 컨트롤러
+# online pages, voice chat and mission buttons
+VERIFY PASSWORD	비밀번호 확인
+The connection may be slow. Join anyway?	연결이 느릴 수 있습니다. 참가하시겠습니까?
+Wrong username or password.	이름이나 비밀번호가 틀립니다.
+That username is taken or looks like another one.	이미 사용 중이거나 다른 이름과 구별하기 어려운 이름입니다.
+Too many attempts. Wait ten minutes and try again.	시도가 너무 많습니다. 10분 기다리세요.
+WarriorSpy is not taking new accounts right now.	지금은 새 계정을 만들 수 없습니다.
+Online play is disabled.	온라인 플레이가 중지되었습니다.
+This account is disabled.	이 계정은 중지되었습니다.
+WarriorSpy is under maintenance.	WarriorSpy 점검 중입니다.
+Connection failed. Go back and retry.	연결 실패. 다시 시도하세요.
+Connection lost. Sign in again.	연결이 끊겼습니다. 다시 로그인하세요.
+You	나
+# the VR headset's own page (VIDEO OPTIONS)
+Headset	헤드셋
+HEADSET	헤드셋
+Refresh rate	주사율
+Less sharp, down to 75%, while the headset	처리가 늦거나 기기가 뜨거우면
+cannot keep up or gets too warm.	화질이 낮아집니다 (최저 75%)
+Posture	자세
+Standing	서서
+Seated	앉아서
+Under-fire warning	피격 경고
+Light	약하게
+Strong	강하게
+Turning	회전
+Snap	단계별
+Smooth	부드럽게
+# the VR pages of hand signs and controllers: what a row is for, what it does, the gesture or the button (ui/vr_reference.h, game/lesson_vr.h)
+Team or soldier	팀 또는 병사
+Open a fire sector	사격 구역 열기
+Order or cursor	명령 또는 커서
+Stop or cancel	정지 또는 취소
+Move cursor	이동 커서
+Sustain covering fire	엄호 사격 계속
+Team view	팀 시점
+Get behind cover	엄폐물 뒤로 이동
+Advance in pairs	2인 1조로 전진
+Rotate formation	대형 회전
+Open item keys	장비 키 열기
+Face the view	보는 방향으로 전환
+Hold to magnify	유지하면 확대
+Ground, door, man	지면, 문, 병사
+Open and move cursor	커서 열고 움직이기
+Cursor or enemy	커서 또는 적
+Go, interact or fire	이동, 조작 또는 사격
+Far spot	먼 지점
+Enemy or fire sector	적 또는 사격 구역
+While pointing	가리키는 동안
+Close without an order	명령 없이 닫기
+Turn command camera	카메라 회전
+Target or grenade	목표 또는 수류탄
+Adjust aim	조준 조정
+Report ready	보고 준비됨
+Hear the report	보고 듣기
+Binoculars / chest	쌍안경 / 가슴
+Raise to eyes	눈으로 올리기
+Binoculars / lower	쌍안경 / 내리기
+Open hand to stow	손을 펴서 넣기
+After dialogue	대화 후
+Lift GPS or stow it	GPS 꺼내기 또는 넣기
+GPS / X and Y	GPS / X와 Y
+Twist to pan	돌려서 이동
+GPS / ZOOM	GPS / ZOOM
+Clockwise zooms in	시계 방향: 확대
+GPS / PAGE or HELP	GPS / PAGE 또는 HELP
+Objectives or help	목표 또는 도움말
+GPS / REQUEST RECON	GPS / REQUEST RECON
+Request a pass	정찰 비행 요청
+GPS / EXIT	GPS / EXIT
+Close GPS	GPS 닫기
+GPS / free hand	GPS / 빈손
+Scroll the map	지도 이동
+Zoom the map	지도 확대
+Map or objectives	지도 또는 목표
+Toggle help	도움말 전환
+Wrist / team view	손목 / 팀 시점
+Change teams	팀 전환
+Asset available	제3팀이 있을 때
+Select Charlie	찰리 선택
+Team leader	팀 리더
+Automatic rifleman	자동소총수
+Grenadier	유탄수
+Rifleman	소총수
+Aim as one soldier	병사 한 명으로 조준
+Wrist / items	손목 / 장비
+Grenade launcher	유탄 발사기
+Request support	지원 요청
+Wrist / mission	손목 / 임무
+Open pause menu	일시 정지 메뉴 열기
+Open fire sector	사격 구역 열기
+Accept or reorient	확인 또는 방향 전환
+Aim from shoulder	어깨에 대고 조준
+Rifle raised	소총을 든 상태
+A round with each pull	한 번 당기면 한 발
+Rifle / manual	소총 / 수동
+Discard and refill	탄창 교체
+Menus	메뉴
+Navigate options	항목 이동
+Select option	항목 선택
+Go back	뒤로 가기
+Hold right trigger	오른쪽 트리거 유지
+Poke Charlie	Charlie 누르기
+Hold Y	Y 유지
+Hold A	A 유지
+Right trigger	오른쪽 트리거
+Fist to left ear	주먹을 왼쪽 귀로
+Squeeze at left ear	왼쪽 귀에서 그립
+Grab at left hip, lift	왼쪽 허리에서 잡아 들기
+Squeeze at left hip	왼쪽 허리에서 그립
+Poke other team	다른 팀 누르기
+Tap Y	Y 누르기
+Hold B	B 유지
+Poke G	G 누르기
+Poke R	R 누르기
+Poke AR	AR 누르기
+Poke TL	TL 누르기
+Left trigger	왼쪽 트리거
+Hold X	X 유지
+Right stick	오른쪽 스틱
+Point at the ground	지면 가리키기
+Left stick	왼쪽 스틱
+Right stick / north	오른쪽 스틱 / 북
+Right stick / south	오른쪽 스틱 / 남
+Right stick / east	오른쪽 스틱 / 동
+Right stick / west	오른쪽 스틱 / 서
+Point to aim	가리켜 조준
+Left stick to aim	왼쪽 스틱으로 조준
+B to close	B로 닫기
+Poke FRAG	FRAG 누르기
+Poke SMOKE	SMOKE 누르기
+Poke M203	M203 누르기
+Poke SUPPORT	SUPPORT 누르기
+Click right stick	오른쪽 스틱 누르기
+Drag the map	지도 끌기
+Free stick	빈손의 스틱
+Tap the map	지도 누르기
+Left trigger / squeeze	왼쪽 트리거 / 그립
+Poke II	II 누르기
+Menu / both sticks	메뉴 / 양쪽 스틱
+Poke the center	가운데 누르기
+Poke OK	OK 누르기
+Point either index	한쪽 검지로 가리키기
+Pinch or drag	집거나 끌기
+Pinch Back	뒤로를 집기
+Raise right grip	오른쪽 그립 들기
+Curl right index	오른손 검지 굽히기
+Right A	오른쪽 A
+Pinch and twist	집어서 돌리기
+Grip and twist	그립하고 돌리기
+Poke a key	키 누르기
+Touch with tip	끝으로 건드리기
+Left grip at belt	벨트에서 왼쪽 그립
+Point	가리키기
+Thumb on right stick	오른쪽 스틱에 엄지
+Pinch, turn the hand	집고 손 돌리기
+Hold trigger and turn	트리거 유지하고 돌리기
+Make a fist	주먹 쥐기
+Tap left B	왼쪽 B 누르기
+Hold left B	왼쪽 B 유지
+Hold left A	왼쪽 A 유지
+Hold right A	오른쪽 A 유지
+Left B	왼쪽 B
+Click both sticks	양쪽 스틱 누르기
+Hold right B	오른쪽 B 유지
+Right B	오른쪽 B
+MOVE OUT	전진
+COVER MY MOVE	교대 전진
+FIRE	사격
+THROW	투척
+CEASE FIRE	사격 중지
+HALT	정지
+TAKE COVER	엄폐
+FACE THAT WAY	저쪽을 향해
+CANCEL	취소
+SUPPRESS	제압
+Arm higher	팔을 더 높이
+Arm out straight	팔을 곧게 펴기
+Flat hand	손을 펴기
+Hand higher	손을 더 높이
+Palm ahead	손바닥을 앞으로
+Start higher	더 높은 곳에서
+All the way down	끝까지 내리기
+Down again	한 번 더 아래로
+Tap twice	두 번 두드리기
+Not seen, once more	안 보임, 한 번 더
+Mark a place first	먼저 위치를 지정
+Mark a target first	먼저 목표를 지정
+BUSY	행동 중
+Too far, mark nearer	너무 멀다, 더 가까이
+Too close, mark farther	너무 가까움, 더 멀리
+Something is in the way	장애물이 있음
+Mark the waypoint	표시된 위치를 지정
+Not here	여기는 안 됨
+Not that way	그쪽은 안 됨
+Nothing is marked	지정한 것이 없음
+Not now	지금은 안 됨
+Magazine is full	탄창이 가득 참
+No magazines left	남은 탄창 없음
+LEFT HAND TO THE BELT	왼손을 벨트로
+RIGHT HAND TO THE BELT	오른손을 벨트로
+GRIP AT THE BELT	벨트에서 잡기
+MARKED	지정됨
+TARGET MARKED	목표 지정됨
+MARK REMOVED	지정 취소됨
+REMOVE	지우기
+TARGET	목표
+PINCH: MARK	집기: 지정
+PINCH: FIRE	집기: 사격
+FACING	방향
+BOUND	교대 전진
+SUPPORT CALLED	지원 요청됨
+CASUALTY	부상자
+MOVING	이동 중
+SMOKE OUT	연막탄
+FRAG OUT	수류탄
+SUPPRESSING	제압 중
+FIRING	사격 중
+RELOAD	재장전
+Quick orders	빠른 명령
+Rifle at the left	소총을 왼쪽에
+Pinch to mark	집어서 지정
+Tap your helmet twice	헬멧을 두 번 두드리기
+Hold the center key	가운데 키를 누르고 있기
+Arm up, swing it forward	팔을 들어 앞으로 내리기
+Raise your open hand	편 손을 들기
+Arm high aside, swing it down	팔을 옆으로 들어 내리기
+Point at them, then pinch	적을 가리킨 뒤 집기
+Binoculars to your eyes	쌍안경을 눈에 대기
+Poke ONE	ONE 누르기
+Look round	주위를 둘러보기
+Look north, arm out that way	북쪽을 보고 팔 펴기
+Look south, arm out that way	남쪽을 보고 팔 펴기
+Look east, arm out that way	동쪽을 보고 팔 펴기
+Look west, arm out that way	서쪽을 보고 팔 펴기
+Point there, then pinch	그곳을 가리킨 뒤 집기
+Arm out that way, hand flat	그쪽으로 팔과 손을 펴기
+Arm level, sweep it	팔을 수평으로 좌우로
+Arm back, then throw	팔을 뒤로 당겼다가 던지기
+Go on sweeping your arm	팔을 계속 좌우로
+Hand before your face, up and down	얼굴 앞에서 손을 위아래로
+Cross your wrists	손목 교차하기
+Poke PAGE	PAGE 누르기
+Poke EXIT	EXIT 누르기
+Poke HELP	HELP 누르기
+Poke RECON	RECON 누르기
+Hold it at your shoulder	어깨에 대고 잡기
+Both hands ahead, as on a rifle	소총을 잡듯이 두 손을 앞으로
+Left hand to the belt and back	왼손을 벨트로, 다시 위로
+Grab at the chest	가슴에서 잡기
+Ground, door, man down	지면, 문, 부상자
+Stays until the order	명령할 때까지 유지
+An enemy you see	보이는 적
+A marked place	지정한 위치
+The team goes there	팀이 그곳으로 이동
+Grenade or smoke	수류탄 또는 연막탄
+It lands at the mark	지정한 위치에 떨어짐
+Marked, or looked at	지정하거나 바라본 적
+The team opens fire	팀이 사격을 시작
+While they fire	사격하는 동안
+Stop firing	사격을 중지
+The mark is gone	지정이 사라짐
+The camera follows	카메라가 따라감
+Both hands ahead	두 손을 앞으로
+# (end of the VR pages)
+How often the display shows a new picture.	화면이 1초에 보여 주는 영상의 수입니다.
+Default leaves that to the headset.	기본값은 헤드셋에 맡깁니다.
+Seated: your eyes are as high as your	앉아서: 눈높이가 병사와 같아지고
+soldier's, your equipment hangs higher.	장비가 더 높은 곳에 놓입니다.
+What the right stick does. Snap: 30 degrees	오른쪽 스틱: 30도씩 돌거나
+at a time. Smooth: as long as you hold it.	기울이는 동안 부드럽게 돕니다.
+Warns you while your head is above the cover.	머리가 엄폐물 위로 나오면 경고합니다.
+Strong darkens the view even if you stand.	강하게: 서 있어도 시야가 어두워집니다.
+Hands out of view	시야 밖의 손
+Keeps your hands when the cameras can't see	카메라가 보지 못해도 손을 유지합니다.
+them. Uses body tracking, stores nothing.	신체 추적을 사용하며 저장하지 않습니다.
+The headset did not allow body tracking.	헤드셋이 신체 추적을 허용하지 않았습니다.
+Its settings for this app can change that.	헤드셋의 설정에서 변경할 수 있습니다.
+Not allowed	허용 안 됨
+# the held GPS while it starts up (game/vr_gpsboot.cpp)
+Self test	자가 진단
+Searching for satellites	위성 검색 중
+Position found	위치 확인

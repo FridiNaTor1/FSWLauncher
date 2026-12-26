@@ -19,13 +19,19 @@ endif()
 if(NOT MSVC)
   add_compile_options(-fsigned-char -ffp-contract=off)
 endif()
+# Clang drops what is written to a member just before the class is read by an index from another one (tools/check_indexing.py
+# keeps that out of the sources). Not on Android yet: what it costs on the headset hasn't been measured.
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND NOT MSVC AND NOT ANDROID)
+  add_compile_options(-fno-strict-aliasing)
+endif()
 
 option(FSW_BUILD_LAUNCHER "Build the launcher" ON)
 option(FSW_BUILD_GAME "Build the Full Spectrum Warrior runtime" ON)
+option(FSW_BUILD_TH "Build Full Spectrum Warrior: Ten Hammers" ON)
 option(FSW_BUILD_TOOLS "Build the developer tools (archive/format dumpers)" ON)
 option(FSW_BUILD_TESTS "Build the unit tests" ON)
 
-# Release identity (RELEASING.md): the version is the project() version above, the only place it is written. The
+# Release identity: the version is the project() version above, the only place it is written. The
 # launcher, the game, the Vita VPK (APP_VER) and the Android APK (versionName / versionCode) all take it from there, and
 # a release tag must be v<that version>. CI fills in the commit and the UTC build date; FSW_RELEASE_BUILD marks the
 # published packages (the launcher's update check runs only in them).
@@ -48,10 +54,18 @@ endif()
 
 # engine/   code shared by FSW and (later) Ten Hammers: platform layer, file system, BOLT archives, formats, renderer
 # fsw/      the Full Spectrum Warrior runtime (game code ported from SLES-531.14)
+# fswth/    Full Spectrum Warrior: Ten Hammers (game code ported from the Xbox build)
 # launcher/ install-from-disc, settings, game start
-# tools/    developer tools (dumpers, route recorder, comparison scripts)
-foreach(dir engine fsw launcher tools)
+# tools/    what the packages are built and checked with
+# Opus: co-op voice chat and the start-up film's sound. Without it the games build with the voice option unavailable and a
+# silent film.
+option(FSW_WITH_OPUS "Voice chat and the start-up film's sound with the Opus codec" ON)
+include(cmake/opus.cmake)
+foreach(dir engine fsw fswth launcher tools)
   if(VITA AND dir STREQUAL "launcher")
+    continue()
+  endif()
+  if(dir STREQUAL "fswth" AND (NOT FSW_BUILD_TH OR (VITA AND NOT FSW_BUILD_TH_GAME)))
     continue()
   endif()
   if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${dir}/CMakeLists.txt")
@@ -60,16 +74,22 @@ foreach(dir engine fsw launcher tools)
 endforeach()
 
 if(MINGW)
-  foreach(app fsw fsw-launcher)
+  foreach(app fsw fswth fsw-launcher)
     if(TARGET ${app})
-      target_sources(${app} PRIVATE cmake/windows.rc)
+      if(app STREQUAL "fswth")
+        target_sources(fswth PRIVATE cmake/windows-th.rc)
+      else()
+        target_sources(${app} PRIVATE cmake/windows.rc)
+      endif()
       target_include_directories(${app} PRIVATE cmake)
       target_link_libraries(${app} PRIVATE shell32 ole32 uuid)
     endif()
   endforeach()
-  if(TARGET fsw)
-    target_link_options(fsw PRIVATE -Wl,--stack,16777216)
-  endif()
+  foreach(app fsw fswth)
+    if(TARGET ${app})
+      target_link_options(${app} PRIVATE -Wl,--stack,16777216)
+    endif()
+  endforeach()
 endif()
 
 if(FSW_WINDOWS_DEPS)

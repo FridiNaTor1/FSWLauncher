@@ -18,6 +18,7 @@
 #include "render/frame_layout.h"
 #include "script/script.h"
 #include "ui/our_art.h"
+#include "ui/touch_hints.h"
 #include "ui/ui_kbm.h"
 #include "ui/ui_menu.h"
 #include "zero/input.h"
@@ -26,8 +27,6 @@ namespace ui::touch {
 namespace {
 using fsw::input::PadBit;
 namespace in = fsw::input;
-
-uint8_t StickByte(float v) { return uint8_t(std::clamp(int(std::lround(128.0f + v * 127.0f)), 0, 255)); }
 }  // namespace
 
 // ---- Controls
@@ -38,39 +37,22 @@ void Controls::Reset() {
     m_zoomLatch = m_soldierLatch = m_specialLatch = false;
     m_zoomWait = m_soldierWait = m_specialWait = 0;
     m_pulse = 0;
-    m_menuQueue.clear();
-    m_menu = {false, 0, 0};
+    m_menu.Reset();
     m_ctx = {};
     for (auto& b : m_buttons) b.shown = false;
 }
 
-// The places (notes/TOUCH.md (c)): u = 1 % of the height; the right thumb's cluster in the bottom-right corner, the
-// left column above the D-pad, the top row (below the compass band when the side strip is too narrow for it).
+// What stands on the places (platform/touch_buttons.h)
 void Controls::Layout(const Context& ctx) {
-    const float W = float(ctx.outW), H = float(ctx.outH), u = H / 100.0f;
-    const float strip = std::min(ctx.hudLeft, W - ctx.hudRight);
-    const bool wide = strip >= 30.0f * u;
-    const float top = wide ? 9.0f * u : 22.0f * u;
-    // the left column: above the D-pad in the side strip; on a narrow screen the ammo readout sits on top of the D-pad
-    // (hud_dpad.cpp TouchPlacement), so the column hangs from the top row instead
-    const float zoomY = wide ? H - 44 * u : top + 28 * u, soldierY = wide ? H - 59 * u : top + 14 * u;
-    struct P { float x, y, r; };
-    const P places[kSlots] = {
-        {W - 15 * u, H - 17 * u, 10 * u},  // kBig
-        {W - 36 * u, H - 10 * u, 7 * u},   // kAim
-        {W - 31 * u, H - 51 * u, 6 * u},   // kSpecial
-        {W - 11 * u, H - 40 * u, 7 * u},   // kStop
-        {W - 31 * u, H - 31 * u, 7 * u},   // kTeam
-        {W - 11 * u, H - 58 * u, 6 * u},   // kFace
-        {9 * u, zoomY, 6 * u},             // kZoom
-        {9 * u, soldierY, 6 * u},          // kSoldier
-        {W - 22 * u, top, 5.5f * u},       // kGps
-        {9 * u, top, 5.5f * u},            // kReport
-        {W - 8 * u, top, 5.5f * u},        // kPause
-    };
+    using fsw::touch::View;
+    const auto places = fsw::touch::Places(ctx.outW, ctx.outH, ctx.hudLeft, ctx.hudRight,
+                                           ctx.screen == Screen::Hud && ctx.mode == Mode::Gps ? View::Map
+                                           : ctx.screen == Screen::Cutscene                   ? View::Cutscene
+                                                                                              : View::Buttons);
     for (int i = 0; i < kSlots; ++i) {
         m_buttons[size_t(i)] = {};
-        m_buttons[size_t(i)].x = places[i].x, m_buttons[size_t(i)].y = places[i].y, m_buttons[size_t(i)].r = places[i].r;
+        const auto [x, y, r] = places[size_t(i)];
+        m_buttons[size_t(i)].x = x, m_buttons[size_t(i)].y = y, m_buttons[size_t(i)].r = r;
     }
     auto set = [&](int slot, Icon icon, Button::Kind kind, uint16_t bit, bool hold = false, bool lit = false) {
         Button& b = m_buttons[size_t(slot)];
@@ -157,9 +139,15 @@ Controls::Role Controls::FreeRole() const {
     case Mode::Move:
         if (!taken(Role::Pointer)) return Role::Pointer;
         break;
+    case Mode::Grenade:
+        // (the support's place is picked with the movement cursor)
+        if (m_ctx.specialItem == 3) {
+            if (!taken(Role::Pointer)) return Role::Pointer;
+            break;
+        }
+        [[fallthrough]];
     case Mode::Facing:
     case Mode::Aim:
-    case Mode::Grenade:
     case Mode::SoldierAim:
         if (!taken(Role::LeftStick)) return Role::LeftStick;
         break;
@@ -188,7 +176,7 @@ Output Controls::Update(const Context& ctx, const std::vector<fsw::touch::Event>
     if (ctx.screen != Screen::Hud) m_zoomLatch = m_soldierLatch = m_specialLatch = false;
     m_ctx = ctx;
     Layout(ctx);
-    if (ctx.screen != Screen::Menu) m_menuQueue.clear(), m_menu.down = false;
+    if (ctx.screen != Screen::Menu) m_menu.Clear();
     // a button released in the same VBlank it was pressed still counts for this one (released at the next)
     uint16_t tapped = 0;
     for (const fsw::touch::Event& e : events) {
@@ -202,11 +190,11 @@ Output Controls::Update(const Context& ctx, const std::vector<fsw::touch::Event>
                 // becomes the pointer; the old finger is ignored from then on
                 auto held = std::find_if(m_fingers.begin(), m_fingers.end(), [](const Finger& g) { return g.role == Role::Menu; });
                 if (held != m_fingers.end()) {
-                    m_menuQueue.push_back({false, held->x, held->y});
+                    m_menu.Up(held->x, held->y);
                     held->role = Role::None;
                 }
                 f.role = Role::Menu;
-                m_menuQueue.push_back({true, e.x, e.y});
+                m_menu.Down(e.x, e.y);
                 break;
             }
             case Screen::Video:
@@ -247,14 +235,10 @@ Output Controls::Update(const Context& ctx, const std::vector<fsw::touch::Event>
         it->x = e.x, it->y = e.y;
         if (it->role == Role::Menu) {
             if (e.phase == fsw::touch::Phase::Up) {
-                m_menuQueue.push_back({false, e.x, e.y});
+                m_menu.Up(e.x, e.y);
                 m_fingers.erase(it);
-            } else if (m_menuQueue.empty()) {
-                m_menu.x = e.x, m_menu.y = e.y;  // a move while the menus already see the finger down
-            } else if (m_menuQueue.back().move) {
-                m_menuQueue.back().x = e.x, m_menuQueue.back().y = e.y;
             } else {
-                m_menuQueue.push_back({true, e.x, e.y, true});
+                m_menu.Move(e.x, e.y);
             }
             continue;
         }
@@ -299,26 +283,22 @@ Output Controls::Update(const Context& ctx, const std::vector<fsw::touch::Event>
             break;
         case Role::LeftStick:
         case Role::RightStick: {
-            const float r = StickRadius();
-            float dx = (f.x - f.x0) / r, dy = (f.y - f.y0) / r;
-            const float len = std::hypot(dx, dy);
-            if (len > 1) dx /= len, dy /= len;
-            if (len < 0.08f) dx = dy = 0;  // a resting finger
-            (f.role == Role::LeftStick ? out.lx : out.rx) = StickByte(dx);
-            (f.role == Role::LeftStick ? out.ly : out.ry) = StickByte(dy);
+            const auto [dx, dy] = fsw::touch::Read({f.x0, f.y0, f.x, f.y, fsw::touch::StickRadius(m_ctx.outH)});
+            (f.role == Role::LeftStick ? out.lx : out.rx) = fsw::touch::StickByte(dx);
+            (f.role == Role::LeftStick ? out.ly : out.ry) = fsw::touch::StickByte(dy);
             break;
         }
         default: break;
         }
     }
+    // GO (and the call for support) is for the place that was seen when it was pressed: a finger that shakes or lifts meanwhile moves nothing (past a
+    // corner a pixel is a house further). The order goes out when the button is let go: that VBlank too.
+    const bool go = ctx.screen == Screen::Hud && (pressed[kBig] || (tapped & in::kCross));
+    if (go || m_going) out.pointer = false;
+    m_going = go;
     // the menus' pointer: the next queued down / move / release (one per VBlank), else the finger held where it is
-    bool stepped = false;
-    if (!m_menuQueue.empty()) {
-        m_menu = m_menuQueue.front();
-        m_menuQueue.pop_front();
-        stepped = true;
-    }
-    if (m_menu.down || stepped) out.mouse = true, out.mouseDown = m_menu.down, out.mx = m_menu.x, out.my = m_menu.y;
+    if (const auto menu = m_menu.Step(); menu.active)
+        out.mouse = true, out.mouseDown = menu.down, out.mx = menu.x, out.my = menu.y;
     for (int i = 0; i < kSlots; ++i) m_held[size_t(i)] = pressed[size_t(i)] ? m_held[size_t(i)] + dt : 0;
     for (Finger& f : m_fingers) f.fresh = false;
     if (m_zoomLatch) out.buttons |= in::kL1;
@@ -334,7 +314,7 @@ Output Controls::Update(const Context& ctx, const std::vector<fsw::touch::Event>
 std::vector<Controls::Stick> Controls::Sticks() const {
     std::vector<Stick> out;
     for (const Finger& f : m_fingers)
-        if (f.role == Role::LeftStick || f.role == Role::RightStick) out.push_back({f.x0, f.y0, f.x, f.y, StickRadius()});
+        if (f.role == Role::LeftStick || f.role == Role::RightStick) out.push_back({f.x0, f.y0, f.x, f.y, fsw::touch::StickRadius(m_ctx.outH)});
     return out;
 }
 
@@ -401,7 +381,7 @@ Context Gather(int outW, int outH) {
 
 void Frame(bool active, const std::vector<fsw::touch::Event>& events, fsw::input::InputFrame& frame, int winW, int winH,
            int outW, int outH, float dt) {
-    if (active != gActive) gControls.Reset();
+    if (active != gActive) gControls.Reset(), ResetHint();
     gActive = active;
     gOut = {};
     gOutW = outW, gOutH = outH;
@@ -413,6 +393,7 @@ void Frame(bool active, const std::vector<fsw::touch::Event>& events, fsw::input
     std::vector<fsw::touch::Event> scaled = events;
     for (auto& e : scaled) e.x *= sx, e.y *= sy;
     gOut = gControls.Update(Gather(outW, outH), scaled, dt);
+    UpdateHint(gControls.Last(), gControls.Fingers() > 0, dt);
     in::PadState& p = frame.pad[0];
     p.connected = true;
     p.buttons |= gOut.buttons;
@@ -433,6 +414,47 @@ void AfterMapping() {
     fsw::game::kbm::TouchPointer(gOut.pointer, gOut.px, gOut.py, gOutW, gOutH, gOut.moveCommand);
 }
 
+bool IconGlyph(Icon icon, fsw::render::Material2D* m, float uv[4]) {
+    const XBSurfaceRef* atlas = OurArtSurface(OurArt::TouchIcons);
+    if (!atlas || atlas->width <= 0) return false;
+    // (a prompt atlas' window leaves its cell's gutter out, a ninth)
+    constexpr float kCell = fsw::touch::kIconCell, kEdge = kCell / 9;
+    const float x = float(int(icon) % fsw::touch::kIconColumns) * kCell,
+                y = float(int(icon) / fsw::touch::kIconColumns) * kCell;
+    *m = atlas->material;
+    uv[0] = (x + kEdge) / float(atlas->width), uv[1] = (y + kEdge) / float(atlas->height);
+    uv[2] = (x + kCell - kEdge) / float(atlas->width), uv[3] = (y + kCell - kEdge) / float(atlas->height);
+    return true;
+}
+
+bool PromptGlyph(std::string_view texture, fsw::render::Material2D* m, float uv[4]) {
+    if (!gActive) return false;
+    // a slot: the picture it has in the present state
+    static constexpr struct { std::string_view texture; int slot; Icon icon; } glyphs[] = {
+        {"pBUTTON_BOUNDIcon.tga", -1, Icon::GoBound},       {"pBUTTON_ACTIONIcon.tga", kBig, Icon::GoBound},
+        {"pBUTTON_THIRDASSETIcon.tga", -1, Icon::Team},     {"pBUTTON_SWITCHIcon.tga", -1, Icon::Team},
+        {"pBUTTON_GRENADECURSORIcon.tga", -1, Icon::Specials}, {"pBUTTON_TARGETIcon.tga", -1, Icon::Aim},
+        {"pBUTTON_CANCELIcon.tga", kStop, Icon::StopCover}, {"pBUTTON_TAKECOVERIcon.tga", -1, Icon::StopCover},
+        {"pBUTTON_REPORTIcon.tga", -1, Icon::Report},       {"pBUTTON_GPSIcon.tga", -1, Icon::Gps},
+        {"pTRIGGER_SECONDARYIcon.tga", -1, Icon::Zoom},     {"pTRIGGER_PRIMARYIcon.tga", -1, Icon::Soldier},
+        {"pANALOG_MOVEMENTIcon.tga", -1, Icon::Finger},     {"pANALOG_CAMERAIcon.tga", -1, Icon::Finger},
+        {"pDPAD_UPIcon.tga", -1, Icon::Finger},             {"pDPAD_DOWNIcon.tga", -1, Icon::Finger},
+        {"pDPAD_LEFTIcon.tga", -1, Icon::Finger},           {"pDPAD_RIGHTIcon.tga", -1, Icon::Finger},
+        {"HUD_GPSIcon_A.tga", -1, Icon::Page},              {"HUD_GPSIcon_B.tga", -1, Icon::Back},
+        {"HUD_GPSIcon_X.tga", -1, Icon::Recon},             {"HUD_GPSIcon_Y.tga", -1, Icon::Help},
+    };
+    const auto* g = std::find_if(std::begin(glyphs), std::end(glyphs), [&](const auto& e) { return e.texture == texture; });
+    if (g == std::end(glyphs)) return false;
+    Icon icon = g->icon;
+    if (g->slot >= 0) {
+        const Context& ctx = gControls.Last();
+        const Button& b = gControls.Buttons()[size_t(g->slot)];
+        if (g->slot == kBig && ctx.mode == Mode::Team) icon = Icon::Face;  // (Cross in team view)
+        else if (b.shown) icon = b.icon;
+    }
+    return IconGlyph(icon, m, uv);
+}
+
 void Draw(fsw::render::DisplayList& list, const fsw::render::FrameLayout& l) {
     if (!gActive) return;
     const Controls& c = gControls;
@@ -442,7 +464,7 @@ void Draw(fsw::render::DisplayList& list, const fsw::render::FrameLayout& l) {
     if (!atlas || atlas->width <= 0) return;
     // the HUD's D-pad colour (s_RINameColor), so the buttons match the guide exactly
     const uint32_t colour = fsw::game::HUDConfig().designators.colour & 0xffffffu;
-    constexpr int kCell = 160, kCols = 8;
+    constexpr int kCell = fsw::touch::kIconCell, kCols = fsw::touch::kIconColumns;
     const auto fx = [&](float ox) { return (ox - l.centreX) / l.scaleX + fsw::render::kFrameWidth * 0.5f; };
     const auto fy = [&](float oy) { return (oy - l.centreY) / l.scaleY + fsw::render::kFrameHeight * 0.5f; };
     fsw::render::Material2D icons = atlas->material;
@@ -460,12 +482,19 @@ void Draw(fsw::render::DisplayList& list, const fsw::render::FrameLayout& l) {
     fsw::render::Material2D flat;
     flat.space = fsw::render::Space2D::Frame;
     flat.wide = true;
+    const Locks locks = LockedControls(ctx, c.Buttons());
     for (int i = 0; i < kSlots; ++i) {
         const Button& b = c.Buttons()[size_t(i)];
         if (!b.shown) continue;
         const float held = c.Held(i);
         const bool down = held > 0;
         // the disc: dark, the colour while pressed, a little of it while its state is on
+        if (locks.slots >> i & 1) {  // a script has locked it: dark, so that the ones to use stand out
+            quad(Icon::Disc, b.x, b.y, b.r, 0x50000000u);
+            quad(Icon::Rim, b.x, b.y, b.r, 0x48000000u | colour);
+            quad(b.icon, b.x, b.y, b.r, 0x48000000u | colour);
+            continue;
+        }
         quad(Icon::Disc, b.x, b.y, b.r, down ? 0x90000000u | colour : b.lit ? 0x58000000u | colour : 0x78000000u);
         quad(Icon::Rim, b.x, b.y, b.r, 0xff000000u | colour);
         quad(b.icon, b.x, b.y, b.r, down ? 0xffffffffu : 0xff000000u | colour);
@@ -493,6 +522,7 @@ void Draw(fsw::render::DisplayList& list, const fsw::render::FrameLayout& l) {
         quad(Icon::Stick, s.x0, s.y0, s.r, 0x70000000u | colour);
         quad(Icon::Disc, s.x, s.y, s.r * 0.22f, 0x90000000u | colour);
     }
+    DrawHint(list, l);
 }
 
 }  // namespace ui::touch

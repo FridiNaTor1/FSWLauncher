@@ -1,3 +1,6 @@
+#include "dev_switch.h"
+#include "game/point.h"
+#include "game/rifle.h"
 #include "main/cycle.h"
 #include "scene/det_math.h"
 #ifdef __vita__
@@ -18,10 +21,15 @@
 #include <cstdlib>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "game/ai_cellmap.h"
 #include "game/ai.h"
+#include "game/objects.h"
+#include "game/spatial_hud.h"
+#include "game/avatar.h"
+#include "game/vr_instructor.h"
 #include "game/ai_actions.h"
 #include "game/ai_fire.h"
 #include "game/ai_voice.h"
@@ -33,6 +41,7 @@
 #include "game/cinematic.h"
 #include "main/content.h"
 #include "game/dev_orders.h"
+#include "game/dev_player.h"
 #include "managers/replay_manager.h"
 #include "game/physics.h"
 #include "effects/effects_level.h"
@@ -41,6 +50,7 @@
 #include "game/hud_cmd.h"
 #include "game/hud_gps.h"
 #include "game/input_map.h"
+#include "game/kbm_input.h"
 #include "game/movement_cursor.h"
 #include "game/objective_manager.h"
 #include "game/objects.h"
@@ -183,6 +193,9 @@ bool gMenuClockSet = false;
 // dev only: FSW_DEV_ORDERS (game/dev_orders.h) and the mission's logic tick they count in
 std::vector<fsw::game::DevOrder> gDevOrders;
 std::vector<fsw::game::DevTeamOrder> gDevTeamOrders;
+#ifndef __vita__
+std::unique_ptr<fsw::game::DevPlayer> gDevPlayer;
+#endif
 int gDevTick = 0;
 
 // dev only: FSW_DEV_RANDTRACE=FROM:TO logs each draw of the two streams the co-op hash covers (AI 1, sky 7) in those
@@ -253,11 +266,11 @@ void LoadDevSteps() {
     gDevCursor.clear();
     gDevSteps.clear();
     gDevSeeds.clear();
-    const char* path = std::getenv("FSW_DEV_STEPS");
+    const char* path = fsw::DevSwitch("FSW_DEV_STEPS");
     if (!path || !*path) return;
     std::FILE* f = std::fopen(path, "r");
     if (!f) return;
-    const char* fs = std::getenv("FSW_DEV_FORCESEEDS");
+    const char* fs = fsw::DevSwitch("FSW_DEV_FORCESEEDS");
     const bool force = fs && *fs == '1';
     char line[512];
     int tick = -1;
@@ -295,7 +308,7 @@ void LoadDevSteps() {
 void DevThreatWatch(fsw::game::MissionLevel& m) {
     static const std::vector<int> sel = [] {
         std::vector<int> v;
-        if (const char* e = std::getenv("FSW_DEV_THREATWATCH"))
+        if (const char* e = fsw::DevSwitch("FSW_DEV_THREATWATCH"))
             for (const char* p = e; *p;) {
                 char* end = nullptr;
                 const long i = std::strtol(p, &end, 10);
@@ -317,7 +330,7 @@ void DevThreatWatch(fsw::game::MissionLevel& m) {
     };
     std::vector<std::pair<std::string, std::string>> now;
     static const int fullFrom = [] {
-        const char* e = std::getenv("FSW_DEV_THREATWATCH_FULL");
+        const char* e = fsw::DevSwitch("FSW_DEV_THREATWATCH_FULL");
         return e ? std::atoi(e) : -1;
     }();
     const bool full = fullFrom >= 0 && gDevTick >= fullFrom;
@@ -391,6 +404,9 @@ void DevTrace(fsw::game::MissionLevel& m) {
                  mainCam.reference, double(mainCam.refPoint.x), double(mainCam.refPoint.y), double(mainCam.refPoint.z),
                  double(mainCam.refFiltered.x), double(mainCam.refFiltered.y), double(mainCam.refFiltered.z),
                  double(mainCam.radius), double(mainCam.vertExtra));
+    MMI::BootLog("trace: v=%u t=%d orbit %.6f %.6f autolook %.6f of %.6f direct %d", v, gDevTick,
+                 double(mainCam.azimuth), double(mainCam.inclination), double(mainCam.physics.azimuthOffset),
+                 double(mainCam.info.autolook), int(mainCam.Direct()));
     MMI::BootLog("trace: v=%u t=%d cursor %.5f %.5f %.5f state %d type %d camera %.5f %.5f %.5f", v, gDevTick,
                  double(c->loc.pos.x), double(c->loc.pos.y), double(c->loc.pos.z), c->state, c->type,
                  double(c->camRow2.x), double(c->camRow2.y), double(c->camRow2.z));
@@ -567,7 +583,8 @@ static bool StartMissionStream(std::string& error) {
         fsw::game::CInput::SetCapture(11, &gReplayDisplay);
         MMI::BootLog("Replay playback: duration %u ms", gReplay.EndTime());
     } else {
-        gReplay.StartRecording(*CRandomManager::Get(), fsw::coop::Active() && fsw::coop::Hosting());
+        gReplay.StartRecording(*CRandomManager::Get(), fsw::coop::Active() && fsw::coop::Hosting(),
+                               fsw::game::CRagdoll::longFalls && !fsw::coop::Active());
     }
     gPendingReplay = {};
     return true;
@@ -588,33 +605,47 @@ bool Enter(const char* levelName, const char* lightmapPath) {
     fsw::cycle::retryOrders = false;
     fsw::cycle::previousAttemptTicks = retry ? fsw::cycle::previousAttemptTicks + gDevTick : 0;
     gDevTick = 0;
-    if (const char* t = std::getenv("FSW_DEV_RANDTRACE"); t && std::sscanf(t, "%d:%d", &gRandFrom, &gRandTo) == 2)
+    if (const char* t = fsw::DevSwitch("FSW_DEV_RANDTRACE"); t && std::sscanf(t, "%d:%d", &gRandFrom, &gRandTo) == 2)
         ZeroRandomTrace = RandTrace;
-    if (const char* o = std::getenv("FSW_DEV_ORDERS"); o && *o && !fsw::game::ParseDevOrders(o, &gDevOrders))
+    // '|' separates the lists of the run's missions. Without it FSW_DEV_ORDERS serves every mission, FSW_DEV_TEAMORDERS the first.
+    static int missionOfRun = -1;
+    if (!retry) ++missionOfRun;
+    const auto ordersOfMission = [](const char* variable, bool everyMission) {
+        const char* value = fsw::DevSwitch(variable);
+        std::string_view list = value ? value : "";
+        if (list.find('|') == list.npos) return std::string(everyMission || missionOfRun == 0 ? list : "");
+        for (int i = 0; i < missionOfRun; ++i) {
+            const auto bar = list.find('|');
+            list = bar == list.npos ? std::string_view{} : list.substr(bar + 1);
+        }
+        return std::string(list.substr(0, list.find('|')));
+    };
+    if (const auto o = ordersOfMission("FSW_DEV_ORDERS", true); !o.empty() && !fsw::game::ParseDevOrders(o.c_str(), &gDevOrders))
         MMI::BootLog("FSW_DEV_ORDERS: malformed, ignored");
     gDevTeamOrders.clear();
-    static bool teamOrdersUsed = false;
-    if (const char* o = std::getenv("FSW_DEV_TEAMORDERS"); o && *o && (!teamOrdersUsed || retry)) {
-        teamOrdersUsed = true;
-        if (!fsw::game::ParseDevTeamOrders(o, &gDevTeamOrders)) MMI::BootLog("FSW_DEV_TEAMORDERS: malformed, ignored");
-    }
+    if (const auto o = ordersOfMission("FSW_DEV_TEAMORDERS", false); !o.empty() && !fsw::game::ParseDevTeamOrders(o.c_str(), &gDevTeamOrders))
+        MMI::BootLog("FSW_DEV_TEAMORDERS: malformed, ignored");
     fsw::cycle::scriptedOrders = !gDevTeamOrders.empty();
+#ifndef __vita__
+    gDevPlayer = fsw::game::DevPlayer::Create(missionOfRun);
+    if (gDevPlayer) fsw::cycle::scriptedOrders = true;
+#endif
     LoadDevSteps();
     gDevCameras.clear();
-    if (const char* o = std::getenv("FSW_DEV_CAMERA"); o && *o && !ParseDevCameras(o, &gDevCameras))
+    if (const char* o = fsw::DevSwitch("FSW_DEV_CAMERA"); o && *o && !ParseDevCameras(o, &gDevCameras))
         MMI::BootLog("FSW_DEV_CAMERA: malformed, ignored");
     gDevEffects.clear();
-    if (const char* o = std::getenv("FSW_DEV_EFFECTS"); o && *o && !fsw::effects::ParseDevEffects(o, &gDevEffects))
+    if (const char* o = fsw::DevSwitch("FSW_DEV_EFFECTS"); o && *o && !fsw::effects::ParseDevEffects(o, &gDevEffects))
         MMI::BootLog("FSW_DEV_EFFECTS: malformed, ignored");
     gDevUnlock = false;
-    if (const char* u = std::getenv("FSW_DEV_UNLOCK"); u && *u == '1') gDevUnlock = true;
+    if (const char* u = fsw::DevSwitch("FSW_DEV_UNLOCK"); u && *u == '1') gDevUnlock = true;
     gDevTraceFrom = gDevTraceTo = -1;
     gDevTraceStep = 1;
     gDevTracePath.clear();
-    const char* allHumans = std::getenv("FSW_DEV_TRACE_ALL_HUMANS");
+    const char* allHumans = fsw::DevSwitch("FSW_DEV_TRACE_ALL_HUMANS");
     gDevTraceAllHumans = allHumans && *allHumans == '1';
     gDevTraceAction = nullptr;
-    if (const char* t = std::getenv("FSW_DEV_TRACE"); t && *t) {
+    if (const char* t = fsw::DevSwitch("FSW_DEV_TRACE"); t && *t) {
         int a = -1, b = -1, st = 1;
         if (std::sscanf(t, "%d:%d:%d", &a, &b, &st) >= 2 && a >= 0 && b >= a && st > 0)
             gDevTraceFrom = a, gDevTraceTo = b, gDevTraceStep = st;
@@ -624,6 +655,9 @@ bool Enter(const char* levelName, const char* lightmapPath) {
     // LoadGame 0x15c3e0 (inside PerMissionInit): ZeroTime::Start(0); the clock stays paused until Enter's Resume
     ZeroTime::Init();
     ZeroTime::Start(0);
+    // The original restarts the program for every level, with the input on. Lesson 5 ends with it off, and only another
+    // lesson turns it on again by itself: Chapter 1 behind it didn't.
+    fsw::coop::ForEachView([] { fsw::game::CInput::SetEnable(true); });
     gCheckpointStart.clear();
     if (CSettings::Get()->saveType == 2) gCheckpointStart = std::move(gPendingReplay.replayStart);
     // PerMissionInit 0x16ac7c: a replay's header difficulty is the game's (CRulesManager +0x34); the behaviours'
@@ -635,6 +669,7 @@ bool Enter(const char* levelName, const char* lightmapPath) {
         return false;
     }
     L->ReleaseImportData();
+    gMission->world.Scene().ReserveNodes(2048);
 #ifdef __vita__
     // MissionHandler::Enter still has the game clock paused here.
     fsw::scene::PreloadTextures(gMission->world.Scene(), [](fsw::render::TextureId id) {
@@ -657,7 +692,7 @@ bool Enter(const char* levelName, const char* lightmapPath) {
     CRandomManager* rm = CRandomManager::Get();
     MMI::BootLog("MissionHandler::Enter: AI random seed %08x, camera %08x, effects %08x", rm->GetAIRand()->Seed(),
                  rm->GetCameraRand()->Seed(), rm->GetEffectsRand()->Seed());
-    if (const char* q = std::getenv("FSW_DEV_NAMES")) {  // dev: names of CRCs
+    if (const char* q = fsw::DevSwitch("FSW_DEV_NAMES")) {  // dev: names of CRCs
         for (const char* p = q; *p;) {
             char* e = nullptr;
             const unsigned long c = std::strtoul(p, &e, 16);
@@ -669,7 +704,15 @@ bool Enter(const char* levelName, const char* lightmapPath) {
     // PerMissionInit 0x16acc0
     for (const auto& object : gMission->sim.objects)
         if (auto* vehicle = dynamic_cast<fsw::game::CVehicle*>(object.get())) vehicle->InitLoaded();
-    if (std::getenv("FSW_DEV_HKBODIES")) {  // dev: the rigid bodies CreateHKFromObject made
+    if (fsw::stereo::enabled)
+        for (int team : {1, 2, 3})
+            if (const auto* t = fsw::game::CAIManager::Get()->GetTeamFromUI(team))
+                for (const auto* s : t->soldiers)
+                    if (s->human) {
+                        fsw::game::avatar::dress(*s->human);
+                        if (CSettings::Get()->missionIndex >= 0) fsw::game::instructor::dress(*s->human);  // (a lesson)
+                    }
+    if (fsw::DevSwitch("FSW_DEV_HKBODIES")) {  // dev: the rigid bodies CreateHKFromObject made
         for (const auto& b : fsw::game::CHavokManager::Get()->Bodies()) {
             const fsw::scene::Vec3 t = b.matrix.Translation();
             std::string up;
@@ -817,11 +860,23 @@ void ProcessCommon(bool viewerInputUpdated) {
         map->UpdateFrom(pad.axes.data(), pad.buttons.data(), step);
     } else {
         fsw::game::CInput::Update(step);
+        fsw::game::kbm::CameraTick(ZeroTime::IsPaused() ? 0.0f : step);
+    }
+    uint32_t rifle = fsw::game::rifle::take();
+    uint64_t point = fsw::game::point::take();
+    if (playing) rifle = gReplay.PlaybackInput().rifle, point = gReplay.PlaybackInput().point;
+    if (!ZeroTime::IsPaused()) {
+        const bool enabled = playing || fsw::game::CInput::GetEnable();
+        fsw::game::rifle::submit(enabled ? rifle : 0);
+        fsw::game::point::submit(enabled ? point : 0);
     }
     if (record && fsw::game::CInput::GetEnable()) {
         const auto* settings = CSettings::Get();
         const auto* map = fsw::game::CInputMapManager::Get();
-        gReplay.RecordInput(map->RecordingSnapshot(gReplay.PlaybackInput()), settings->cameraH, settings->cameraV);
+        auto input = map->RecordingSnapshot(gReplay.PlaybackInput());
+        input.rifle = rifle;
+        input.point = point;
+        gReplay.RecordInput(input, settings->cameraH, settings->cameraV);
     }
     // Network turns are consumed in Tick before advancing the simulation.
     { fsw::profile::Scope timer(fsw::profile::Audio); CSoundEngine::Get()->Update(step); }
@@ -896,6 +951,9 @@ void ProcessGame(fsw::MapZoom* loading) {
             if (loading->HoldingMap()) loading->SetDoneLoading();
             loading->Advance(fsw::coop::Active() ? step : dt);
         }
+#ifndef __vita__
+        if (gDevPlayer) gDevPlayer->Tick(gDevTick, step, &gDevTeamOrders);
+#endif
         if (!gDevOrders.empty()) fsw::game::ApplyDevOrders(m.sim, gDevOrders, gDevTick);
         if (!gDevTeamOrders.empty()) fsw::game::ApplyDevTeamOrders(gDevTeamOrders, gDevTick);
         FSW_VITA_TICK(Cellmap, fsw::game::CAICellmap::Get()->UpdateDirtyCells());  // ProcessGame: CAICellmap::Update 0x281208 before the AI
@@ -923,13 +981,16 @@ void ProcessGame(fsw::MapZoom* loading) {
         if (0.0001f < pdt) {
             const float physicsStep = pdt * fsw::game::CPhysicsManager::TimeScale();
             FSW_VITA_TICK(Objects, for (auto& o : m.sim.objects) o->Update(physicsStep));
+            m.poses.Start(m.sim.objects.Animated());
             fsw::game::CPropManager::Get()->UpdateDroppedWeapons(m.world, physicsStep);
             // the casualty ragdolls' cosmetic steps the soldiers' updates asked for, then their published poses
-            FSW_VITA_TICK(Ragdolls, fsw::game::UpdateCosmeticRagdolls(m.sim.objects.Humans(), physicsStep));
+            FSW_VITA_TICK(Ragdolls, fsw::game::UpdateCosmeticRagdolls(m.sim.objects.Humans(), physicsStep,
+                                                                       gReplay.LongFalls()));
             FSW_VITA_TICK(Particles,
                 fsw::game::EvolveParticleGroups(physicsStep);  // CPhysicalWorld::Evolve's particle groups (window shards)
                 fsw::effects::ParticleManager::Get()->Update(physicsStep,
                                                              fsw::game::CCameraManager::Get()->CurrentMatrix()));
+            m.poses.Finish();
         }
         // CSpecialAssetManager::Update 0x1a0df8, (CBulletManager::Update: later task), CEffectsManager::Update (with
         // the replayed step too)
@@ -1073,7 +1134,7 @@ void Tick(fsw::MapZoom* loading) {
         const auto result = fsw::coop::Advance(ZeroTime::GetTimeMs(), CRandomManager::Get()->HashState(), &gReplay);
         if (result == fsw::coop::Frame::PartnerWait) {
             // 0x172d80 still processes the menu while frame lock holds.
-            UpdatePartnerWait(true, ZeroTime::GetSysClock());
+            UpdatePartnerWait(true, ZeroTime::GetSysClock(), fsw::script::CScript::IsMoviePlaying() ? 11 : 15 + 11);
             Input::Update();
             ProcessMenu();
             return;
@@ -1153,17 +1214,44 @@ void Render(const fsw::MapZoom* loading) {
         // snapshot stays; the paused game's state does not change, so the port draws the scene again for the same picture.
         const auto layout = fsw::render::ComputeFrameLayout(view.width, view.height);
 #ifdef __vita__
-        // Lighter views run faster with the parallel buckets and shadows
-        // on all lanes. Measured ~78 objects in Lesson 1 and ~200 in Ch. 4.
-        // When pacing forces a late frame, keep the buckets on the
-        // recorder even for a small view. The simulation needs to
-        // deliver the next mix while new geometry is being built.
+        // Every view goes to the world builder. Small ones used to stay here, on all lanes; since the builder makes its
+        // own items and leaves out what is hidden, it has time for them, and this thread keeps 10 to 20 ms per tick.
+        // [vita] defer_from: the visible objects from which a view goes there, unless the tick is late.
         m.world.Scene().deferWorldFrom = -1;
         if (draw && !both && fsw::vita::parts::deferWorld)
-            m.world.Scene().deferWorldFrom = fsw::vita::lateFrame(fsw::vita::lagUs(), MMI::VBlankRate()) ? 0 : 128;
+            m.world.Scene().deferWorldFrom =
+                fsw::vita::lateFrame(fsw::vita::lagUs(), MMI::VBlankRate()) ? 0 : fsw::vita::parts::deferFrom;
 #endif
+        if (fsw::stereo::enabled && draw) {
+            using namespace fsw;
+            auto* hud = game::CHUDCmd::Get();
+            stereo::anchor = {};
+            xr::currentTeam = hud->GetCurrTeam();
+            xr::charlie = coop::CanCommand(3) && game::CAIManager::Get()->GetTeamFromUI(3);
+            xr::magnification=1;
+            const bool gps = hud->State() == &game::CHUDGPSState::s_Instance;
+            if (!both && scene && (!loading || (loading->DoneZooming() && !loading->BlocksPause())) &&
+                !game::CCinematicManager::Get()->ControlsCamera() && !MenuManager()->IsActive() && !script::CScript::BordersVisible() &&
+                (game::CCameraManager::Get()->Active() == game::kCamMain || gps || game::CCameraManager::Get()->GPSFlyin()) &&
+                hud->viewed && hud->viewed->human) {
+                static float eyes=1;
+                if (!gps) xr::magnification=eyes=xr::ownZoom(eyes,game::CCameraManager::Get()->Main()->GetZoom());
+                if (fsw::DevSwitch("FSW_DEV_XR_LOG")) {
+                    static float last=1;
+                    if (xr::magnification!=last) {
+                        last=xr::magnification;
+                        std::fprintf(stderr,"XR camera zoom %.3f hand %d\n",last,xr::scopeHand);
+                    }
+                }
+                game::avatar::place(*hud->viewed->human, camera.local, m.world.Scene().Number(), d.shownSerial() + 1);
+                game::instructor::update();
+            }
+        }
         fsw::game::DrawMission(m, d.list(), layout, &st, scene);
         if (!scene) return;
+        d.list().setMarkerCamera(m.world.Scene().ListCamera(d.list()));
+        if (fsw::stereo::immersive())
+            fsw::game::avatar::self(*fsw::game::CHUDCmd::Get()->viewed->human,d.list()), fsw::game::instructor::draw(d.list());
 #ifdef __vita__
         if (fsw::vita::perf::detailed) {
             fsw::vita::parts::triangles += st.triangles;
@@ -1184,8 +1272,29 @@ void Render(const fsw::MapZoom* loading) {
             fsw::game::CTargetCursor::Get()->Submit(m.world, d.list(), &st);
             fsw::game::CHUDCmd::Get()->grenade.Submit(m.world, d.list(), &st);
             fsw::game::CHUDGPSManager::Get()->Submit(d.list());
-            fsw::game::CMovementCursor::Get()->SubmitCameraRelative(d.list());
-            fsw::game::SubmitHUD(d.list());
+            using namespace fsw;
+            if (stereo::immersive()) {
+                auto* cursor = game::CMovementCursor::Get();
+                if (xr::options.classic) {
+                    render::DisplayList panel;
+                    cursor->SubmitCameraRelative(panel);
+                    game::SubmitHUD(panel);
+                    game::spatial::read(d.list(),panel);
+                } else {
+                    // What is there (a corner, cover, a man down) stands over the place; the empty frame would only darken it.
+                    game::spatial::Symbol what;
+                    cursor->SubmitCameraRelative(what.icon,false);
+                    if (what.any()) {
+                        const render::PointedScope pointed(d.list(),cursor->FollowsHand());
+                        what.over(d.list(),cursor->loc.pos);
+                    }
+                    game::SubmitHUD(d.list());
+                }
+                game::SubmitHeadset(d.list());
+            } else {
+                game::CMovementCursor::Get()->SubmitCameraRelative(d.list());
+                game::SubmitHUD(d.list());
+            }
         }
     };
     if (draw && both) d.list().beginSplit(coop::layout);
@@ -1208,17 +1317,24 @@ void Render(const fsw::MapZoom* loading) {
     fsw::vita::parts::Timer overlay(fsw::vita::parts::Overlay);
 #endif
     if (!MenuManager()->IsActive()) {
-        fsw::game::HUDSubtitles.Submit({&d.list()});
-        ui::SetDrawList(&d.list());
+        fsw::render::DisplayList messages;
+        auto& target = fsw::stereo::immersive() ? messages : d.list();
+        fsw::game::HUDSubtitles.Submit({&target});
+        ui::SetDrawList(&target);
         ui::live::RenderIndicator();  // after the subtitles (ProcessGame 0x1732c8)
         ui::SetDrawList(nullptr);
+        if (fsw::stereo::immersive()) fsw::game::spatial::read(d.list(),messages);
     }
     fsw::script::CScript::RenderBorders(d.list(), layout);
     fsw::script::CScript::RenderFade(d.list(), layout);
-    if (!MenuManager()->IsActive()) fsw::script::CScript::RenderText(d.list());
-    if (gReplay.Playing() && !MenuManager()->IsActive())
-        fsw::game::SubmitReplay({&d.list()}, ZeroTime::GetTimeMs(), gReplay.EndTime(),
+    if (!MenuManager()->IsActive()) {
+        fsw::render::DisplayList messages;
+        auto& target = fsw::stereo::immersive() ? messages : d.list();
+        fsw::script::CScript::RenderText(target);
+        if (gReplay.Playing()) fsw::game::SubmitReplay({&target}, ZeroTime::GetTimeMs(), gReplay.EndTime(),
                                 gReplayDisplay.ShowPause(), gReplayDisplay.Speed() > 1);
+        if (fsw::stereo::immersive()) fsw::game::spatial::read(d.list(),messages);
+    }
     if (MenuManager()->IsActive()) {
         if (g_PauseBackground == 0) g_PauseBackground = 1;  // XBVideo::TakeSnapshot
         ui::SetDrawList(&d.list());
@@ -1226,9 +1342,13 @@ void Render(const fsw::MapZoom* loading) {
         ui::SetDrawList(nullptr);
     }
     // ControllerReconnectManager::Render 0x176de0: after the menus (Process with no menu up, ProcessMenu with one)
-    ControllerReconnectManager::Get()->Render(d.list(), layout);
+    if (fsw::stereo::immersive()) {
+        fsw::render::DisplayList messages;
+        ControllerReconnectManager::Get()->Render(messages,layout);
+        fsw::game::spatial::read(d.list(),messages);
+    } else ControllerReconnectManager::Get()->Render(d.list(), layout);
     // QoL (Android): the touch controls' buttons over the HUD (ui/touch_ui.h; nothing while loading)
-    if (!loading || (loading->DoneZooming() && !loading->BlocksPause())) ui::touch::Draw(d.list(), layout);
+    if (!fsw::stereo::immersive() && (!loading || (loading->DoneZooming() && !loading->BlocksPause()))) ui::touch::Draw(d.list(), layout);
     if (loading && !MenuManager()->IsActive()) loading->DrawFade();
 #ifdef __vita__
     // QoL (Vita): the GPS / REPORT touch icons over the HUD (ui/vita_touch.h; nothing while the map zoom loads)
@@ -1271,6 +1391,8 @@ bool Process(fsw::MapZoom* loading) {
 void Shutdown() { gShutdown = true; }
 
 void Exit() {
+    // Loading polls OpenXR before the next mission owns a viewed soldier.
+    fsw::stereo::anchor = {};
     if (fsw::render::acquireStores) fsw::render::acquireStores();
     MenuManager()->ClearMenuStack();
     fsw::game::CRulesManager::SetLoadedDifficulty(-1);
@@ -1297,10 +1419,12 @@ void Exit() {
     fsw::effects::ShutdownLevel();
     fsw::game::CHavokManager::Get()->Reset();
     fsw::game::CSceneManager::Get()->Reset();
+    fsw::game::instructor::forget();
     coop::ForEachView([] {
         fsw::game::CMovementCursor::Get()->SetWorld(nullptr);
         fsw::game::CCameraManager::Get()->Reset();
         fsw::game::CHUDGPSManager::Destroy();
+        fsw::game::CHUDCmd::Get()->Reset();  // (the soldier it views is gone, and loading pictures read the input)
     });
     fsw::game::CHUDGPSManager::SetLevelWorld(nullptr);
     ZeroTime::Pause();

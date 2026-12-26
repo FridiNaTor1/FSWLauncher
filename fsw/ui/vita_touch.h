@@ -35,41 +35,28 @@ struct Context {
 };
 
 enum { kGps, kReport, kIcons };
-struct Icon {
-    bool shown = false;
-    bool pressed = false;  // a finger holds it (or a quick tap's highlight still shows)
-    bool lit = false;      // its state is on (GPS while the GPS is open)
-    uint16_t bit = 0;
-    float x = 0, y = 0, r = 0;  // screen pixels (960 x 544)
-};
+using Icon = fsw::vita::TouchIcon;  // lit: GPS while the GPS is open
 
 class Controls {
 public:
-    static constexpr float kScreenW = 960, kScreenH = 544;
-    // Icon size and place: a 52-pixel button (about 6 mm on the handheld's screen), 6 pixels from the edges,
-    // in the corners outside the 4:3 HUD (which starts 117 pixels in on 960 x 544).
-    static constexpr float kRadius = 26, kMargin = 6;
-    static constexpr float kHitScale = 1.25f;  // a finger may land a little outside the drawn disc
-    static constexpr uint32_t kFlashMs = 150;  // a quick tap's highlight
-    static constexpr int kPulseFrames = 2;     // a rear tap holds L3 for this many polls (a press and its release)
+    static constexpr float kScreenW = Icon::kScreenW, kScreenH = Icon::kScreenH;
+    // in the corners outside the 4:3 HUD (which starts 117 pixels in on 960 x 544)
+    static constexpr float kRadius = Icon::kRadius, kMargin = Icon::kMargin;
+    static constexpr float kHitScale = fsw::vita::TouchIcons<kIcons>::kHitScale;
+    static constexpr uint32_t kFlashMs = fsw::vita::TouchIcons<kIcons>::kFlashMs;
+    static constexpr int kPulseFrames = fsw::vita::RearButton::kPulseFrames;
 
     // One poll at `nowMs` (the panels: platform/vita_controls.h, 0..1 of each panel). Returns pad 1's bits.
     uint16_t Update(const Context& ctx, const fsw::vita::Touches& touches, uint32_t nowMs,
                     const fsw::vita::TouchOptions& options = fsw::vita::touchOptions);
     void Reset();
-    const std::array<Icon, kIcons>& Icons() const { return m_icons; }
+    const std::array<Icon, kIcons>& Icons() const { return m_touch.icons(); }
     // The icons' places for a context (shown or not), so Draw and the tests share them.
     static std::array<Icon, kIcons> Layout(const Context& ctx, const fsw::vita::TouchOptions& options);
 
 private:
-    fsw::vita::RearTap m_tap;
-    int m_pulse = 0;
-    std::array<Icon, kIcons> m_icons{};
-    std::array<int, kIcons> m_finger{-1, -1};      // the contact holding each icon
-    std::array<uint32_t, kIcons> m_releasedMs{};   // its last release (the tap highlight)
-    std::array<bool, kIcons> m_flash{};
-    std::array<int, fsw::vita::Panel::kMax> m_seen{};  // last poll's front contacts (new ones may press)
-    unsigned m_seenCount = 0;
+    fsw::vita::RearButton m_rear;
+    fsw::vita::TouchIcons<kIcons> m_touch;
 };
 
 // The game's state for the controls.

@@ -1,3 +1,4 @@
+#include "dev_switch.h"
 #include "game/players.h"
 #include "scene/det_math.h"
 
@@ -147,7 +148,7 @@ void CFogOfWar::Render(game::ZeroWorld& world, scene::Scene& sc, render::Display
                        const render::FrameLayout& layout, scene::RenderStats* st) {
     // Dev only, kept apart: FSW_DEV_FOW=1 draws the fog of war without the HUD's soldier states
     static const bool dev = [] {
-        const char* e = std::getenv("FSW_DEV_FOW");
+        const char* e = fsw::DevSwitch("FSW_DEV_FOW");
         return e && *e == '1';
     }();
     if (!Enabled() && !dev) return;

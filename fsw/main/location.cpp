@@ -26,6 +26,7 @@ namespace {
 const char* const kLanguageNames[] = {"Error", "English", "Japanese", "German", "French",
                                         "Spanish", "Italian", "Korean", "Chinese", "Portuguese", "Russian"};  // 0x4f4cf8
 int sCurrentLanguage = 0;  // 0x70dd68
+int sTableLanguage = 0;    // the loaded table's (another one for a menu-only language)
 CLocationStringTable sLocationStrings;   // 0x7121e8
 CLocationStringTable sOverrideStrings;
 fsw::pc::MenuText sMenuText;
@@ -112,6 +113,17 @@ const char* LocationGetLanguageName(int language) {
 }
 
 int LocationCurrLanguage() { return sCurrentLanguage; }
+int LocationTableLanguage() { return sTableLanguage; }
+
+bool LocationBreaksBefore(char16_t c, int language, int tableLanguage) {
+    // The original tests the language and c > 0xff. The port can mix two languages' text (a menu-only language over
+    // another table), so without Japanese menus only the CJK range counts.
+    if (language != kLanguageJapanese && (tableLanguage != kLanguageJapanese || c < 0x2e80)) return false;
+    if (c <= 0xff || (c >= 0x1100 && c <= 0x11ff) || (c >= 0x3130 && c <= 0x318f) || (c >= 0xac00 && c <= 0xd7a3)) return false;
+    static constexpr std::u16string_view kNotAtLineStart = u"”　、。んゝン・ー！／：＞？＿～￣ぁぃぅぇぉっゃゅょァィゥェォッャュョ";
+    static_assert(kNotAtLineStart.size() == 35);
+    return kNotAtLineStart.find(c) == std::u16string_view::npos;
+}
 
 namespace {
 struct LanguageInfo {
@@ -213,10 +225,29 @@ bool LocationFontsCover(int language) {
 }
 
 namespace {
-// QoL: an install without the language's table (PS2, Xbox Europe: no Japanese / Korean) still offers it for the
-// menus: the port's menu text (main/menu_text.h) over the English table.
+// QoL: an install without the language's table (Japanese / Korean on PS2 Europe, English on the PS2 Japan disc) still
+// offers it for the menus: the port's menu text (main/menu_text.h) over the install's own table (BaseLanguage).
 bool MenuOnlyLanguage(int language) {
-    return (language == kLanguageJapanese || language == kLanguageKorean) && fsw::sharpfonts::CoversLanguage(language);
+    return language == kLanguageEnglish ||
+           ((language == kLanguageJapanese || language == kLanguageKorean) && fsw::sharpfonts::CoversLanguage(language));
+}
+
+bool HasTable(int language) {
+    if (const PackEntry* e = PackOf(language)) return !e->pack.text.empty() && e->pack.source("text") != "port";
+    // (opened without CDirectFile: a language the disc does not have is no error)
+    const std::string path = LanguageFilePath(language);
+    MMI::MMIFILE file(0x8000);
+    if (!(fsw::pc::installed() ? file.OpenNative(fsw::pc::filePath(path.c_str())) : file.Open(CDirectFilePath(path.c_str()).c_str(), "rb")))
+        return false;
+    uint32_t count = 0;
+    return file.GetFileSize() >= 12 && file.Read(&count, 4) == 4 && count > 0;
+}
+
+// The table under a menu-only language: English, else the disc's own language.
+int BaseLanguage() {
+    for (const auto& l : kLanguages)
+        if (HasTable(l.language)) return l.language;
+    return kLanguageEnglish;
 }
 }  // namespace
 
@@ -239,11 +270,7 @@ std::vector<int> AvailableLanguages() {
             result.push_back(l.language);
             continue;
         }
-        CDirectFile file(LanguageFilePath(l.language).c_str(), true);
-        uint32_t count = 0;
-        if ((file.IsOpen() && file.GetSize() >= 12 && file.Read(&count, 4) == 4 && count > 0) ||
-            MenuOnlyLanguage(l.language))
-            result.push_back(l.language);
+        if (HasTable(l.language) || MenuOnlyLanguage(l.language)) result.push_back(l.language);
     }
     return result;
 }
@@ -300,10 +327,12 @@ void SetupImportTable(int language) {
     const LoadedLevel* level = CurrentLevel();
     if (!fsw::pc::installed() || !level || level->pak.Pc() || level->path.empty()) return;
     // the PS2 disc's name of the table (CDirectFilePath: LANGUAGE/TEXT_ENG.LNG), under the import's folder
+    // (the import has its disc's languages only: English for another one, else the Asian disc's own)
     fsw::iso::ImageFile file;
-    if (!file.open(fsw::pc::ps2Path(CDirectFilePath(LanguageFilePath(language).c_str()))) || !file.size() ||
-        file.size() > (16u << 20))
-        return;
+    bool open = false;
+    for (int l : {language, int(kLanguageEnglish), int(kLanguageJapanese), int(kLanguageKorean)})
+        if (!open) open = file.open(fsw::pc::ps2Path(CDirectFilePath(LanguageFilePath(l).c_str()))) && file.size();
+    if (!open || file.size() > (16u << 20)) return;
     sImportData.resize(size_t(file.size()));
     if (!file.read(0, sImportData.data(), sImportData.size()) ||
         !sImportStrings.SetupWithData(sImportData.data(), uint32_t(sImportData.size()))) {
@@ -326,7 +355,7 @@ void LanguageLoaded(int language) {
     BrandTable(sLocationStrings, sBranded);
     for (auto& [key, text] : sMenuText) BrandService(text);
     fsw::menutext::Setup(sCustomLanguage ? int(kLanguageEnglish) : language);
-    sCurrentLanguage = language;
+    sCurrentLanguage = sTableLanguage = language;
     fsw::assets::SetAssetLanguage(LanguageCode(language));
     fsw::sharpfonts::LanguageChanged();
 }
@@ -389,7 +418,7 @@ bool SetupLanguage(int language, int* size) {
         return true;
     }
     const std::string game = LanguageFilePath(language);
-    CDirectFile file(game.c_str(), true);
+    CDirectFile file(game.c_str(), !MenuOnlyLanguage(language) || HasTable(language));
     const long bytes = file.IsOpen() ? file.GetSize() : 0;
     if (bytes > 0 && LoadTable(&sLocationStrings, &file)) {
         if (size) *size = int(bytes);
@@ -401,18 +430,33 @@ bool SetupLanguage(int language, int* size) {
         return true;
     }
     if (bytes > 0) LocationCleanup();  // (the table refused the data)
-    if (bytes <= 0 && MenuOnlyLanguage(language) && SetupLanguage(kLanguageEnglish, size)) {
+    const int base = bytes <= 0 && MenuOnlyLanguage(language) ? BaseLanguage() : language;
+    if (base != language && SetupLanguage(base, size)) {
         fsw::menutext::Setup(language);
         sCurrentLanguage = language;
+        sTableLanguage = base;
         fsw::assets::SetAssetLanguage(LanguageCode(language));
         fsw::sharpfonts::LanguageChanged();
-        MMI::BootLog("SetupLanguage(%d %s): no table; the menus' text over English", language,
-                     LocationGetLanguageName(language));
+        MMI::BootLog("SetupLanguage(%d %s): no table; the menus' text over %s", language,
+                     LocationGetLanguageName(language), LocationGetLanguageName(base));
         return true;
     }
     MMI::BootLog("SetupLanguage(%d %s): cannot load [%s] (the original stops with CDirectStream::FatalError)", language,
                  LocationGetLanguageName(language), CDirectFilePath(game.c_str()).c_str());
     return false;
+}
+
+std::vector<uint8_t> LocationLanguageFont(int language) {
+    std::vector<uint8_t> data;
+    if (const PackEntry* e = PackOf(language); e && !e->pack.font.empty() && ReadInstallFile(e->pack.font, &data)) return data;
+    // LoadAsianFont 0x16bec8: "Language\\Japanese.fon"; the Xbox's "D:\\Language\\Japanese.font"
+    if (language != kLanguageJapanese && language != kLanguageKorean) return data;
+    const std::string path = std::string("d:\\Language\\") + LocationGetLanguageName(language) + (fsw::pc::installed() ? ".font" : ".fon");
+    CDirectFile file(path.c_str(), true);
+    const long size = file.IsOpen() ? file.GetSize() : 0;
+    data.resize(size_t(size));
+    if (file.Read(data.data(), uint32_t(size)) != size) data.clear();
+    return data;
 }
 
 bool LocationSetup() {

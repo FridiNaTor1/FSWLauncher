@@ -44,6 +44,9 @@ bool trimPs2Import(const fs::path& from, const fs::path& into, const std::vector
 // the manifest id of the PS2 release it came from. Empty without an import.
 std::vector<std::string> importedLevels(const fs::path& dest, std::string* sourceManifest = nullptr,
                                         std::string* serial = nullptr);
+// Lowercase archive names required by the import, including the deploy
+// menu shell. Empty for an absent marker or an unknown level.
+std::vector<std::string> importedPaks(const fs::path& dest);
 // Imports Epilogue 3 from the PS2 install `ps2` (plain or packed; it must pass quickCheck and have Epilogue 3) into
 // the PC / Xbox install `dest` (it must pass quickCheck). Replaces an earlier import; an interrupted or failed run
 // leaves no import behind (the marker is removed first and written last).

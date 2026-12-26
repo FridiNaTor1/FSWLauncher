@@ -23,6 +23,7 @@ std::string Encode(const game::MFireOrder& order);
 // the host and applied by both machines on its turn: the human's index in the mission's humans, the activation,
 // carry (1) or rest (0), and each body's world as 12 floats (rows 0..3, three columns). Empty when it does not fit.
 std::string EncodeRagdollPose(uint32_t human, uint32_t activation, bool carry, const std::vector<scene::Mat4>& pose);
+std::string EncodeRifle(uint32_t actor, uint32_t word);
 bool Dispatch(std::string_view bytes);
 }
 

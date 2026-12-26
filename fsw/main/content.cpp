@@ -5,6 +5,8 @@
 #include "game/pc_options.h"
 #include "interface/crc.h"
 
+#include <algorithm>
+#include <cstring>
 #include <iomanip>
 #include <sstream>
 #include <type_traits>

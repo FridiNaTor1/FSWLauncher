@@ -4,13 +4,25 @@
 #include <cstdarg>
 #include <cstdio>
 #include <mutex>
+#include <string>
+
+#include "platform/log_writer.h"
 
 namespace fsw::log {
 namespace {
 std::mutex sMutex;
 std::FILE* sFile = nullptr;
 bool sQuiet = false;
+LogWriter* sWriter = nullptr;  // (stays until the program ends: any thread may still log)
 const auto sStart = std::chrono::steady_clock::now();
+
+void write(const char* text, size_t length) {
+    if (!sQuiet) std::fwrite(text, 1, length, stderr);
+    if (sFile) {
+        std::fwrite(text, 1, length, sFile);
+        std::fflush(sFile);
+    }
+}
 }  // namespace
 
 bool open(const std::filesystem::path& file) {
@@ -28,20 +40,26 @@ bool open(const std::filesystem::path& file) {
 
 void close() {
     std::lock_guard<std::mutex> lock(sMutex);
+    if (sWriter) sWriter->Finish();
     if (sFile) std::fclose(sFile);
     sFile = nullptr;
+}
+
+void inBackground() {
+    std::lock_guard<std::mutex> lock(sMutex);
+    if (!sWriter) sWriter = new LogWriter(write);
 }
 
 void setQuiet(bool quiet) { sQuiet = quiet; }
 
 void line(const char* text) {
     const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - sStart).count();
+    char stamp[32];
+    std::snprintf(stamp, sizeof stamp, "[%8.3f] ", t);
+    const std::string whole = std::string(stamp) + text + '\n';
     std::lock_guard<std::mutex> lock(sMutex);
-    if (!sQuiet) std::fprintf(stderr, "[%8.3f] %s\n", t, text);
-    if (sFile) {
-        std::fprintf(sFile, "[%8.3f] %s\n", t, text);
-        std::fflush(sFile);
-    }
+    if (sWriter) sWriter->Add(whole.data(), whole.size());
+    else write(whole.data(), whole.size());
 }
 
 void print(const char* format, ...) {

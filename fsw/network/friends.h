@@ -59,6 +59,7 @@ struct Parser {
     std::vector<Reply> replies;
     std::vector<Ticket> tickets;
     bool complete = false;
+    unsigned lists = 0;  // how many lists arrived
     bool parse(const std::string& command, const std::vector<std::string>& args);
 };
 }

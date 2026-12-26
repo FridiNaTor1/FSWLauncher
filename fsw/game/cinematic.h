@@ -33,6 +33,7 @@ class CSoundController;
 namespace fsw::game {
 
 class CAISoldier;
+class CAITeam;
 class CHuman;
 class ZeroWorld;
 
@@ -113,6 +114,9 @@ public:
     bool IsDone() const { return done; }
     bool ControlsCamera() const { return m_cameraChanged || cineractive; }
     bool Cineractive() const { return cineractive; }
+    // A scene that has taken the HUD keeps the reactions of the player's teams locked until SetCineractiveMode 0x17e928
+    // opens them at its end
+    bool HoldsReactions(const CAITeam* team) const;
     const CAISoldier* CurrentActor() const { return done ? nullptr : m_actor; }  // +0x14
     uint32_t Current() const { return current; }
     int Block() const { return m_block; }  // +0x34
@@ -125,6 +129,7 @@ public:
         return civilian ? &m_entry->civilianAnimations : &m_entry->animations;
     }
     const CinFile& Table(bool common) const { return common ? m_common : m_level; }
+    void FreeCinFiles() { m_common = {}, m_level = {}; }  // FreeLevel: the level's memory goes
 
     bool cineractive = false;  // +0x50 byte (SetCineractiveMode)
     bool done = true;          // +0x51 bit 0 (the constructor sets it)

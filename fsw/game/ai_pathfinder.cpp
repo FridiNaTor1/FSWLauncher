@@ -7,6 +7,7 @@
 #include <functional>
 #include <limits>
 #include <queue>
+#include <span>
 
 #include "game/ai.h"
 #include "game/ai_cellmap.h"
@@ -26,6 +27,7 @@ struct PathNode {
     const CAICellEdge* edge = nullptr;
     size_t across = kNoNode;
     size_t obstacle = kNoNode;
+    size_t slot = 0, corner = 0;  // its place in the cell's list and in the obstacle's
 };
 
 bool IsOpenPortal(const CAICellEdge& edge, bool blockDoors) {
@@ -35,14 +37,13 @@ bool IsOpenPortal(const CAICellEdge& edge, bool blockDoors) {
 }
 
 bool CanTraverseSegment(CAICellmap& map, const PathNode& from, const PathNode& to, bool blockDoors) {
-    std::vector<CAICell*> traversed;
+    static std::vector<CAICell*> traversed;  // (the decisions run on one thread; kept for its memory)
+    traversed.clear();
     const bool sameCell = from.cell == to.cell;
     if (map.LineCellCollides(from.cell, from.pos, to.pos, nullptr, nullptr, nullptr, false,
                              sameCell ? nullptr : &traversed, nullptr, blockDoors, false))
         return false;
     if (sameCell) return true;
-    if (std::any_of(traversed.begin(), traversed.end(), [](const CAICell* cell) { return cell->IsBlocked(); }))
-        return false;
 
     // The collision query works in X/Z. A clear segment must also reach the
     // destination cell, which can be on a different floor at the same X/Z.
@@ -80,14 +81,20 @@ const CAICellEdge* EdgeSharingVertex(const CAICellEdge& edge, const Vec3& vertex
 
 // A short edge has one node on each side. On a long edge the end nodes
 // leave room for the walls that meet the portal, with a third node between them.
-std::vector<Vec3> PortalNodes(const CAICell& cell, const CAICellEdge& edge, float spacing) {
+struct Portal {
+    Vec3 node[3];
+    unsigned count;
+    const Vec3* begin() const { return node; }
+    const Vec3* end() const { return node + count; }
+};
+Portal PortalNodes(const CAICell& cell, const CAICellEdge& edge, float spacing) {
     const Vec3 middle = (edge.v1 + edge.v2) * 0.5f;
     const Vec3 normal = EdgeNormal(edge);
     const auto placed = [&](Vec3 p) {
         p.y = cell.plane;
         return cell.ContainsPoint(p, false, nullptr) ? p : cell.GetPos();
     };
-    if (Distance(edge.v1, edge.v2) < 3.0f * spacing) return {placed(middle + normal * spacing)};
+    if (Distance(edge.v1, edge.v2) < 3.0f * spacing) return {{placed(middle + normal * spacing)}, 1};
 
     const Vec3 direction = scene::Normalize(edge.v2 - edge.v1);
     const auto endNode = [&](bool atEnd) {
@@ -106,7 +113,7 @@ std::vector<Vec3> PortalNodes(const CAICell& cell, const CAICellEdge& edge, floa
         return placed(vertex + offset);
     };
     const Vec3 first = endNode(false), last = endNode(true);
-    return {first, last, placed((first + last) * 0.5f)};
+    return {{first, last, placed((first + last) * 0.5f)}, 3};
 }
 
 Vec3 ClosestPoint(Vec3 a, Vec3 b, Vec3 p) {
@@ -155,33 +162,50 @@ void Tighten(CAICellmap& map, std::vector<Vec3>& path, bool blockDoors, std::vec
     }
 }
 
+// The original's nodes stay with their cells, and only a dirty cell looks at its neighbours again
+// (UpdateNeighbourVisibility 0x288d90). Here the graph stays as a whole until anything it is made of changes, and
+// remembers which nodes see each other once a search has asked.
 class WalkGraph {
 public:
-    WalkGraph(CAICellmap& map, bool blockDoors) : m_map(map), m_blockDoors(blockDoors), m_cells(map.Cells().size()) {}
-
-    void Build() {
+    static WalkGraph& Get(CAICellmap& map) {
+        static WalkGraph graph;
         const float spacing = CAITuning::Get()->formationLineformationspacing;
-        for (CAICell* cell : m_map.CellList()) {
-            if (cell->IsBlocked()) continue;
+        if (graph.m_map != &map || graph.m_revision != cellmapRevision || graph.m_spacing != spacing) {
+            graph.m_map = &map;
+            graph.m_revision = cellmapRevision;
+            graph.m_spacing = spacing;
+            graph.Build();
+        }
+        return graph;
+    }
+
+private:
+    void Build() {
+        const float spacing = m_spacing;
+        m_nodes.clear();
+        m_obstacles.clear();
+        for (auto& nodes : m_cells) nodes.clear();
+        m_cells.resize(m_map->Cells().size());
+        for (CAICell* cell : m_map->CellList()) {
             for (CAICellEdge* edge : cell->edges) {
                 CAICell* other = edge->other;
-                if (!other || cell->id >= other->id || other->IsBlocked() || !IsOpenPortal(*edge, m_blockDoors))
-                    continue;
+                if (!other || cell->id >= other->id || !IsOpenPortal(*edge, false)) continue;
                 CAICellEdge* twin = other->edges[edge->otherIndex];
-                const auto near = PortalNodes(*cell, *edge, spacing);
-                const auto far = PortalNodes(*other, *twin, spacing);
-                std::vector<size_t> counterparts;
+                const Portal near = PortalNodes(*cell, *edge, spacing);
+                const Portal far = PortalNodes(*other, *twin, spacing);
+                size_t counterparts[3];
+                unsigned count = 0;
                 for (const Vec3& p : far) {
-                    if (other->ContainsPoint(p, true, nullptr)) counterparts.push_back(Add(p, other, twin));
+                    if (other->ContainsPoint(p, true, nullptr)) counterparts[count++] = Add(p, other, twin);
                 }
                 for (const Vec3& p : near) {
                     if (!cell->ContainsPoint(p, true, nullptr)) continue;
                     size_t best = kNoNode;
                     float bestDistance = std::numeric_limits<float>::infinity();
-                    for (size_t candidate : counterparts) {
+                    for (size_t candidate : std::span(counterparts, count)) {
                         if (m_nodes[candidate].across != kNoNode) continue;
                         const float distance = Distance(p, m_nodes[candidate].pos);
-                        if (distance < bestDistance && CanTraverseSegment(m_map, {p, cell}, m_nodes[candidate], m_blockDoors)) {
+                        if (distance < bestDistance && CanTraverseSegment(*m_map, {p, cell}, m_nodes[candidate], false)) {
                             best = candidate;
                             bestDistance = distance;
                         }
@@ -194,7 +218,7 @@ public:
                 }
             }
         }
-        for (const CAIDynamicCell* obstacle : m_map.DynamicCells()) {
+        for (const CAIDynamicCell* obstacle : m_map->DynamicCells()) {
             if (!obstacle->IsActive()) continue;
             // CalcGraphNodes (0x286ce0) calls FindNeighbours (0x288ef0)
             // for both the obstacle and the floor cell at the offset point.
@@ -206,17 +230,49 @@ public:
                 const Vec3 normals = EdgeNormal(*edge) + EdgeNormal(*adjoining);
                 const Vec3 outward = scene::Dot(normals, normals) < 0.04f ? EdgeNormal(*edge) : scene::Normalize(normals);
                 const Vec3 candidate = edge->v1 + outward * 0.5f;
-                CAICell* cell = m_map.GetCell(candidate);
-                if (!cell || cell->IsBlocked()) continue;
+                CAICell* cell = m_map->GetCell(candidate);
+                if (!cell) continue;
                 const size_t node = Add(candidate, cell, edge);
                 m_nodes[node].obstacle = m_obstacles.size() - 1;
+                m_nodes[node].corner = corners.size();
                 corners.push_back(node);
             }
         }
+        // room for every ordered pair of a cell's nodes, then of an obstacle's
+        size_t pairs = 0;
+        m_cellPairs.clear();
+        for (const auto& nodes : m_cells) {
+            m_cellPairs.push_back(pairs);
+            pairs += nodes.size() * nodes.size();
+        }
+        m_obstaclePairs.clear();
+        for (const auto& corners : m_obstacles) {
+            m_obstaclePairs.push_back(pairs);
+            pairs += corners.size() * corners.size();
+        }
+        m_sees.assign(pairs, Unknown);
     }
 
+    // CanTraverseSegment between two nodes of a list, answered once.
+    bool Sees(size_t from, size_t to, size_t pair) const {
+        uint8_t& known = m_sees[pair];
+        if (known == Unknown) known = CanTraverseSegment(*m_map, m_nodes[from], m_nodes[to], false) ? Yes : No;
+        return known == Yes;
+    }
+    // ... `to` at `index` of the list of `from`'s cell / obstacle
+    bool SeesInCell(size_t from, size_t to, size_t index) const {
+        const PathNode& node = m_nodes[from];
+        const size_t cell = size_t(node.cell->id);
+        return Sees(from, to, m_cellPairs[cell] + node.slot * m_cells[cell].size() + index);
+    }
+    bool SeesCorner(size_t from, size_t to, size_t index) const {
+        const PathNode& node = m_nodes[from];
+        return Sees(from, to, m_obstaclePairs[node.obstacle] + node.corner * m_obstacles[node.obstacle].size() + index);
+    }
+
+public:
     bool Search(const Vec3& from, CAICell* startCell, const Vec3& to, CAICell* endCell,
-                bool allowIndoorChange, std::vector<Vec3>* result) {
+                bool allowIndoorChange, bool squad, std::vector<Vec3>* result) {
         // Pathfind 0x28ce14..0x28ce2c selects one node at each end.
         // Search 0x49e3c0 starts at the destination and works back.
         const size_t end = ChooseNodeByCell(from, startCell, to);
@@ -251,8 +307,10 @@ public:
             if (current.travelled > costs[current.node]) continue;
             const PathNode& node = m_nodes[current.node];
             const auto visit = [&](size_t next) {
-                // NodeToNodeValid 0x28c560 compares the owning edges only
-                // when both exist. FindPath 0x261728 passes action bit 3.
+                // UpdateNeighbourVisibility 0x288d90 marks the links of a cell a script has blocked, and NodeToNodeValid
+                // 0x28c560 closes them to the player's teams alone: the enemies inside still come out.
+                if (squad && (node.cell->IsBlocked() || m_nodes[next].cell->IsBlocked())) return;
+                // It compares the owning edges only when both exist. FindPath 0x261728 passes action bit 3.
                 const auto* edge = m_nodes[next].edge;
                 if (!allowIndoorChange && node.edge && edge && node.edge->IsIndoor() != edge->IsIndoor()) return;
                 const float cost = current.travelled + Distance(node.pos, m_nodes[next].pos);
@@ -265,14 +323,13 @@ public:
             // BuildNeighbours 0x28b1b8 adds the link across the portal in its first pass and the visible nodes of
             // the same cell in its second, so the across link is the last one visited.
             if (node.obstacle != kNoNode) {
-                for (size_t next : m_obstacles[node.obstacle]) {
-                    if (node.cell != m_nodes[next].cell && CanTraverseSegment(m_map, node, m_nodes[next], m_blockDoors))
-                        visit(next);
-                }
+                const auto& corners = m_obstacles[node.obstacle];
+                for (size_t i = 0; i < corners.size(); ++i)
+                    if (node.cell != m_nodes[corners[i]].cell && SeesCorner(current.node, corners[i], i)) visit(corners[i]);
             }
-            for (size_t next : m_cells[size_t(node.cell->id)]) {
-                if (next != current.node && CanTraverseSegment(m_map, node, m_nodes[next], m_blockDoors)) visit(next);
-            }
+            const auto& local = m_cells[size_t(node.cell->id)];
+            for (size_t i = 0; i < local.size(); ++i)
+                if (local[i] != current.node && SeesInCell(current.node, local[i], i)) visit(local[i]);
             if (node.across != kNoNode) visit(node.across);
         }
         if (start != end && previous[end] == kNoNode) return false;
@@ -289,14 +346,14 @@ private:
     bool HaveUnblockedNeighbour(size_t id) const {
         const auto& node = m_nodes[id];
         if (node.across != kNoNode) return true;
-        const auto visible = [&](size_t other) {
-            return other != id && CanTraverseSegment(m_map, node, m_nodes[other], m_blockDoors);
-        };
         const auto& local = m_cells[size_t(node.cell->id)];
-        if (std::any_of(local.begin(), local.end(), visible)) return true;
+        for (size_t i = 0; i < local.size(); ++i)
+            if (local[i] != id && SeesInCell(id, local[i], i)) return true;
         if (node.obstacle == kNoNode) return false;
         const auto& corners = m_obstacles[node.obstacle];
-        return std::any_of(corners.begin(), corners.end(), visible);
+        for (size_t i = 0; i < corners.size(); ++i)
+            if (corners[i] != id && SeesCorner(id, corners[i], i)) return true;
+        return false;
     }
 
     // ChooseNodeByCell 0x28c6a8 ranks visible nodes by squared distance
@@ -308,8 +365,8 @@ private:
         for (auto it = nodes.rbegin(); it != nodes.rend(); ++it) {
             const auto& pos = m_nodes[*it].pos;
             if (!HaveUnblockedNeighbour(*it) ||
-                m_map.LineCellCollides(cell, from, pos, nullptr, nullptr, nullptr, false,
-                                       nullptr, nullptr, true, false)) continue;
+                m_map->LineCellCollides(cell, from, pos, nullptr, nullptr, nullptr, false,
+                                        nullptr, nullptr, true, false)) continue;
             const Vec3 delta = pos - ClosestPoint(from, to, pos);
             const float distance = scene::Dot(delta, delta);
             if (distance < bestDistance) {
@@ -322,16 +379,24 @@ private:
 
     size_t Add(const Vec3& p, CAICell* cell, const CAICellEdge* edge = nullptr) {
         const size_t id = m_nodes.size();
+        auto& nodes = m_cells[size_t(cell->id)];
         m_nodes.push_back({p, cell, edge});
-        m_cells[size_t(cell->id)].push_back(id);
+        m_nodes.back().slot = nodes.size();
+        nodes.push_back(id);
         return id;
     }
 
-    CAICellmap& m_map;
-    bool m_blockDoors;
+    // what it was built from
+    CAICellmap* m_map = nullptr;
+    uint32_t m_revision = 0;
+    float m_spacing = 0;
+
     std::vector<PathNode> m_nodes;
     std::vector<std::vector<size_t>> m_obstacles;
     std::vector<std::vector<size_t>> m_cells;
+    enum : uint8_t { Unknown, No, Yes };
+    std::vector<size_t> m_cellPairs, m_obstaclePairs;  // where a list's pairs start in m_sees
+    mutable std::vector<uint8_t> m_sees;
 };
 }  // namespace
 
@@ -539,7 +604,7 @@ bool Pathfind(const Vec3& from, const Vec3& to, CAISoldier* soldier, bool trySho
     CAICell* start = map.GetCell(from);
     CAICell* end = map.GetCell(to);
     out->clear();
-    if (!start || !end || start->IsBlocked() || end->IsBlocked()) return false;
+    if (!start || !end) return false;
     const bool blockDoors = soldier && soldier->team;
     // CanShort (0x28bea8) checks IsIndoor on both endpoint cells.
     if (tryShort && start->IsIndoor() == end->IsIndoor() && std::fabs(to.y - from.y) <= 2.0f &&
@@ -548,9 +613,8 @@ bool Pathfind(const Vec3& from, const Vec3& to, CAISoldier* soldier, bool trySho
         out->push_back(to);
         return true;
     }
-    WalkGraph graph(map, blockDoors);
-    graph.Build();
-    if (!graph.Search(from, start, to, end, !soldier || allowIndoorChange, out)) return false;
+    if (!WalkGraph::Get(map).Search(from, start, to, end, !soldier || allowIndoorChange,
+                                    blockDoors && soldier->side == 0, out)) return false;
     Tighten(map, *out, blockDoors);
     return true;
 }

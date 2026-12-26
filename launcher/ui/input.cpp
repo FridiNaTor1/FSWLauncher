@@ -11,6 +11,7 @@
 
 #include "assets.h"
 #include "embedded_gamecontrollerdb.h"
+#include "platform.h"
 #include "platform/steam_gamepad.h"
 #include "theme.h"
 
@@ -23,7 +24,8 @@ GLFWscrollfun g_prevScroll = nullptr;
 double g_lastCursorX = -1, g_lastCursorY = -1;
 
 void onKey(GLFWwindow* w, int key, int scancode, int action, int mods) {
-    if (action != GLFW_RELEASE) Input::instance().noteKeyboard();
+    // (a phone's Back is no keyboard)
+    if (action != GLFW_RELEASE && !(platform::phone && key == GLFW_KEY_ESCAPE)) Input::instance().noteKeyboard();
     if (g_prevKey) g_prevKey(w, key, scancode, action, mods);
 }
 void onCursor(GLFWwindow* w, double x, double y) {

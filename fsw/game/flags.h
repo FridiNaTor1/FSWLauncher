@@ -17,7 +17,8 @@ class CFlagManager {
 public:
     void CreateFlag(ZeroWorld& world, const LevelFlag& record);
     void Update(ZeroWorld& world, float dt);
-    void UpdateVisibility(const scene::Scene& sc);
+    // `test`: the view was not culled (an undrawn tick), so test the flags' objects here
+    void UpdateVisibility(scene::Scene& sc, bool test = false);
     std::size_t Count() const { return flags.size(); }
     int Node(std::size_t i) const { return flags.at(i).node; }
 

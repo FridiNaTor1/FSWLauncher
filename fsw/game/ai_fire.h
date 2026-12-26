@@ -49,6 +49,7 @@ public:
     bool CastTargetRays(scene::Vec3* points, scene::Vec3* dir, bool clampY);  // 0x270fa8
     void AssignTargetPoints(const scene::Vec3& dir, const scene::Vec3* points, int* out) const;  // 0x2714b8
     int ChooseMovePosture(const scene::Vec3& feet) const;  // 0x272264
+    void LogAttacksInFrustum();     // 0x272db0
     void LogFriendliesInFrustum();  // LogAttacksInFrustum 0x272db0's second loop
     bool IsSuppress() const { return (bits >> 2) & 1; }
 
@@ -161,7 +162,7 @@ public:
     bool Update(float dt) override;
     void Finish(bool cancelled) override;
 
-    enum Phase { Approach, Moving, Down, BeginRaise, Raise, BeginDuck = 6, Duck, BeginWatch, Watch };
+    enum Phase { Approach, Moving, Down, BeginRaise, Raise, Recover, BeginDuck, Duck, BeginWatch, Watch };
     Phase phase = Approach;
     int waitUpdates = 0;  // +0x28, independent of the elapsed-time delay
     CornerFirePosition position{};
@@ -173,7 +174,9 @@ public:
     scene::Vec3 cornerVertex{};  // +0x74 (y 0)
     bool targetShift = false;    // +0xec bit 12 (with bit 2): stood idle at the origin once
     float delay = 0, window = 0;
-    uint32_t sync = 0;
+    uint32_t round = 0;                    // +0xd0 (the rules manager's round last seen: NextRound)
+    const CAISoldier* lastActor = nullptr;  // +0x54 (the contact's actor last chosen: a soldier or a vehicle)
+    const CVehicle* lastVehicle = nullptr;
     bool left = false, ready = false, suppressed = false;
 };
 
@@ -212,7 +215,7 @@ private:
     bool inPosition = false;      // +0x6c bit 0
     uint32_t sync = 0;
     float decay = 0, refire = 0;
-    bool hadSight = false, suppressed = false;
+    bool decayArmed = false, suppressed = false;
     bool hasItem = false;  // +0x6c bit 7
     uint32_t item = 0;     // +0x60
     int shots = -1;        // +0x64

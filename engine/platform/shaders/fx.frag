@@ -1,20 +1,23 @@
 #version 450
+#include "views.glsl"
 // One full-screen effect pass (render/fs_effects.h FxPass) on 8-bit GS values: the texture function or one of the
 // FSBLUR tricks, the alpha test, the GS blend's product folded in where the blend is "Cs x FIX (+ Cd)" so that it
 // truncates as the GS does, then the output: render targets keep the whole alpha as A / 255, frame passes write
 // the frame's two attachments like gs.frag (min(A, 0x80) / 0x80 and A / 255).
 layout(location = 0) in vec2 vUV;
-layout(set = 0, binding = 0) uniform sampler2D uColour;  // the source's colour
-layout(set = 0, binding = 1) uniform sampler2D uAlpha;   // the source's alpha: the frame's alpha attachment (.r) or
-                                                         // the render target itself (.a)
+layout(set = 0, binding = 0) uniform SOURCE uColour;  // the source's colour
+layout(set = 0, binding = 1) uniform SOURCE uAlpha;   // the source's alpha: the frame's alpha attachment (.r) or
+                                                      // the render target itself (.a)
 #ifdef FSW_MS_DEPTH
 // MSAA (vk_gs fx_ms.frag): the frame's depth is multisampled; its sample 0 stands for the pixel (a sample-zero
 // depth resolve)
 layout(set = 0, binding = 2) uniform sampler2DMS uDepth;
 #define DEPTH_SIZE textureSize(uDepth)
+#define DEPTH(p) texelFetch(uDepth, p, 0).r
 #else
-layout(set = 0, binding = 2) uniform sampler2D uDepth;   // the frame's depth (DepthAlpha)
-#define DEPTH_SIZE textureSize(uDepth, 0)
+layout(set = 0, binding = 2) uniform SOURCE uDepth;   // the frame's depth (DepthAlpha)
+#define DEPTH_SIZE SIZE(uDepth)
+#define DEPTH(p) TEXEL(uDepth, p).r
 #endif
 layout(push_constant) uniform PC {
     vec4 colour;
@@ -44,10 +47,10 @@ bool alphaTest(float a) {
 
 // A source texel as 8-bit values: the frame's colour with its alpha attachment, or a render target
 vec4 fetch(ivec2 p) {
-    ivec2 hi = textureSize(uColour, 0) - 1;
+    ivec2 hi = SIZE(uColour) - 1;
     p = clamp(p, ivec2(0), hi);
-    vec4 t = texelFetch(uColour, p, 0);
-    t.a = (pc.mode.y & F_FRAME_SOURCE) != 0 ? texelFetch(uAlpha, p, 0).r : t.a;
+    vec4 t = TEXEL(uColour, p);
+    t.a = (pc.mode.y & F_FRAME_SOURCE) != 0 ? TEXEL(uAlpha, p).r : t.a;
     return floor(t * 255.0 + 0.5);
 }
 
@@ -60,7 +63,7 @@ float fovClut(float a) {
 // The GS's texture sampling (TEX1 MMAG / MMIN): nearest, or bilinear on the coordinate truncated to 1/16 texel with
 // 4-bit weights, the sum truncated; `clut` puts each texel's alpha through the FOV CLUT first
 vec4 gsSample(vec2 uv, bool clut) {
-    vec2 p = uv * vec2(textureSize(uColour, 0));
+    vec2 p = uv * vec2(SIZE(uColour));
     if ((pc.mode.y & F_LINEAR) == 0) {
         vec4 t = fetch(ivec2(floor(p + 1.0 / 1024.0)));
         if (clut) t.a = fovClut(t.a);
@@ -84,7 +87,7 @@ vec4 gsSample(vec2 uv, bool clut) {
 // The frame's Z inverted (ZBufferInvert: 0xffffff - z) as three bytes
 vec3 invZBytes(ivec2 p) {
     p = clamp(p, ivec2(0), DEPTH_SIZE - 1);
-    float d = texelFetch(uDepth, p, 0).r;
+    float d = DEPTH(p);
     uint z = 0xffffffu - uint(min(floor(max(d, 0.0) * 16777216.0), 16777215.0));
     return vec3(float(z & 0xffu), float((z >> 8) & 0xffu), float(z >> 16));
 }
@@ -94,12 +97,12 @@ void main() {
     int mode = pc.mode.x;
     bool tcc = (pc.mode.y & F_TCC) != 0;
     if (mode == M_DEPTH_COLOUR) {
-        float d = texelFetch(uDepth, ivec2(gl_FragCoord.xy), 0).r;
+        float d = DEPTH(ivec2(gl_FragCoord.xy));
         uint z = uint(min(floor(max(d, 0.0) * 16777216.0), 16777215.0));
         c = vec4(float(z & 0xffu), float((z >> 8) & 0xffu), float(z >> 16), 128.0);
     } else if (mode == M_DEPTH_ALPHA) {
         // the Z buffer's bits 9..15 into alpha bits 1..7 (bit 0 left out: nothing reads it, render/fs_effects.h)
-        float d = texelFetch(uDepth, ivec2(gl_FragCoord.xy), 0).r;
+        float d = DEPTH(ivec2(gl_FragCoord.xy));
         uint z = uint(min(floor(max(d, 0.0) * 16777216.0), 16777215.0));
         c = vec4(0.0, 0.0, 0.0, float((z >> 8) & 0xfeu));
     } else if (mode == M_DEPTH_THRESHOLD) {
@@ -125,7 +128,7 @@ void main() {
     } else if (mode == M_ALPHA_CLUT) {
         // each texel's alpha through the CLUT, then filtered; the colour stays the target pixel's own
         c.a = gsSample(vUV, true).a;
-        c.rgb = floor(texelFetch(uColour, clamp(ivec2(gl_FragCoord.xy), ivec2(0), textureSize(uColour, 0) - 1), 0).rgb * 255.0 + 0.5);
+        c.rgb = floor(TEXEL(uColour, clamp(ivec2(gl_FragCoord.xy), ivec2(0), SIZE(uColour) - 1)).rgb * 255.0 + 0.5);
     } else if (mode != M_COLOUR) {
         vec4 t = gsSample(vUV, false);
         if (mode == M_DECAL) {

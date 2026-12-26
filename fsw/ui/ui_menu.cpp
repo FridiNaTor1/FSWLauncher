@@ -1,4 +1,6 @@
+#include "platform/xr_menu.h"
 // CUIMenu, CUIMenuManagerImplement, CUIInputManagerImp, CUIDataRegister and the control prototypes (see ui_menu.h).
+#include "ui/our_art.h"
 #include "ui/ui_menu.h"
 #include "ui/live_menu.h"
 #include "ui/multiplayer.h"
@@ -556,7 +558,7 @@ void CUIMenu::RenderButtonLegend() {
         focusArt.Load("SHELL_Launch_Button_Selected.tga");
     }
     const FontRef font = FontSysGetFont(CalcStrCRC("OCRAEXT14"));
-    const bool keyboard = !ui::kbm::TouchMenus();
+    const bool keyboard = !ui::kbm::TouchMenus() && !fsw::stereo::enabled;
     const float px = ui::ConvertPixelWidth(1), py = ui::ConvertPixelHeight(1);
     for (int i = 0; i < 6; ++i) {
         float x, y, w, h;
@@ -590,6 +592,11 @@ void CUIMenu::RenderButtonLegend() {
         }
         const char16_t* s = ui::ShellString(LegendLabel(i));
         if (!font.font || !s) continue;
+        std::u16string controller;
+        if (fsw::stereo::enabled && !fsw::xr::handMenu) {
+            controller=std::u16string(ui::kbm::VrLegend(i))+u"   "+s;
+            s=controller.c_str();
+        }
         size_t n = 0;
         while (s[n]) ++n;
         // centred; a label wider than the button is drawn narrower
@@ -699,11 +706,16 @@ bool IsSurface(const std::string& name, const char* want) {
 bool IsShellBackground(const std::string& name) { return IsSurface(name, "SHELL_BACKGROUND"); }
 }  // namespace
 
-bool IsPopupOverlayImage(const CUIImageControl& image) {
-    if (!IsSurface(image.icon.name, "SHELL_POPUP_BG") || !image.icon.HasImage()) return false;
+static bool FillsFrame(const CUIImageControl& image) {
     float l, t, r, b;
     image.icon.Rect(&l, &t, &r, &b);
     return l <= 0.5f && t <= 0.5f && r >= ui::kScreenW - 0.5f && b >= ui::kScreenH - 0.5f;
+}
+bool IsPopupOverlayImage(const CUIImageControl& image) {
+    return IsSurface(image.icon.name, "SHELL_POPUP_BG") && image.icon.HasImage() && FillsFrame(image);
+}
+bool IsWideBackdrop(const CUIImageControl& image) {
+    return ui::HasWidePicture(image.icon.Surface(), image.icon.name.c_str()) && FillsFrame(image);
 }
 
 namespace {
@@ -1086,6 +1098,7 @@ void CUIMenuManager::Submit() {
         std::shared_ptr<CUIMenu> m = m_menus[i];
         if (m && m_active[i]) m->Render();
     }
+    ui::kbm::DrawMenuRay();
     // (StatusRender: the online status line; FmvSubtitleRender: subtitles of the in-game movies)
 }
 
@@ -1096,6 +1109,19 @@ bool CUIMenuManager::PopupOverlayShown() const {
         for (const auto& [crc, c] : m->controls) {
             const auto* image = dynamic_cast<const CUIImageControl*>(c.get());
             if (image && !image->HiddenOrBlinkOff() && IsPopupOverlayImage(*image)) return true;
+        }
+    }
+    return false;
+}
+
+bool CUIMenuManager::WideBackdropShown() const {
+    for (int i = 0; i <= m_index && i < kStack; ++i) {
+        const CUIMenu* m = m_menus[i].get();
+        if (!m || m->hidden) continue;
+        if (ui::HasWidePicture(m->bitmap.Surface(), m->bitmap.name.c_str())) return true;
+        for (const auto& [crc, c] : m->controls) {
+            const auto* image = dynamic_cast<const CUIImageControl*>(c.get());
+            if (image && !image->HiddenOrBlinkOff() && IsWideBackdrop(*image)) return true;
         }
     }
     return false;
@@ -1177,6 +1203,7 @@ int g_PauseBackground = 0;
 
 void CUIMenuManager::ResetForLevel() {
     ClearMenuStack();
+    if (m_nestedFrames == 0) CollectGarbage();  // (a mission draws no menu afterwards that would do it)
     m_flags = 0;
     processGameOnce = false;
     m_savedInputEnable = true;
@@ -1262,6 +1289,13 @@ void CUIInputManager::UpdateDigital(bool mapZoomActive) {
         m_state[i] = d;
         SendMessage(d ? kDigital[i].press : kDigital[i].release, mapZoomActive);
     }
+}
+
+bool CUIInputManager::Held(int msg) const {
+    for (int i = 0; i < kNumDigital; ++i)
+        if (kDigital[i].press == msg && m_state[i]) return true;
+    return (msg == kMsgUp || msg == kMsgDown) ? m_stickY == (msg == kMsgUp ? 1 : -1)
+                                              : m_stickX == (msg == kMsgRight ? 1 : -1);
 }
 
 void CUIInputManager::Update(float, bool mapZoomActive) {

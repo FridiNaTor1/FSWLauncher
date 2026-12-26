@@ -3,16 +3,20 @@
 // layer textures against the PS2 importer's register path), and the native mesh path (PS2 import of a synthetic
 // record + scene/mesh_shading.h) against the original's programs (test reference: VIF1 + vu1u / vu1dualfsw /
 // vu1lightmapfsw) for every program, lighting setup, colour combine, fog and cull mode.
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <optional>
+#include <random>
 #include <vector>
 
 #include "import/ps2/gs_state.h"
 #include "platform/gxm_rigid.h"
 #include "render/display_list.h"
 #include "render/mesh_batch.h"
+#include "scene/rigid_layout.h"
 #include "render/mesh_indices.h"
 #include "render/workers.h"
 #include "render/frame_layout.h"
@@ -539,6 +543,68 @@ static void PictureEffects() {
     frame();
     CHECK(beforeEffects == 2 && effects.size() == 2 && effects[0].effect == FsEffect::Bloom &&
           effects[1].effect == FsEffect::Blur);
+
+    // The PC's bloom knows the sky by the picture's alpha: smoke in front of it leaves that alone. The fog of war's marks
+    // are alpha and nothing else.
+    const auto draw = [](DisplayList& draws, uint8_t mask) {
+        DrawState s = Display::defaults();
+        s.colourMask = mask;
+        const Vertex v[3]{};
+        draws.add(s, PrimType::Triangles, v, 3);
+    };
+    sc.drawEffects = [&](DisplayList& draws, RenderStats*) { draw(draws, 15), draw(draws, 8); };
+    sc.preSubmit = [&] { sc.SubmitCallback(6, 0, [&](DisplayList& draws, RenderStats*) { draw(draws, 15); }); };
+    for (const bool ps2 : {false, true}) {
+        sc.ps2Picture = ps2;
+        frame();
+        std::vector<int> masks;
+        for (const auto& d : list.draws())
+            if (d.kind == DrawKind::Vertices) masks.push_back(d.state.colourMask);
+        CHECK(masks == (ps2 ? std::vector{15, 8, 15} : std::vector{7, 8, 7}));
+    }
+}
+
+// The PC's own particle programs (VSH_Particles, PSH_Particles): 2^-(.3 x density x depth) of the colour stays in the fog,
+// that + .1 of the alpha, and there is no alpha test
+static void PcParticles() {
+    using namespace fsw::render;
+    Scene sc;
+    MaterialDesc desc{};
+    desc.type = 5;
+    desc.b5c = 0x34;
+    desc.colour = 0xffffffff;
+    sc.materials.resize(1);
+    sc.materials[0].m = CreateMaterial(desc);
+    sc.materials[0].m.states.v[RS_FOG] = 1;
+    sc.fog.density = .015f;
+    sc.fog.linear[1] = 1;
+    sc.fog.viewportFog = true;
+    ZeroCameraView camera;
+    camera.proj.m[2][0] = 1.2f;
+    for (auto& row : camera.view.m) std::swap(row[0], row[2]);
+    sc.SetCamera(camera);
+    std::vector<ImmediateVertex> v;
+    for (const float depth : {100.f, 0.f, 400.f, -5.f})
+        for (int i = 0; i < 4; ++i) v.push_back({{float(i & 1), float(i >> 1), depth}, depth < 0 ? 0xffffffffu : 0xc8ffffffu});
+    const auto draw = [&](bool particle, bool ps2) {
+        sc.materials[0].particle = particle, sc.ps2Picture = ps2;
+        DisplayList list;
+        sc.RenderQuadList(0, v.data(), v.size(), list, nullptr);
+        CHECK(list.draws().size() == 1 && list.vertices().size() == 24);
+        return list;
+    };
+    const DisplayList pc = draw(true, false);
+    CHECK(pc.draws()[0].state.alphaTest == CompareOp::Greater && !pc.draws()[0].state.alphaRef);
+    const int expected[4][2] = {{186, 83}, {255, 110}, {73, 38}, {255, 128}};  // fog, alpha
+    for (size_t i = 0; i < pc.vertices().size(); ++i)
+        CHECK(pc.vertices()[i].fog == expected[i / 6][0] && pc.vertices()[i].a == expected[i / 6][1]);
+    // Everything else, and the PS2's picture: as before
+    const DisplayList other = draw(false, false), ps2 = draw(true, true);
+    CHECK(other.draws()[0].state == ps2.draws()[0].state && ps2.draws()[0].state.alphaRef);
+    for (size_t i = 0; i < 24; ++i) {
+        const auto &a = other.vertices()[i], &b = ps2.vertices()[i];
+        CHECK(a.fog == b.fog && a.a == b.a && a.a == (i < 18 ? 100 : 128));
+    }
 }
 
 static void ImmediatePolygons() {
@@ -589,6 +655,64 @@ static void ImmediatePolygons() {
                 if (count < points.size()) CHECK(a.fog == 0xff);
             }
         }
+    }
+}
+
+// A car's window panes are projected on the CPU, all of them from one mesh: in a picture between two ticks each is where its
+// car is then, seen through that picture's camera. So are the splinters of a broken one, a dynamic submission.
+static void PanesBetweenTicks() {
+    using namespace fsw::render;
+    Scene sc;
+    sc.shadows = sc.cull = sc.bloomEnabled = false;
+    MaterialDesc desc{};
+    desc.type = 5;
+    desc.b5c = 1;
+    sc.materials.resize(1);
+    sc.materials[0].m = CreateMaterial(desc);
+    auto pane = std::make_shared<XBoxMesh>();
+    pane->vertices.resize(4);
+    pane->vertices[1].pos = {0, 1, 0}, pane->vertices[2].pos = {1, 0, 0}, pane->vertices[3].pos = {1, 1, 0};
+    pane->indices = {0, 1, 2, 2, 1, 3};
+    sc.meshes.resize(1);
+    auto& p = sc.meshes[0].prims.emplace_back();
+    p.material = 0, p.kind = PrimitiveKind::Immediate, p.xbox = pane;
+    sc.nodes.resize(3);
+    for (Node& n : sc.nodes) n.mesh = 0;
+    sc.AddObject(0), sc.AddObject(1);
+    const uint32_t splinters = newThing();
+    const auto tick = [&](DisplayList& list, float t) {
+        ZeroCameraView camera;
+        camera.proj.m[2][0] = 1.2f;
+        for (auto& row : camera.view.m) std::swap(row[0], row[2]);
+        camera.view.m[3][0] = .25f * t;
+        sc.SetCamera(camera);
+        const Vec3 places[] = {{-3 + .5f * t, 0, 10}, {t, 1 - .75f * t, 14 + t}, {2, 3 - 2 * t, 20}};
+        for (int i = 0; i < 3; ++i) {
+            Mat4 at;
+            at.m[3][0] = places[i].x, at.m[3][1] = places[i].y, at.m[3][2] = places[i].z;
+            sc.SetLocal(i, at);
+        }
+        sc.preSubmit = [&] { sc.SubmitDynamic(2, sc.World(2), 0xffffffffu, 0, splinters); };
+        sc.Render(list, {}, nullptr);
+    };
+    const auto byDistance = [](std::vector<Vertex> v) {  // (they may be drawn in another order in each tick)
+        using Pane = std::array<Vertex, 6>;
+        std::vector<Pane> panes(v.size() / 6);
+        for (size_t i = 0; i < panes.size(); ++i) std::copy_n(v.begin() + ptrdiff_t(i * 6), 6, panes[i].begin());
+        std::ranges::sort(panes, {}, [](const Pane& p) { return p[0].w; });
+        for (size_t i = 0; i < panes.size(); ++i) std::ranges::copy(panes[i], v.begin() + ptrdiff_t(i * 6));
+        return v;
+    };
+    DisplayList before, middle, now;
+    tick(before, 0), tick(middle, .5f), tick(now, 1);
+    CHECK(now.vertices().size() == 18 && middle.vertices().size() == 18 && before.vertices().size() == 18);
+    for (const float f : {0.f, .5f, 1.f}) {
+        auto seen = now.vertices();
+        now.writePose(nullptr, nullptr, &before, f, seen.data());
+        seen = byDistance(seen);
+        const auto want = byDistance((f == 0 ? before : f == 1 ? now : middle).vertices());
+        for (size_t i = 0; i < seen.size() && i < want.size(); ++i)
+            CHECK(near(seen[i].x, want[i].x, 1e-4f) && near(seen[i].y, want[i].y, 1e-4f) && near(seen[i].w, want[i].w, 1e-5f));
     }
 }
 
@@ -749,47 +873,18 @@ static void RigidVisibility() {
     m.m[3][2] = -2.5f;
     sc.SetLocal(0, m);
     CHECK(count(1) == 1);  // straddling the edge
-    // Inside a draw occluder. The root remains visible and consumes
-    // its single-use light override even when no draw is submitted.
-    auto& hidden = sc.drawOccluders.emplace_back();
-    hidden.planes[0] = {{-1, 0, 0}, -5};
-    hidden.count = 1;
-    sc.SetPrimitiveLight(0, 0, 4);
-    CHECK(count(1) == 0 && p.lighting == 1);
-    // A pending light forces the ordered walk. Split the subsequent
-    // tests across both halves, keeping callbacks and visible roots.
-    const bool savedParallel = parallelDrawOcclusion;
-    parallelDrawOcclusion = true;
+    // The first of several nodes with this mesh takes the pending light, drawn or not. Callbacks and visible roots stay.
     int callbacks = 0;
     sc.preSubmit = [&] { sc.SubmitCallback(0, 0, [&](DisplayList&, RenderStats*) { ++callbacks; }); };
     for (int i = 0; i < 4; ++i) sc.AddObject(0);
     sc.SetPrimitiveLight(0, 0, 4);
-    CHECK(count(1) == 1 && p.lighting == 1 && callbacks == 1);
-    hidden.planes[0].distance = -20;
-    sc.SetPrimitiveLight(0, 0, 4);
-    CHECK(count(1) == 6 && p.lighting == 1 && callbacks == 2);
-    hidden.planes[0].distance = -5;
-    sc.objects.resize(1);
-    sc.preSubmit = {};
-    parallelDrawOcclusion = savedParallel;
-    for (int sorted : {4, 6, 7, 8}) {
-        sc.materials[0].m.bucket = sorted;
-        CHECK(count(1) == 1);
-    }
-    sc.materials[0].m.bucket = 0;
-    p.descFlags = 1;
-    CHECK(count(1) == 1);
-    p.descFlags = 0;
-    sc.meshes[0].flags = 1;
-    CHECK(count(1) == 1);
-    sc.meshes[0].flags = 0;
-    geo->dynamic = true;
-    CHECK(count(1) == 1);
-    geo->dynamic = false;
-    sc.drawOccluders.clear();
-    CHECK(count(1) == 1);
+    CHECK(count(1) == 6 && p.lighting == 1 && callbacks == 1);
     m.m[3][2] = 0;
     sc.SetLocal(0, m);
+    sc.SetPrimitiveLight(0, 0, 4);
+    CHECK(count(1) == 1 && p.lighting == 1 && callbacks == 2);
+    sc.objects.resize(1);
+    sc.preSubmit = {};
     sc.meshes[0].flags = 1;
     CHECK(count(1) == 1);  // extrusion may reach into the view
     sc.meshes[0].flags = 0;
@@ -835,6 +930,282 @@ static void RigidVisibility() {
 
 // All bands share both the leaf and its dirty parent. Visibility must be
 // final before lighting, including while a previous submission owns lane 1.
+// Meshes behind a wall of the level are not drawn (scene/occlusion.h), on the caller and from a frozen view, as long as the
+// wall is there and solid. A lit one stays when an unlit mesh takes over its lights.
+static void HiddenMeshes() {
+    using namespace fsw::render;
+    const bool saved = occlusionBuffer;
+    for (bool deferred : {false, true}) {
+        Scene sc;
+        ZeroCameraView camera;
+        camera.proj.m[0][0] = 0;
+        camera.proj.m[2][0] = camera.proj.m[1][1] = 1;
+        sc.SetCamera(camera);
+        sc.bloomEnabled = sc.shadows = false;
+        sc.deferWorldFrom = deferred ? 1 : -1;
+        sc.materials.resize(2);
+        for (auto& m : sc.materials) {
+            m.m.bucket = 0;
+            m.m.states.v[RS_CULL] = 1;
+            m.m.states.v[RS_ZENABLE] = m.m.states.v[RS_ZWRITE] = 1;
+            m.m.states.v[RS_ZFUNC] = 4;
+        }
+        sc.materials[1].m.b5c = 1;
+        XbSetupDesc shaders;
+        shaders.b5c = 1, shaders.textured = true, shaders.bucket = 0;
+        sc.materials[1].m.shaders = SetupXbShaders(shaders);
+        auto mesh = [&](int material, float y, float z) {
+            auto geo = std::make_shared<MeshGeometry>();
+            for (int i = 0; i < 4; ++i) {
+                auto& v = geo->vertices.emplace_back();
+                v.pos[1] = i & 1 ? y : -y;
+                v.pos[2] = i & 2 ? z : -z;
+            }
+            geo->indices = {0, 1, 3, 0, 3, 2};
+            geo->runs = {{0, 6, true}};
+            auto colours = std::make_shared<MeshColours>();
+            colours->rgba.resize(4);
+            auto& p = sc.meshes.emplace_back().prims.emplace_back();
+            p.material = material;
+            p.kind = PrimitiveKind::Static;
+            p.geometry = geo;
+            p.colours = colours;
+            return int(sc.meshes.size()) - 1;
+        };
+        const int wall = mesh(1, 3, 4), lit = mesh(1, .5f, .5f), unlit = mesh(0, .5f, .5f);
+        auto add = [&](int m, float x, float z) {
+            auto& n = sc.nodes.emplace_back();
+            n.mesh = m;
+            n.dims[0] = n.dims[1] = n.dims[2] = 8;
+            n.local.m[3][0] = x;
+            n.local.m[3][2] = z;
+            return sc.AddObject(int(sc.nodes.size()) - 1);
+        };
+        add(wall, 10, 0), add(lit, 15, 0), add(lit, 15, 9), add(lit, 16, 1);
+        auto drawn = [&] {
+            DisplayList list;
+            RenderStats st;
+            sc.Render(list, {}, &st);
+            CHECK(list.hasWorld() == deferred);
+            list.finishWorld();
+            size_t indices = 0;
+            for (const auto& d : list.draws())
+                if (d.kind == DrawKind::Mesh) indices += d.mesh.indexCount;
+            return indices / 6;
+        };
+        occlusionBuffer = false;
+        const size_t all = drawn();
+        sc.ClearNodes();
+        sc.objects.clear();
+        occlusionBuffer = true;
+        add(wall, 10, 0), add(lit, 15, 0), add(lit, 15, 9), add(lit, 16, 1);
+        CHECK(all == 4);
+        CHECK(drawn() == 3);  // the last of the bucket stays: the next one may start unlit
+        sc.objects[3].drawn = false;
+        CHECK(drawn() == 2);
+        add(unlit, 15, 7);
+        CHECK(drawn() == 3);
+        std::swap(sc.objects[4], sc.objects[2]);  // hidden and lit, then unlit
+        CHECK(drawn() == 4);
+        std::swap(sc.objects[4], sc.objects[2]);
+        sc.objects[0].colour = 0x80ffffff;  // seen through
+        CHECK(drawn() == 4);
+        sc.objects[0].colour = ~0u;
+        // It hides for a while. In the picture in which it is gone, or another mesh is in its place, it hides nothing.
+        for (int i = 0; i < 20; ++i) CHECK(drawn() == 3);
+        sc.objects[0].drawn = false;
+        CHECK(drawn() == 3);  // instead of the wall the one behind it
+        sc.objects[0].drawn = true;
+        CHECK(drawn() == 3);
+        sc.nodes[0].mesh = lit;
+        CHECK(drawn() == 4);
+        sc.nodes[0].mesh = wall;
+        CHECK(drawn() == 3);
+        Mat4 m = sc.nodes[0].local;
+        m.m[3][2] = 30;
+        sc.SetLocal(0, m);
+        CHECK(drawn() == 3);  // (the wall is out of the picture)
+        m.m[3][2] = 0;
+        sc.SetLocal(0, m);
+        CHECK(drawn() == 4);  // moved once: no wall of the level any more
+        // A box inside a building hides what lies past its far end.
+        float centre = 10;
+        sc.preSubmit = [&] { sc.drawOccluders.assign(1, {{centre, 0, 0}, {1, 3, 4}, Mat4{}}); };
+        CHECK(drawn() == 3);
+        centre = 14;
+        CHECK(drawn() == 4);
+    }
+    occlusionBuffer = saved;
+}
+
+// A material has its shaders for every number of point lights or for none (Scene::SetsLights asks for one of them).
+static void ShadersForAllLights() {
+    int found = 0, none = 0;
+    for (int cls = 0; cls < 0x20; ++cls)
+        for (int k = 0; k < 4 * 2 * 4 * 2 * 2; ++k)
+            for (int bucket = 0; bucket < 10; ++bucket) {
+                XbSetupDesc d;
+                d.cls = uint8_t(cls), d.b5c = k & 3, d.b5f = k >> 2 & 1, d.w60 = (k >> 3 & 1) * 8u + (k >> 4 & 1) * 0x20u;
+                d.textured = k >> 5 & 1, d.p3 = k >> 6 & 1, d.bucket = bucket;
+                const auto shaders = SetupXbShaders(d);
+                for (int mode : {0, 3, 4}) {
+                    int count = 0;
+                    for (int l = 0; l < 5; ++l) count += shaders.Get(mode, l) != nullptr;
+                    CHECK(count == 0 || count == 5);
+                    ++(count ? found : none);
+                }
+            }
+    CHECK(found && none);
+}
+
+// What is left of a picture when the hidden meshes are gone is drawn as before: in the same order, each unlit mesh still
+// with the lights of the last lit one before it, in every kind of bucket.
+static void HiddenLights() {
+    using namespace fsw::render;
+    const bool saved = occlusionBuffer;
+    std::mt19937 rng(4711);
+    auto pick = [&](int n) { return int(rng() % unsigned(n)); };
+    auto real = [&](float a, float b) { return a + (b - a) * float(rng() % 10001) * 1e-4f; };
+    int drawn = 0, hidden = 0, flags[8]{};
+    for (int round = 0; round < 60; ++round) {
+        // The same scene twice, once with the depth buffer
+        Scene scenes[2];
+        ViewportState vp;
+        std::vector<Vec3> walls;  // from the camera: x to the side, z ahead
+        const unsigned seed = rng();
+        for (int k = 0; k < 2; ++k) {
+            Scene& sc = scenes[k];
+            rng.seed(seed);
+            ZeroCameraView camera;
+            camera.proj.m[0][0] = 0;
+            camera.proj.m[2][0] = camera.proj.m[1][1] = 1;
+            sc.SetCamera(camera);
+            XbSetCamera(&vp, camera);
+            sc.bloomEnabled = sc.shadows = false;
+            sc.dynamicLights = true;
+            sc.deferWorldFrom = round % 2 ? 1 : -1;
+            for (int i = 0; i < 6; ++i) {
+                auto& set = sc.lightingSets.emplace_back();
+                set.sun = {.1f * float(i), .5f, .3f};
+                set.count = i % 4;
+                for (int j = 0; j < 4; ++j) set.pointPos[j] = {15, float(i), float(j)}, set.pointColour[j] = {.2f, .1f * float(i), .3f};
+            }
+            // Material 0 is the wall's; then for every bucket an unlit one, one lit by the sun, one lit by the ambient light,
+            // which leaves other flags behind, and one that has no shader and is not lit
+            constexpr int buckets[] = {9, 0, 1, 5, 4, 6, 7, 8};
+            for (int i = 0; i < 33; ++i) {
+                auto& m = sc.materials.emplace_back();
+                m.m.bucket = uint8_t(i ? buckets[(i - 1) / 4] : 0);
+                m.m.b5c = uint8_t(i ? std::array{0, 1, 2, 1}[size_t(i - 1) % 4] : 1);
+                XbSetupDesc shaders;
+                shaders.b5c = m.m.b5c, shaders.textured = true, shaders.bucket = m.m.bucket;
+                if (!i || i % 4) m.m.shaders = SetupXbShaders(shaders);
+                m.m.states.v[RS_CULL] = 1;
+                m.m.states.v[RS_ZENABLE] = m.m.states.v[RS_ZWRITE] = 1;
+                m.m.states.v[RS_ZFUNC] = 4;
+                m.m.states.v[RS_DEPTHBIAS] = i % 5 == 3 ? 4 : 0;
+                m.m.states.v[RS_ALPHABLEND] = i > 16;
+            }
+            auto mesh = [&](float y, float z, std::initializer_list<int> materials) {
+                auto geo = std::make_shared<MeshGeometry>();
+                for (int i = 0; i < 4; ++i) {
+                    auto& v = geo->vertices.emplace_back();
+                    v.pos[1] = i & 1 ? y : -y;
+                    v.pos[2] = i & 2 ? z : -z;
+                }
+                geo->indices = {0, 1, 3, 0, 3, 2};
+                geo->runs = {{0, 6, true}};
+                auto colours = std::make_shared<MeshColours>();
+                colours->rgba.resize(4);
+                auto& to = sc.meshes.emplace_back();
+                for (int material : materials) {
+                    auto& p = to.prims.emplace_back();
+                    p.material = material;
+                    p.kind = PrimitiveKind::Static;
+                    p.geometry = geo;
+                    p.colours = colours;
+                }
+                return int(sc.meshes.size()) - 1;
+            };
+            const int wall = mesh(3, 4, {0});
+            for (int i = 0; i < 20; ++i) mesh(.4f, .4f, {1 + pick(32), 1 + pick(32), 1 + pick(32)});
+            const int count = 1 + pick(3);
+            for (int i = 0; i < 60; ++i) {
+                auto& n = sc.nodes.emplace_back();
+                n.mesh = i % 20 < count ? wall : 1 + pick(20);
+                n.dims[0] = n.dims[1] = n.dims[2] = 8;
+                n.local.m[3][0] = n.mesh == wall ? 10 + real(0, 1) : real(11, 22);
+                n.local.m[3][2] = real(-14, 14);
+                sc.AddObject(int(sc.nodes.size()) - 1, uint16_t(pick(6)));
+                sc.objects.back().colour = pick(8) ? ~0u : 0x80ffffffu;
+                if (!k && n.mesh == wall && !~sc.objects.back().colour) walls.push_back(TransformPoint(n.local.Translation(), vp.view));
+            }
+            sc.TrackPrimitiveLights();
+            for (int i = 0; i < 6; ++i) sc.SetPrimitiveLight(size_t(1 + pick(20)), size_t(pick(3)), uint16_t(3 + pick(3)));
+        }
+        for (int frame = 0; frame < 3; ++frame) {
+            DisplayList lists[2];
+            for (int k = 0; k < 2; ++k) {
+                Scene& sc = scenes[k];
+                occlusionBuffer = k;
+                sc.Render(lists[k], {}, nullptr);
+                lists[k].finishWorld();
+                Mat4 m = sc.nodes[25].local;  // it moves from the second picture on
+                m.m[3][2] += .5f;
+                sc.SetLocal(25, m);
+                std::swap(sc.objects[size_t(30 + frame)], sc.objects[size_t(frame * 7 + 3)]);
+            }
+            const auto &all = lists[0].draws(), &left = lists[1].draws();
+            const auto &rows = lists[0].meshUniforms(), &kept = lists[1].meshUniforms();
+            // Lights that are off keep what earlier meshes left there, an unlit mesh keeps all of them.
+            auto same = [](MeshUniforms a, MeshUniforms b) {
+                for (auto* u : {&a, &b}) {
+                    if (u->mode[2] & kMeshUnlit) u->lights[0] = u->lights[1] = 0, u->ambient[0] = u->ambient[1] = u->ambient[2] = 0;
+                    for (int i = 0; i < 4; ++i)
+                        for (int k = 0; k < 3; ++k) {
+                            if (i >= u->lights[0]) u->dirColour[i][k] = u->dirAxis[k][i] = 0;
+                            if (i >= u->lights[1]) u->pointColour[i][k] = u->pointAxis[k][i] = u->atten[k][i] = 0;
+                        }
+                }
+                return !std::memcmp(&a, &b, sizeof a);
+            };
+            auto leftOut = [&](const Draw& d) {
+                ++hidden;
+                const float* const at = rows[d.mesh.uniform].modelView[3];
+                const bool wall = std::ranges::any_of(walls, [&](const Vec3& w) { return w.x == at[0] && w.z == at[2]; });
+                for (float side = -1; side <= 1; side += .125f) {
+                    const float x = at[0] + side * (wall ? 4.f : .4f), z = at[2];
+                    const float column = (x * vp.proj.m[0][0] + vp.proj.m[3][0]) / z + vp.proj.m[2][0] - 2048;
+                    CHECK(std::fabs(column) > kFrameWidth / 2 || std::ranges::any_of(walls, [&](const Vec3& w) {
+                              return w.z < z && std::fabs(x * w.z / z - w.x) <= 4;
+                          }));
+                }
+            };
+            size_t at = 0;
+            for (const auto& d : left) {
+                if (d.kind != DrawKind::Mesh) continue;
+                CHECK(d.mesh.objects == 1);
+                const auto& mine = kept[d.mesh.uniform];
+                for (; at < all.size(); ++at) {
+                    const auto& o = all[at];
+                    if (o.kind != DrawKind::Mesh) continue;
+                    const auto& theirs = rows[o.mesh.uniform];
+                    if (o.state == d.state && same(theirs, mine)) break;
+                    leftOut(o);
+                }
+                CHECK(at < all.size());
+                ++at, ++drawn, ++flags[mine.mode[2] & (kMeshUnlit | kMeshAdditive)];
+            }
+            for (; at < all.size(); ++at)
+                if (all[at].kind == DrawKind::Mesh) leftOut(all[at]);
+        }
+    }
+    std::printf("hidden lights: %d draws kept, %d left out\n", drawn, hidden);
+    CHECK(hidden > 5000 && drawn > 5000);
+    for (int i : {0, int(kMeshAdditive), int(kMeshUnlit), kMeshUnlit | kMeshAdditive}) CHECK(flags[i] > 500);
+    occlusionBuffer = saved;
+}
+
 static void SharedRootVisibility() {
     Scene scene;
     scene.SetCamera({});
@@ -937,6 +1308,16 @@ static void BoxVisibility() {
     CHECK(!scene.SphereVisible({-1, 0, 0}, 1));
     CHECK(!scene.BoundVisible({2, 4, 0}, 1));
     CHECK(!scene.AxisAlignedBoxVisible({4, 0, 6}, halfExtent));
+    // turnMargin / tiltMargin: culling keeps what the view may still turn to
+    Mat4 aside;
+    aside.m[3][0] = 4, aside.m[3][2] = 6;
+    CHECK(!scene.BoxVisible(aside, halfExtent) && !scene.SphereVisible({4, 0, 6}, .2f));
+    scene.turnMargin = .3f;  // 45 + 17 degrees
+    CHECK(scene.BoxVisible(aside, halfExtent) && scene.SphereVisible({4, 0, 6}, .2f));
+    CHECK(!scene.SphereVisible({4, 0, 9}, .2f) && !scene.SphereVisible({4, 6, 0}, .2f));
+    scene.turnMargin = 0, scene.tiltMargin = .3f;
+    CHECK(!scene.SphereVisible({4, 0, 6}, .2f) && scene.SphereVisible({4, 6, 0}, .2f));
+    scene.tiltMargin = 0;
     CHECK(scene.AxisAlignedBoxVisible({4, 0, 4.2f}, halfExtent));
     CHECK(!scene.AxisAlignedBoxVisible({-0.3f, 0, 0}, halfExtent));
 }
@@ -976,6 +1357,69 @@ static void LightingHook() {
     CHECK(prepared && sc.Drawing() && sawVisible && sc.meshes[0].prims[0].lighting == 1);
     CHECK(skipped.draws().empty() && skipped.effects().empty());
     CHECK(sc.pointAtten[0] == 0.0f && sc.pointAtten[1] == 2.0f && sc.pointAtten[2] == 0.0f);
+}
+
+// With undrawnUpkeep a tick that is not shown runs the callbacks and nothing else: no culling, submission or one-use
+// lights. ObjectVisible answers what the culling of a shown tick would.
+static void UndrawnUpkeep() {
+    using namespace fsw::scene;
+    Scene sc;
+    sc.shadows = false;
+    sc.materials.resize(1);
+    sc.meshes.resize(1);
+    sc.meshes[0].prims.resize(1);
+    sc.meshes[0].prims[0].material = 0;
+    sc.nodes.resize(24);
+    for (size_t i = 0; i < sc.nodes.size(); ++i) {
+        auto& n = sc.nodes[i];
+        n.mesh = 0;
+        n.radius = 1;
+        n.local.m[3][0] = float(i) * 2.0f - 23.0f;
+        n.local.m[3][2] = 12;
+        n.dirty = true;
+        sc.AddObject(int(i));
+    }
+    sc.objects[3].alwaysVisible = true;
+    sc.objects[12].active = false;
+    ZeroCameraView camera;
+    camera.zoomX = 1;
+    sc.SetCamera(camera);
+
+    std::string order;
+    bool drawing = false;
+    sc.preSubmit = [&] { order += 'p'; };
+    sc.updateLighting = [&] { order += 'l', drawing = drawing || sc.Drawing(); };
+    sc.drawEffects = [&](auto&, auto*) { order += 'e', drawing = drawing || sc.Drawing(); };
+    fsw::render::DisplayList list;
+    sc.Render(list, {}, nullptr);
+    CHECK(order == "ple" && drawing);
+    unsigned seen = 0;
+    for (const auto& o : sc.objects) {
+        seen += o.visible;
+        CHECK(o.visible == sc.ObjectVisible(o));
+    }
+    CHECK(3 < seen && seen < sc.objects.size() && sc.objects[3].visible && !sc.objects[12].visible);
+
+    const bool saved = undrawnUpkeep;
+    for (bool upkeep : {false, true}) {
+        undrawnUpkeep = upkeep;
+        order.clear();
+        drawing = false;
+        list.clear();
+        sc.meshes[0].prims[0].lighting = 7;
+        for (auto& o : sc.objects) o.visible = false;
+        sc.Render(list, {}, nullptr, false);
+        CHECK(order == "ple" && !drawing && sc.Drawing() && list.draws().empty());
+        CHECK(sc.meshes[0].prims[0].lighting == (upkeep ? 7 : 1));
+        unsigned tested = 0;
+        for (const auto& o : sc.objects) tested += o.visible;
+        CHECK(tested == (upkeep ? 0 : seen));
+    }
+    // The next shown tick is a full one.
+    order.clear();
+    sc.Render(list, {}, nullptr);
+    CHECK(order == "ple" && sc.meshes[0].prims[0].lighting == 1 && sc.objects[3].visible);
+    undrawnUpkeep = saved;
 }
 
 // Skipped views must consume exactly the descriptors reached by a drawn view, including
@@ -1208,6 +1652,42 @@ static void MeshIndices() {
     }
 }
 
+// Every triangle has the same corners as before, in the same order, in the colours of each of its instances.
+static void JoinedVertices() {
+    using namespace fsw::render;
+    auto shape = std::make_shared<MeshGeometry>();
+    shape->vertices.resize(6);
+    shape->vertices[2].pos[1] = shape->vertices[5].pos[1] = 1;
+    shape->vertices[4].uv[0] = .5f;
+    shape->indices = {0, 1, 2, 3, 4, 5};
+    shape->runs = {{0, 3, true}, {3, 3, false}};
+    shape->skinned = true;
+    auto cloth = std::make_shared<MeshGeometry>();
+    cloth->vertices.resize(3), cloth->indices = {0, 1, 2}, cloth->dynamic = true;
+    auto colours = [](std::vector<uint32_t> c) { auto out = std::make_shared<MeshColours>(); out->rgba = std::move(c); return out; };
+    const auto plain = colours({7, 7, 7, 7, 7, 7}), lit = colours({7, 7, 7, 8, 7, 7}), grey = colours({1, 1, 1});
+    Scene sc;
+    sc.meshes.resize(3);
+    const auto add = [&](size_t mesh, std::shared_ptr<const MeshGeometry> g, std::shared_ptr<const MeshColours> c) {
+        Primitive p;
+        p.kind = PrimitiveKind::Skinned, p.geometry = std::move(g), p.colours = std::move(c);
+        sc.meshes[mesh].prims.push_back(std::move(p));
+    };
+    add(0, shape, plain), add(1, shape, lit), add(1, cloth, grey), add(2, shape, plain);
+    sc.JoinVertices();
+    const auto &a = sc.meshes[0].prims[0], &b = sc.meshes[1].prims[0], &c = sc.meshes[2].prims[0], &d = sc.meshes[1].prims[1];
+    CHECK(a.geometry == b.geometry && a.geometry == c.geometry && a.colours == c.colours && a.colours != b.colours);
+    CHECK(d.geometry == cloth && d.colours == grey);
+    // (3 is lit in one instance, so it stays apart in both)
+    CHECK(a.geometry->vertices.size() == 4 && a.geometry->skinned && a.geometry->runs.size() == 2 && !a.geometry->runs[1].culled);
+    for (const auto* p : {&a, &b})
+        for (size_t i = 0; i < shape->indices.size(); ++i) {
+            const uint32_t now = p->geometry->indices.at(i), was = shape->indices[i];
+            CHECK(!std::memcmp(&p->geometry->vertices.at(now), &shape->vertices[was], sizeof(MeshVertex)));
+            CHECK(p->colours->rgba.at(now) == (p == &a ? plain : lit)->rgba[was]);
+        }
+}
+
 // The last short index is valid. A 64001st vertex, a skin, or an
 // out-of-range index must leave the caller on the regular mesh path.
 static void RigidUpload() {
@@ -1284,8 +1764,8 @@ static void IndexedShadows() {
     volume->vertices.resize(3);
     volume->vertices[1].pos[0] = volume->vertices[2].pos[1] = 1;
     volume->faces = {{0, 1, 2}, {0, 2, 1}};
-    // Nine corners exercise a full vector and a scalar tail.
-    volume->triangles = {{{0, 1, 2}, {0, 0, 0}}, {{0, 1, 2}, {1, 1, 1}}, {{0, 1, 2}, {1, 0, 1}}};
+    // Nine corners exercise a full vector and a scalar tail. The last triangle has no area: it is left out.
+    volume->triangles = {{{0, 1, 2}, {0, 0, 0}}, {{0, 1, 2}, {1, 1, 1}}, {{1, 2, 0}, {1, 0, 1}}, {{0, 0, 1}, {0, 0, 1}}};
     auto& p = sc.meshes[0].prims.emplace_back();
     p.material = 0;
     p.kind = PrimitiveKind::ShadowVolume;
@@ -1302,7 +1782,7 @@ static void IndexedShadows() {
     auto check = [&](size_t vertices, unsigned count) {
         list.clear();
         volume->vertices.resize(vertices);
-        volume->triangles.back().v[1] = uint32_t(vertices - 1);
+        volume->triangles[2].v[1] = uint32_t(vertices - 1);
         sc.Render(list, {}, nullptr);
         std::vector<Draw> indexed;
         for (const auto& draw : list.draws()) if (draw.indexCount) indexed.push_back(draw);
@@ -1328,6 +1808,30 @@ static void IndexedShadows() {
     check(16384, 3);  // Exactly 65,536 endpoints, then a new pair of passes.
     sc.nodes[1].skinMatrices.clear();
     check(3, 2);  // A skipped job must leave no gap in the indices.
+
+    // Two posed copies of the same prepared volume. Share both stencil
+    // passes within a copy, keeping the two distinct transforms.
+    volume->stream.corners = {{9, 9, 10, 11}, {10, 9, 10, 11}, {11, 9, 10, 11},
+                              {9, 9, 11, 10}, {11, 9, 11, 10}, {10, 9, 11, 10}};
+    volume->stream.indices = {0, 1, 2, 3, 5, 4, 3, 2, 4};
+    list.clear();
+    sc.Render(list, {}, nullptr);
+    CHECK(list.shadowRows().size() == 24 && list.shadowCorners().size() == 12 && list.indices().size() == 18);
+    unsigned draws = 0;
+    for (const auto& d : list.draws()) {
+        if (d.kind != DrawKind::Volume) continue;
+        const unsigned i = draws / 2;
+        CHECK(d.firstRow == i * 12 && d.first == i * 6 && d.count == 6);
+        CHECK(d.firstIndex == i * 9 && d.indexCount == 9);
+        CHECK(d.state.stencil == (draws % 2 ? StencilMode::Decrement : StencilMode::Increment));
+        CHECK(list.shadowRows().at(d.firstRow + 9)[0] == float(i * 2));
+        ++draws;
+    }
+    CHECK(draws == 4);
+    list.clear();
+    indexedShadowVolumes = false;
+    sc.Render(list, {}, nullptr);
+    CHECK(list.shadowRows().empty() && list.shadowCorners().empty() && list.indices().empty());
     indexedShadowVolumes = saved;
 }
 
@@ -1379,6 +1883,7 @@ static void MeshBatches() {
     CHECK(!list.hasWorld() && list.draws().size() == 6);
     sc.deferWorldFrom = 2;
     geo->dynamic = true;
+    sc.TablesChanged();
     geo->vertices[0].pos[0] = 27;
     list.clear();
     sc.Render(list, {}, nullptr);
@@ -1453,8 +1958,12 @@ static void MeshBatches() {
             CHECK(draws[i].kind == list.draws()[i].kind && draws[i].state == list.draws()[i].state);
             if (draws[i].kind == DrawKind::Vertices) {
                 const auto& d = list.draws()[i];
-                CHECK(draws[i].count == d.count && !std::memcmp(&vertices[draws[i].first],
-                      &list.vertices()[d.first], d.count * sizeof(Vertex)));
+                CHECK(draws[i].count == d.count);
+                // (the three bytes behind `fog` belong to nobody)
+                for (uint32_t k = 0; k < d.count; ++k) {
+                    const Vertex &a = vertices[draws[i].first + k], &b = list.vertices()[d.first + k];
+                    CHECK(!std::memcmp(&a, &b, offsetof(Vertex, fog) + 1) && a.w == b.w);
+                }
             }
             CHECK(draws[i].mesh.geometry == list.draws()[i].mesh.geometry &&
                   draws[i].mesh.uniform == list.draws()[i].mesh.uniform);
@@ -1479,8 +1988,10 @@ static void MeshBatches() {
     };
     const auto originalBucket = mat.m.bucket;
     mat.surfaceCount = 1;
+    sc.TablesChanged();
     auto checkOrder = [&](int bucket, size_t first, size_t second) {
         mat.m.bucket = bucket;
+        sc.TablesChanged();
         sc.deferWorldFrom = -1;
         render();
         const auto serial = list.meshUniforms();
@@ -1505,6 +2016,7 @@ static void MeshBatches() {
     // An override installed after culling belongs to the first visible
     // instance alone, even when both ranges reference the same mesh.
     mat.m.bucket = 0;
+    sc.TablesChanged();
     sc.updateLighting = [&] { sc.SetPrimitiveLight(0, 0, 3); };
     sc.deferWorldFrom = -1;
     render();
@@ -1518,6 +2030,7 @@ static void MeshBatches() {
     sc.updateLighting = {};
     mat.m.bucket = originalBucket;
     mat.surfaceCount = 2;
+    sc.TablesChanged();
     sc.lightingSets.clear();
     sc.deferWorldFrom = -1;
     render();
@@ -1526,27 +2039,56 @@ static void MeshBatches() {
     meshBatchLimit = 1;
     render();
     CHECK(list.draws().size() == 6);
+    // Without a window one draw a layer has every object by its own mesh and row. Nothing is copied together.
     meshBatchLimit = 0;
     render();
-    CHECK(list.draws().size() == 3 && list.meshUniforms().size() == 6);
-    if (list.draws().size() == 3 && list.meshUniforms().size() == 6) {
-        auto id = list.draws()[0].mesh.geometry;
+    CHECK(list.draws().size() == 3 && list.meshUniforms().size() == 6 && list.meshParts().size() == 2);
+    if (list.draws().size() == 3 && list.meshUniforms().size() == 6 && list.meshParts().size() == 2) {
+        const auto id = list.draws()[0].mesh.geometry;
         const auto* buffer = Meshes().get(id);
-        CHECK(buffer && buffer->indices == std::vector<uint32_t>({0, 1, 2, 3, 4, 5}));
-        if (buffer && buffer->vertices.size() == 6 * sizeof(MeshVertex)) {
-            for (unsigned i = 0; i < 6; ++i) {
-                auto expected = geo->vertices[i % 3];
-                expected.flags |= (i / 3) << meshTransformShift;
-                CHECK(!std::memcmp(buffer->vertices.data() + i * sizeof expected, &expected, sizeof expected));
-            }
-        } else CHECK(false);
+        CHECK(id == geo->gpu && buffer && buffer->indices == geo->indices);
+        CHECK(buffer && buffer->vertices.size() == 3 * sizeof(MeshVertex) &&
+              !std::memcmp(buffer->vertices.data(), geo->vertices.data(), buffer->vertices.size()));
+        for (const auto& part : list.meshParts())
+            CHECK(part.geometry == id && part.colours == list.draws()[0].mesh.colours && !part.firstIndex && part.indexCount == 3);
         for (unsigned i = 0; i < 3; ++i) {
             const auto& ref = list.draws()[i].mesh;
-            CHECK(ref.geometry == id && ref.indexCount == 6 && ref.uniform == i * 2);
+            CHECK(ref.parts == 1 && ref.objects == 2 && ref.indexCount == 6 && ref.uniform == i * 2);
             CHECK(list.meshUniforms()[i * 2 + 1].mode[1] == int(i));
         }
         render();
         CHECK(list.draws()[0].mesh.geometry == id);
+        // Another level of detail of one object: that mesh is the only new one
+        auto level = [&](bool bones) {
+            auto g = std::make_shared<MeshGeometry>();
+            g->vertices = geo->vertices;
+            g->indices = {2, 1, 0};
+            g->runs = geo->runs;
+            g->skinned = bones;
+            return g;
+        };
+        sc.meshes.push_back(sc.meshes[0]);
+        sc.nodes[1].mesh = 1;
+        auto other = level(false);
+        sc.meshes[1].prims[0].geometry = other;
+        sc.TablesChanged();
+        render();
+        CHECK(list.draws().size() == 3 && list.meshParts().size() == 2);
+        if (list.meshParts().size() == 2) {
+            CHECK(list.meshParts()[0].geometry == id && Meshes().get(id) == buffer);
+            CHECK(list.meshParts()[1].geometry == other->gpu && other->gpu && other->gpu != id);
+            CHECK(list.meshParts()[1].colours == list.meshParts()[0].colours);
+        }
+        // Vertices with bones have another format on the device
+        sc.meshes[1].prims[0].geometry = level(true);
+        sc.TablesChanged();
+        render();
+        CHECK(list.draws().size() == 6 && list.meshParts().empty());
+        sc.nodes[1].mesh = 0;
+        sc.meshes.pop_back();
+        sc.TablesChanged();
+        render();
+        CHECK(list.draws().size() == 3 && list.meshParts().size() == 2 && list.draws()[0].mesh.geometry == id);
         const auto tint = list.meshUniforms()[0].material[0];
         sc.objects[0].colour = 0xffffff00u;
         Mat4 moved;
@@ -2073,6 +2615,7 @@ static void MeshBatches() {
     // with a repeated node on each lane and a changing visible set.
     for (int bucket : {9, 0, 1, 5}) {
         sc.materials[0].m.bucket = bucket;
+        sc.TablesChanged();
         for (int frame = 0; frame < 4; ++frame) {
             sc.objects[3].active = frame != 1;
             sc.objects[48].lighting = frame == 1 ? 1 : 0;
@@ -2097,6 +2640,7 @@ static void MeshBatches() {
     }
     sc.lightingSets.clear();
     sc.materials[0].m.bucket = 8;
+    sc.TablesChanged();
     // Freeze a new view while the first lane still owns the old list.
     // Do not consume its completion or overwrite its deferred uniforms.
     render();
@@ -2138,9 +2682,9 @@ static void MeshBatches() {
     {
         DisplayList views[2];
         const Node saved = sc.nodes[0];
-        const uint64_t unchanged = sc.nodes[2].worldRevision;
+        const uint32_t unchanged = sc.WorldVersion(2);
         CHECK(unchanged != 0);
-        uint64_t version = 0;
+        uint32_t version = 0;
         const float positions[] = {-10, -10, -10, -20, -20, -30, -30, -30};
         auto consume = [&](int frame) {
             auto& view = views[frame % 2];
@@ -2166,13 +2710,14 @@ static void MeshBatches() {
             view.clear();
             sc.Render(view, {}, nullptr);
             CHECK(view.hasWorld());
-            CHECK(sc.nodes[2].worldRevision == unchanged);
-            CHECK((sc.nodes[0].worldRevision != version) == moved);
-            version = sc.nodes[0].worldRevision;
+            CHECK(sc.WorldVersion(2) == unchanged);
+            CHECK((sc.WorldVersion(0) != version) == moved);
+            version = sc.WorldVersion(0);
             if (i) consume(i - 1);
         }
         consume(7);
         sc.nodes[0] = saved;
+        sc.nodes[0].dirty = true;
     }
     sc.deferWorldFrom = -1;
     // A non-depth-writing multipass mesh takes no batch slot. Changing its state
@@ -2235,6 +2780,7 @@ static void MeshBatches() {
         auto& decal = sc.materials[0];
         decal.m.states.v[RS_DEPTHBIAS] = frame;
         decal.surfaces[0] = frame / 3 % 2;
+        sc.TablesChanged();
         sc.objects[18].active = frame != 2;
         sc.objects[44].lighting = frame & 1;
         cam.view.m[3][0] = float(frame);
@@ -2465,13 +3011,333 @@ static void RepeatedDynamicMeshes() {
         if (d.kind == DrawKind::Mesh) ++meshes, objects += d.mesh.objects;
     CHECK(meshes == 2 && objects == size_t(count));
     CHECK(g->repeat != 0 && c->repeat != 0);
+
+    // Consecutive off-screen instances leave only the final light
+    // state. Widening the same view exposes them. Check both the live
+    // and frozen paths, including a one-use override on the first.
+    const bool savedClip = clipRigidMeshes;
+    clipRigidMeshes = true;
+    sc.cull = true;
+    ZeroCameraView camera;
+    camera.proj.m[0][0] = 0;
+    camera.proj.m[2][0] = 1;
+    camera.zoomX = 1;
+    sc.SetCamera(camera);
+    sc.TrackPrimitiveLights();
+    bool changeView = false;
+    sc.preSubmit = [&] {
+        if (changeView) sc.SubmitCallback(1, 0, [&](DisplayList&, RenderStats*) { sc.cull = false; });
+        Mat4 world;
+        world.m[3][0] = 10;
+        world.m[3][2] = 12;
+        for (int i = 0; i < 3; ++i) sc.SubmitDynamic(0, world, 0xffffffffu, 0);
+    };
+    for (int defer : {-1, 0}) {
+        sc.deferWorldFrom = defer;
+        auto triangles = [&](float extend) {
+            DisplayList list;
+            FrameLayout layout;
+            layout.hExtend = extend;
+            sc.Render(list, layout, nullptr);
+            if (list.hasWorld()) list.finishWorld();
+            return expand(list).size();
+        };
+        for (int bucket : {1, 4}) {
+            sc.materials[0].m.bucket = bucket;
+            CHECK(triangles(1) == 2);
+            CHECK(triangles(1.5f) == 6);
+            sc.SetPrimitiveLight(0, 0, 4);
+            CHECK(triangles(1) == 4);
+            CHECK(p.lighting == 1);
+            sc.cull = false;
+            CHECK(triangles(1) == 6);
+            sc.cull = true;
+        }
+        if (defer < 0) {
+            sc.materials[0].m.bucket = 1;
+            changeView = true;
+            CHECK(triangles(1) == 6 && !sc.cull);
+            sc.cull = true;
+            changeView = false;
+        }
+        sc.materials[0].m.bucket = 6;
+        CHECK(triangles(1) == 6);
+    }
+    clipRigidMeshes = savedClip;
     meshBatchLimit = 0;
 }
 
+// The live scene's own submission, and a frozen view whose builder makes the items from the list of visited nodes, must
+// give the same list: order, lights, colours and skins. They leave the same one-use lights behind. The camera, lights,
+// poses, tints, hidden bones and materials change.
+static void FrozenVisits() {
+    using namespace fsw::render;
+    constexpr int kTextures = 4, kMaterials = 7, kMeshes = 9, kRoots = 60;
+    std::vector<TextureId> ids;
+    for (int i = 0; i < kTextures; ++i) ids.push_back(Textures().createDynamic(1, 1));
+    std::vector<std::shared_ptr<MeshGeometry>> shapes;
+    auto colours = std::make_shared<MeshColours>();
+    colours->rgba = {1, 2, 3};
+    for (int i = 0; i < 4; ++i) {
+        auto g = std::make_shared<MeshGeometry>();
+        g->vertices.resize(3);
+        for (int v = 0; v < 3; ++v) g->vertices[size_t(v)].pos[0] = float(i * 3 + v);
+        g->indices = {0, 1, 2};
+        g->runs = {{0, 3, true}};
+        g->skinned = i == 3;
+        if (g->skinned) g->requiredBones = 3;
+        shapes.push_back(g);
+    }
+    auto build = [&](Scene& sc) {
+        sc.shadows = sc.cull = sc.bloomEnabled = false;
+        for (int i = 0; i < kTextures; ++i) {
+            sc.textures.emplace_back().id = i ? Textures().retain(ids[size_t(i)]) : ids[0];
+            sc.surfaceNames.push_back(uint32_t(100 + i));
+        }
+        for (int i = 0; i < kMaterials; ++i) {
+            MaterialDesc desc{};
+            desc.type = 9;
+            desc.b5c = 3;
+            auto& m = sc.materials.emplace_back();
+            m.m = CreateMaterial(desc);
+            m.m.bucket = std::array{9, 0, 1, 5, 4, 6, 8}[size_t(i)];
+            m.surfaceCount = 1;
+            m.surfaces[0] = i % 3;
+        }
+        for (int i = 0; i < kMeshes; ++i) {
+            auto& mesh = sc.meshes.emplace_back();
+            mesh.palette = i == 8;
+            mesh.skin = i == 7 || i == 8;
+            for (int k = 0; k <= i % 4; ++k) {
+                auto& p = mesh.prims.emplace_back();
+                p.material = (i + k * 2) % kMaterials;
+                // One mesh mixes rigid and skinned primitives.
+                const bool skinned = mesh.skin || (i == 6 && k == 1);
+                p.kind = skinned ? PrimitiveKind::Skinned : PrimitiveKind::Static;
+                p.geometry = shapes[skinned ? 3 : size_t(k) % 3];
+                p.colours = colours;
+            }
+            for (int b = 0; b < 3; ++b) mesh.bind.emplace_back().m[3][1] = float(b);
+        }
+        for (int i = 0; i < 8; ++i) {
+            auto& set = sc.lightingSets.emplace_back();
+            set.sun = {0.1f * i, 0.2f, 0.3f};
+            set.count = i % 3;
+            set.pointPos[0].x = float(i);
+        }
+        // Each root: a chain of two below it and a sibling; every fifth has a distant stand-in.
+        for (int r = 0; r < kRoots; ++r) {
+            const int at = int(sc.nodes.size());
+            sc.nodes.resize(size_t(at) + 5);
+            for (int i = 0; i < 5; ++i) {
+                auto& n = sc.nodes[size_t(at + i)];
+                n.mesh = i == 3 ? -1 : (r * 3 + i) % kMeshes;
+                n.local.m[3][0] = float(r) + 0.25f * i;
+                n.local.m[3][2] = float((r * 7) % 13);
+            }
+            auto link = [&](int parent, int child) {
+                sc.nodes[size_t(at + child)].parent = at + parent;
+                sc.nodes[size_t(at + child)].sibling = sc.nodes[size_t(at + parent)].child;
+                sc.nodes[size_t(at + parent)].child = at + child;
+            };
+            link(0, 1), link(1, 2), link(0, 3), link(3, 4);
+            if (r % 5 == 0) {
+                sc.nodes[size_t(at)].distantNode = at + 4;
+                sc.nodes[size_t(at + 4)].distantOnly = true;
+            }
+            for (int i = 0; i < 5; ++i) sc.nodes[size_t(at + i)].bones = {at + 1, at + 2, at + 3};
+            sc.AddObject(at, uint16_t(r % 2));
+        }
+        // The only user of its mesh and material: ReplaceTexture edits the material in place.
+        const int alone = sc.nodes[2].mesh = int(sc.meshes.size());
+        sc.meshes.push_back(sc.meshes[0]);
+        sc.meshes[size_t(alone)].prims[0].material = int(sc.materials.size());
+        sc.materials.push_back(sc.materials[1]);
+        sc.TrackPrimitiveLights();
+    };
+    auto edit = [&](Scene& sc, int frame) {
+        std::mt19937 rng(unsigned(frame) * 977u);
+        auto pick = [&](size_t n) { return size_t(rng() % n); };
+        if (frame % 3) {
+            for (int i = 0; i < 4 * (frame % 5); ++i) {
+                const size_t mesh = pick(sc.meshes.size());
+                sc.SetPrimitiveLight(mesh, pick(sc.meshes[mesh].prims.size()), uint16_t(3 + pick(5)));
+            }
+        }
+        for (int i = 0; i < 20; ++i) {
+            const int node = int(pick(sc.nodes.size()));
+            Mat4 m = sc.nodes[size_t(node)].local;
+            m.m[3][1] = float(pick(100));
+            sc.SetLocal(node, m);
+        }
+        for (int i = 0; i < 8; ++i) sc.nodes[pick(sc.nodes.size())].flags ^= 2;
+        for (int i = 0; i < 4; ++i) sc.nodes[pick(kRoots) * 5].detailAlpha = 0.25f * float(pick(5));
+        sc.objects[pick(kRoots)].colour = rng() | 0xff000000u;
+        sc.objects[pick(kRoots)].colour = 0x40ffffffu;
+        sc.objects[pick(kRoots)].drawn = frame & 1;
+        if (frame % 4 == 2) {
+            sc.materials[pick(kMaterials)].surfaces[0] = int(pick(kTextures));
+            sc.TablesChanged();
+        }
+        if (frame % 5 == 3) sc.ReplaceTexture(int(pick(kRoots) * 5), uint32_t(100 + pick(3)), 3);
+        // The other way round, bucket 6 sorts back to front.
+        ZeroCameraView cam;
+        cam.proj.m[2][2] = frame % 4 < 2 ? 0.05f : -0.05f;
+        cam.proj.m[3][2] = frame % 4 < 2 ? 0.0f : 1.0f;
+        sc.SetCamera(cam);
+        // A shadow volume mesh for a while
+        if (frame % 6 >= 4) {
+            sc.meshes[3].flags ^= 1;
+            sc.TablesChanged();
+        }
+        if (frame == 6) {
+            for (int i : {0, 1, 2}) sc.nodes[size_t(i)].flags = 0;
+            sc.nodes[0].detailAlpha = 1;
+            sc.objects[0].drawn = true;
+        }
+        if (frame == 7) {
+            const auto count = sc.materials.size();
+            sc.ReplaceTexture(2, 101, 3);
+            CHECK(sc.materials.size() == count && sc.materials[kMaterials].surfaces[0] == 3);
+        }
+        if (frame == 9) {
+            sc.nodes[12] = Node{};
+            sc.nodes[12].mesh = 7;
+            sc.nodes[12].bones = {1, 2, 6};
+        }
+    };
+    Scene live, frozen;
+    build(live), build(frozen);
+    DisplayList expected, lists[2];
+    int callbacks = 0;
+    for (auto* sc : {&live, &frozen})
+        sc->preSubmit = [&callbacks, sc] {
+            Mat4 world;
+            world.m[3][0] = 3;
+            sc->SubmitCallback(4, 0, [&](DisplayList&, RenderStats*) { ++callbacks; });
+            sc->SubmitDynamic(int(sc->nodes.size()) - 5, world, 0xff123456u, 1);
+        };
+    size_t rows = 0, bones = 0;
+    for (int frame = 0; frame < 40; ++frame) {
+        edit(live, frame), edit(frozen, frame);
+        const bool shown = frame % 7 != 5;
+        auto& list = lists[frame & 1];
+        expected.clear(), list.clear();
+        live.deferWorldFrom = -1;
+        live.Render(expected, {}, nullptr, shown);
+        frozen.deferWorldFrom = 0;
+        frozen.Render(list, {}, nullptr, shown);
+        CHECK(list.hasWorld() == shown);
+        list.finishWorld();
+        CHECK(live.meshes.size() == frozen.meshes.size());
+        for (size_t m = 0; m < std::min(live.meshes.size(), frozen.meshes.size()); ++m)
+            for (size_t p = 0; p < live.meshes[m].prims.size(); ++p)
+                CHECK(live.meshes[m].prims[p].lighting == frozen.meshes[m].prims[p].lighting);
+        const auto& a = expected.meshUniforms();
+        const auto& b = list.meshUniforms();
+        CHECK(a.size() == b.size() && !std::memcmp(a.data(), b.data(), a.size() * sizeof(MeshUniforms)));
+        CHECK(expected.boneMatrices() == list.boneMatrices());
+        CHECK(expected.draws().size() == list.draws().size());
+        for (size_t i = 0; i < std::min(expected.draws().size(), list.draws().size()); ++i) {
+            const auto& x = expected.draws()[i];
+            const auto& y = list.draws()[i];
+            CHECK(x.state == y.state && x.mesh.geometry == y.mesh.geometry && x.mesh.uniform == y.mesh.uniform);
+        }
+        rows = std::max(rows, a.size()), bones = std::max(bones, expected.boneMatrices().size());
+    }
+    CHECK(rows > 200 && bones > 0 && callbacks > 60);
+
+    // Which primitive gets which set: the first visit of each mesh takes its own sets, each primitive only its own.
+    Scene order;
+    order.shadows = order.cull = order.bloomEnabled = false;
+    order.textures.emplace_back().id = Textures().createDynamic(1, 1);
+    order.materials.push_back(live.materials[1]);
+    order.materials[0].surfaces[0] = 0;
+    for (int count : {0, 0, 0, 1, 2, 3}) order.lightingSets.emplace_back().count = count;
+    for (int m = 0; m < 2; ++m) {
+        auto& mesh = order.meshes.emplace_back();
+        for (int k = 0; k < 3; ++k) {
+            auto& p = mesh.prims.emplace_back(live.meshes[0].prims[0]);
+            p.material = 0;
+        }
+    }
+    for (int i = 0; i < 4; ++i) {
+        order.nodes.emplace_back().mesh = i & 1;
+        order.AddObject(i);
+    }
+    order.TrackPrimitiveLights();
+    for (int from : {-1, 0}) {
+        order.SetPrimitiveLight(0, 0, 3);
+        order.SetPrimitiveLight(1, 1, 5);
+        order.SetPrimitiveLight(1, 2, 4);
+        order.deferWorldFrom = from;
+        DisplayList list;
+        order.Render(list, {}, nullptr);
+        list.finishWorld();
+        const int points[12] = {1, 0, 0, 0, 3, 2};
+        CHECK(list.meshUniforms().size() == 12);
+        for (size_t i = 0; i < std::min(list.meshUniforms().size(), size_t(12)); ++i)
+            CHECK(list.meshUniforms()[i].lights[1] == points[i]);
+    }
+}
+
+static void SharedVectors() {
+    SharedVector<int> a{1, 2, 3}, empty;
+    CHECK(empty.empty() && empty.begin() == empty.end() && a.size() == 3 && a[2] == 3);
+    auto b = a;
+    CHECK(b.same(a) && b.data() == a.data());
+    b.push_back(4);
+    CHECK(!b.same(a) && a.size() == 3 && b.size() == 4 && b[0] == 1);
+    const int* held = b.data();
+    b.edit()[0] = 9;  // its only owner: in place
+    CHECK(b.data() == held && b[0] == 9 && a[0] == 1);
+    a = std::vector<int>{7};
+    CHECK(a.size() == 1 && a[0] == 7);
+    auto c = a;
+    a.clear();
+    CHECK(a.empty() && c.size() == 1);
+    empty.resize(2);
+    CHECK(empty.size() == 2 && empty[1] == 0);
+    // a writing loop over a shared vector leaves the other holders' elements alone
+    auto d = c;
+    for (int& v : d) v += 1;
+    CHECK(!d.same(c) && d[0] == 8 && c[0] == 7);
+    for (int v : std::as_const(d)) CHECK(v == 8);
+    for (int& v : a) v = 1;  // still empty
+    a.assign(3, 5);
+    CHECK(a.size() == 3 && a[0] == 5 && a[2] == 5);
+    CHECK(a == std::vector<int>({5, 5, 5}) && !(a == std::vector<int>({5, 5})));
+}
+
+static void NodeRoom() {
+    Scene sc;
+    auto add = [&](uint32_t name) {
+        Node n;
+        n.nameCrc = name;
+        n.bones = std::vector<int>{int(name), 1};
+        n.local.m[3][0] = float(name);
+        sc.nodes.push_back(n);
+    };
+    for (uint32_t i = 0; i < 40; ++i) add(i);
+    for (int i = 0; i < 40; ++i) sc.World(i);
+    const uint32_t version = sc.WorldVersion(7);
+    sc.ReserveNodes(16);
+    CHECK(sc.nodes.size() == 40 && sc.nodes.capacity() >= 56 && sc.WorldVersion(7) == version);
+    const Node* const table = sc.nodes.data();
+    for (uint32_t i = 40; i < 56; ++i) add(i);
+    CHECK(sc.nodes.data() == table);
+    for (uint32_t i = 0; i < 56; ++i)
+        CHECK(sc.nodes[i].nameCrc == i && sc.nodes[i].bones[0] == int(i) && sc.World(int(i)).m[3][0] == float(i));
+}
+
 int main() {
+    FrozenVisits();
+    SharedVectors();
+    NodeRoom();
     OrderedDecalRuns();
     RepeatedDynamicMeshes();
     MeshIndices();
+    JoinedVertices();
     RigidUpload();
     PaletteUpload();
     IndexedShadows();
@@ -2488,15 +3354,21 @@ int main() {
     MeshPath();
     ReplaceTextureTest();
     PictureEffects();
+    PcParticles();
     ImmediatePolygons();
+    PanesBetweenTicks();
     FogLock();
     FadedBucket();
     ObjectVisibility();
     RigidVisibility();
+    HiddenMeshes();
+    ShadersForAllLights();
+    HiddenLights();
     SharedRootVisibility();
     BoxPlaneOrder();
     BoxVisibility();
     LightingHook();
+    UndrawnUpkeep();
     SkippedLighting();
     TrackedLighting();
     if (g_failures == 0) std::puts("scene_tests: ok");

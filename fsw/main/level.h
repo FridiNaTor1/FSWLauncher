@@ -31,6 +31,9 @@
 
 #include "interface/font.h"
 #include "main/pakview.h"
+#ifdef __vita__
+#include "prepared/container.h"
+#endif
 #include "render/draw2d.h"
 
 struct GameState;
@@ -77,12 +80,17 @@ struct XBSurfaceRef {
     float sliceUV = 0, sliceSize = 0;
 };
 
+namespace fsw::prepared { class Level; class GxmCache; }
+
 class LoadedLevel {
 public:
 #ifdef __vita__
     // Cached user memory backing the PC / Xbox memory files and the import view.
     std::shared_ptr<void> pcHead;
     bool LoadHandheldPak(const char* path, bool withTextures);
+#endif
+#ifndef __vita__
+    std::shared_ptr<fsw::prepared::Level> prepared;
 #endif
     fsw::PakView pak;
     std::vector<std::vector<uint8_t>> memoryFiles;
@@ -93,10 +101,12 @@ public:
     std::vector<int> surfaceTexture;    // XBSurface -> _Texture
     std::vector<fsw::render::TextureId> textures;
 #ifdef __vita__
-    // A PC / Xbox level's GXM cache (level.cpp LoadPcCache): the file and each texture's record offset (~0 = none),
-    // to read texels again after the texture went to GPU memory.
+    fsw::prepared::Source source{};
+    // Only a converted scene keeps its stream until LoadMission. Sky
+    // and font reads use an independent handle after the GPU upload.
+    std::shared_ptr<fsw::prepared::GxmCache> geometry;
     std::filesystem::path pcCache;
-    std::vector<uint64_t> pcRecords;
+    std::vector<fsw::prepared::ImageRef> pcRecords;
     std::vector<uint8_t> pcMipCounts;  // TextureStore drops the levels after upload
 #endif
     struct FontEntry {

@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -37,6 +38,7 @@
 #include "game/input_map.h"
 #include "game/mission.h"
 #include "game/prop_occlusion.h"
+#include "game/spatial_hud.h"
 #include "game/objective_manager.h"
 #include "game/physics.h"
 #include "game/scene_manager.h"
@@ -56,10 +58,11 @@
 #include "main/dllreg.h"
 #include "scene/anim.h"
 #include "script/triggers.h"
+#include "script/player_goals.h"
 #include "script/chapter4.h"
 #include "script/script_manager.h"
 #include "interface/crc.h"
-#include "import/ps2/light_tree_pak.h"
+#include "import/xbox/light_tree.h"
 #include "main/fswfile.h"
 #include "main/level.h"
 #include "main/mission_load.h"
@@ -1457,22 +1460,34 @@ static void testPropOcclusion() {
     // Draw rejection is stricter than prop occlusion. A rigid piece
     // inside the wall, on its far face or grazing its edge stays.
     auto& draws = world.Scene().drawOccluders;
-    volumes.CollectDrawOccluders(world.Scene(), {});
+    volumes.CollectDrawOccluders(world.Scene());
     CHECK(draws.size() == 1);
     if (!draws.empty()) {
-        const auto& box = draws[0];
+        // The box and its extension below the ground (BuildOccluderVolume)
+        CHECK(draws[0].centre.x == 5 && draws[0].centre.y == 0 && draws[0].axis[1].y == 4);
+        scene::ViewportState view;
+        scene::XbSetCamera(&view, camera);
+        scene::OcclusionBuffer buffer;
+        buffer.finish();
+        buffer.begin(view, 1);
+        buffer.block(draws[0]);
+        const auto hides = [&](const scene::Vec3& centre, const scene::Vec3& half, const scene::Mat4& turn) {
+            scene::OcclusionBuffer::Box piece(centre, half, turn);
+            piece.centre = centre;
+            return buffer.test(piece) == scene::OcclusionBuffer::Result::Hidden;
+        };
         const scene::Vec3 half{1, 1, 1};
-        CHECK(box.hides({10, 0, 0}, half, {}));
-        CHECK(!box.hides({5, 0, 0}, half, {}));
-        CHECK(!box.hides({7, 0, 0}, half, {}));
-        CHECK(!box.hides({7.25f, 0, 0}, half, {}));
-        CHECK(!box.hides({10, 0, 3.5f}, half, {}));
+        CHECK(hides({10, 0, 0}, half, {}));
+        CHECK(!hides({5, 0, 0}, half, {}));
+        CHECK(!hides({7, 0, 0}, half, {}));
+        CHECK(!hides({7.25f, 0, 0}, half, {}));
+        CHECK(!hides({10, 0, 3.5f}, half, {}));
         scene::Mat4 rotated;
         rotated.m[0][0] = rotated.m[2][2] = 0;
         rotated.m[0][2] = -1;
         rotated.m[2][0] = 1;
-        CHECK(box.hides({8, 0, 0}, {1, 1, 2}, {}));
-        CHECK(!box.hides({8, 0, 0}, {1, 1, 2}, rotated));
+        CHECK(hides({8, 0, 0}, {1, 1, 2}, {}));
+        CHECK(!hides({8, 0, 0}, {1, 1, 2}, rotated));
     }
     CHECK(!p.occluded);
     scene::Mat4 moved;
@@ -1489,7 +1504,7 @@ static void testPropOcclusion() {
     p.pauseOffscreen = true;
     world.Scene().cull = false;
     volumes.Build(world.Scene(), data, {}, false);
-    volumes.CollectDrawOccluders(world.Scene(), {});
+    volumes.CollectDrawOccluders(world.Scene());
     CHECK(draws.empty());
     moved.m[3][0] = 10;
     world.SetLocal(p.node, moved);
@@ -1643,6 +1658,15 @@ static void testVehicleBody() {
     sleeper.SetChassis(10, {1, 1, 1}, -.75f, 0);
     CRagdoll::WakeNearKeyframed(physics, index, .02f);
     CHECK(sleeper.Sleeping());
+
+    // The first pose of a stream across the level: what rests on the way stays asleep, what rests there wakes.
+    CRagdoll onTheWay, there;
+    CHECK(onTheWay.LoadBody(small, 10, scene::PoseMatrix({0, 0, 0, 1}, {40, 800, 0})));
+    CHECK(there.LoadBody(small, 10, scene::PoseMatrix({0, 0, 0, 1}, {82, 800, 0})));
+    pose.m[3][0] = 80;
+    physics.MoveKeyframedBody(index, pose, .02f, true);
+    CRagdoll::WakeNearKeyframed(physics, index, .02f);
+    CHECK(onTheWay.Sleeping() && !there.Sleeping());
     physics.MoveKeyframedBody(index, pose, 0, false);
 }
 
@@ -1826,6 +1850,55 @@ static void testSegmentBackstep() {
     physics.Reset();
 }
 
+// What the movement cursor has to say of a place, in VR: whole for both eyes over flat ground, kerbs, slopes and behind walls, as large to the eye at any
+// distance, and high enough over the place to leave it free
+static void testStandingMarker() {
+    auto& physics = *CHavokManager::Get();
+    xr::displaySample = {};
+    const scene::Vec3 eye{0, 1.6f, 0};
+    xr::displaySample.head.m[3][1] = eye.y;
+    enum { Flat, Kerb, Uphill, Downhill, Wall, kGrounds };
+    for (int ground = 0; ground < kGrounds; ++ground) {
+        auto height = [&](float d) {
+            return ground == Uphill ? d * .25f : ground == Downhill ? d * -.2f : ground == Kerb && d > 1.2f ? .15f : 0.f;
+        };
+        LevelCollision c;
+        auto strip = [&](float d0, float y0, float d1, float y1) {
+            const auto base = uint16_t(c.vertices.size());
+            c.vertices.insert(c.vertices.end(), {{-60, y0, -d0}, {60, y0, -d0}, {60, y1, -d1}, {-60, y1, -d1}});
+            c.triangles.push_back({{base, uint16_t(base + 1), uint16_t(base + 2)}, 0x1000});
+            c.triangles.push_back({{base, uint16_t(base + 2), uint16_t(base + 3)}, 0x1000});
+        };
+        if (ground == Kerb) strip(-5, 0, 1.2f, 0), strip(1.2f, 0, 1.2f, .15f), strip(1.2f, .15f, 60, .15f);
+        else strip(-5, height(-5), 60, height(60));
+        if (ground == Wall) strip(1.3f, 0, 1.3f, 1.1f);
+        physics.Setup(c);
+        for (float d : {1.4f, 5.f, 25.f}) {
+            render::DisplayList list;
+            spatial::Symbol what;
+            render::DrawQuad2D(what.icon, {}, 264, 173, 376, 275, 0, 0, 1, 1, 0xffffffff);
+            CHECK(what.any());
+            what.over(list, {0, height(d), -d});
+            const size_t n = what.icon.vertices().size() + what.plate.vertices().size();
+            CHECK(n && list.vertices().size() == 2 * n);  // whole, then faintly what is hidden
+            float lo = 1e9f, x0 = 1e9f, x1 = -1e9f;
+            for (size_t i = 0; i < n; ++i) {
+                const auto& v = list.vertices()[i];
+                const scene::Vec3 p{v.x, v.y, v.z};
+                for (float side : {-.032f, .032f}) CHECK(!physics.CastStatic(eye + scene::Vec3{side, 0, 0}, p, nullptr));
+                const auto from = p - eye;
+                const float reach = std::sqrt(scene::Dot(from, from));
+                lo = std::min(lo, p.y), x0 = std::min(x0, from.x / reach), x1 = std::max(x1, from.x / reach);
+                CHECK(reach > .5f);
+            }
+            CHECK(near(x1 - x0, .2060f, .0015f));
+            if (ground == Flat) CHECK(lo > .9f && lo < 1.2f + d * .1f);
+        }
+    }
+    physics.Reset();
+    xr::displaySample = {};
+}
+
 // the body limit (PcOptions::bodyLimit): the 16th body freezes the oldest dead one (CHuman +0x20c == 6), none
 // while the option is off or no tracked body is dead
 static void testBodyLimit() {
@@ -1887,6 +1960,186 @@ static void testContactIsland() {
     chain[0].Wake();
     CHECK(chain[2].Sleeping());
     physics.Reset();
+}
+
+// The casts and box queries find the level's triangles, the bodies and the solvers by their places. They answer as if each
+// of them was asked.
+static void testCastPlaces() {
+    uint32_t seed = 7;
+    const auto random = [&](float least, float most) {
+        seed = seed * 1664525 + 1013904223;
+        return least + (most - least) * float(seed >> 8) / float(1 << 24);
+    };
+    const auto place = [&](float width, float height) {
+        return scene::Vec3{random(-width, width), random(0, height), random(-width, width)};
+    };
+    const auto turned = [&](const scene::Vec3& at) {
+        const float half = random(-1.5f, 1.5f);
+        return scene::PoseMatrix({0, std::sin(half), 0, std::cos(half)}, at);
+    };
+    LevelCollision mesh;
+    for (int i = 0; i < 1200; ++i) {
+        const auto first = uint16_t(mesh.vertices.size());
+        const auto at = place(60, 12);
+        const float size = i % 10 ? 2.f : 20.f;
+        for (int k = 0; k < 3; ++k) mesh.vertices.push_back(at + place(size, size));
+        // (a few hardly wider than a rope)
+        if (i % 40 == 7) mesh.vertices.back() = mesh.vertices[size_t(first) + 1] + scene::Vec3{.04f, .02f, .03f};
+        mesh.triangles.push_back({{first, uint16_t(first + 1), uint16_t(first + 2)}, 0});
+    }
+    CHavokManager world;
+    world.Setup(mesh);
+    // the same triangles asked one after the other
+    const auto cast = [&](const scene::Vec3& from, const scene::Vec3& to, CHavokManager::RayHit* best) {
+        const auto d = to - from;
+        for (size_t t = 0; t < mesh.triangles.size(); ++t) {
+            const auto* v = mesh.vertices.data() + t * 3;
+            const auto one = v[1] - v[0], two = v[2] - v[0], n = scene::Cross(one, two);
+            const float along = scene::Dot(d, n), s = scene::Dot(v[0] - from, n) / along;
+            if (!(s >= 0 && s <= best->fraction)) continue;
+            const auto p = from + d * s - v[0];
+            const float a = scene::Dot(one, one), b = scene::Dot(one, two), c = scene::Dot(two, two), whole = a * c - b * b;
+            const float x = scene::Dot(p, one), y = scene::Dot(p, two);
+            const float u = (c * x - b * y) / whole, w = (a * y - b * x) / whole;
+            if (u < 0 || w < 0 || u + w > 1) continue;
+            best->fraction = s, best->triangle = int(t);
+            best->normal = along > 0 ? n * -1.f : n;
+        }
+        return best->triangle >= 0;
+    };
+    const auto inside = [&](int triangle) {
+        const auto* v = mesh.vertices.data() + size_t(triangle) % mesh.triangles.size() * 3;
+        return v[0] * .3f + v[1] * .45f + v[2] * .25f;
+    };
+    const auto box = [&] {
+        BodyHull::Primitive one;
+        one.half = {random(.1f, 1), random(.1f, 1), random(.1f, 2)};
+        return one;
+    };
+    std::vector<int> bodies;
+    for (int i = 0; i < 50; ++i) bodies.push_back(world.AddKeyframedBody(-1, turned(place(60, 6)), {box()}, 0));
+    LevelHavokShape shape;
+    shape.halfExtents = {.3f, .2f, .6f};
+    std::vector<CRagdoll> dropped(40);
+    for (auto& body : dropped) {
+        CHECK(body.LoadBody(shape, 1, turned(place(60, 6))));
+        body.worldCast = true;
+    }
+    int hits[4] = {}, met[2] = {}, crossed = 0;
+    for (int turn = 0; turn < 6; ++turn) {
+        for (int i = turn; i < 50 && turn; i += 7)
+            world.MoveKeyframedBody(bodies[size_t(i)], turned(place(60, 6)), i % 2 ? .02f : 0, i % 3 != 0);
+        for (size_t i = size_t(turn); i < dropped.size() && turn; i += 5) {
+            dropped[i].motion.front().world = turned(place(60, 6));
+            dropped[i].RefreshCastBound();
+        }
+        if (turn == 3) CRagdoll::RefreshActive();
+        if (turn == 4) dropped.erase(dropped.begin() + 9);
+        for (int i = 0; i < 250; ++i) {
+            auto from = place(62, 12);
+            // of all lengths, some along an axis
+            auto way = place(1, 1) + scene::Vec3{0, -.5f, 0};
+            if (i % 9 == 0) way.x = 0;
+            if (i % 11 == 0) way.z = 0;
+            auto to = from + way * (i % 3 ? random(.05f, 3) : random(3, 120));
+            // and some past the bodies
+            if (i % 5 == 1) to = world.Bodies()[size_t(bodies[size_t(i % 50)])].matrix.Translation() + way;
+            if (i % 5 == 2) to = dropped[size_t(i) % dropped.size()].motion.front().world.Translation() + way * .3f;
+            if (i % 5 == 1 || i % 5 == 2) from = to + place(4, 4);
+            // and short steps by the mesh
+            if (i % 5 == 3) {
+                from = inside(i * 7 + turn) + way * .04f;
+                to = from + way * -random(.02f, .4f);
+            }
+            CHavokManager::RayHit hit, best;
+            int kind = cast(from, to, &best);
+            CHECK(world.CastStatic(from, to, &hit) == (kind == 1));
+            CHECK(!kind || (hit.fraction == best.fraction && hit.triangle == best.triangle && hit.normal.x == best.normal.x));
+            // again, and from and to nearly the same places: what was in the way may have gone out of it
+            for (float moved : {0.f, .02f, .3f}) {
+                const auto a = from + way * moved, b = to + scene::Vec3{moved, -moved, moved};
+                CHavokManager::RayHit near, other;
+                const bool any = cast(a, b, &near);
+                CHECK(world.CastStatic(a, b, &other) == any);
+                CHECK(!any || (other.fraction == near.fraction && other.triangle == near.triangle));
+                crossed += any;
+            }
+            for (size_t k = 0; k < bodies.size(); ++k) {
+                const auto& body = world.Bodies()[size_t(bodies[k])];
+                if (body.enabled && CHavokManager::CastHull(body.primitives, body.matrix, from, to, &best)) kind = 2;
+            }
+            for (const auto& body : dropped)
+                if (CHavokManager::CastHull(BodyHull(shape).primitives, body.motion.front().world, from, to, &best)) kind = 3;
+            CHECK(world.CastWorld(from, to, &hit) == (kind != 0));
+            CHECK(!kind || (hit.fraction == best.fraction && (hit.body >= 0) == (kind == 2) && hit.object == (kind == 3)));
+            ++hits[kind];
+        }
+        // the short steps of a cloud, with what is about it found once
+        for (int i = 0; i < 60; ++i) {
+            const auto middle = i % 3 == 0   ? inside(i * 5 + turn)
+                                : i % 3 == 1 ? world.Bodies()[size_t(bodies[size_t(i % 50)])].matrix.Translation()
+                                             : dropped[size_t(i) % dropped.size()].motion.front().world.Translation();
+            const scene::Vec3 room{1.5f, 1, 1.5f};
+            CHavokManager::Nearby around;
+            world.Gather(middle - room, middle + room, &around);
+            CHECK(around.known);
+            for (int k = 0; k < 12; ++k) {
+                // (some leave it)
+                const auto from = middle + place(1, 1), to = from + (place(1, 1) - scene::Vec3{0, .5f, 0}) * .8f;
+                CHavokManager::RayHit hit, best;
+                const bool any = world.CastWorld(from, to, &best);
+                CHECK(world.CastWorld(from, to, &hit, -1, &around) == any);
+                CHECK(hit.fraction == best.fraction && hit.triangle == best.triangle && hit.body == best.body &&
+                      hit.object == best.object && hit.normal.y == best.normal.y);
+                met[around.count > 0 || around.others] += any;
+            }
+        }
+    }
+    for (int n : hits) CHECK(n > 20);
+    CHECK(crossed > 500 && met[0] > 50 && met[1] > 100);
+    // one without bounds (a grenade's sphere) is asked for every segment, also along an axis
+    CRagdoll grenade;
+    const scene::Vec3 high{3, 40, 5}, behind{0, 0, 2};
+    grenade.LoadProjectile(high, {});
+    grenade.worldCast = true;
+    for (int i = 0; i < 2; ++i) {
+        CHavokManager::RayHit hit;
+        CHavokManager::Nearby around;
+        world.Gather(high - scene::Vec3{4, 4, 4}, high + scene::Vec3{4, 4, 4}, &around);
+        CHECK(world.CastWorld(high - behind, high + behind, &hit) && hit.object && around.others);
+        CHECK(world.CastWorld(high - behind, high + behind, &hit, -1, &around) && hit.object);
+        CHECK(!world.CastWorld(high - behind + scene::Vec3{1, 0, 0}, high + behind + scene::Vec3{1, 0, 0}, &hit));
+        CRagdoll::RefreshActive();
+    }
+    // a small box's triangles come in the order of a large one's around it
+    for (int i = 0; i < 200; ++i) {
+        const auto at = place(60, 12), reach = place(1, 1) + scene::Vec3{1, 0, 1};
+        const auto list = [&](const scene::Vec3& lo, const scene::Vec3& hi) {
+            std::vector<float> found;
+            world.VisitStaticTriangles(lo, hi, [&](const auto& a, const auto& b, const auto& c) {
+                const auto apart = [](float x, float y, float z, float least, float most) {
+                    return std::max({x, y, z}) < least || std::min({x, y, z}) > most;
+                };
+                if (!apart(a.x, b.x, c.x, at.x, at.x + reach.x) && !apart(a.y, b.y, c.y, at.y, at.y + reach.y) &&
+                    !apart(a.z, b.z, c.z, at.z, at.z + reach.z))
+                    found.push_back(a.x);
+                return true;
+            });
+            return found;
+        };
+        const auto small = list(at, at + reach), large = list(at - scene::Vec3{9, 9, 9}, at + scene::Vec3{12, 12, 12});
+        CHECK(small == large);
+        size_t all = 0;
+        for (size_t k = 0; k < mesh.triangles.size(); ++k) {
+            const auto *v = mesh.vertices.data() + k * 3;
+            const auto within = [&](float scene::Vec3::* axis) {
+                return std::max({v[0].*axis, v[1].*axis, v[2].*axis}) >= at.*axis &&
+                       std::min({v[0].*axis, v[1].*axis, v[2].*axis}) <= (at + reach).*axis;
+            };
+            all += within(&scene::Vec3::x) && within(&scene::Vec3::y) && within(&scene::Vec3::z);
+        }
+        CHECK(small.size() == all);
+    }
 }
 
 // A part's offset is in body space. Check the nearest fraction and
@@ -3428,6 +3681,89 @@ static void testSceneManager() {
 static bool near(float a, float b, float e = 1e-5f);
 static bool near(float a, float b, float e) { return std::fabs(a - b) <= e; }
 
+// The node of a grenade goes back to the pool and out again at once, and the next level's scene can lie where the last one's
+// lay. In the pictures between two ticks nothing may come from where another thing was.
+static void testInAnothersPlace() {
+    auto& display = render::GetDisplay();
+    const auto solid = std::make_shared<scene::MeshGeometry>();
+    solid->vertices.resize(3);
+    solid->vertices[1].pos[1] = solid->vertices[2].pos[2] = 1;
+    solid->indices = {0, 1, 2};
+    solid->runs = {{0, 3, true}};
+    const auto colours = std::make_shared<scene::MeshColours>();
+    colours->rgba.resize(3);
+    const auto furnish = [&](ZeroWorld& w) {  // the model of the grenades
+        auto& sc = w.Scene();
+        sc.cull = sc.shadows = sc.bloomEnabled = false;
+        sc.materials.resize(1), sc.meshes.resize(1);
+        sc.materials[0].m.bucket = 0;
+        auto& p = sc.meshes[0].prims.emplace_back();
+        p.material = 0, p.kind = scene::PrimitiveKind::Static, p.geometry = solid, p.colours = colours;
+        const int model = w.NewObject(5);
+        w.NodeAt(model).mesh = 0;
+        return model;
+    };
+    const auto tick = [&](ZeroWorld& w, int node, float side) {
+        scene::Mat4 at;
+        at.m[3][0] = 10, at.m[3][1] = side;
+        w.SetLocal(node, at);
+        w.NodeAt(node).flags &= ~2u;
+        auto& sc = w.Scene();
+        sc.objects.clear(), sc.AddObject(node);
+        sc.SetCamera({});
+        display.BeginFrame();
+        sc.Render(display.list(), {}, nullptr);
+        display.EndFrame();
+    };
+    // Half way between the last two ticks: how far from where the thing is now
+    const auto away = [&] {
+        const auto& list = display.shown();
+        CHECK(list.meshUniforms().size() == 1);
+        if (list.meshUniforms().size() != 1) return -1.f;
+        render::MeshUniforms seen{};
+        auto vertices = list.vertices();
+        list.writePose(&seen, nullptr, display.previous(), .5f, vertices.data());
+        const auto& now = list.meshUniforms()[0].modelView;
+        return std::hypot(seen.modelView[3][0] - now[3][0], seen.modelView[3][1] - now[3][1], seen.modelView[3][2] - now[3][2]);
+    };
+    auto* sm = CSceneManager::Get();
+    sm->Reset();
+    ZeroWorld w;
+    const int model = furnish(w);
+    const int first = sm->AcquireClone(w, model);
+    sm->AddSceneObject(w, first, 4);
+    tick(w, first, 0), tick(w, first, 1);
+    CHECK(near(away(), .5f, 1e-4f));
+    // It goes off, and the next one is thrown a metre from there.
+    sm->ReleaseClone(w, model, first);
+    CHECK(sm->AcquireClone(w, model) == first);
+    tick(w, first, 2);
+    CHECK(away() == 0);
+    // From the hand it goes on its way. What is only put away doesn't.
+    for (const bool goesOn : {true, false}) {
+        tick(w, first, 0);
+        sm->ReturnClone(w, model, first, goesOn);
+        CHECK(sm->AcquireClone(w, model) == first);
+        tick(w, first, 1);
+        CHECK(near(away(), goesOn ? .5f : 0, goesOn ? 1e-4f : 0));
+    }
+    sm->Reset();
+    // Another level's world at the same address, or the same world with another level in it
+    std::optional<ZeroWorld> level;
+    level.emplace();
+    const auto* address = &level->Scene();
+    tick(*level, furnish(*level), 0);
+    level.emplace();
+    CHECK(&level->Scene() == address);
+    tick(*level, furnish(*level), 1);
+    CHECK(away() == 0);
+    level->Reset();
+    tick(*level, furnish(*level), 2);
+    CHECK(away() == 0);
+    display.BeginFrame(), display.EndFrame();  // (nothing is left of them)
+    display.BeginFrame(), display.EndFrame();
+}
+
 // CSceneLight / CLightTree / the lighting of CSceneManager::UpdateObjects + UpdateLights (scene_manager.cpp) on a
 // synthetic scene; DecodeLightTree on a synthetic level.ltr
 static void testLights() {
@@ -3599,6 +3935,59 @@ static void testLights() {
     sc.Render(list, {}, nullptr, false);
     CHECK(prim.lighting == 1);
     sm->Reset();
+    CHavokManager::Get()->Setup(LevelCollision{});
+}
+
+// CSceneManager::AgeLights on the ticks that are not shown: afterwards the lights, the effects stream and the objects'
+// colours must be where lighting every tick leaves them.
+static void testAgedLights() {
+    LevelCollision c;
+    c.vertices = {{-2, 5, -2}, {-2, 5, 2}, {2, 5, 2}, {2, 5, -2}};
+    c.triangles = {{{0, 1, 2}, 0x4000}, {{0, 2, 3}, 0x4000}};
+    CHavokManager::Get()->Setup(c);
+    auto* random = CRandomManager::Get()->GetEffectsRand();
+    const uint32_t before = random->Seed();
+    struct State {
+        uint32_t seed;
+        std::vector<std::array<float, 6>> lights;
+        scene::Vec3 sun;
+        int sets;
+    };
+    auto run = [&](int shownEvery) {
+        ZeroWorld w;
+        CSceneManager* sm = CSceneManager::Get();
+        sm->Reset();
+        random->SetSeed(0x4d2);
+        const int walker = w.NewObject(1);
+        sm->AddSceneObject(w, walker, 6);
+        sm->SetupLighting(w, {0.25f, 0.25f, 0.25f}, {0.5f, 0.5f, 0.5f}, {0, -1, 0});
+        sm->SyncScene(w);
+        w.Scene().objects[0].visible = true;
+        sm->UpdateLighting(w, 1 / 30.0f);  // under the roof: the ambient at once
+        scene::Mat4 m;
+        m.m[3][0] = 20;
+        w.SetLocal(walker, m);
+        sm->UpdateLighting(w, 1 / 30.0f);  // in the open: starts towards the sun
+        static const float a[4] = {1.5f, 1.0f, 0.3f, 1.0f}, b[4] = {0.2f, 0.1f, 0.0f, 1.0f};
+        CSceneManager::AddRef(sm->CreateAnimLight(1, a, b, {21, 0, 0}, 5.0f, -1.0f));
+        sm->CreateAnimLight(2, a, b, {19, 0, 0}, 5.0f, 0.9f);
+        CSceneManager::AddRef(sm->CreateDynamicLight(a, {20, 1, 0}, 3.0f, 0.3f));
+        sm->CreateDynamicLight(a, {20, 1, 0}, 3.0f, 0.35f);  // dies on a tick that is not shown
+        for (int i = 1; i <= 24; ++i) {
+            if (i % shownEvery) sm->AgeLights(w, 1 / 30.0f);
+            else sm->UpdateLighting(w, 1 / 30.0f);
+        }
+        State s{random->Seed(), {}, sm->Objects()[0].sun, sm->SetIndex()};
+        for (const auto* l : sm->Lights())
+            s.lights.push_back({l->pos.x, l->radius, l->time, l->colour[0], l->colour[1], l->colour[2]});
+        sm->Reset();
+        return s;
+    };
+    const State every = run(1), third = run(3);
+    CHECK(every.lights.size() == 3 && every.lights == third.lights && every.seed == third.seed);
+    CHECK(0.26f < every.sun.x && every.sun.x < 0.34f && std::fabs(every.sun.x - third.sun.x) < 1e-6f);
+    CHECK(every.sets == third.sets);
+    random->SetSeed(before);
     CHavokManager::Get()->Setup(LevelCollision{});
 }
 
@@ -3776,6 +4165,140 @@ static void testDeathShapes() {
     start();
     rig.UpdateDeathShapes(*hm, 1);
     CHECK(rig.motion[0].world.Translation().x < 0);
+    // the wall's triangles face +x: with its joint's other body on that side the arm has slipped through as a whole,
+    // and the push would press it in deeper
+    auto& joint = level.ragdoll.joints.emplace_back();
+    joint.hinge = true;
+    joint.a.body = 2;
+    joint.b.body = 0;
+    joint.a.axis = joint.b.axis = {1, 0, 0};
+    joint.a.plane = joint.b.plane = {0, 1, 0};
+    CHECK(rig.LoadSetup(soldier, level));
+    for (float other : {.3f, .1f}) {
+        start();
+        rig.motion[2].world = scene::PoseMatrix({0, 0, 0, 1}, {other, 1, 0});
+        rig.UpdateDeathShapes(*hm, .02f);
+        CHECK((rig.motion[0].world.Translation().x < 0) == (other < .2f));
+    }
+    hm->Reset();
+}
+
+// The bodies of a fallen man between their joints: through a thin surface, over an edge, through a board, wrenched
+// past a joint's stop.
+static void testLimbs() {
+    auto* hm = CHavokManager::Get();
+    hm->Reset();
+    // a platform at y 0 for x <= 0 and a floor 1 m below
+    LevelCollision mesh;
+    mesh.vertices = {{-5, 0, -5}, {-5, 0, 5}, {0, 0, 5}, {0, 0, -5}, {-5, -1, -5}, {-5, -1, 5}, {5, -1, 5}, {5, -1, -5}};
+    mesh.triangles = {{{0, 1, 2}, 0}, {{0, 2, 3}, 0}, {{4, 5, 6}, 0}, {{4, 6, 7}, 0}};
+    hm->Setup(mesh);
+    LevelHavokShape box;
+    box.type = 0;
+    box.halfExtents = {.2f, .1f, .1f};
+    const BodyHull hull(box);
+    CHavokManager::Surroundings around;
+    CHavokManager::Surroundings::Near close;
+    hm->GatherMesh({-4, -3, -4}, {4, 3, 4}, &around);
+    around.Find({-4, -3, -4}, {4, 3, 4}, &close);
+    CHECK(close.known && close.count == 4);
+    const auto sweep = [&](const scene::Mat4& at, bool limb) {
+        const scene::Vec3 middle = at.Translation();
+        std::vector<CHavokManager::BodyContact> contacts;
+        hm->SweepBody(hull, at, {}, {}, {}, .02f, contacts, &close, limb ? &middle : nullptr);
+        return contacts;
+    };
+    {
+        // Pressed through the platform: a vertex 5 cm under it touches nothing. A limb's go back up.
+        const auto at = scene::PoseMatrix({0, 0, 0, 1}, {-2, .05f, 0});
+        CHECK(sweep(at, false).empty());
+        const auto contacts = sweep(at, true);
+        CHECK(contacts.size() == 4);
+        for (const auto& c : contacts)
+            CHECK(near(c.normal.y, 1) && near(c.separation, -.02f) && near(c.offset.y, -.1f));
+    }
+    {
+        // Bent over the edge: the end beyond it has no surface over it. The limb rests where it crosses the platform.
+        const float half = scene::det::kPi / 8;
+        const auto at = scene::PoseMatrix({0, 0, -std::sin(half), std::cos(half)}, {-.05f, .08f, 0});
+        CHECK(sweep(at, false).empty());
+        const auto contacts = sweep(at, true);
+        CHECK(contacts.size() == 2);
+        for (const auto& c : contacts)
+            CHECK(near(c.normal.y, 1) && c.separation == 0 && near(c.offset.y, -.08f) && c.offset.x < .05f);
+    }
+    for (bool limb : {false, true}) {
+        // A fall of 80 cm in one step ends between the two surfaces. A limb goes back onto the first and keeps its way
+        // along it.
+        CRagdoll::Part part;
+        CRagdoll::Motion m;
+        m.world = scene::PoseMatrix({0, 0, 0, 1}, {-2, .5f, 0});
+        m.linear = {1, -40, 0};
+        const auto start = m.world;
+        m.Integrate(part, .02f);
+        CHECK(m.RestartSweep(part, start, .02f, *hm, hull, .02f, &close, limb) == 1);
+        CHECK(near(m.world.Translation().x, -1.98f) && near(m.world.Translation().y, limb ? .091f : -.3f, 1e-4f));
+        CHECK(m.linear.x == 1 && m.linear.y == (limb ? 0 : -40));
+    }
+    {
+        // A board 10 cm thick: a vertex leaves by its own nearest face, a limb's by the one next to the limb's centre.
+        BodyHull::Primitive board;
+        board.half = {.05f, 1, 1};
+        const scene::Vec3 centre{-.2f, 0, 0};
+        scene::Vec3 normal;
+        float separation = 0;
+        CHECK(PrimitiveContact(board, {}, {.03f, 0, 0}, {}, 0, &normal, &separation));
+        CHECK(near(normal.x, 1) && near(separation, -.02f));
+        CHECK(PrimitiveContact(board, {}, {.03f, 0, 0}, {}, 0, &normal, &separation, &centre));
+        CHECK(near(normal.x, -1) && near(separation, -.08f));
+        // once through, the limb may come back
+        CHECK(PrimitiveContact(board, {}, {.1f, 0, 0}, {-.2f, 0, 0}, 0, &normal, &separation) && near(normal.x, 1));
+        CHECK(!PrimitiveContact(board, {}, {.1f, 0, 0}, {-.2f, 0, 0}, 0, &normal, &separation, &centre));
+        const PlacedPrimitive placed(board, {});
+        CHECK(placed.Apart({.4f, 0, 0}, .3f) && !placed.Apart({.4f, 0, 0}, .36f));
+        // the same for a convex piece (its own radius 0.05)
+        board.type = 3;
+        board.planes = {{1, 0, 0, 0}, {-1, 0, 0, 0}, {0, 1, 0, -1}, {0, -1, 0, -1}, {0, 0, 1, -1}, {0, 0, -1, -1}};
+        CHECK(PrimitiveContact(board, {}, {.03f, 0, 0}, {}, 0, &normal, &separation) && near(normal.x, 1));
+        CHECK(PrimitiveContact(board, {}, {.03f, 0, 0}, {}, 0, &normal, &separation, &centre));
+        CHECK(near(normal.x, -1) && near(separation, -.08f));
+        CHECK(!PrimitiveContact(board, {}, {.1f, 0, 0}, {-.2f, 0, 0}, 0, &normal, &separation, &centre));
+    }
+    {
+        LevelRagdoll::Joint joint;
+        joint.hinge = true;
+        joint.a.axis = joint.b.axis = {1, 0, 0};
+        joint.a.plane = joint.b.plane = {0, 1, 0};
+        joint.hingeAngle = {-2, 0};
+        CRagdoll::Part part;
+        part.inverseInertia = {1, 1, 1};
+        const auto turned = [&](scene::Vec3 axis, float angle, bool relax) {
+            CRagdoll::Motion a, b;
+            axis = axis * std::sin(angle / 2);
+            a.world = scene::PoseMatrix({axis.x, axis.y, axis.z, std::cos(angle / 2)}, {});
+            CRagdoll::AngularLimits limits(joint, part, a, part, b, .1f, .5f);
+            limits.Solve(a, b);
+            const auto speed = a.angular - b.angular;
+            if (!relax) return speed;
+            limits.Relax();
+            limits.Solve(a, b);
+            return a.angular - b.angular;
+        };
+        // the axes 150 degrees apart: the shortest way back, and no turn about the hinge's own axis
+        const float apart = 150 * scene::det::kPi / 180;
+        auto speed = turned({0, 0, 1}, apart, false);
+        CHECK(near(speed.x, 0, 1e-4f) && near(speed.y, 0, 1e-4f) && near(speed.z, -apart * 5, 1e-3f));
+        // half a radian past the stop at 0, and 2.5 past it, where the other stop is nearer
+        speed = turned({1, 0, 0}, .5f, false);
+        CHECK(near(speed.x, -2.5f, 1e-4f));
+        speed = turned({1, 0, 0}, 2.5f, false);
+        CHECK(near(speed.x, (2 * scene::det::kPi - 4.5f) * 5, 1e-3f));
+        // afterwards the speed of the correction goes again
+        speed = turned({1, 0, 0}, .5f, true);
+        CHECK(near(speed.x, 0, 1e-5f));
+        speed = turned({0, 0, 1}, apart, true);
+        CHECK(near(speed.z, 0, 1e-4f));
+    }
     hm->Reset();
 }
 
@@ -5481,6 +6004,99 @@ static int courtPathTests() {
     return g_failures;
 }
 
+// Chapter 11, the crates beside the west tracks. The path search leads through a gap 0.3 wide between two of them. The
+// original's steps (50 fields a second, two to four of them a frame) get every man through within three seconds.
+static int crateGapTests() {
+    const char* env = std::getenv("FSW_TEST_INSTALL");
+    if (!env) return 77;
+    MMI::SetBOLTPath(env);
+    ResetFSWFileSystem();
+    GameState state;
+    CHECK(LoadLevel("D:\\Chapters\\Chapter6_2.pak", state));
+    if (g_failures) return g_failures;
+    InitLevel();
+    static MissionLevel mission;
+    CHECK(LoadMission(CurrentLevel()->pak, "Chapter6_2", false, &mission));
+    if (g_failures) return g_failures;
+    auto* team = CAIManager::Get()->GetTeamFromUI(1);
+    CHECK(team && !team->soldiers.empty() && team->soldiers.front()->human);
+    if (g_failures) return g_failures;
+    auto* man = team->soldiers.front();
+    auto& body = *man->human;
+    auto* map = CAICellmap::Get();
+    for (const float rate : {20.f, 30.f, 60.f}) {
+        body.StopMoving();
+        for (int i = 0; i < 5 * int(rate) && !body.IsIdle(); ++i) body.Update(1 / rate);
+        body.SetInitialPosition(*body.world, {-1.0f, .1f, -130.4f});
+        man->cacheCell = map->GetCell(body.curPos);
+        CHECK(man->cacheCell);
+        const std::vector<scene::Vec3> way{{-4.09f, 0, -131.70f}, {-6.73f, 0, -131.39f}, {-12.88f, .3f, -132.69f}};
+        CHECK(body.SetPath(way, MOVE_RUN, IDLE_KNL, {-1, 0, 0}, false));
+        float inGap = 0;
+        for (int i = 0; i < 12 * int(rate) && body.curPos.x > -12; ++i) {
+            body.Update(1 / rate);
+            man->cacheCell = map->GetCell(body.curPos, nullptr);
+            if (body.curPos.x < -6.2f && body.curPos.x > -7) inGap += 1 / rate;
+        }
+        std::printf("crate gap at %g steps a second: %.2f s, then at %.2f %.2f\n", double(rate), double(inGap),
+                    double(body.curPos.x), double(body.curPos.z));
+        CHECK(body.curPos.x <= -12 && inGap < 3);
+    }
+    // A narrow gap that the original's steps don't get him through, however long he runs against it
+    body.StopMoving();
+    for (int i = 0; i < 300 && !body.IsIdle(); ++i) body.Update(1 / 60.f);
+    body.SetInitialPosition(*body.world, {-8.3f, .1f, -132.95f});
+    man->cacheCell = map->GetCell(body.curPos);
+    CHECK(man->cacheCell);
+    CHECK(body.SetPath({{-8.3f, 0, -132.95f}, {-6.7f, 0, -132.95f}}, MOVE_RUN, IDLE_KNL, {1, 0, 0}, false));
+    for (int i = 0; i < 600; ++i) {
+        body.Update(1 / 60.f);
+        man->cacheCell = map->GetCell(body.curPos, nullptr);
+    }
+    std::printf("against the narrow gap: at %.2f %.2f\n", double(body.curPos.x), double(body.curPos.z));
+    CHECK(body.curPos.x > -8.2f && body.curPos.x < -7.4f);
+    return g_failures;
+}
+
+// Lesson 4 waits after each bound until the four men stand in the places of the move (CAIMoveFormationDoneTrigger): the
+// bound ends without a message, so only their places can tell.
+static int boundPlacesTests() {
+    const char* env = std::getenv("FSW_TEST_INSTALL");
+    if (!env) return 77;
+    MMI::SetBOLTPath(env);
+    ResetFSWFileSystem();
+    GameState state;
+    CHECK(LoadLevel("D:\\Chapters\\training1.pak", state));
+    if (g_failures) return g_failures;
+    InitLevel();
+    static MissionLevel mission;
+    CHECK(LoadMission(CurrentLevel()->pak, "training1", false, &mission));
+    if (g_failures) return g_failures;
+    auto* ai = CAIManager::Get();
+    for (int id : {1, 2}) {
+        auto* team = ai->GetTeamFromUI(id);
+        CHECK(team && team->leader && team->soldiers.size() == 4);
+        if (g_failures) return g_failures;
+        const auto goal = team->leader->GetFeetPos() + scene::Vec3{1.5f, 0, 1.5f};
+        fsw::script::CAIMoveFormationDoneTrigger done(team->crc, goal, 4.0f);
+        const auto places = ai->PreviewFormation(team, goal, nullptr, true);
+        const auto put = [&](CAISoldier* man, float aside) {
+            const auto& place = places.positions[size_t(man->role - 1)];
+            man->human->SetInitialPosition(*man->human->world, place + scene::Vec3{aside, 0, 0});
+        };
+        for (auto* man : team->soldiers) put(man, 0);
+        CHECK(done.Update(0));
+        for (auto* man : team->soldiers) {
+            put(man, 2.2f);
+            CHECK(!done.Update(0));
+            put(man, 1.8f);
+            CHECK(done.Update(0));
+            put(man, 0);
+        }
+    }
+    return g_failures;
+}
+
 // PAL baggage4, tick 13008. The route to the locator uses two
 // neighboring corners of a prop that straddles several floor cells.
 static int baggagePathTests() {
@@ -5891,6 +6507,26 @@ static int dataTests() {
     fsw::script::CBoxTrigger lessonExit(CalcStrCRC("L1_TR_Exit"));
     CHECK(lessonExit.PointInside({-75.149f, 0.0f, 56.01f}));
     CHECK(!lessonExit.PointInside({-85.0f, 0.0f, 56.01f}));
+    {
+        // A man in the exit's box after an order to a place beside it: still a place to send the team to
+        namespace fs = fsw::script;
+        const auto order = std::make_shared<fs::CTrainingExitTrigger>();
+        const auto box = std::make_shared<fs::CBoxTrigger>(CalcStrCRC("L1_TR_Exit"));
+        order->enabled = box->enabled = true;
+        const fs::CExpAnd exit(order, box);
+        for (const bool inside : {false, true}) {
+            box->Set(inside);
+            std::vector<fs::PlayerGoal> goals;
+            fs::MissingGoals(&exit, &goals);
+            CHECK(std::count_if(goals.begin(), goals.end(), [](const auto& g) {
+                return g.kind == fs::PlayerGoal::Stand && std::fabs(g.pos.x + 75.149f) < .1f;
+            }) == 1);
+        }
+        order->Set(true);
+        std::vector<fs::PlayerGoal> goals;
+        fs::MissingGoals(&exit, &goals);
+        CHECK(goals.empty());
+    }
     CHECK(m.data.entries.size() == 920 && m.data.names.size() == 842 && m.world.TemplateCount() == 90);
     std::map<std::string, int> kinds;
     const auto& list = CSceneManager::Get()->Objects();
@@ -6197,6 +6833,13 @@ static int dataTests() {
                 CHECK(std::abs(pushed.motion[4].linear.x - 4.8f) < 1e-5f);
                 pushed.ApplyExplosion(source, 9, 4 * .02f);
                 CHECK(std::abs(pushed.motion[4].linear.x - 4.896f) < 1e-5f);
+                // Over the floor's edge: he falls on and rests far below it.
+                auto thrown = doll;
+                thrown.SetRBToBones(m.world);
+                for (auto& body : thrown.motion) body.world.m[3][0] += 40;
+                for (ticks = 0; !thrown.Sleeping() && ticks < 500; ++ticks) thrown.Step(ground);
+                CHECK(thrown.Sleeping() && ticks > 100 && ticks < 250);
+                CHECK(ground.FarBelow(thrown.motion[0].world.Translation()) && thrown.motion[0].world.Translation().y > -55);
                 // Prepare an already sleeping body. Without support, the
                 // two-second float countdown expires on the 101st step.
                 auto carry = doll;
@@ -7310,6 +7953,8 @@ int main(int argc, char** argv) {
     if (argc > 2 && std::string(argv[1]) == "--camtrace") return camtraceTest(argv[2]);
     if (argc > 1 && std::string(argv[1]) == "--patrols") return patrolDataTests();
     if (argc > 1 && std::string(argv[1]) == "--court-path") return courtPathTests();
+    if (argc > 1 && std::string(argv[1]) == "--crate-gap") return crateGapTests();
+    if (argc > 1 && std::string(argv[1]) == "--bound-places") return boundPlacesTests();
     if (argc > 1 && std::string(argv[1]) == "--baggage-path") return baggagePathTests();
     if (argc > 1 && std::string(argv[1]) == "--vehicles") return vehicleDataTests();
     if (argc > 1 && std::string(argv[1]) == "--data") return dataTests();
@@ -7324,6 +7969,7 @@ int main(int argc, char** argv) {
     testGhostWalls();
     testSweptWallOrder();
     testDeathShapes();
+    testLimbs();
     testMovingDynamicCells();
     testRumble();
     testVehicleWheels();
@@ -7350,9 +7996,10 @@ int main(int argc, char** argv) {
     testPathAndTerrainDeterminism();
     testRepeatedTerrainCasts();
     testWorldRayBounds();
+    testCastPlaces();
     testTerrainRaySlabs();
     testRestoreVehicleBody();
-    testSegmentBackstep();
+    testSegmentBackstep();    testStandingMarker();
     testBodyLimit();
     testContactIsland();
     testSolverRayBounds();
@@ -7362,6 +8009,8 @@ int main(int argc, char** argv) {
     testGenericProps();
     testTrainingProps();
     testSceneManager();
+    testInAnothersPlace();
+    testAgedLights();
     testLights();
     std::printf("game_tests: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures;

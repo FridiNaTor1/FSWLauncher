@@ -3,37 +3,17 @@ package org.fswlauncher.android;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.Bundle;
 import android.view.Display;
 import android.view.WindowManager;
-import java.io.File;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
-import org.libsdl.app.SDLActivity;
 
-public final class GameActivity extends SDLActivity {
+public final class GameActivity extends WindowActivity {
     private WifiManager.MulticastLock multicast;
-
-    // Development hooks for measurements on a device (the desktop runtime's environment variables and arguments): the
-    // app's private files dev.env (KEY=VALUE lines, set before libfsw loads, e.g. FSW_PROFILE=1) and dev.args (one
-    // argument per line, after the normal ones, e.g. --replay). Only reachable through the debuggable app's own
-    // storage (adb run-as); a normal install has neither file.
-    private List<String> devLines(String name) {
-        List<String> lines = new ArrayList<>();
-        File file = new File(getFilesDir(), name);
-        if (!file.isFile()) return lines;
-        try {
-            for (String line : Files.readAllLines(file.toPath(), StandardCharsets.UTF_8))
-                if (!line.isEmpty() && !line.startsWith("#")) lines.add(line);
-        } catch (java.io.IOException e) {
-            lines.clear();
-        }
-        return lines;
-    }
 
     @Override protected void onCreate(Bundle state) {
         // The runtime's per-user data folder (fs_util.h userDataDir: the Vulkan pipeline cache, screenshots) is
@@ -44,15 +24,7 @@ public final class GameActivity extends SDLActivity {
         } catch (android.system.ErrnoException e) {
             // ignored: the runtime then keeps its pipelines for this run only
         }
-        for (String line : devLines("dev.env")) {
-            int eq = line.indexOf('=');
-            if (eq <= 0) continue;
-            try {
-                android.system.Os.setenv(line.substring(0, eq), line.substring(eq + 1), true);
-            } catch (android.system.ErrnoException e) {
-                // ignored: a development hook only
-            }
-        }
+        developmentVariables();
         super.onCreate(state);
     }
 
@@ -100,6 +72,14 @@ public final class GameActivity extends SDLActivity {
         return display != null ? display.getRefreshRate() : 0;
     }
 
+    // The battery's temperature, charge and whether it is being charged (android/power_state.cpp, from a thread of its own)
+    public String powerState() {
+        Intent now = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        if (now == null) return ",,";
+        return now.getIntExtra("temperature", 0) / 10f + "," + now.getIntExtra("level", 0) * 100 / Math.max(1, now.getIntExtra("scale", 100))
+                + "," + (now.getIntExtra("plugged", 0) != 0 ? 1 : 0);
+    }
+
     // The Online menu's Open Link (fsw/ui/discord_menu.h, android/open_link.cpp; from a worker thread): the link in
     // the browser, or the app that handles it (Discord). False when no app takes it.
     public boolean openLink(String url) {
@@ -119,19 +99,26 @@ public final class GameActivity extends SDLActivity {
         super.onDestroy();
     }
 
-    // Keep the landscape manifest request when SDL creates its resizable window.
-    @Override public void setOrientationBis(int w, int h, boolean resizable, String hint) {
-        super.setOrientationBis(w, h, resizable, "LandscapeLeft LandscapeRight");
+    // Which game: the launcher says so for Ten Hammers
+    private boolean tenHammers() {
+        return "fswth".equals(getIntent().getStringExtra("game"));
     }
 
     @Override protected String[] getLibraries() {
-        return new String[] {"SDL2", "fsw"};
+        return new String[] {"SDL2", tenHammers() ? "fswth" : "fsw"};
     }
 
     @Override protected String[] getArguments() {
         String root = getFilesDir().getAbsolutePath();
+        if (tenHammers()) {  // (the folders of launcher/core/settings.cpp)
+            List<String> args = new ArrayList<>(java.util.Arrays.asList("--data", root + "/FSWLauncher/games/fswth",
+                "--settings", root + "/fswth.ini"));
+            args.addAll(devLines("dev-th.args"));
+            return args.toArray(new String[0]);
+        }
         List<String> args = new ArrayList<>(java.util.Arrays.asList("--data", root + "/game", "--settings", root + "/fsw.ini",
             "--saves", root + "/saves", "--log", root + "/fsw.log", "--window-mode", "borderless"));
+        if ("org.fswlauncher.quest".equals(getPackageName())) args.add("--vr");
         args.addAll(devLines("dev.args"));
         return args.toArray(new String[0]);
     }

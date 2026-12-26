@@ -11,10 +11,12 @@
 #include "render/workers.h"
 #include "mmi/trig.h"
 #include "scene/det_math.h"
+#include "scene/float4.h"
 #include "interface/crc.h"
 
 namespace fsw::game {
 
+using scene::F4;
 using scene::Vec3;
 
 static constexpr float gravity = 9.f;
@@ -82,6 +84,32 @@ void CRagdoll::RebuildActive() {
     for (SolverRegistry* entry : All())
         if (!static_cast<const CRagdoll*>(entry)->motion.empty()) active.push_back(entry);
     activeStale = false;
+    castPlan.Clear();
+    resting.assign(active.size(), {});
+    for (size_t i = 0; i < active.size(); ++i) {
+        auto* solver = static_cast<CRagdoll*>(active[i]);
+        solver->place = i;
+        solver->NoteBounds();
+    }
+}
+
+// The bounds that CastSolvers asks for, and PairContacts for a solver at rest: of a cosmetic one that of its synced pose
+// or of the local bodies.
+void CRagdoll::NoteBounds() {
+    if (activeStale || place >= active.size() || active[place] != this) return;
+    {
+        const auto& bound = cosmetic ? syncedBound : castBound;
+        const float r = bound.valid ? bound.radius : std::numeric_limits<float>::infinity();
+        castPlan.Set(place, bound.centre - Vec3{r, r, r}, bound.centre + Vec3{r, r, r});
+    }
+    auto& note = resting[place];
+    note = {};
+    if (!sleeping || frozen || !castBound.valid) return;
+    if (cosmetic && !synced.empty() &&
+        (!syncedBound.valid || std::memcmp(&syncedBound.centre, &castBound.centre, sizeof castBound.centre) != 0 ||
+         syncedBound.radius != castBound.radius))
+        return;
+    note = {castBound.centre, castBound.radius};
 }
 const std::vector<SolverRegistry*>& SolverRegistry::All() { return registry(); }
 
@@ -116,16 +144,39 @@ void CRagdoll::Motion::Integrate(const Part& part, float dt) {
 }
 
 float CRagdoll::Motion::RestartSweep(const Part& part, const scene::Mat4& start, float dt,
-                                      const CHavokManager& level, const BodyHull& hull, float clearance) {
-    if (!(dt > 0) || !level.OverlapsBody(hull, world)) return 1;
+                                      const CHavokManager& level, const BodyHull& hull, float clearance,
+                                      const CHavokManager::Surroundings::Near* near, bool limb) {
+    if (!(dt > 0) || (near && near->Nothing())) return 1;
+    const auto initial = start;
+
+    // The constraint passes leave some speed towards the floor. A limb that falls fast enough goes through the level's
+    // thin surface in one sweep and then overlaps nothing: it would sink under the street and drag the body after it.
+    // Set it back onto the surface and take the speed into it away. It keeps its way along the surface, so a limb can
+    // follow a body that slides over an edge.
+    if (limb && near) {
+        Vec3 face;
+        float depth;
+        int turns = 0;
+        for (; level.PassesSurface(hull, initial, world, *near, &face, &depth); ++turns) {
+            if (turns == 4) {  // wedged
+                world = initial;
+                break;
+            }
+            world.m[3][0] += face.x * depth;
+            world.m[3][1] += face.y * depth;
+            world.m[3][2] += face.z * depth;
+            linear = linear - face * std::min(0.f, Dot(linear, face));
+        }
+        if (turns) return 1;
+    }
+    if (!level.OverlapsBody(hull, world, 0, near)) return 1;
 
     // PAL floor impacts resume at half or three quarters of the previous
     // sweep. Reintegrate from its start each time because normalized
     // quaternion steps do not compose linearly.
-    const auto initial = start;
     world = initial;
     Integrate(part, dt * .5f);
-    if (level.OverlapsBody(hull, world, clearance)) return .5f;
+    if (level.OverlapsBody(hull, world, clearance, near)) return .5f;
     world = initial;
     Integrate(part, dt * .75f);
     return .75f;
@@ -327,20 +378,46 @@ CRagdoll::AngularLimits::AngularLimits(const LevelRagdoll::Joint& joint, const P
         // The PAL elbows leave A's axis free even when the two frames drift
         // apart. Correct the misalignment in A's perpendicular plane.
         const auto z = Normalize(Cross(x, p));
+        if (Dot(y, x) < 0) {
+            // An impact can wrench the axes more than a right angle apart. The projections turn round there: one row
+            // would see a half turn that is none and spin the limb for ever. Take the shortest way back first.
+            const Vec3 way = Cross(y, x);
+            const float length = std::sqrt(Dot(way, way));
+            const Vec3 error = length > 0 ? way * (scene::det::Acos(std::max(Dot(y, x), -1.f)) / length) : p * scene::det::kPi;
+            prepare(limits[0], p, Dot(error, p), {});
+            prepare(limits[1], z, Dot(error, z), {});
+            return;
+        }
         prepare(limits[0], p, turn(y, x, p), {});
         prepare(limits[1], z, turn(y, x, z), {});
-        prepare(limits[2], x, turn(q, p, x), joint.hingeAngle);
+        // Measured from the middle of the free range: a limb bent past its stop goes back the way it came.
+        const auto range = joint.hingeAngle;
+        const float middle = .5f * (range.min + range.max);
+        float angle = turn(q, p, x);
+        if (angle > middle + scene::det::kPi) angle -= 2 * scene::det::kPi;
+        if (angle < middle - scene::det::kPi) angle += 2 * scene::det::kPi;
+        prepare(limits[2], x, angle, range);
         return;
     }
 
     const float centre = .5f * (joint.cone.min + joint.cone.max);
     const float radius = .5f * (joint.cone.max - joint.cone.min);
     y = Normalize(y * scene::det::Cos(centre) + Cross(q, y) * scene::det::Sin(centre));
-    const auto twist = Normalize(x + y) * -1;
-    prepare(limits[0], twist, turn(q, p, twist), joint.twist);
     prepare(limits[1], Cross(y, x), scene::det::Acos(std::clamp(Dot(y, x), -1.f, 1.f)),
             {-std::numeric_limits<float>::infinity(), radius});
+    // (twist and plane say nothing before the axes are back within a right angle)
+    if (Dot(y, x) < 0 && radius < scene::det::kHalfPi) return;
+    const auto twist = Normalize(x + y) * -1;
+    prepare(limits[0], twist, turn(q, p, twist), joint.twist);
     prepare(limits[2], Cross(x, q), scene::det::Asin(std::clamp(Dot(x, q), -1.f, 1.f)), joint.plane);
+}
+
+void CRagdoll::AngularLimits::Relax() {
+    for (auto& l : limits) {
+        const bool locked = l.low == l.high;
+        l.low = locked ? 0 : std::min(l.low, 0.f);
+        l.high = locked ? 0 : std::max(l.high, 0.f);
+    }
 }
 
 void CRagdoll::AngularLimits::Solve(Motion& ma, Motion& mb, float relaxation) {
@@ -573,6 +650,7 @@ std::vector<CRagdoll*> CRagdoll::Island() {
 void CRagdoll::UpdateIsland(float dt) {
     if (neighbours.empty()) {
         sleeping = rest.Update(motion, parts, hulls, dt);
+        if (sleeping) NoteBounds();
         return;
     }
     integrated = true;
@@ -587,7 +665,9 @@ void CRagdoll::UpdateIsland(float dt) {
         s->rest.lowTime = rest.lowTime;
         s->rest.highCount = rest.highCount;
         s->sleeping = sleep;
-        if (sleep) for (auto& m : s->motion) m.linear = m.angular = {};
+        if (!sleep) continue;
+        for (auto& m : s->motion) m.linear = m.angular = {};
+        s->NoteBounds();
     }
 }
 
@@ -601,12 +681,32 @@ void CRagdoll::Wake() {
             s->sleeping = false;
             s->restReported = false;
             s->previous.clear();
+            s->NoteBounds();
         }
         return;
     }
     sleeping = false;
     restReported = false;
     previous.clear();
+    NoteBounds();
+}
+
+void CRagdoll::SetHolds() {
+    holds.clear();
+    if (joints.empty()) return;
+    const auto add = [this](size_t body, size_t by, Vec3 at) {
+        if (std::none_of(holds.begin(), holds.end(), [&](const Hold& h) { return h.body == body; }))
+            holds.push_back({body, by, at});
+    };
+    size_t chest = 0;
+    for (size_t i = 1; i < parts.size(); ++i)
+        if (parts[i].mass > parts[chest].mass) chest = i;
+    add(chest, chest, parts[chest].localCentre);
+    for (size_t i = 0; i < holds.size(); ++i)
+        for (const auto& j : joints)
+            for (const auto& [near, far] : {std::pair(&j.a, &j.b), std::pair(&j.b, &j.a)})
+                if (near->body == holds[i].body) add(far->body, near->body, far->pivot);
+    for (size_t i = 0; i < parts.size(); ++i) add(i, i, parts[i].localCentre);
 }
 
 // Hull vertices stay fixed after loading. SetChassis can move the
@@ -622,6 +722,7 @@ float CRagdoll::BoundRadius(size_t index) {
         part.boundRadius = std::sqrt(r) + hulls[index].radius;
         part.boundCentre = centre;
         castBound.valid = false;
+        NoteBounds();
     }
     return part.boundRadius;
 }
@@ -633,7 +734,11 @@ void CRagdoll::WakeNearKeyframed(const CHavokManager& level, int index, float dt
                         std::sqrt(Dot(body.angular, body.angular)) * body.boundRadius;
     if (!body.enabled || !body.keyframed || body.solverOwned || !(speed > 0)) return;
     const auto centre = TransformPoint(body.boundCentre, body.matrix);
-    const float radius = body.boundRadius + speed * dt;
+    // hkSimulationIsland::collide 0x364640 takes a body's box where it is now, without the way it came. A stream can
+    // begin far from where the vehicle stood: with the way, such a jump (10 m, from where
+    // UpdateStreamPlaybackCompressedStream 0x13f698 no longer interpolates) woke every resting body of the level.
+    const bool jump = Dot(body.linear, body.linear) * dt * dt >= 100;
+    const float radius = body.boundRadius + (jump ? 0 : speed * dt);
     for (SolverRegistry* entry : Active()) {
         auto* other = static_cast<CRagdoll*>(entry);
         if (!other->sleeping || other->frozen || other->motion.empty() || other->motion.size() != other->parts.size() ||
@@ -679,9 +784,11 @@ CRagdoll::CastBound CRagdoll::BoundOf(World world) const {
 }
 
 void CRagdoll::RefreshCastBound() {
+    ++moves;
     castBound.valid = false;
-    if (motion.empty() || motion.size() != parts.size() || hulls.size() != parts.size()) return;
-    castBound = BoundOf([this](size_t i) -> const scene::Mat4& { return motion[i].world; });
+    if (!motion.empty() && motion.size() == parts.size() && hulls.size() == parts.size())
+        castBound = BoundOf([this](size_t i) -> const scene::Mat4& { return motion[i].world; });
+    NoteBounds();
 }
 
 bool CRagdoll::CastSolvers(const Vec3& from, const Vec3& to, CHavokManager::RayHit* best) {
@@ -689,20 +796,20 @@ bool CRagdoll::CastSolvers(const Vec3& from, const Vec3& to, CHavokManager::RayH
     const float lengthSq = Dot(direction, direction);
     const float inverse = lengthSq > 0 ? 1.f / lengthSq : 0.f;
     bool found = false;
-    for (SolverRegistry* entry : Active()) {
+    const auto cast = [&](const SolverRegistry* entry) {
         const auto* solver = static_cast<const CRagdoll*>(entry);
         if (!solver->worldCast || solver->frozen || solver->motion.empty() || solver->motion.size() != solver->parts.size() ||
             solver->hulls.size() != solver->parts.size())
-            continue;
+            return;
         // a cosmetic body: its synced pose only (none yet: nothing to meet)
         const bool restPose = solver->cosmetic;
-        if (restPose && solver->synced.size() != solver->parts.size()) continue;
+        if (restPose && solver->synced.size() != solver->parts.size()) return;
         const auto& bound = restPose ? solver->syncedBound : solver->castBound;
         if (bound.valid) {
             const Vec3 centre = bound.centre;
             const float t = std::clamp(Dot(centre - from, direction) * inverse, 0.f, 1.f);
             const Vec3 off = from + direction * t - centre;
-            if (Dot(off, off) > bound.radius * bound.radius) continue;
+            if (Dot(off, off) > bound.radius * bound.radius) return;
         }
         for (size_t i = 0; i < solver->parts.size(); ++i) {
             const auto& hull = solver->hulls[i];
@@ -733,8 +840,30 @@ bool CRagdoll::CastSolvers(const Vec3& from, const Vec3& to, CHavokManager::RayH
             best->userData = material > 0 ? uint32_t(material) << 12 : 0;
             found = true;
         }
+    };
+    if (activeStale) {
+        for (const SolverRegistry* entry : All()) cast(entry);
+        return found;
     }
+    const Vec3 lo{std::min(from.x, to.x), std::min(from.y, to.y), std::min(from.z, to.z)};
+    const Vec3 hi{std::max(from.x, to.x), std::max(from.y, to.y), std::max(from.z, to.z)};
+    castPlan.Touching(lo, hi, [&](size_t i) { cast(active[i]); });
     return found;
+}
+
+bool CRagdoll::CastsNear(const Vec3& lo, const Vec3& hi) {
+    const auto meets = [&](const SolverRegistry* entry) {
+        const auto* solver = static_cast<const CRagdoll*>(entry);
+        if (!solver->worldCast || solver->frozen || solver->motion.empty()) return false;
+        const auto& bound = solver->cosmetic ? solver->syncedBound : solver->castBound;
+        const Vec3 c = bound.centre;
+        const Vec3 off = c - Vec3{std::clamp(c.x, lo.x, hi.x), std::clamp(c.y, lo.y, hi.y), std::clamp(c.z, lo.z, hi.z)};
+        return !bound.valid || !(Dot(off, off) > bound.radius * bound.radius * 1.01f);
+    };
+    if (activeStale) return std::any_of(All().begin(), All().end(), meets);
+    bool any = false;
+    castPlan.Touching(lo, hi, [&](size_t i) { any = any || meets(active[i]); });
+    return any;
 }
 
 void CRagdoll::SetBodyLimit(bool on) { g_bodyLimit = on; }
@@ -815,6 +944,7 @@ bool CRagdoll::ApplySyncedPose(const std::vector<scene::Mat4>& pose, uint32_t fr
         return false;
     synced = pose;
     syncedBound = BoundOf([this](size_t i) -> const scene::Mat4& { return synced[i]; });
+    NoteBounds();
     if (carryReady && carry != Carry::Off) syncedCarry = true;
     // Another machine's pose (the host's): the local bodies take it. On the machine that published it they are
     // there already and nothing changes.
@@ -829,6 +959,7 @@ bool CRagdoll::ApplySyncedPose(const std::vector<scene::Mat4>& pose, uint32_t fr
     } else if (!frozen && neighbours.empty()) {
         for (auto& m : motion) m.linear = m.angular = {};
         sleeping = true;
+        NoteBounds();
     }
     restReported = true;
     return true;
@@ -871,15 +1002,16 @@ void CRagdoll::SetCarryPose() {
 // interval until contact or hkWorld +0x244 (0.001 s). A rotating segment can still overlap at
 // half time. Rebuild both end points from the initial rotation for each trial.
 static void RestartSegmentSweep(CRagdoll::Motion& motion, const CRagdoll::Part& part, const scene::Mat4& start,
-                                float dt, const CHavokManager& level, const BodyHull& hull) {
-    if (!level.OverlapsBody(hull, motion.world)) return;
+                                float dt, const CHavokManager& level, const BodyHull& hull,
+                                const CHavokManager::Surroundings::Near& near) {
+    if (!level.OverlapsBody(hull, motion.world, 0, &near)) return;
     float time = dt * .5f;
     for (float span = time; ; span *= .5f) {
         motion.world = start;
         motion.Integrate(part, time);
         if (span <= .001f) return;
-        if (level.OverlapsBody(hull, motion.world)) time -= span * .5f;
-        else if (!level.OverlapsBody(hull, motion.world, .03f)) time += span * .5f;
+        if (level.OverlapsBody(hull, motion.world, 0, &near)) time -= span * .5f;
+        else if (!level.OverlapsBody(hull, motion.world, .03f, &near)) time += span * .5f;
         else return;
     }
 }
@@ -892,33 +1024,105 @@ void CRagdoll::Step(const CHavokManager& level, float dt) {
         return;
     constexpr float correction = .95f;
     const bool restart = previous.size() == motion.size();
+    // A fallen man's jointed bodies, whose joints press them against each other and into the level. They part from an
+    // overlap by little more than their rounding a step.
+    const bool limbs = Limbs();
+    if (limbs && level.FarBelow(motion.front().world.Translation())) {
+        // Thrown over the edge of the level (a script's blast in Chapter 1): he would fall until the mission ends.
+        for (auto& m : motion) m.linear = m.angular = {};
+        sleeping = true;
+        return NoteBounds();
+    }
+    auto parted = [&](CHavokManager::BodyContact hit, size_t i) {
+        if (limbs) hit.separation = std::max(hit.separation, -hulls[i].radius - .02f);
+        return hit;
+    };
+    // The part's bound at `centre`, widened by its travel in this step and by the margins of the level queries
+    auto widen = [&](size_t i, const Vec3& centre, Vec3* lo, Vec3* hi) {
+        const float bound = parts[i].boundRadius;
+        const float speed = std::sqrt(Dot(motion[i].linear, motion[i].linear)) + gravity * dt +
+                            std::sqrt(Dot(motion[i].angular, motion[i].angular)) * bound;
+        const float r = bound * 1.001f + speed * dt + .05f;
+        *lo = {std::min(lo->x, centre.x - r), std::min(lo->y, centre.y - r), std::min(lo->z, centre.z - r)};
+        *hi = {std::max(hi->x, centre.x + r), std::max(hi->y, centre.y + r), std::max(hi->z, centre.z + r)};
+    };
+    // Every place where the step can put the part: a restart takes it back on its way from the last step's start.
+    auto places = [&](size_t i, Vec3* lo, Vec3* hi) {
+        widen(i, TransformPoint(parts[i].localCentre, motion[i].world), lo, hi);
+        if (restart) widen(i, TransformPoint(parts[i].localCentre, previous[i]), lo, hi);
+    };
+    constexpr float far = std::numeric_limits<float>::max();
+    static CHavokManager::Surroundings around;  // (static: keeps its memory)
+    {
+        Vec3 lo{far, far, far}, hi{-far, -far, -far};
+        for (size_t i = 0; i < motion.size(); ++i) {
+            BoundRadius(i);
+            places(i, &lo, &hi);
+        }
+        level.GatherMesh(lo, hi, &around);
+    }
     previous.resize(motion.size());
     // Restart and sweep depend only on this part's previous pose and the
     // immutable level mesh. Keep callbacks, body contacts and the joint
     // solver on the simulation thread in their original order.
     using Hits = std::vector<CHavokManager::BodyContact>;
     const unsigned lanes = motion.size() == 1 ? 1u : std::min(render::threadCount(), unsigned(motion.size()));
-    std::vector<Hits> terrain(lanes > 1 ? motion.size() : 0);
-    auto sweep = [&](size_t i, Hits& hits) {
-        const auto& m = motion[i];
-        if (CHavokManager::IsCollisionEnabled(parts[i].filter, CHavokManager::kLevelFilter))
-            level.SweepBody(hulls[i], m.world, parts[i].localCentre, m.linear, m.angular, dt, hits);
+    static std::vector<Hits> terrain;  // each part's contacts with the level
+    static std::vector<CHavokManager::Surroundings::Near> near;  // and the triangles in its reach
+    if (terrain.size() < motion.size()) terrain.resize(motion.size()), near.resize(motion.size());
+    auto each = [&](const auto& part) {
+        auto some = [&](unsigned lane) {
+            const size_t end = motion.size() * (lane + 1) / lanes;
+            for (size_t i = motion.size() * lane / lanes; i < end; ++i) part(i, motion[i]);
+        };
+        if (lanes > 1) render::parallel(lanes, some);
+        else some(0);
     };
-    auto advance = [&](unsigned lane) {
-        const size_t end = motion.size() * (lane + 1) / lanes;
-        for (size_t i = motion.size() * lane / lanes; i < end; ++i) {
-            auto& m = motion[i];
-            if (restart) {
-                if (segment) RestartSegmentSweep(m, parts[i], previous[i], dt, level, hulls[i]);
-                else m.RestartSweep(parts[i], previous[i], dt, level, hulls[i], .02f);
-            }
-            previous[i] = m.world;
-            m.ApplyForces(parts[i], dt);
-            if (lanes > 1) sweep(i, terrain[i]);
+    each([&](size_t i, Motion& m) {
+        Vec3 lo{far, far, far}, hi{-far, -far, -far};
+        places(i, &lo, &hi);
+        around.Find(lo, hi, &near[i]);
+        if (restart) {
+            if (segment) RestartSegmentSweep(m, parts[i], previous[i], dt, level, hulls[i], near[i]);
+            else m.RestartSweep(parts[i], previous[i], dt, level, hulls[i], .02f, &near[i], limbs);
         }
-    };
-    if (lanes > 1) render::parallel(lanes, advance);
-    else advance(0);
+        previous[i] = m.world;
+    });
+    if (limbs) {
+        // (a joint that has been pressed through a surface holds nothing on its far side: the last place before it)
+        held.resize(motion.size());
+        for (const auto& h : holds) {
+            const Vec3 at = TransformPoint(h.at, motion[h.body].world);
+            held[h.body] = h.body == h.by ? at : near[h.by].Reach(held[h.by], at);
+        }
+    }
+    each([&](size_t i, Motion& m) {
+        m.ApplyForces(parts[i], dt);
+        terrain[i].clear();
+        if (!CHavokManager::IsCollisionEnabled(parts[i].filter, CHavokManager::kLevelFilter)) return;
+        level.SweepBody(hulls[i], m.world, parts[i].localCentre, m.linear, m.angular, dt, terrain[i], &near[i],
+                        limbs ? &held[i] : nullptr);
+    });
+    {   // the blocked edges and fixed bodies in reach: one sphere around what each part's queries below test
+        Vec3 lo{far, far, far}, hi{-far, -far, -far};
+        auto centre = [&](size_t i) { return TransformPoint(parts[i].localCentre, motion[i].world); };
+        for (size_t i = 0; i < motion.size(); ++i) {
+            const Vec3 c = centre(i);
+            lo = {std::min(lo.x, c.x), std::min(lo.y, c.y), std::min(lo.z, c.z)};
+            hi = {std::max(hi.x, c.x), std::max(hi.y, c.y), std::max(hi.z, c.z)};
+        }
+        const Vec3 middle = (lo + hi) * .5f;
+        float radius = 0;
+        for (size_t i = 0; i < motion.size(); ++i) {
+            // (they measure from the middle of the vertices' box and take its diagonal for the turn)
+            const Vec3 d = centre(i) - middle;
+            const float bound = parts[i].boundRadius;
+            const float travel = (std::sqrt(Dot(motion[i].linear, motion[i].linear)) +
+                                  std::sqrt(Dot(motion[i].angular, motion[i].angular)) * bound * 3.5f) * dt;
+            radius = std::max(radius, std::sqrt(Dot(d, d)) + bound * 3.2f + travel * 1.01f + .05f);
+        }
+        level.GatherObstacles(middle, radius, dt, &around);
+    }
 
     struct Constraint {
         Pivot pivot;
@@ -946,15 +1150,10 @@ void CRagdoll::Step(const CHavokManager& level, float dt) {
                                              dt, 500.f, 173.205f, .01f);
     }
 
-    Hits serialHits;
     std::vector<std::pair<size_t, Contact>> contacts;
     for (size_t i = 0; i < motion.size(); ++i) {
         const auto& m = motion[i];
-        auto& hits = lanes > 1 ? terrain[i] : serialHits;
-        if (lanes == 1) {
-            hits.clear();
-            sweep(i, hits);
-        }
+        auto& hits = terrain[i];
         // A projected hit beyond the collision tolerance must not apply friction before
         // the segment reaches the mesh. Keep the sweep guard if the body would pass clear
         // through a thin surface and leave no overlap for collideNarrowPhaseBackstep 0x363ee8.
@@ -969,6 +1168,7 @@ void CRagdoll::Step(const CHavokManager& level, float dt) {
         // contactPointAddedCallback 0x190e18: the contact's speed along its normal before the solver; a resting
         // contact (under 1 m/s) adds nothing
         const auto centre = TransformPoint(parts[i].localCentre, m.world);
+        const Vec3* limb = limbs ? &held[i] : nullptr;
         for (const auto& hit : hits)
             CFSWCollisionListener::ContactPointAdded(parts[i].material, parts[i].cooldown, parts[i].mass,
                                                      Dot(hit.normal, m.linear + Cross(m.angular, hit.offset)),
@@ -992,10 +1192,11 @@ void CRagdoll::Step(const CHavokManager& level, float dt) {
         if (CHavokManager::IsCollisionEnabled(parts[i].filter, CHavokManager::kCharacterBoxFilter))
             level.SweepCharacterBoxes(hulls[i], m.world, parts[i].localCentre, m.linear, m.angular, dt, hits);
         surface.friction = std::sqrt(CHavokManager::kCharacterBoxFriction * parts[i].friction);
-        for (const auto& hit : hits) contacts.emplace_back(i, Contact(surface, m, hit, dt, correction));
+        for (const auto& hit : hits) contacts.emplace_back(i, Contact(surface, m, parted(hit, i), dt, correction));
         // the props' fixed descriptor bodies (friction and restitution 0.3; the Contact's level restitution is 0.4)
         hits.clear();
-        level.SweepFixedBodies(hulls[i], m.world, parts[i].localCentre, m.linear, m.angular, dt, parts[i].filter, hits);
+        level.SweepFixedBodies(hulls[i], m.world, parts[i].localCentre, m.linear, m.angular, dt, parts[i].filter, hits,
+                               &around, limb);
         // and the vehicles' key-framed bodies (friction 0.8, restitution 0.4; infinite mass: 0 in the sound's sum;
         // their user data is AddShapeObjectToLut 0x187708's word, material 0)
         if (!hits.empty()) {
@@ -1014,16 +1215,16 @@ void CRagdoll::Step(const CHavokManager& level, float dt) {
                 auto box = parts[i];
                 box.friction = std::sqrt(CHavokManager::kCharacterBoxFriction * parts[i].friction);
                 contacts.emplace_back(i, Contact(body.keyframed && body.descriptor < 0 ? vehicle :
-                                                 body.propBox ? box : prop, m, hit, dt, correction));
+                                                 body.propBox ? box : prop, m, parted(hit, i), dt, correction));
             }
         }
         // the script-blocked edges' ghost walls (AddGhostWall 0x185048: friction 0.5, restitution 0.4 as the level's)
         if (!parts[i].ghostWalls || !CHavokManager::IsCollisionEnabled(parts[i].filter, CHavokManager::kGhostWallFilter))
             continue;
         hits.clear();
-        level.SweepGhostWalls(hulls[i], m.world, parts[i].localCentre, m.linear, m.angular, dt, hits);
+        level.SweepGhostWalls(hulls[i], m.world, parts[i].localCentre, m.linear, m.angular, dt, hits, &around, limb);
         surface.friction = std::sqrt(CHavokManager::kGhostWallFriction * parts[i].friction);
-        for (const auto& hit : hits) contacts.emplace_back(i, Contact(surface, m, hit, dt, correction));
+        for (const auto& hit : hits) contacts.emplace_back(i, Contact(surface, m, parted(hit, i), dt, correction));
     }
     auto pairs = PairContacts(dt, correction);
     // hkWorld::mergeTwoIslands 0x35d540 activates a sleeping partner before joining the lists.
@@ -1059,7 +1260,7 @@ void CRagdoll::Step(const CHavokManager& level, float dt) {
         limit.plane = {1, -1};
         angles.emplace(limit, frame, m, Part{}, fixed, dt, .3f);
     }
-    for (int pass = 0; pass < 12; ++pass) {
+    const auto solve = [&] {
         for (size_t i = 0; i < joints.size(); ++i) {
             auto& a = motion[joints[i].a.body];
             auto& b = motion[joints[i].b.body];
@@ -1071,6 +1272,9 @@ void CRagdoll::Step(const CHavokManager& level, float dt) {
         for (auto& [i, contact] : contacts) contact.Solve(motion[i]);
         for (auto& pair : pairs)
             pair.contact.Solve(motion[pair.part], pair.fixed ? pair.fixedMotion : pair.other->motion[pair.otherPart]);
+    };
+    for (int pass = 0; pass < 12; ++pass) {
+        solve();
         if (anchor) {
             auto& m = motion.front();
             angles->Solve(m, fixed);
@@ -1087,6 +1291,14 @@ void CRagdoll::Step(const CHavokManager& level, float dt) {
         }
     }
     for (size_t i = 0; i < motion.size(); ++i) motion[i].Integrate(parts[i], dt);
+    // The speeds that parted overlaps, closed joints and turned limbs back to their stops have done their work. Solve
+    // once more without these corrections. As motion of its own they would let a body kick and crawl for ever.
+    if (limbs) {
+        for (auto& c : constraints) c.pivot.Relax(), c.limits.Relax();
+        for (auto& [i, contact] : contacts) contact.Relax();
+        for (auto& pair : pairs) pair.contact.Relax();
+        for (int pass = 0; pass < 2; ++pass) solve();
+    }
     RefreshCastBound();
     for (auto& part : parts) CFSWCollisionListener::Cooldown(part.cooldown, dt);
     // hkWorld::integrateInternal tests the island after it simulates.
@@ -1098,6 +1310,7 @@ void CRagdoll::Step(const CHavokManager& level, float dt) {
 // The bodies of the other solvers whose filters let them touch these (one hkWorld in the original).
 std::vector<CRagdoll::Pair> CRagdoll::PairContacts(float dt, float correction) {
     std::vector<Pair> pairs;
+    const bool limbs = Limbs();
     // A pair of parts is tested only when their centres lie within both bound radii plus their relative travel.
     // Around this solver's part spheres one sphere (built when there is another solver), its fastest part's speed;
     // another solver with a valid cast bound (it holds that solver's part spheres) whose sphere, widened by both
@@ -1105,24 +1318,43 @@ std::vector<CRagdoll::Pair> CRagdoll::PairContacts(float dt, float correction) {
     bool own = false;
     Vec3 ownCentre{};
     float ownRadius = 0, ownSpeed = 0;
+    struct Reach {
+        Vec3 centre;
+        float radius, reach;  // the bound radius, and with the travel and some room
+    };
+    static std::vector<Reach> reaches;  // this solver's parts (static: keeps its memory)
     auto buildOwn = [&] {
         own = true;
+        reaches.resize(motion.size());
         Vec3 lo{}, hi{};
         for (size_t i = 0; i < motion.size(); ++i) {
             const Vec3 c = TransformPoint(parts[i].localCentre, motion[i].world);
             lo = i ? Vec3{std::min(lo.x, c.x), std::min(lo.y, c.y), std::min(lo.z, c.z)} : c;
             hi = i ? Vec3{std::max(hi.x, c.x), std::max(hi.y, c.y), std::max(hi.z, c.z)} : c;
+            const float speed = Dot(motion[i].linear, motion[i].linear), radius = BoundRadius(i);
+            reaches[i] = {c, radius, (radius + std::sqrt(speed) * dt) * 1.002f + .01f};
+            ownSpeed = std::max(ownSpeed, speed);
         }
         ownCentre = (lo + hi) * .5f;
-        for (size_t i = 0; i < motion.size(); ++i) {
-            const Vec3 d = TransformPoint(parts[i].localCentre, motion[i].world) - ownCentre;
-            ownRadius = std::max(ownRadius, std::sqrt(Dot(d, d)) + BoundRadius(i));
-            ownSpeed = std::max(ownSpeed, Dot(motion[i].linear, motion[i].linear));
+        for (const auto& [c, radius, reach] : reaches) {
+            const Vec3 d = c - ownCentre;
+            ownRadius = std::max(ownRadius, std::sqrt(Dot(d, d)) + radius);
         }
         ownSpeed = std::sqrt(ownSpeed);
     };
-    for (SolverRegistry* entry : Active()) {
-        auto* other = static_cast<CRagdoll*>(entry);
+    static std::vector<MovingVertex> vertices;  // (keeps its memory; a part's, once it comes near another)
+    float apart[4];
+    const auto& solvers = Active();
+    const bool noted = !activeStale && resting.size() == solvers.size();
+    for (size_t k = 0; k < solvers.size(); ++k) {
+        // (a body at rest too far away even if it moved at 50 m/s: the test of the spheres below would drop it)
+        if (noted && resting[k].radius >= 0) {
+            if (!own) buildOwn();
+            const Vec3 d = resting[k].centre - ownCentre;
+            const float within = (ownRadius + resting[k].radius + (ownSpeed + 50) * dt) * 1.001f + .06f;
+            if (Dot(d, d) > within * within) continue;
+        }
+        auto* other = static_cast<CRagdoll*>(solvers[k]);
         if (other == this || other->frozen || other->motion.empty() || other->motion.size() != other->parts.size() ||
             other->hulls.size() != other->parts.size())
             continue;
@@ -1141,51 +1373,72 @@ std::vector<CRagdoll::Pair> CRagdoll::PairContacts(float dt, float correction) {
             const Vec3 d = otherBound.centre - ownCentre;
             if (std::isfinite(within) && Dot(d, d) > within * within) continue;
         }
-        // the other solver's part centres, bound radii and speeds, once (the same values the pair test computes)
-        const size_t count = other->motion.size();
+        // the other solver's part centres and reaches, once
+        const size_t count = other->motion.size(), padded = (count + 3) & ~size_t(3);
         Motion still{};  // a part of the synced pose
         auto otherMotion = [&](size_t j) -> const Motion& {
             if (!restPose) return other->motion[j];
             still.world = other->synced[j];
             return still;
         };
-        struct OtherPart { Vec3 centre; float radius, speed; };
-        OtherPart stack[24];
-        std::vector<OtherPart> heap(count > std::size(stack) ? count : 0);
-        OtherPart* others = heap.empty() ? stack : heap.data();
+        static std::vector<float> places;  // (keeps its memory)
+        places.assign(padded * 4, 0);
+        float *const xs = places.data(), *const ys = xs + padded, *const zs = ys + padded, *const rs = zs + padded;
+        float fastest = 0;
         for (size_t j = 0; j < count; ++j) {
             const auto& om = otherMotion(j);
-            others[j] = {TransformPoint(other->parts[j].localCentre, om.world), other->BoundRadius(j),
-                         std::sqrt(Dot(om.linear, om.linear))};
+            const Vec3 c = TransformPoint(other->parts[j].localCentre, om.world);
+            const float speed = std::sqrt(Dot(om.linear, om.linear));
+            fastest = std::max(fastest, speed);
+            xs[j] = c.x, ys[j] = c.y, zs[j] = c.z;
+            rs[j] = (other->BoundRadius(j) + speed * dt) * 1.002f + .01f;
         }
         for (size_t i = 0; i < motion.size(); ++i) {
             const auto& m = motion[i];
-            const auto centre = TransformPoint(parts[i].localCentre, m.world);
-            const float radius = BoundRadius(i);
-            const float speed = std::sqrt(Dot(m.linear, m.linear));
+            const auto& [centre, radius, reach] = reaches[i];
+            if (otherBound.valid) {
+                const Vec3 d = centre - otherBound.centre;
+                const float within = reach + otherBound.radius + fastest * dt;
+                if (Dot(d, d) > within * within) continue;
+            }
+            vertices.clear();
             for (size_t j = 0; j < count; ++j) {
+                if (j % 4 == 0) {
+                    const F4 dx = F4::load(xs + j) - F4::all(centre.x), dy = F4::load(ys + j) - F4::all(centre.y);
+                    const F4 dz = F4::load(zs + j) - F4::all(centre.z), within = F4::load(rs + j) + F4::all(reach);
+                    const F4 gap = dx * dx + dy * dy + dz * dz - within * within;
+                    if (gap.least() > 0) {
+                        j += 3;
+                        continue;
+                    }
+                    gap.store(apart);
+                }
+                if (apart[j % 4] > 0) continue;
                 auto& part = other->parts[j];
                 if (!CHavokManager::IsCollisionEnabled(parts[i].filter, part.filter)) continue;
                 const auto& om = otherMotion(j);
-                const auto& hull = other->hulls[j];
-                const auto otherCentre = others[j].centre;
+                const Vec3 otherCentre{xs[j], ys[j], zs[j]};
                 const float distanceSq = Dot(centre - otherCentre, centre - otherCentre);
-                // the relative speed is at most the sum of both speeds: far apart even then, the pair fails
-                const float most = (radius + others[j].radius + (speed + others[j].speed) * dt) * 1.001f + .01f;
-                if (distanceSq > most * most) continue;
-                const float reachSum = radius + others[j].radius +
+                const float reachSum = radius + other->BoundRadius(j) +
                                        std::sqrt(Dot(m.linear - om.linear, m.linear - om.linear)) * dt;
                 if (distanceSq > reachSum * reachSum) continue;
-                for (const auto& primitive : hull.primitives) {
-                    for (Vec3 v : hulls[i].vertices) {
-                        const Vec3 p = TransformPoint(v, m.world);
-                        const Vec3 r = TransformVector(v - parts[i].localCentre, m.world);
+                // how far a vertex can go relative to the other body, which turns about its own centre
+                const float travel = std::sqrt(Dot(m.linear - om.linear, m.linear - om.linear)) +
+                                     std::sqrt(Dot(m.angular, m.angular)) * radius +
+                                     std::sqrt(Dot(om.angular, om.angular)) * (std::sqrt(distanceSq) + radius);
+                for (const auto& primitive : other->hulls[j].primitives) {
+                    const PlacedPrimitive placed(primitive, om.world);
+                    if (placed.Apart(centre, radius + travel * dt)) continue;
+                    if (vertices.empty())
+                        MoveVertices(hulls[i], m.world, parts[i].localCentre, m.linear, m.angular, &vertices);
+                    for (const auto& [p, r, velocity] : vertices) {
                         const Vec3 rb = p - otherCentre;
-                        const Vec3 step = (m.linear + Cross(m.angular, r) - om.linear - Cross(om.angular, rb)) * dt;
+                        const Vec3 step = (velocity - om.linear - Cross(om.angular, rb)) * dt;
                         Vec3 normal;
                         float separation = 0;
-                        if (!PrimitiveContact(primitive, om.world, p, step, hulls[i].radius, &normal, &separation))
+                        if (!placed.Contact(p, step, hulls[i].radius, &normal, &separation, limbs ? &held[i] : nullptr))
                             continue;
+                        if (limbs) separation = std::max(separation, -hulls[i].radius - .02f);
                         const Vec3 offset = r - normal * hulls[i].radius;
                         const Vec3 point = centre + offset;
                         // contactPointAddedCallback 0x190e18's branch for two bodies
@@ -1252,6 +1505,17 @@ void CRagdoll::UpdateDeathShapes(CHavokManager& level, float dt) {
         CHavokManager::RayHit hit;
         if (!level.CastStatic(from, to, &hit, fraction)) continue;
         fraction = hit.fraction;
+        // The ray looks for a limb that goes through a surface away from the body. When the end next to the body has
+        // slipped through as well, the push towards the start would press the limb into the ground for good.
+        if (hit.triangle >= 0 && level.Behind(hit.triangle, from)) {
+            const auto joint = std::find_if(joints.begin(), joints.end(), [&](const LevelRagdoll::Joint& j) {
+                return j.a.body == size_t(part) || j.b.body == size_t(part);
+            });
+            if (joint != joints.end()) {
+                const size_t next = joint->a.body == size_t(part) ? joint->b.body : joint->a.body;
+                if (!level.Behind(hit.triangle, TransformPoint(parts[next].localCentre, motion[next].world))) continue;
+            }
+        }
         const float length = std::sqrt(Dot(hit.normal, hit.normal));
         const Vec3 normal = length != 0.0f ? hit.normal * (1.0f / length) : Vec3{};
         // (the original also takes the body's velocity along the normal, then drops it)
@@ -1515,6 +1779,7 @@ bool CRagdoll::LoadSetup(const CHuman& human, const LevelData& level) {
     root = human.node;
     cog = world.Find(root, CalcStrID("sld1_ct_cog"));  // CSoldier::InitInstance 0x119810
     parts.swap(bound);
+    SetHolds();
     for (size_t i = 0; i < parts.size(); ++i) BoundRadius(i);
     return true;
 }
@@ -1533,6 +1798,7 @@ void CRagdoll::SetRBToBones(ZeroWorld& world) {
     synced.clear();
     syncedBound = {};
     syncedCarry = restReported = carryReported = false;
+    boneNote.valid = false;
     motion.assign(parts.size(), Motion{});
     for (size_t i = 0; i < parts.size(); ++i)
         motion[i].world = scene::Mul(parts[i].bodyToBone, world.World(parts[i].node));
@@ -1563,6 +1829,31 @@ bool CRagdoll::SetBonesToRB(ZeroWorld& world, scene::Vec3* pelvis, const scene::
     // CSoldier::Update 0x11b680 reads +0x234 (the cog bone) for +0x43c.
     if (pelvis) *pelvis = cog >= 0 ? world.World(cog).Translation() : centre;
     return true;
+}
+
+bool CRagdoll::BonesInPlace(ZeroWorld& world, const scene::Vec3& rootAt) const {
+    if (!boneNote.valid || boneNote.moves != moves || std::memcmp(&boneNote.rootAt, &rootAt, sizeof rootAt) != 0)
+        return false;
+    // Whoever writes a bone, or one of its parents, marks it dirty; its next evaluation raises the version.
+    uint32_t versions = 0;
+    auto still = [&](int node) {
+        versions += world.Scene().WorldVersion(node);
+        return !world.NodeAt(node).dirty;
+    };
+    if (!still(root)) return false;
+    for (const size_t i : hierarchy)
+        if (!still(parts[i].node)) return false;
+    return versions == boneNote.versions;
+}
+
+void CRagdoll::NoteBones(ZeroWorld& world, const scene::Vec3& rootAt) {
+    boneNote = {moves, 0, rootAt, true};
+    auto add = [&](int node) {
+        world.World(node);
+        boneNote.versions += world.Scene().WorldVersion(node);
+    };
+    add(root);
+    for (const size_t i : hierarchy) add(parts[i].node);
 }
 
 // 0x14e110. The last hit queued before activation wins. ApplyInitialImpulse
@@ -1656,6 +1947,7 @@ void CRagdoll::SetChassis(float mass, Vec3 unitInertia, float centreX, float cen
     part.localCentre.x = centreX;
     part.localCentre.z = centreZ;
     castBound.valid = false;
+    NoteBounds();
 }
 
 void CRagdoll::Repin(const scene::Mat4& pose) {

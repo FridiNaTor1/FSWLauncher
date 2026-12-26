@@ -1,5 +1,6 @@
 #pragma once
 #include "platform/gxm_display.h"
+#include "platform/gxm_slim.h"
 #include "render/display_list.h"
 
 namespace fsw::gxm {
@@ -29,6 +30,7 @@ public:
     Renderer& operator=(const Renderer&) = delete;
     ~Renderer();
     bool init();
+    bool initVolumeProgram();
     bool present(const render::DisplayList& list, Output output = {});
     // Split present at the last access to the live texture and mesh stores.
     // One matching record() must complete before the next prepare() or upload.
@@ -36,8 +38,13 @@ public:
     bool record(const render::DisplayList& list, Output output, bool onHelper);
     // The next present would not wait for the GPU (frame n waits until frame n - 2 is done).
     bool idle() const;
+    // For another renderer that takes over for a while, between two frames of this one
+    Display& screen() { return display; }
     // A texture into GPU memory now, between frames (render::TextureStore::uploadNow).
     bool uploadTexture(render::TextureId id);
+    // Between levels: what the last one had in GPU memory goes before the next one's textures are uploaded. Waits for
+    // the pictures on their way.
+    void releaseDestroyed();
     // The PC bloom and visibility chains as one kernel per axis (default)
     // or pass by pass like the desktop renderer.
     // halfVertical (with halfBloom): the bloom's vertical axis also at half size, then one

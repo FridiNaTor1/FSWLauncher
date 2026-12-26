@@ -1,7 +1,9 @@
 // See assets.h.
 #include "assets.h"
+#include "data/finger_patch.h"
 #include "epilogue3.h"
 #include "languages.h"
+#include "prepare.h"
 #include "upgrade.h"
 #include "folder_lock.h"
 
@@ -466,6 +468,10 @@ PackResult pack(const fs::path& dest, const PackOptions& options, const Progress
             }
         }
     }
+    auto glove=assets::BytesSource(finger::package(),finger::path,"");
+    glove.flags=assets::kDerived;
+    packedFiles.push_back({glove.path,glove.size,{},false});
+    sources.push_back(std::move(glove));
     assets::WriteOptions wo;
     wo.compress = options.compress != PackOptions::Compress::None;
     if (options.compress == PackOptions::Compress::Media)
@@ -575,7 +581,11 @@ PackResult pack(const fs::path& dest, const PackOptions& options, const Progress
 Result finishPacked(Result done, const fs::path& dest, const InstallOptions& options, const ProgressFn& progress,
                     std::string* packNote) {
     if (packNote) packNote->clear();
-    if (done.status != Status::Ok || options.keepPlain || (packed(dest) && !needsRepack(dest))) return done;
+    auto finish = [&] {
+        if (!options.prepareGraphics) return done;
+        return finishPrepared(std::move(done), dest, progress, packNote);
+    };
+    if (done.status != Status::Ok || options.keepPlain || (packed(dest) && !needsRepack(dest))) return finish();
     const PackResult r = pack(dest, options.pack, [&](const Progress& p) {
         if (!progress) return true;
         Progress q = p;
@@ -595,7 +605,7 @@ Result finishPacked(Result done, const fs::path& dest, const InstallOptions& opt
     }
     done.message = first + ". " + note;
     if (packNote) *packNote = note;
-    return done;
+    return finish();
 }
 
 size_t unpackIntact(const fs::path& dest, const Manifest& manifest, const ProgressFn& progress) {

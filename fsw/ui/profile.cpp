@@ -13,10 +13,9 @@
 #include "interface/crc.h"
 #include "main/settings.h"
 #include "mmi/system.h"
+#include "platform/file_time.h"
 #include "platform/fs_util.h"
-#ifdef __vita__
-#include "platform/vita_storage.h"
-#endif
+#include "platform/whole_file.h"
 #include "sound/sound_engine.h"
 #include "ui/shell.h"
 #include "ui/ui_menu.h"
@@ -211,31 +210,9 @@ constexpr size_t kLegacySystemSize = 0x704;                  // Signature::GetSi
 bool GameSave(const fs::path& file, const void* data, size_t n) {
     std::error_code ec;
     fs::create_directories(file.parent_path(), ec);
-    const fs::path tmp = file.string() + ".tmp";
-    {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        if (!f) return false;
-        f.write(static_cast<const char*>(data), std::streamsize(n));
-        f.close();
-        if (!f) {
-            // (a full disk: no half-written file left next to the save)
-            MMI::BootLog("profiles: cannot write %s", fsw::pathToUtf8(tmp).c_str());
-            fs::remove(tmp, ec);
-            return false;
-        }
-    }
-#ifdef __vita__
-    return fsw::vita::replace(tmp, file);
-#else
-    fs::rename(tmp, file, ec);
-    if (ec) {
-        MMI::BootLog("profiles: cannot write %s: %s", fsw::pathToUtf8(file).c_str(), ec.message().c_str());
-        std::error_code ignored;
-        fs::remove(tmp, ignored);
-        return false;
-    }
-    return true;
-#endif
+    if (fsw::writeWholeFile(file, data, n)) return true;
+    MMI::BootLog("profiles: cannot write %s", fsw::pathToUtf8(file).c_str());
+    return false;
 }
 
 bool GameLoad(const fs::path& file, void* data, size_t n) {
@@ -1032,12 +1009,6 @@ bool BundleFileName(const std::string& name) {
            (name.starts_with("Replay-") && IsReplayName(DecodeName(name)));
 }
 
-int64_t UnixTime(fs::file_time_type t) {
-    using namespace std::chrono;
-    const auto sys = system_clock::now() + duration_cast<system_clock::duration>(t - fs::file_time_type::clock::now());
-    return duration_cast<seconds>(sys.time_since_epoch()).count();
-}
-
 struct BundleFile {
     std::string name;
     std::vector<uint8_t> data;
@@ -1086,7 +1057,7 @@ int64_t CProfileManager::NewestFile(const char* name) {
         std::error_code status;
         if (!fs::is_regular_file(it->symlink_status(status))) continue;
         const auto t = fs::last_write_time(it->path(), status);
-        if (!status) newest = std::max(newest, UnixTime(t));
+        if (!status) newest = std::max(newest, fsw::unixTime(t));
     }
     return newest;
 }

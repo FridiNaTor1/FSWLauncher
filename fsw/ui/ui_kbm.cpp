@@ -1,3 +1,5 @@
+#include "platform/xr_menu.h"
+#include "zero/input.h"
 #include "ui/ui_kbm.h"
 
 #include <algorithm>
@@ -12,6 +14,7 @@
 #include "main/level.h"
 #include "main/menu_text.h"
 #include "main/level.h"
+#include "platform/prompt_cells.h"
 #include "platform/vita_controls.h"
 #include "render/display_list.h"
 #include "render/frame_layout.h"
@@ -24,6 +27,8 @@ namespace {
 
 // SDL scancodes (SDL_scancode.h; the game library does not include SDL) and SDL mouse buttons (bit = 1 << button)
 constexpr int kScanReturn = 40, kScanEscape = 41, kScanKpEnter = 88;
+constexpr int kScanCapsLock = 57, kScanLeftShift = 225, kScanRightShift = 229;
+constexpr int kScanTab = 43, kScanDelete = 76, kScanLeftAlt = 226, kScanRightAlt = 230;
 constexpr uint32_t kMouseLeft = 1u << 1, kMouseRight = 1u << 3;
 
 fsw::input::InputFrame gFrame, gPrev;
@@ -37,10 +42,32 @@ bool gMenuInputBlocked = false;
 // the control the left button went down on (its kMsgAUp goes there)
 uint32_t gPressedControl = 0;
 bool gPressedA = false;
+// the control the left button is held on, and where it went down (CUIControl::PointerDrag)
+uint32_t gGrabbed = 0;
+Vec2 gGrabbedAt{};
+bool gRebindLegend = false;
 // Return / keypad Enter held as kMsgA (their release sends kMsgAUp)
 bool gEnterA = false;
 
-constexpr int kKeycap = 112;
+// Typing into a text field: what was typed since the last Update, and whether an arrow key moved in its grid since
+std::u32string gTyped;
+bool gChoosing = false;
+uint32_t gField = 0;  // TypingField's number of the open field
+bool gScreenKeyboard = false;
+uint32_t gFieldTaps = 0;  // on the open field's text line (ScreenField)
+
+CUITextEditControl* GridField(const CUIMenu* m) {
+    auto* t = m ? dynamic_cast<CUITextEditControl*>(m->Focus()) : nullptr;
+    return t && t->text && !t->hidden ? t : nullptr;
+}
+bool HasField(const CUIMenu* m) { return m && (m->typeKey || GridField(m)); }
+
+void DropTyped() {
+    std::fill(gTyped.begin(), gTyped.end(), U'\0');  // (it may be a password)
+    gTyped.clear();
+}
+
+using fsw::prompts::kGlyph;
 struct Atlas {
     fsw::render::TextureId texture = 0;
     int width = 0, height = 0;
@@ -63,6 +90,28 @@ bool Focusable(const CUIControl* c) {
 
 bool Inside(Vec2 p, float x, float y, float w, float h) { return p.x >= x && p.x < x + w && p.y >= y && p.y < y + h; }
 
+// The text line of m's field (UI units): the box drawn round it, or the line the page shows.
+struct Box { float x, y, w, h; };
+Box TextLine(const CUIMenu* m) {
+    const auto* grid = GridField(m);
+    const uint32_t name = grid ? CalcStrCRC("EDITBOXBACKGROUND") : m->typeLine;
+    for (const auto& [n, c] : m->controls)
+        if (n == name && !c->hidden) return {c->GetPos().x, c->GetPos().y, c->width, c->height};
+    if (!grid) return {};
+    const Vec2 at = Convert(grid->boxX, grid->boxY);
+    const float h = ConvertHeight(0.07f);
+    return {grid->GetPos().x, at.y + (grid->textHeight - h) * 0.5f, grid->width, h};
+}
+
+// A tap or click on the text line: the system's keyboard.
+bool TapField(const CUIMenu* m, Vec2 p) {
+    if (!HasField(m)) return false;
+    const Box b = TextLine(m);
+    if (!Inside(p, b.x, b.y, b.w, b.h)) return false;
+    ++gFieldTaps;
+    return true;
+}
+
 bool Hit(const CUIControl* c, Vec2 p) {
     const Vec2 o = c->GetPos();
     if (Inside(p, o.x, o.y, c->width, c->height)) return true;
@@ -83,14 +132,16 @@ bool GridCellAt(const CUITextEditControl* t, Vec2 p, int* col, int* row) {
     float cw, ch;
     const Vec2 o = t->CellPoint(0, 0, &cw, &ch);
     const int c = int(std::floor((p.x - o.x) / cw + 0.5f)), r = int(std::floor((p.y - o.y) / ch + 0.5f));
-    if (!CTextEditGrid::IsValidPos(c, r)) return false;
+    if (!t->KeyAt(c, r)) return false;
     *col = c, *row = r;
     return true;
 }
 
-// Moving the mouse over a control: the focus (and a list box's row, the grid's cell) follows.
-void Hover(CUIMenu* m, CUIControl* c, Vec2 p) {
+// Moving the mouse over a control: the focus (and a list box's row, the grid's cell) follows. `passing`: a headset's pointer without a
+// press, which crosses the page on its way.
+void Hover(CUIMenu* m, CUIControl* c, Vec2 p, bool passing = false) {
     if (c != m->Focus()) MenuManager()->SetFocus(c->crc);
+    if (c->PointerOver(p)) return;
     if (auto* l = dynamic_cast<CUIListBoxControl*>(c)) {
         const int i = l->ItemAt(p.y);
         if (i >= 0 && i != l->selected) {
@@ -101,12 +152,13 @@ void Hover(CUIMenu* m, CUIControl* c, Vec2 p) {
         }
     } else if (auto* t = dynamic_cast<CUITextEditControl*>(c)) {
         int col, row;
-        if (GridCellAt(t, p, &col, &row) && (col != t->col || row != t->row)) {
-            // a move: the first one clears the default text, as the D-pad's (CUITextEditControl::ProcessMessage)
-            if (!t->edited) t->Clear(), t->edited = true;
-            t->col = col, t->row = row;
-            CUIButton::PlaySound(t->focusSound);
-        }
+        if (!GridCellAt(t, p, &col, &row)) return;
+        const bool moved = col != t->col || row != t->row;
+        // a move: the first one clears the default text, as the D-pad's (CUITextEditControl::ProcessMessage); in a headset the
+        // first key that is pressed, but OK takes that text
+        if (!t->edited && !passing && (moved || (fsw::stereo::enabled && uint8_t(t->KeyAt(col, row)) != 0xbd))) t->Clear(), t->edited = true;
+        t->col = col, t->row = row;
+        if (moved) CUIButton::PlaySound(t->focusSound);
     }
 }
 
@@ -115,7 +167,24 @@ bool Stepper(const CUIControl* c) {
            dynamic_cast<const CUIMultipleFunctionalButton*>(c);
 }
 
+// The chosen control lies off the page and no legend entry stands for it: the lost mission's text names the pad's button instead, so
+// the mouse and a finger may press anywhere.
+bool OnlyButtonOffPage(const CUIMenu* m) {
+    const CUIControl* c = m->Focus();
+    if (!Focusable(c) || c->GetPos().y < ui::kScreenH) return false;
+    float x, y, w, h;
+    for (int i = 0; i < 6; ++i)
+        if (m->LegendRect(i, &x, &y, &w, &h)) return false;
+    return true;
+}
+
 void Click(CUIMenu* m, CUIControl* c, Vec2 p) {
+    if (!c && OnlyButtonOffPage(m)) {
+        Send(kMsgA);
+        gPressedControl = m->Focus() ? m->Focus()->crc : 0;
+        gPressedA = true;
+        return;
+    }
     if (!c) {
         // no control: Start where the menu has a StartFunction, kMsgA on a movie (the timed video menus)
         if (m->startFunction) Send(kMsgStart), Send(kMsgStartUp);
@@ -123,7 +192,7 @@ void Click(CUIMenu* m, CUIControl* c, Vec2 p) {
         return;
     }
     Hover(m, c, p);
-    if (m->Focus() != c) return;
+    if (m->Focus() != c || c->PointerDown(p)) return;
     // the name grid: only a key types (a click on the text line or the frame must not type the key chosen last
     // again: on a masked password an invisible extra character)
     if (auto* t = dynamic_cast<const CUITextEditControl*>(c)) {
@@ -198,8 +267,67 @@ struct LegendKey {
     int cell;
     int scancodes[3];
 };
+constexpr LegendKey kFieldKeys[6] = {{0, {kScanReturn, kScanKpEnter, 0}}, {1, {kScanEscape, 0, 0}},
+                                     {81, {kScanDelete, 0, 0}}, {2, {kScanTab, 0, 0}}, {86, {kScanCapsLock, 0, 0}},
+                                     {-1, {0, 0, 0}}};
 constexpr LegendKey kLegendKeys[6] = {{0, {kScanReturn, kScanKpEnter, 44}}, {1, {kScanEscape, 8, 0}},
                                       {29, {20, 0, 0}}, {4, {42, 0, 0}}, {40, {30, 0, 0}}, {42, {32, 0, 0}}};
+
+// While a text field is open the entries are on keys that type nothing.
+const LegendKey& KeyOf(int i) { return (HasField(MenuManager()->GetCurrMenu()) ? kFieldKeys : kLegendKeys)[i]; }
+
+// The number of the field m shows; another field starts without what was typed for the last one.
+uint32_t OpenField(const CUIMenu* m) {
+    static const CUIMenu* menu = nullptr;
+    static const char* text = nullptr;
+    static uint32_t page = 0, last = 0;
+    if (!HasField(m)) return gField = 0;
+    const auto* grid = GridField(m);
+    const char* buffer = grid ? grid->text : nullptr;
+    if (gField && m == menu && m->Crc() == page && buffer == text) return gField;
+    menu = m, page = m->Crc(), text = buffer;
+    gChoosing = false;
+    DropTyped();
+    return gField = ++last;
+}
+
+// The keyboard in a text field.
+void TypeInField(CUIMenu* m, const fsw::input::KbmState& k, const fsw::input::KbmState& was) {
+    auto pressed = [&](int s) { return k.key(s) && !was.key(s); };
+    auto* grid = GridField(m);
+    OpenField(m);
+    if (grid) {
+        if (pressed(kScanCapsLock)) grid->ToggleCase();
+        grid->HoldShift(k.key(kScanLeftShift) || k.key(kScanRightShift));
+    }
+    for (int s = 79; s <= 82; ++s) gChoosing |= pressed(s);  // the arrows: pad 0's D-pad moved in the grid
+    auto choose = [] { Send(kMsgA), Send(kMsgAUp); };
+    const std::u32string typed = gTyped;
+    DropTyped();
+    for (const char32_t c : typed) {
+        if (c == U' ' && gChoosing && grid && !grid->anyText) {
+            choose();
+            if (MenuManager()->GetCurrMenu() != m || GridField(m) != grid) return;
+            continue;
+        }
+        gChoosing = false;
+        if (grid) grid->Type(c);
+        else m->typeKey(c);
+    }
+    if (pressed(kScanDelete)) {
+        gChoosing = false;
+        if (grid) grid->edited = true, Send(kMsgX), Send(kMsgXUp);
+        else m->typeKey(0);
+    }
+    if (pressed(kScanTab)) Send(kMsgY), Send(kMsgYUp);
+    // (Alt+Return changes to full screen)
+    if ((pressed(kScanReturn) || pressed(kScanKpEnter)) && !k.key(kScanLeftAlt) && !k.key(kScanRightAlt)) {
+        if (gChoosing) choose();
+        else ActivateLegend(m, 0);
+        return;
+    }
+    if (pressed(kScanEscape)) Send(kMsgBack), Send(kMsgBackUp);
+}
 
 void TouchMenu(CUIMenu* m, const fsw::input::KbmState& k, const fsw::input::KbmState& pk, Vec2 p, bool sameMenu) {
     const bool isDown = k.mouseButtons & kMouseLeft, wasDown = pk.mouseButtons & kMouseLeft;
@@ -222,6 +350,7 @@ void TouchMenu(CUIMenu* m, const fsw::input::KbmState& k, const fsw::input::KbmS
         if (!gDrag.dragged && std::hypot(dx, dy) > 0.02f * 480.0f) gDrag.dragged = true;
         CUIControl* c = m->Focus();
         if (!gDrag.dragged || !gDrag.control || !c || c->crc != gDrag.control) return;
+        if (c->PointerDrag(gDrag.start, p)) return;
         float step = 0;
         int want = 0;
         int forward = kMsgRight, back = kMsgLeft;
@@ -245,12 +374,18 @@ void TouchMenu(CUIMenu* m, const fsw::input::KbmState& k, const fsw::input::KbmS
         return;
     }
     gDrag.down = false;
-    if (gDrag.dragged || !sameMenu) return;
+    if (!sameMenu) return;
+    if (gDrag.dragged) {
+        // (a title page, a film, a lost mission: nothing there that a swipe could mean)
+        if (!Focusable(m->Focus()) || OnlyButtonOffPage(m)) Click(m, nullptr, p);
+        return;
+    }
     // a legend entry: its button (a touch screen has no other way to them: the profiles' upload / delete / create)
     if (const int legend = m->LegendAt(p); legend >= 0) {
         ActivateLegend(m, legend);
         return;
     }
+    if (TapField(m, p)) return;
     Click(m, ControlAt(m, p), p);
     if (gPressedA) {
         gPressedA = false;
@@ -260,6 +395,13 @@ void TouchMenu(CUIMenu* m, const fsw::input::KbmState& k, const fsw::input::KbmS
 
 void Keyboard(CUIMenu* m, const fsw::input::KbmState& k, const fsw::input::KbmState& was, bool sameMenu) {
     auto pressed = [&](int s) { return k.key(s) && !was.key(s); };
+    if (sameMenu && HasField(m)) {
+        if (gEnterA) Send(kMsgAUp), gEnterA = false;
+        TypeInField(m, k, was);
+        return;
+    }
+    DropTyped();
+    gChoosing = false;
     // One press, one action: in the mission Escape is Start (game/kbm_input.cpp MapToPad), and the pause menu that
     // Start opens in this update (CUIInputManager::SendMessage -> SetupPauseMenu) must not take the same press as
     // its Back (EXIT_PAUSEMENU), which closed it again before it was drawn. A menu that came up this update sees
@@ -320,6 +462,20 @@ static std::u16string PortText(const char* key, const char16_t* english) {
 // button tokens use. The face buttons and the PlayStation / Vita words are translated (port.button.* / port.pad.*).
 std::u16string PadButtonLabel(Family family, uint16_t bit) {
     using namespace fsw::input;
+    if (fsw::stereo::enabled) {
+        switch (bit) {
+        case kCross: return u"Right trigger";
+        case kCircle: return u"Right B";
+        case kSquare: return u"Right A";
+        case kTriangle: return fsw::xr::indexButtons ? u"Left B" : u"Y";
+        case kL1: return u"Left trigger";
+        case kR1: return fsw::xr::indexButtons ? u"Left A" : u"X";
+        case kL3: return u"Left stick";
+        case kR3: return u"Right stick";
+        case kStart: return u"Menu";
+        default: return {};
+        }
+    }
     if (family == Family::Vita) {
         // the touch stand-ins (platform/vita_controls.h): the rear touchpad, the GPS and REPORT icons
         static const char* const keys[] = {nullptr, "port.vita.rear", "port.vita.gps", "port.vita.report"};
@@ -380,8 +536,9 @@ const fsw::input::ButtonMap& ViewButtonMap() {
 
 constexpr Token kTokens[] = {
     {u"A", 0, keys::kActionButton}, {u"OK", 0, -1}, {u"B", 1, keys::kCancel}, {u"X", 2, keys::kTakeCover},
+    {u"FACE", 0, keys::kFacing},  // turns the team in team view: the pad's {A}, a key of its own on the keyboard
     {u"Y", 3, keys::kSwitchTeams}, {u"BACK", 3, -1}, {u"LB", 4, keys::kZoom}, {u"RB", 5, keys::kSoldierView},
-    {u"LT", 6, keys::kReporting}, {u"RT", 7, keys::kGps}, {u"LSB", 8, -1}, {u"RSB", 9, keys::kFacing},
+    {u"LT", 6, keys::kReporting}, {u"RT", 7, keys::kGps}, {u"LSB", 8, keys::kFacing}, {u"RSB", 9, keys::kFacing},
     {u"START", 10, -1}, {u"SELECT", 11, -1}, {u"LS", -2, keys::kMovementCursor}, {u"RS", -3, keys::kMoveUp},
     {u"DPAD", -4, keys::kSelectTL}, {u"DUP", -5, keys::kSelectTL}, {u"DDOWN", -6, keys::kSelectG},
     {u"DLEFT", -7, keys::kSelectAR}, {u"DRIGHT", -8, keys::kSelectR},
@@ -436,6 +593,11 @@ std::u16string TokenLabel(std::u16string_view token) {
         if (command < 0) return {};
         pad = CommandPad(command);
     }
+    if (fsw::stereo::enabled && pad>=0 && pad<6) {
+        if (fsw::xr::handMenu) return token==u"BACK" ? u"Back" : u"Pinch";
+        if (token==u"BACK") return VrLegend(1);
+        return PadButtonLabel(family,fsw::input::ButtonMap::kBits[pad]);
+    }
     if (family == Family::Keyboard) {
         if (token == u"OK" || token == u"START") return KeyText(40);
         if (token == u"BACK") return KeyText(41);
@@ -466,6 +628,8 @@ std::u16string TokenLabel(std::u16string_view token) {
 
 uint32_t LabelState() {
     uint32_t state = uint32_t(PromptFamily()) + 1;
+    if (fsw::stereo::enabled)
+        state=100+int(fsw::xr::handMenu)*4+int(fsw::xr::indexButtons)*2+int(g_IsInShell!=0);
     for (int c = 0; c < keys::kCommandCount; ++c) state = state * 1031u + uint32_t(keys::PromptKey(c) + 1);
     for (uint16_t bit : ViewButtonMap().source) state = state * 31u + bit;
     // the Vita's touch stand-ins (switched off: the PlayStation names)
@@ -490,6 +654,8 @@ void SetFrame(const fsw::input::InputFrame& f, int winW, int winH, int outW, int
     fsw::menutext::SetLabelState(LabelState());
     fsw::menutext::SetKeyboard(PromptFamily() == Family::Keyboard);
 }
+
+bool AnythingHeld() { return gFrame.kbm.any(); }
 
 void OutputSize(int* outW, int* outH) {
     if (outW) *outW = gOutW;
@@ -518,32 +684,24 @@ bool DualSensePicture() { return gForcePS5 || (!gPromptStyle && gDualSense); }
 
 void SetPromptStyle(std::string_view style) {
     gForcePS5 = style == "ps5";
-    gPromptStyle.reset();
-    if (style == "xbox") gPromptStyle = Family::Xbox;
-    else if (style == "playstation" || style == "ps4" || gForcePS5) gPromptStyle = Family::PlayStation;
-    else if (style == "nintendo") gPromptStyle = Family::Nintendo;
-    else if (style == "steamdeck") gPromptStyle = Family::SteamDeck;
-    else if (style == "steamcontroller") gPromptStyle = Family::SteamController;
-    else if (style == "steamcontroller2026") gPromptStyle = Family::SteamController2026;
-    else if (style == "vita") gPromptStyle = Family::Vita;
+    gPromptStyle = fsw::prompts::styleFamily(style);
 }
 
 Family PromptFamily() {
+    if (fsw::stereo::enabled) return Family::Xbox;
     const Family family = gLiveFamily.value_or(gTracker.Last() == Device::Keyboard ? Family::Keyboard : Family::PlayStation);
     return family == Family::Keyboard ? family : gPromptStyle.value_or(family);
 }
 
-static bool atlasMaterial(Family family, int cell, fsw::render::Material2D* m, float uv[4]) {
-    const Atlas& atlas = gAtlases[int(family)];
-    if (cell < 0) return false;
+static bool glyphMaterial(const fsw::prompts::Place& place, fsw::render::Material2D* m, float uv[4]) {
+    const Atlas& atlas = gAtlases[int(place.atlas)];
     if (!atlas.texture && gLoader) {
         std::vector<uint8_t> pixels;
         int width = 0, height = 0;
-        if (gLoader(family, &pixels, &width, &height)) SetPromptAtlas(family, pixels, width, height);
+        if (gLoader(place.atlas, &pixels, &width, &height)) SetPromptAtlas(place.atlas, pixels, width, height);
     }
-    if (!atlas.texture) return false;
-    const int x = 16 + 144 * (cell % 7), y = 16 + 144 * (cell / 7);
-    if (x + kKeycap > atlas.width || y + kKeycap > atlas.height) return false;
+    const int x = place.x, y = place.y;
+    if (!atlas.texture || x + kGlyph > atlas.width || y + kGlyph > atlas.height) return false;
     *m = fsw::render::Material2D{};
     m->texture = atlas.texture;
     m->texWidth = atlas.width;
@@ -551,96 +709,92 @@ static bool atlasMaterial(Family family, int cell, fsw::render::Material2D* m, f
     m->texFunc = fsw::render::TexFunc::Modulate;
     m->texAlpha = true;
     uv[0] = float(x) / float(atlas.width), uv[1] = float(y) / float(atlas.height);
-    uv[2] = float(x + kKeycap) / float(atlas.width), uv[3] = float(y + kKeycap) / float(atlas.height);
+    uv[2] = float(x + kGlyph) / float(atlas.width), uv[3] = float(y + kGlyph) / float(atlas.height);
     return true;
 }
 
-// The Vita atlas (prompts_vita.png): 128-pixel cells, 4 a row, the 112-pixel glyph at (8, 8): 0 L, 1 R, 2 Select,
-// 3 Start, 4 the rear touchpad (L3, the Facing tap). R2 / L2 are the GPS / REPORT touch icons themselves (the
-// coloured prompt cells 4 / 5 of vita-touch-icons.png, ui/vita_touch.h). The face buttons, D-pad and sticks are the
-// PlayStation atlas' (the same buttons); R3 and a stand-in that is switched off have none.
+// The Vita's stand-ins: R2 / L2 are the GPS / REPORT touch icons themselves (the coloured prompt cells 4 / 5 of
+// vita-touch-icons.png, ui/vita_touch.h), L3 the rear touchpad (the Facing tap); R3 and a stand-in that is switched
+// off have no picture.
 static bool vitaMaterial(PadPrompt button, fsw::render::Material2D* m, float uv[4]) {
     using namespace fsw::input;
-    int cell = -1;
+    if (const auto place = fsw::prompts::padPlace(Family::Vita, button)) return glyphMaterial(*place, m, uv);
     const uint16_t bit = button == PadPrompt::LT ? kL2 : button == PadPrompt::RT ? kR2
-                       : button == PadPrompt::LSPress ? kL3 : button == PadPrompt::RSPress ? kR3 : 0;
-    const auto place = bit ? fsw::vita::touchPlace(bit) : fsw::vita::TouchPlace::None;
-    if (place == fsw::vita::TouchPlace::Gps || place == fsw::vita::TouchPlace::Report) {
-        const XBSurfaceRef* icons = OurArtSurface(OurArt::VitaTouchIcons);
-        if (!icons || icons->width <= 0 || icons->height <= 0) return false;
-        constexpr int kCell = 64;  // tools/ui-art/vita_touch_icons.py
-        const int x = (place == fsw::vita::TouchPlace::Gps ? 4 : 5) * kCell;
-        *m = icons->material;
-        m->texFunc = fsw::render::TexFunc::Modulate;
-        m->texAlpha = true;
-        uv[0] = float(x) / float(icons->width), uv[1] = 0;
-        uv[2] = float(x + kCell) / float(icons->width), uv[3] = float(kCell) / float(icons->height);
-        return true;
-    }
-    switch (button) {
-    case PadPrompt::LB: cell = 0; break;
-    case PadPrompt::RB: cell = 1; break;
-    case PadPrompt::Back: cell = 2; break;
-    case PadPrompt::Start: cell = 3; break;
-    case PadPrompt::LT: case PadPrompt::RT: case PadPrompt::LSPress: case PadPrompt::RSPress:
-        cell = place == fsw::vita::TouchPlace::Rear ? 4 : -1;
-        break;
-    default: return atlasMaterial(Family::PlayStation, int(button), m, uv);
-    }
-    const Atlas& atlas = gAtlases[int(Family::Vita)];
-    if (!atlas.texture && gLoader) {
-        std::vector<uint8_t> pixels;
-        int width = 0, height = 0;
-        if (gLoader(Family::Vita, &pixels, &width, &height)) SetPromptAtlas(Family::Vita, pixels, width, height);
-    }
-    if (!atlas.texture || cell < 0) return false;
-    const int x = 8 + 128 * (cell % 4), y = 8 + 128 * (cell / 4);
-    if (x + kKeycap > atlas.width || y + kKeycap > atlas.height) return false;
-    *m = fsw::render::Material2D{};
-    m->texture = atlas.texture;
-    m->texWidth = atlas.width;
-    m->texHeight = atlas.height;
+                       : button == PadPrompt::LSPress ? kL3 : kR3;
+    const auto place = fsw::vita::touchPlace(bit);
+    if (place == fsw::vita::TouchPlace::Rear)
+        return glyphMaterial(fsw::prompts::vitaPlace(fsw::prompts::kVitaRear), m, uv);
+    if (place == fsw::vita::TouchPlace::None) return false;
+    const XBSurfaceRef* icons = OurArtSurface(OurArt::VitaTouchIcons);
+    if (!icons || icons->width <= 0 || icons->height <= 0) return false;
+    constexpr int kCell = 64;  // tools/ui-art/vita_touch_icons.py
+    const int x = (place == fsw::vita::TouchPlace::Gps ? 4 : 5) * kCell;
+    *m = icons->material;
     m->texFunc = fsw::render::TexFunc::Modulate;
     m->texAlpha = true;
-    uv[0] = float(x) / float(atlas.width), uv[1] = float(y) / float(atlas.height);
-    uv[2] = float(x + kKeycap) / float(atlas.width), uv[3] = float(y + kKeycap) / float(atlas.height);
+    uv[0] = float(x) / float(icons->width), uv[1] = 0;
+    uv[2] = float(x + kCell) / float(icons->width), uv[3] = float(kCell) / float(icons->height);
     return true;
 }
 
 bool KeycapMaterial(int cell, fsw::render::Material2D* m, float uv[4]) {
-    return atlasMaterial(Family::Keyboard, cell, m, uv);
+    return cell >= 0 && glyphMaterial(fsw::prompts::cellPlace(Family::Keyboard, cell), m, uv);
 }
 
 PadPrompt BoundPrompt(PadPrompt button) {
-    // a rebound controller (Options > Controls > Controller): the glyph of the button the player presses
-    using namespace fsw::input;
-    struct Pair { PadPrompt prompt; uint16_t bit; };
-    static constexpr Pair pairs[] = {
-        {PadPrompt::South, kCross}, {PadPrompt::East, kCircle}, {PadPrompt::West, kSquare},
-        {PadPrompt::North, kTriangle}, {PadPrompt::LB, kL1}, {PadPrompt::RB, kR1}, {PadPrompt::LT, kL2},
-        {PadPrompt::RT, kR2}, {PadPrompt::Back, kSelect}, {PadPrompt::Start, kStart}, {PadPrompt::LSPress, kL3},
-        {PadPrompt::RSPress, kR3}};
-    // the view's own player in split screen (each pad has its own map)
-    const ButtonMap& map = ViewButtonMap();
-    for (const Pair& p : pairs) {
-        if (p.prompt != button) continue;
-        for (int i = 0; i < ButtonMap::kCount; ++i)
-            if (ButtonMap::kBits[i] == p.bit)
-                for (const Pair& q : pairs)
-                    if (q.bit == map.source[i]) button = q.prompt;
-        break;
-    }
-    return button;
+    // a rebound controller (Options > Controls > Controller): the glyph of the button the player presses; the view's
+    // own player in split screen (each pad has its own map)
+    return fsw::prompts::boundPrompt(ViewButtonMap(), button);
+}
+
+Family PadFamily() {
+    const Family family = PromptFamily();
+    return family == Family::Keyboard ? gPromptStyle.value_or(gLastPad) : family;
+}
+
+static bool padMaterial(PadPrompt button, fsw::render::Material2D* m, float uv[4]) {
+    const Family family = PadFamily();
+    if (family == Family::Vita) return vitaMaterial(button, m, uv);
+    return glyphMaterial(fsw::prompts::cellPlace(family, int(button)), m, uv);
 }
 
 bool PadPromptMaterial(PadPrompt button, fsw::render::Material2D* m, float uv[4]) {
-    Family family = PromptFamily();
-    // A lesson action without a PC binding still needs a controller glyph.
-    if (family == Family::Keyboard) family = gPromptStyle.value_or(gLastPad);
-    button = BoundPrompt(button);
-    if (family == Family::Vita) return vitaMaterial(button, m, uv);
-    return atlasMaterial(family, int(button), m, uv);
+    // (a lesson action without a PC binding still needs a controller glyph)
+    return padMaterial(BoundPrompt(button), m, uv);
 }
+
+bool PadButtonMaterial(uint16_t bit, fsw::render::Material2D* m, float uv[4]) {
+    const auto prompt = fsw::prompts::promptOf(bit);
+    return prompt && padMaterial(*prompt, m, uv);
+}
+
+uint32_t TypingField() { return OpenField(gMenuInputBlocked ? nullptr : MenuManager()->GetCurrMenu()); }
+
+fsw::keyboard::Field ScreenField() {
+    using fsw::keyboard::Kind;
+    fsw::keyboard::Field field;
+    field.asked = gFieldTaps;
+    const CUIMenu* m = MenuManager()->GetCurrMenu();
+    if (!HasField(m) || gOutW <= 0 || gOutH <= 0) return field;
+    const auto* grid = GridField(m);
+    field.kind = !grid ? Kind::Text : grid->masked ? Kind::Password : Kind::Name;
+    const Box b = TextLine(m);
+    const auto l = fsw::render::ComputeFrameLayout(gOutW, gOutH);
+    const auto window = [&](float x, float y) {  // (WindowToUi the other way)
+        const FramePoint f = ProjectUi(x, y);
+        return Vec2{((f.x - fsw::render::kFrameWidth * 0.5f) * l.scaleX + l.centreX) * float(gWinW) / float(gOutW),
+                    ((f.y - fsw::render::kFrameHeight * 0.5f) * l.scaleY + l.centreY) * float(gWinH) / float(gOutH)};
+    };
+    const Vec2 from = window(b.x, b.y), to = window(b.x + b.w, b.y + b.h);
+    field.x = int(from.x), field.y = int(from.y);
+    field.w = int(to.x - from.x), field.h = int(to.y - from.y);
+    return field;
+}
+
+void SetScreenKeyboard(bool open) { gScreenKeyboard = open; }
+bool ScreenKeyboard() { return gScreenKeyboard; }
+
+void SetTyped(std::u32string text) { gTyped += text; }
 
 void Update(const CUIMenu* menuBefore, bool enabled) {
     if (!gHaveFrame) return;
@@ -662,6 +816,12 @@ void Update(const CUIMenu* menuBefore, bool enabled) {
     if (gWinW <= 0 || gWinH <= 0 || gOutW <= 0 || gOutH <= 0) return;
     const Vec2 p = WindowToUi(float(k.mouseX), float(k.mouseY), gWinW, gWinH, gOutW, gOutH);
     if (gTouchMenus) {
+        if (fsw::stereo::enabled) {
+            const auto& ray=fsw::xr::menuRay;
+            if (ray.cancel || !sameMenu || !ray.visible) { gDrag={}; return; }
+            if (!ray.down && !gDrag.down && m->LegendAt(p)<0)
+                if (auto* control=ControlAt(m,p)) Hover(m,control,p,true);
+        }
         TouchMenu(m, k, pk, p, sameMenu);
         return;
     }
@@ -669,8 +829,11 @@ void Update(const CUIMenu* menuBefore, bool enabled) {
     const int legend = ButtonLegend() && sameMenu ? m->LegendAt(p) : -1;
     CUIControl* under = legend >= 0 ? nullptr : ControlAt(m, p);
     const bool moved = k.mouseX != pk.mouseX || k.mouseY != pk.mouseY;
-    if (moved && under && sameMenu) Hover(m, under, p);
     const uint32_t down = k.mouseButtons & ~pk.mouseButtons, up = pk.mouseButtons & ~k.mouseButtons;
+    if (down & kMouseLeft) gGrabbed = under ? under->crc : 0, gGrabbedAt = p;
+    else if (!(k.mouseButtons & kMouseLeft) || !sameMenu) gGrabbed = 0;
+    else if (moved && gGrabbed && m->Focus() && m->Focus()->crc == gGrabbed && m->Focus()->PointerDrag(gGrabbedAt, p)) return;
+    if (moved && under && sameMenu) Hover(m, under, p);
     if ((up & kMouseLeft) && gPressedA) {
         gPressedA = false;
         if (m->Focus() && m->Focus()->crc == gPressedControl) Send(kMsgAUp);
@@ -688,9 +851,11 @@ void Update(const CUIMenu* menuBefore, bool enabled) {
     }
     if ((down & kMouseLeft) && legend >= 0) gLegendDown = legend, gLegendMenu = m;
     else if ((down & kMouseLeft) && m->HitBack(p)) Send(kMsgBack), Send(kMsgBackUp);
+    else if ((down & kMouseLeft) && TapField(m, p)) return;
     else if (down & kMouseLeft) Click(m, under, p);
     else if (down & kMouseRight) Send(kMsgBack), Send(kMsgBackUp);
     else if (const int wheel = k.wheel - pk.wheel; wheel != 0) {
+        if (m->Focus() && m->Focus()->PointerScroll(wheel)) return;
         const bool step = Stepper(m->Focus());
         for (int i = 0; i < std::abs(wheel) && MenuManager()->GetCurrMenu() == m; ++i)
             Send(step ? (wheel > 0 ? kMsgRight : kMsgLeft) : (wheel > 0 ? kMsgUp : kMsgDown));
@@ -705,7 +870,7 @@ void drawKey(int key, PadPrompt button, Vec2 pos, float width, float height, uin
         if (!KeycapMaterial(key, &mat, uv)) return;
     } else if (!PadPromptMaterial(button, &mat, uv)) return;
     // PAL glyphs occupy 36 of 64 texels. Kenney glyphs occupy 96 of 112.
-    constexpr float scale = (36.f / 64.f) * (kKeycap / 96.f);
+    constexpr float scale = (36.f / 64.f) * (kGlyph / 96.f);
     const float x = pos.x + width * (1 - scale) * .5f, y = pos.y + height * (1 - scale) * .5f;
     width *= scale;
     height *= scale;
@@ -718,30 +883,90 @@ void drawKey(int key, PadPrompt button, Vec2 pos, float width, float height, uin
 void DrawLegendKey(int i, Vec2 pos, float width, float height, uint32_t colour) {
     if (i < 0 || i >= 4) return;
     constexpr PadPrompt buttons[] = {PadPrompt::South, PadPrompt::North, PadPrompt::West, PadPrompt::East};
-    drawKey(kLegendKeys[i].cell, buttons[i], pos, width, height, colour);  // Return, Escape, Q, Backspace
+    drawKey(KeyOf(i).cell, buttons[i], pos, width, height, colour);  // Return, Escape, Q, Backspace
 }
 
 void DrawShoulderKey(bool right, Vec2 pos, float width, float height, uint32_t colour) {
     // the keyboard's pad 0 has L1 on '1' and R1 on '3' (platform/pad.cpp)
-    drawKey(kLegendKeys[right ? 5 : 4].cell, right ? PadPrompt::RB : PadPrompt::LB, pos, width, height, colour);
+    drawKey(KeyOf(right ? 5 : 4).cell, right ? PadPrompt::RB : PadPrompt::LB, pos, width, height, colour);
 }
 
-bool ButtonLegend() { return gTouchMenus || PromptFamily() == Family::Keyboard; }
+// The theatre is a single composition quad. Its cropped 4:3 rectangle
+// uses the same coordinates as WindowToUi, including on tall eye images.
+void DrawMenuRay() {
+    using namespace fsw;
+    auto* list=DrawList();
+    const auto& ray=xr::menuRay;
+    if (!list || !stereo::enabled || !gTouchMenus || !ray.visible) return;
+    render::Material2D ink;
+    ink.space=render::Space2D::Frame;
+    std::vector<Font::Vertex> v;
+    const auto draw=[&](scene::Vec3 hit,scene::Vec3 from,bool leads) {
+        const float x=hit.x*640, y=hit.y*448, dx=from.x*640-x, dy=from.y*448-y, d=std::hypot(dx,dy);
+        const uint32_t light=!leads ? 0x80a08a60 : ray.down ? 0xff69ffd4 : 0xffffcc61;
+        if (d>6 && leads) {
+            float reach=std::min(1.f,180.f/d);
+            float u=-dy/d, w=dx/d;
+            Font::Vertex a{x+u,y+w,light,0,0}, b{x-u,y-w,light,0,0};
+            Font::Vertex c{x+dx*reach-u,y+dy*reach-w,0x12ffdc81,0,0};
+            Font::Vertex e{x+dx*reach+u,y+dy*reach+w,0x12ffdc81,0,0};
+            v.insert(v.end(),{a,b,c,c,e,a});
+        }
+        auto disc=[&](float radius,uint32_t colour) {
+            for (int i=0;i<24;++i) {
+                v.push_back({x,y,colour,0,0});
+                for (int j:{i,i+1}) {
+                    float theta=j*6.2831853f/24;
+                    v.push_back({x+radius*std::cos(theta),y+radius*std::sin(theta),colour,0,0});
+                }
+            }
+        };
+        disc(6,leads ? 0xe010171b : 0x7010171b);
+        disc(4.5f,light);
+        if (!leads || !ray.down) disc(2.5f,leads ? 0xff222222 : 0x80222222);
+    };
+    // The other hand's: a pinch of it takes over.
+    const int other=1-ray.side;
+    if (const auto& b=ray.beam[other]; b.seen && !b.asleep && !b.past) draw(b.hit,b.origin,false);
+    draw(ray.hit,ray.origin,true);
+    render::DrawTriangles2D(*list,ink,v.data(),v.size());
+}
+
+const char16_t* VrLegend(int index) {
+    // Input::Update swaps the shell's two face messages.
+    if (index==1 || index==3)
+        return (index==1)==bool(g_IsInShell) ? (fsw::xr::indexButtons ? u"L-B" : u"Y") :
+               fsw::xr::indexButtons ? u"R-B" : u"B";
+    if (index==0) return u"R Trig";
+    if (index==2) return fsw::xr::indexButtons ? u"R-A" : u"A";
+    if (index==4) return u"L Trig";
+    return fsw::xr::indexButtons ? u"L-A" : u"X";
+}
+
+bool ButtonLegend() { return fsw::stereo::enabled || gTouchMenus || PromptFamily() == Family::Keyboard; }
 
 // The menu bindings are fixed: left activates, right backs out.
-int LegendMouseKeycap(int i) { return i == 0 ? 5 : i == 1 ? 49 : -1; }
-int LegendKeycap(int i) { return i >= 0 && i < 6 ? kLegendKeys[i].cell : -1; }
+int LegendMouseKeycap(int i) { return gRebindLegend ? -1 : i == 0 ? 5 : i == 1 ? 49 : -1; }
+int LegendKeycap(int i) {
+    if (gRebindLegend && i == 2) return 81;  // Delete
+    return i >= 0 && i < 6 ? KeyOf(i).cell : -1;
+}
+void SetRebindLegend(bool on) { gRebindLegend = on; }
 
 LegendLook LegendButtonLook(const CUIMenu* m, int i) {
     float x, y, w, h;
     if (!m || !m->LegendRect(i, &x, &y, &w, &h)) return LegendLook::Plain;
     if (gTouchMenus) {
+        if (fsw::stereo::enabled && fsw::xr::menuRay.visible && m==MenuManager()->GetCurrMenu() &&
+            Inside(WindowToUi(float(gFrame.kbm.mouseX),float(gFrame.kbm.mouseY),gWinW,gWinH,gOutW,gOutH),x,y,w,h))
+            return fsw::xr::menuRay.down ? LegendLook::Pressed : LegendLook::Hovered;
         Vec2 f;
         return TouchPointerDown(&f) && Inside(f, x, y, w, h) ? LegendLook::Pressed : LegendLook::Plain;
     }
-    if (!gHaveFrame || gMenuInputBlocked || MenuManager()->GetCurrMenu() != m) return LegendLook::Plain;
-    for (int code : kLegendKeys[i].scancodes)
-        if (code && gFrame.kbm.key(code)) return LegendLook::Pressed;
+    if (!gHaveFrame || (gMenuInputBlocked && !gRebindLegend) || MenuManager()->GetCurrMenu() != m) return LegendLook::Plain;
+    if (!gRebindLegend)
+        for (int code : KeyOf(i).scancodes)
+            if (code && gFrame.kbm.key(code)) return LegendLook::Pressed;
     if (gWinW <= 0 || gWinH <= 0 || gOutW <= 0 || gOutH <= 0) return LegendLook::Plain;
     const Vec2 p = WindowToUi(float(gFrame.kbm.mouseX), float(gFrame.kbm.mouseY), gWinW, gWinH, gOutW, gOutH);
     if (!Inside(p, x, y, w, h)) return LegendLook::Plain;
@@ -755,6 +980,17 @@ void SetTouchMenus(bool on) {
 }
 
 bool TouchMenus() { return gTouchMenus; }
+
+// A headset's pinch or trigger, pointing at a place of the window: whether it is a finger there. With nothing to choose from (the
+// title page, a film) it is one wherever it points. Else a hand has to point at the screen (`on`), and a trigger is the
+// button for the chosen control unless there is something to press where it points.
+bool TakesFinger(float x, float y, int winW, int winH, int outW, int outH, bool hand, bool on) {
+    CUIMenu* m = MenuManager()->GetCurrMenu();
+    if (!m || !Focusable(m->Focus())) return true;
+    if (!on || hand) return on;
+    const Vec2 p = WindowToUi(x, y, winW, winH, outW, outH);
+    return m->LegendAt(p) >= 0 || ControlAt(m, p);
+}
 
 bool TouchPointerDown(Vec2* p) {
     if (!gTouchMenus || !gDrag.down || gDrag.dragged) return false;

@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "game/soldier_tables.h"
+#include "scene/light_tree.h"
 #include "scene/scene_math.h"
 
 namespace fsw::game {
@@ -531,24 +532,8 @@ struct LevelRagdoll {
     std::vector<Joint> joints;
 };
 
-// The level's static light tree (CLightTree::Load 0x30b560 over the "level.ltr" memory file): a kd-tree over the
-// static geometry's primitives that CSceneManager::UpdateLights asks for the primitives a dynamic light reaches
-// (CLightTree::CollectSphere 0x30b4c0)
-struct LevelLightTree {
-    struct Segment {  // CLightSegment (0x1c)
-        int mesh = -1, prim = -1;  // the ZeroRenderDescriptor (Scene mesh / primitive); -1: none (never collected)
-        scene::Vec3 min, max;      // its box
-    };
-    struct Node {  // CLightNode (0x10)
-        bool leaf = false;
-        bool axisX = false;       // split on x (else z)
-        float split = 0;
-        int child[2] = {-1, -1};  // below / above the split
-        std::vector<int> segments;  // leaf: the segments
-    };
-    std::vector<Segment> segments;
-    std::vector<Node> nodes;  // nodes[0] = the root
-};
+// The level's static light tree (scene/light_tree.h)
+using LevelLightTree = scene::LightTree;
 
 // A placed light of the world file (LGHT, GameSimWorld::LoadAll): CSceneManager::CreateStaticLight (anim 0) or
 // CreateAnimLight (anim 1 fire / 2 broken, between the two colours), kept alive by LoadAll's reference

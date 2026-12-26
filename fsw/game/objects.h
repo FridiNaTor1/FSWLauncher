@@ -373,6 +373,14 @@ public:
     void SetupBones(ZeroWorld& w);
     // CAnimObject::Update 0x3055b0: the pose (+0xa0 positions, +0xa4 rotations) into the bone objects' locals
     void ApplyPose(ZeroWorld& w, bool drawing = false);
+    // What only a picture shows of the pose: works it out before the object is drawn (a soldier's installed clips, a
+    // face). The update only notes what it takes.
+    virtual void PrepareDrawing() {}
+    // The part of that which touches nothing but the object's own data (DrawPoses: also on another thread)
+    virtual void EvaluateDrawing() {}
+    bool inPicture = false;  // drawn since DrawPoses last looked
+    // Nothing of the object's own pose can show in the scene's current view
+    virtual bool OutOfView(scene::Scene&) const { return false; }
     std::vector<scene::BonePose> visualPose;
     const scene::AnimationSet* set = nullptr;  // +0xac
     std::vector<int> bones;                    // +0xa8
@@ -500,18 +508,28 @@ public:
     // from its expression keys (each: the key's viseme / expression at its time, blended into the next key's over
     // the key interval), the eyes halfway between the eye tweaks up and down, the lids from the blink (a timer of
     // 1..8 s from the effects random, then 0.12 s: closing, closed, opening), the rest the base pose; hideEyes (the
-    // human drawn transparent): eyes and lids 1e6 down
+    // human drawn transparent): eyes and lids 1e6 down. The port works the bones out in PrepareDrawing.
     void Update(float dt, bool hideEyes);
+    void PrepareDrawing() override;
+    void EvaluateDrawing() override;
     int LipRecordId() const;
     float PlayAnimation(int id);  // 0x105f88: the lip record `id` from its start; its length (0 when none)
     float lipTime = 0;      // +0xb0
     int lipAnim = -1;       // +0xb4 (the lip record; -1 none)
     float blinkTimer = 0;   // +0xb8
+private:
+    int lipDrawn = -1, lipTick = 0;  // the last update's lip record (-1 none) and its time in 1/100 s
+    float lids = 0;         // how far the blink has closed them
+    bool eyesHidden = false, due = false;
+    bool evaluated = false;  // `pose` waits for PrepareDrawing to put it into the bones
 };
 
 // LoadLipData 0x105158 (InitLevel): the level's "<language>.lip" (the lip records and keyframes)
+std::u16string SubtitleFromLip(const uint8_t* data,size_t size,int soundIndex);
 std::u16string GetSubtitleText(int soundIndex);  // 0x106000
-void LoadLipData(const uint8_t* data, size_t size);
+void LoadLipData(const uint8_t* data, size_t size, int language = 0, bool xbox = false);
+int SubtitleLanguage();  // the language of the loaded records (0: not known)
+bool SubtitlesXbox();    // and whether they are an Xbox or PC release's
 // a lip key list's state at time cs (1/100 s; EvalHeadKeys: CAnimHead::Update's search, inlined there): the key's
 // s_Animations index and time, and the next key's (b, -1 none) with the blend over the key interval
 struct HeadKey {
@@ -619,6 +637,15 @@ public:
     void CaptureRagdollState();
     // The cosmetic step (UpdateCosmeticRagdolls): the solver's steps, the death shapes and the visible bones
     virtual void UpdateRagdoll(float dt);
+    void PrepareDrawing() override;
+    void EvaluateDrawing() override;
+    bool OutOfView(scene::Scene& sc) const override;
+    // The installed clips' pose (visualPose), when an update has left it to be worked out
+    virtual void EvaluateVisualPose() {}
+    void DropVisualPose() {
+        EvaluateVisualPose();
+        visualPose.clear();
+    }
     // Every peer on the same turn: the published pose of activation `activation` becomes the synced state
     bool ApplyRagdollPose(const std::vector<scene::Mat4>& pose, uint32_t activation, bool carryReady);
     int bodyState = 0;       // +0x20c (CHuman::CHuman: 0; above 3 no ground snapping)
@@ -731,7 +758,7 @@ public:
     void InitInstance(ZeroWorld& w, const LevelCharacter& r);
     void SetInitialPosition(ZeroWorld& w, const scene::Vec3& p);  // 0x11b0a8
     void Init();                                                  // 0x11b288
-    void ResolveClosedEdges();                                    // CPhysicalCharacter::Evolve 0x30dab0
+    bool ResolveClosedEdges();  // CPhysicalCharacter::Evolve 0x30dab0; true when they moved him
     // CPhysicalCharacter::Evolve 0x30dab0 (CCFSoldierPhysics::Evolve 0x120710 runs it after the soldier's update
     // while ground snapping is on): gravity while not grounded, then a ray from 0.6 above to 0.5 below the position
     // (prone: under the cog) that moves the height toward the ground by at most 0.02 a step, then the closed edges.
@@ -741,12 +768,20 @@ public:
     bool grounded = false;    // +0x118
     int groundMisses = 0;     // +0x11c, steps without ground (above 2: not grounded)
     bool evolvedProne = false;  // +0x130
+    void StepPastEdges(float dt);
+    scene::Vec3 heldAt;        // where the closed edges have held him since heldFor seconds
+    float heldFor = 0;
+    bool longSteps = false;    // ... and they count every 1/15 s
+    float edgeTime = 0;
     void Update(float dt) override;                               // 0x11b680
     // 0x1135d0: the animation queue advanced by dt (x the time scale), then the bone pose: the head node's
     // animation (and its blend), the head / weapon aim tweak, the overlays (+0x4b4 shoot, +0x4bc hit), the fade in
     // from the saved pose and the fade out into the next node; then the left arm's two-bone IK onto the gun
     // ("sld1_lf_wrist_IK" in "sld1_ac_gun_joint"), the overlays' time, UpdateMove
     void Tick(float dt);
+    void PrepareDrawing() override;
+    void EvaluateDrawing() override;
+    void EvaluateVisualPose() override;
     void SkipIdles();    // 0x111240
     void ProcessIdle();  // 0x112110
     void CreateTransition(int from, int to, int turn, int turn2, float a, float b);  // 0x111378
@@ -784,6 +819,10 @@ public:
     // FireBulletLogic (the AI spheres and the hit roll at `target`) and FireBulletFX, with the burst's variance
     void FireRoundAt(CAISoldier& target, const scene::Vec3& aim);
     int BurstRoundsLeft() const { return worldBurst.roundsLeft; }        // +0x4c8
+    bool BurstIsOver() const { return worldBurst.roundsLeft <= 0 && worldBurst.burstCooldown <= 0 && worldBurst.roundCooldown <= 0; }
+    void EndBurst() { worldBurst.roundsLeft = 0; }  // (after the round that has just gone)
+    void CutBurst() { worldBurst.roundsLeft = 0, worldBurst.burstCooldown = 0; }  // (and its sound; the next one may begin with the next round)
+    bool RoundIsReady() const { return worldBurst.roundCooldown <= 0; }
     const scene::Vec3& BurstAim() const { return worldBurst.aim; }       // +0x4d8
     float aimVariance = 10;  // CHuman +0x200 (CHuman::CHuman: 10; SetAimVariance 0x108410 clamps to 0..100)
     // +0x644 on the carrier. Both actors belong to the current level.
@@ -806,10 +845,12 @@ public:
     bool RagdollDrivesBones() const override { return CHuman::RagdollDrivesBones() && bodyBlendTime < 0; }
     void UpdateRagdoll(float dt) override;
     void PlayDamage();  // 0x119458
-    void ApplyDamageState(int damageState);  // 0x119568
+    // 0x119568 (scripted: a script's own casualty, whom the developer's protection does not cover)
+    void ApplyDamageState(int damageState, bool scripted = false);
     float CalcETA(const scene::Vec3& /*to*/, int /*move*/) const { return 1.0f; }  // 0x11f810: 1 in this build
     void SetTweakDirection(int point, const scene::Vec3& dir, float speed);  // 0x11d658
     void ClearTweakDirection();                                             // 0x11d8d8
+    scene::Vec3 GetCurTweakDirection() const;                               // 0x11d800
     bool IsTweakCleared() const;                                            // 0x11d908
     void SetOrientation(const scene::Vec3& dir);                            // 0x11d958
     void HandleEvent(uint32_t id, uint32_t arg) override;                   // 0x110a80
@@ -905,6 +946,17 @@ public:
     bool moving = false;                 // +0x658 (SetPath .. StopMoving)
 
 private:
+    // What Tick's evaluation of the bones reads apart from the pose a fade starts from
+    struct PoseInputs {
+        HumanAnim head, next;  // (next: no animation, no node behind the head)
+        const scene::Animation *tweakA = nullptr, *tweakB = nullptr, *shoot = nullptr, *hit = nullptr;
+        float tweakT = 0, tweakBW = 0, shootT = 0, hitT = 0;
+        bool far = false, headTweak = false, lowGrip = false;
+    };
+    void EvaluateBones(const PoseInputs& in, std::vector<scene::BonePose>& pose,
+                       std::vector<scene::BonePose>& oldPose) const;
+    PoseInputs visualInputs;  // of the last update, while visualDue
+    bool visualDue = false;
     void UpdateFiring(float dt);  // 0x11d4f8
     void FireWorldBullet(bool playEffects, bool resolveTarget);
     struct WorldBurst {
@@ -1005,7 +1057,8 @@ public:
 // After the objects' update, before the particles: the ragdoll steps the synced updates asked for
 // (CHuman::UpdateRagdoll), then the poses this machine publishes (CRagdoll::TakePublication), in the humans' order.
 // The steps write only the local bodies and the bones the camera sees, so a platform may run them elsewhere.
-void UpdateCosmeticRagdolls(const std::vector<CHuman*>& humans, float dt);
+// `longSteps`: one step a tick (CRagdoll::longFalls).
+void UpdateCosmeticRagdolls(const std::vector<CHuman*>& humans, float dt, bool longSteps = false);
 // The current mission's humans (GameSimWorld::ObjectList::Humans; null: none): a published pose names its body by
 // the index there
 void SetRagdollHumans(const std::vector<CHuman*>* humans);
@@ -1028,8 +1081,12 @@ int HeadSkinSurface(const scene::Scene& sc, int mesh, bool firstAsDefault);
 // CUIMissionDataManager::GetMissionIndex(CSettings +0x1004), which UpdateHuman reads (the mission handler sets it)
 void SetMissionIndex(unsigned index);
 
-// AnimDatabaseManager::GetAnimationSet: the level's sets (FUN_0016b538 AddAnimationSet) by id
+// AnimDatabaseManager::GetAnimationSet: the level's sets (FUN_0016b538 AddAnimationSet) by id. The soldiers' and the
+// heads' tables point into the sets of the level before: they are made anew. (Not when the sets' address is another one:
+// the next level's often lie exactly where those of the last one did.)
 void SetAnimationSets(const std::vector<scene::AnimationSet>* sets);
+void ForgetAnimationSets(const std::vector<scene::AnimationSet>* sets);  // before they are freed
+void SetHeadTablesDirty();
 const scene::AnimationSet* GetAnimationSet(uint32_t id);
 
 }  // namespace fsw::game

@@ -23,9 +23,11 @@
 // places, the side lists) and Submit draws (the marks, the icons, the lists), so the simulation and the drawing stay
 // separate; with one frame per tick that is the original's order (the HUD's Update, then DrawInterfaces).
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "game/hud_widgets.h"
+#include "render/thing.h"
 #include "scene/scene_math.h"
 
 namespace fsw::game {
@@ -52,9 +54,12 @@ public:
     struct Icon {
         float x = 0, y = 0;  // 2D space
         int type = 0;        // CUICompass's icon (1 the objective)
+        uint64_t of = 0;     // (the port: whose, for the pictures between two ticks: render::MarkerScope::key)
     };
     bool enabled = true;           // +0x30
     uint32_t shownDesc = 0;        // +0x34 the description the objective box shows
+    std::u16string shownWords;     // (QoL) its text then
+    render::Thing strip;           // (the port: whose its marks, letters and objectives are: render::MarkerScope::key)
     Side sides[2][4];              // +0x38
     // the last Update's view (the strip, the icons on it)
     bool drawn = false;

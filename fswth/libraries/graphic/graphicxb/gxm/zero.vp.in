@@ -1,0 +1,311 @@
+// The vertex programs of the Zero engine's materials for the PS Vita: ../shaders/zero.vert, line by line. Which program
+// this is say the K_ numbers (tools/vita/th-shaders.py writes them in front). Only what the pixel program reads is
+// written; the distance is one of them (K_DISTANCE).
+uniform float4 rows[144] : BUFFER[3];  // three rows for each object or bone
+
+// What a slot has: a direction three numbers, a place in a texture two; a colour and a place on the screen all four
+#define IS_ON_SCREEN(mode) ((mode) == SLOT_SCREEN || (mode) == SLOT_WATER_MIRROR || (mode) == SLOT_WATER_BEHIND)
+#define IS_COLOUR(mode) (((mode) >= SLOT_LIGHT && (mode) <= SLOT_POINT_LIGHTS) || (mode) == SLOT_SUNLIGHT || (mode) == SLOT_SUNLIGHT_AMBIENT)
+#define IS_FLAT_PLACE(slot, mode) (K_FLAT != (slot) + 1 && (mode) >= SLOT_GROUND && !IS_ON_SCREEN(mode))
+#define HAS_ALL(slot, mode) (K_FLAT != (slot) + 1 && (IS_ON_SCREEN(mode) || IS_COLOUR(mode)))
+#if IS_FLAT_PLACE(0, K_SLOT0)
+#define Parts0 float2
+#elif HAS_ALL(0, K_SLOT0)
+#define Parts0 float4
+#else
+#define Parts0 float3
+#endif
+#if IS_FLAT_PLACE(1, K_SLOT1)
+#define Parts1 float2
+#elif HAS_ALL(1, K_SLOT1)
+#define Parts1 float4
+#else
+#define Parts1 float3
+#endif
+#if IS_FLAT_PLACE(2, K_SLOT2)
+#define Parts2 float2
+#elif HAS_ALL(2, K_SLOT2)
+#define Parts2 float4
+#else
+#define Parts2 float3
+#endif
+#if IS_FLAT_PLACE(3, K_SLOT3)
+#define Parts3 float2
+#elif HAS_ALL(3, K_SLOT3)
+#define Parts3 float4
+#else
+#define Parts3 float3
+#endif
+
+struct Point {
+    float3 position, normal, tangent, binormal, toEye;
+    float4 wave;
+    float height;
+};
+struct Input {
+    float3 position, normal;
+    float4 diffuse, light;
+    float3 tangent, binormal;
+    float3 uv[6];
+};
+
+float3 ToTangent(Point p, float3 v) {
+    return K_FLAT != 0 ? v : float3(dot(v, p.tangent), dot(v, p.binormal), dot(v, p.normal));
+}
+
+float3 PointLights(Point p) {
+    float3 sum = float3(0.0);
+    for (int i = 0; i < (K_LIGHTS & 7); ++i) {
+        int n = (K_LIGHTS & LIGHTS_FROM_TWO) != 0 ? (i > 1 ? 1 : i) : i;
+        float3 way = lighting.light[n].position.xyz - p.position;
+        float range = length(way);
+        sum += max(0.0, dot(way / range, p.normal)) * max(0.0, 1.0 - range / lighting.light[n].position.w) * lighting.light[n].colour.rgb;
+    }
+    return sum;
+}
+
+// (what hangs on the draw alone in brackets: it is worked out once)
+float2 Uv(Input v, int code, float2 size) {
+    int set = code & 7, scroll = code >> 3;
+    float2 offset = float2(surface.uvOffset[set >> 2][set & 3]);
+    if (scroll > 0) offset += surface.scroll[scroll - 1].xy;
+    return v.uv[set].xy * (surface.uvScale[set >> 2][set & 3] * size) + (offset * size);
+}
+float2 Uv(Input v, int code) { return Uv(v, code, float2(1.0)); }
+
+float4 Screen(float4 onScreen) {
+    return float4(onScreen.xy * frameBlock.screenTexture.xy + onScreen.w * frameBlock.screenTexture.zw, 0, onScreen.w);
+}
+
+float4 Slot(int slot, int mode, Point p, float4 onScreen, Input v) {
+    if (slot == K_FLAT - 1) return float4(p.normal, 1);
+    if (mode >= SLOT_UV) {
+        float2 texel = slot % 2 == 0 ? surface.texel[slot / 2].xy : surface.texel[slot / 2].zw;
+        return float4(Uv(v, mode - SLOT_UV, texel), 0, 1);
+    }
+    if (mode == SLOT_VOXEL) {
+        float3 uv = v.uv[1], scroll = surface.custom[VOXEL_SCROLL + (slot > 1 ? slot - 1 : 0)].xyz;
+        return float4(slot == 1 ? uv.xy + scroll.xy : slot == 2 ? uv.zx + scroll.xy : scroll.xy - uv.yx, 0, 1);
+    }
+    if (mode >= SLOT_WATER) {
+        float4 scroll = surface.custom[WATER_SCROLL];
+        if (mode == SLOT_WATER) return float4(Uv(v, 0) + scroll.xy, 0, 1);
+        if (mode == SLOT_WATER_SECOND) return float4(Uv(v, 3) * float2(-1, 1) + scroll.zw * float2(-1, 1), 0, 1);
+        if (mode == SLOT_WATER_MIRROR) return Screen(onScreen) + float4(surface.custom[WATER_MISC].x / 256.0 * cos(p.wave.xy), 0, 0);
+        if (mode == SLOT_WATER_BEHIND) return Screen(onScreen) + float4(surface.custom[WATER_REFRACT].zw * cos(p.wave.xy), 0, 0);
+        return float4(0, p.height, 0, 1);
+    }
+    if (mode >= SLOT_GROUND) {
+        float3 layer = surface.custom[SKY_FLAT_LAYER + mode - SLOT_GROUND].xyz;
+        return float4(p.position.xz * layer.z + layer.xy, 0, 1);
+    }
+    if (mode >= SLOT_RANGE_TANGENT) {
+        float4 light = lighting.light[mode - SLOT_RANGE_TANGENT].position;
+        return float4(ToTangent(p, (light.xyz - p.position) / light.w) * 0.5 + 0.5, 1);
+    }
+    if (mode >= SLOT_RANGE) {
+        float4 light = lighting.light[mode - SLOT_RANGE].position;
+        return float4((p.position - light.xyz) / light.w * 0.5 + 0.5, 1);
+    }
+    float3 sun = -frameBlock.sunDirection.xyz;
+    if (mode == SLOT_NORMAL) return float4(p.normal, 1);
+    if (mode == SLOT_SUN) return float4(sun, 1);
+    if (mode == SLOT_SUN_TANGENT) return float4(ToTangent(p, sun), 1);
+    if (mode == SLOT_SUN2_TANGENT) return float4(ToTangent(p, -lighting.sun2Direction.xyz), 1);
+    if (mode == SLOT_HALF) return float4(p.toEye + sun, 1);
+    if (mode == SLOT_HALF_TANGENT) return float4(ToTangent(p, p.toEye + sun), 1);
+    if (mode == SLOT_EYE) return float4(p.toEye, 1);
+    if (mode == SLOT_HALF_TANGENT_FRONT)
+        return float4(dot(sun, p.normal) >= 0.0 ? ToTangent(p, normalize(p.toEye + sun))
+                                                 : K_FLAT != 0 ? -p.normal : float3(-1.0), 1);
+    if (mode == SLOT_REFLECT) return float4(normalize(2.0 * dot(p.toEye, p.normal) * p.normal - p.toEye) * 0.5 + 0.5, 1);
+    if (mode == SLOT_LIGHT) return v.light;
+    if (mode == SLOT_LIGHT_AMBIENT) return float4(v.light.rgb + frameBlock.ambient.rgb + PointLights(p), 1);
+    if (mode == SLOT_POINT_LIGHTS) return float4(PointLights(p), 1);
+    if (mode == SLOT_SCREEN) return Screen(onScreen);
+    if (mode == SLOT_SUNLIGHT || mode == SLOT_SUNLIGHT_AMBIENT) {
+        float3 colour = lighting.sunColour.rgb;
+        float facing = dot(normalize(p.normal), (2.0 * lighting.sunBump.xyz - 1.0) * surface.position.z);
+        float4 light = facing * float4(colour, max(dot(colour, surface.param[2].rgb), 0.001));  // (a side to look to without a sun, too)
+        return mode == SLOT_SUNLIGHT ? light : light + float4(frameBlock.ambient.rgb, 0);
+    }
+    return float4(0, 0, 0, 1);
+}
+
+float4 Diffuse(Input v) { return K_POSITION == POSITION_PALETTE ? float4(v.diffuse.rgb, 1) : v.diffuse; }
+
+float3 Scatter(Point p, float distance) {
+    float4 sun = surface.custom[SCATTER_SUN], phase = surface.custom[SCATTER_PHASE];
+    float c = -dot(p.toEye, frameBlock.sunDirection.xyz);
+    float3 power = surface.custom[SCATTER_SUM].xyz * -distance * 1.4426950;
+    float3 left = float3(exp2(floor(power.x)), frac(power.y), exp2(power.z));
+    float q = rsqrt(abs(phase.z * c + phase.y));
+    float3 both = surface.custom[SCATTER_RAYLEIGH_DASH].xyz * (1.0 + c * c) + surface.custom[SCATTER_MIE_DASH].xyz * (q * q * q * phase.x);
+    return both * (1.0 - left) * surface.custom[SCATTER_INVERSE_SUM].xyz * surface.custom[SCATTER_SCALE].y * sun.xyz * sun.w;
+}
+
+float4 Colour(int mode, Point p, float distance, Input v) {
+    float4 diffuse = Diffuse(v);
+    float4 paint = surface.paint;
+    float facing = 0.5 - 0.5 * dot(frameBlock.sunDirection.xyz, p.normal);
+    if (mode == COLOUR_PAINT_DIFFUSE) return paint * diffuse;
+    if (mode == COLOUR_PAINT_RED) return paint * diffuse.xxxw;
+    if (mode == COLOUR_PAINT) return paint;
+    if (mode == COLOUR_PAINT_DIFFUSE_SOLID) return paint * float4(diffuse.rgb, 1);
+    if (mode == COLOUR_PAINT_GREEN_ALPHA) return paint * float4(1, 1, 1, diffuse.y);
+    if (mode == COLOUR_PAINT_ALPHA) return paint * float4(1, 1, 1, diffuse.w);
+    if (mode == COLOUR_DIFFUSE) return diffuse;
+    if (mode == COLOUR_LIGHT) return v.light;
+    if (mode == COLOUR_NORMAL) return float4(p.normal * 0.5 + 0.5, 1);
+    if (mode == COLOUR_RIM) {
+        float rim = 1.0 - dot(p.toEye, p.normal);
+        return float4(rim, rim, rim, rim * rim);
+    }
+    if (mode == COLOUR_WOUND) {
+        float a = diffuse.w;
+        bool wound = a >= surface.damage.w && a < surface.damage.z && a > surface.damage.y;
+        return wound ? float4(paint.rgb * diffuse.rgb, paint.a) : paint;
+    }
+    if (mode == COLOUR_BACK) return float4(1.0);
+    if (mode == COLOUR_LIGHT_FACING) return float4(v.light.rgb, facing);
+    if (mode == COLOUR_FACING) return float4(0, 0, 0, facing);
+    if (mode == COLOUR_EYE) return float4(dot(p.toEye, p.normal));
+    if (mode == COLOUR_SUN_TANGENT) return float4(ToTangent(p, -frameBlock.sunDirection.xyz) * 0.5 + 0.5, 1);
+    if (mode == COLOUR_SUN2_TANGENT) return float4(ToTangent(p, -lighting.sun2Direction.xyz) * 0.5 + 0.5, 1);
+    if (mode == COLOUR_LIGHT_AMBIENT || mode == COLOUR_ALL_LIGHT) return v.light + frameBlock.ambient;
+    if (mode == COLOUR_HALF) return float4(normalize(p.toEye - frameBlock.sunDirection.xyz) * 0.5 + 0.5, diffuse.w);
+    if (mode == COLOUR_TO_EYE) return float4(p.toEye * 0.5 + 0.5, 1);
+    if (mode == COLOUR_HEIGHT)
+        return float4(0, 0, 0, K_POSITION == POSITION_MIRROR_SKIN ? 1.0 : min(1.0, p.height / surface.damage.w));
+    if (mode == COLOUR_SCATTER) return float4(Scatter(p, distance), 1);
+    if (mode == COLOUR_POINT_LIGHTS) return float4(PointLights(p), 1);
+    return float4(0.0);
+}
+
+// As the Xbox's chip has it: a colour is limited before it runs over the triangle. The products of bytes need no limit.
+float4 Limited(int mode, Point p, float distance, Input v) {
+    float4 c = Colour(mode, p, distance, v);
+    return mode <= COLOUR_LIGHT || mode == COLOUR_WOUND || mode == COLOUR_BACK || mode == COLOUR_LIGHT_FACING || mode == COLOUR_FACING || mode == COLOUR_ALL_LIGHT ? c : saturate(c);
+}
+
+void main(float4 inPosition, float3 inNormal, float4 inDiffuse, float4 inLight, float3 inTangent, float3 inBinormal,
+          float3 inUv0, float3 inUv1, float3 inUv2, float3 inUv3, float3 inUv4, float3 inUv5, float2 inWeight, float4 inBone,
+#if K_COLOUR0
+          out float4 outColour0 : TEXCOORD0,
+#endif
+#if K_COLOUR1
+          out float4 outColour1 : TEXCOORD1,
+#endif
+#if K_SLOT0
+          out Parts0 outSlot0 : TEXCOORD2,
+#endif
+#if K_SLOT1
+          out Parts1 outSlot1 : TEXCOORD3,
+#endif
+#if K_SLOT2
+          out Parts2 outSlot2 : TEXCOORD4,
+#endif
+#if K_SLOT3
+          out Parts3 outSlot3 : TEXCOORD5,
+#endif
+#if K_AIR
+          out float2 outAir : TEXCOORD6,
+#elif K_DISTANCE
+          out float outDistance : TEXCOORD6,
+#endif
+#if K_PLACE
+          out float3 outPlace : TEXCOORD7,
+#endif
+          out float4 position : POSITION) {
+    // The bytes of the two colours lie as B G R A
+    Input v;
+    v.position = inPosition.xyz, v.normal = inNormal, v.diffuse = inDiffuse.zyxw, v.light = inLight.zyxw;
+    v.tangent = inTangent, v.binormal = inBinormal;
+    v.uv[0] = inUv0, v.uv[1] = inUv1, v.uv[2] = inUv2, v.uv[3] = inUv3, v.uv[4] = inUv4, v.uv[5] = inUv5;
+    Point p;
+    float4 onScreen;
+    p.wave = float4(0.0), p.height = 0.0;
+#if K_POSITION == POSITION_SCREEN
+    // the depth is in the original's units: 24 bits
+    onScreen = float4(v.position.xy * frameBlock.pixel.xy + frameBlock.pixel.zw, v.position.z * (1.0 / 16777215.0), 1);
+    p.position = v.position;
+    p.normal = p.tangent = p.binormal = p.toEye = float3(0.0);
+#else
+    float4 r0, r1, r2;
+#if K_POSITION == POSITION_SKIN || K_POSITION == POSITION_MIRROR_SKIN
+    // Half of a man's corners hang on one bone, nearly all others on two. (The weights are bytes, and three of them can make 256 of 255:
+    // then what is left for the third is a little below 0.) A man is drawn again and again where the depth is the same: every program
+    // here has to come to his place by the same steps, so this is changed for all of them or for none
+    int bone = int(inBone.x * 3.0);
+    r0 = rows[bone], r1 = rows[bone + 1], r2 = rows[bone + 2];
+    if (inWeight.x < 0.999) {
+        bone = int(inBone.y * 3.0);
+        r0 = inWeight.x * r0 + inWeight.y * rows[bone];
+        r1 = inWeight.x * r1 + inWeight.y * rows[bone + 1];
+        r2 = inWeight.x * r2 + inWeight.y * rows[bone + 2];
+        float rest = 1.0 - inWeight.x - inWeight.y;
+        if (abs(rest) > 0.001) {
+            bone = int(inBone.z * 3.0);
+            r0 += rest * rows[bone], r1 += rest * rows[bone + 1], r2 += rest * rows[bone + 2];
+        }
+    }
+#elif K_POSITION == POSITION_PALETTE
+    int object = int(inDiffuse.w * 765.0 + 0.25);  // (the chip rounds to the nearest where the language cuts off)
+    r0 = rows[object], r1 = rows[object + 1], r2 = rows[object + 2];
+#else
+    r0 = rows[0], r1 = rows[1], r2 = rows[2];
+#endif
+    float4 local = float4(v.position * surface.position.x + surface.position.y, 1);
+    p.position = float3(dot(r0, local), dot(r1, local), dot(r2, local));
+    float4 d = surface.direction;
+    float3 n = v.normal * d.x + d.y, t = v.tangent * d.z + d.w, b = v.binormal * d.z + d.w;
+    p.normal = float3(dot(r0.xyz, n), dot(r1.xyz, n), dot(r2.xyz, n));
+    p.tangent = float3(dot(r0.xyz, t), dot(r1.xyz, t), dot(r2.xyz, t));
+    p.binormal = float3(dot(r0.xyz, b), dot(r1.xyz, b), dot(r2.xyz, b));
+#if K_POSITION == POSITION_WATER || K_POSITION == POSITION_WATER_FLAT
+    float second = K_POSITION == POSITION_WATER ? p.position.z : p.position.y;
+    float4 phase = surface.custom[WATER_FREQUENCY_S] * p.position.x + surface.custom[WATER_FREQUENCY_T] * second +
+                   surface.custom[WATER_SPEED] * surface.custom[WATER_MISC].w;
+    p.wave = (frac(phase) - 0.5) * surface.custom[WATER_MISC].z;
+    p.position += p.normal * dot(sin(p.wave), surface.custom[WATER_HEIGHT]);
+#endif
+#if K_POSITION == POSITION_MIRROR || K_POSITION == POSITION_MIRROR_SKIN
+    p.height = p.position.y - surface.damage.y;
+    p.position.y = surface.damage.x * surface.damage.y - p.position.y;
+#endif
+    p.toEye = normalize(frameBlock.camera.xyz - p.position);
+    float4 world = float4(p.position, 1);
+    onScreen = float4(dot(frameBlock.clipRow[0], world), dot(frameBlock.clipRow[1], world), dot(frameBlock.clipRow[2], world), dot(frameBlock.clipRow[3], world));
+#endif
+    position = onScreen;
+#if K_COLOUR0
+    outColour0 = Limited(K_COLOUR0, p, onScreen.w, v);
+#endif
+#if K_COLOUR1
+    outColour1 = Limited(K_COLOUR1, p, onScreen.w, v);
+#endif
+#if K_SLOT0
+    outSlot0 = Parts0(Slot(0, K_SLOT0, p, onScreen, v));
+#endif
+#if K_SLOT1
+    outSlot1 = Parts1(Slot(1, K_SLOT1, p, onScreen, v));
+#endif
+#if K_SLOT2
+    outSlot2 = Parts2(Slot(2, K_SLOT2, p, onScreen, v));
+#endif
+#if K_SLOT3
+    outSlot3 = Parts3(Slot(3, K_SLOT3, p, onScreen, v));
+#endif
+#if K_AIR
+    // What is left of the colour in the fog is 2 to the power of x, and y
+    // (behind the eye it is negative: what lies before the eye of such a triangle is right only then)
+    // The numbers come from the processor. Made here from the fog's range they took so many registers in the part that is worked out
+    // once a draw that the compiler left them to every corner: 5 to 25 instructions more in the longer programs
+    outAir = frameBlock.air[0].xy + onScreen.w * (frameBlock.air[0].zw + onScreen.w * frameBlock.air[1].xy);
+#elif K_DISTANCE
+    outDistance = onScreen.w;
+#endif
+#if K_PLACE
+    outPlace = p.position;
+#endif
+}

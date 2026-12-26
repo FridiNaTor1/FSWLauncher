@@ -6,6 +6,7 @@
 // damaged picture shows as a low value. One boot.log line per movie and a summary.
 #include "bolt/bolt.h"
 #include "media/ipustream.h"
+#include "media/yuv_fast.h"
 #include "platform/vita_movie.h"
 #include "video/video_table.h"
 #include <cmath>
@@ -34,8 +35,12 @@ inline double moviePsnr(const std::vector<uint8_t>& a, const std::vector<uint8_t
 
 inline bool checkMovies(const std::filesystem::path& root) {
     MMI::BOLTLib* raw = nullptr;
-    if (!MMI::OpenBOLTLib(&raw, MMI::DefaultBOLTProcs(), (root / "BOLT/MMIVIDEF.BLT").string())) {
-        std::fprintf(stderr, "movie check: no BOLT/MMIVIDEF.BLT\n");
+    bool open = false;
+    for (const char* region : {"EF", "US", "JP", "KR"})
+        open = open || MMI::OpenBOLTLib(&raw, MMI::DefaultBOLTProcs(),
+                                        (root / "BOLT" / ("MMIVID" + std::string(region) + ".BLT")).string());
+    if (!open) {
+        std::fprintf(stderr, "movie check: no BOLT/MMIVID??.BLT\n");
         return false;
     }
     auto close = [](MMI::BOLTLib* lib) { MMI::CloseBOLTLib(&lib); };
@@ -54,20 +59,25 @@ inline bool checkMovies(const std::filesystem::path& root) {
         const uint64_t start = sceKernelGetProcessTimeWide();
         AvcFrames frames;
         frames.name = v.name;
-        if (!frames.open(root / ipuMoviePath(v.name), w, h, n, bpp)) {
+        if (!frames.open(root / ipuMoviePath(v.name), w, h, n)) {
             std::fprintf(stderr, "movie check %s: no prepared AVC for %dx%d x %d; FAIL\n", v.name, w, h, n);
             return false;
         }
-        std::vector<uint8_t> ours(size_t(w) * h * bpp), ipu(ours.size());
+        const size_t area = size_t(w) * h;
+        std::vector<uint8_t> planes(area * 3 / 2), ours(area * bpp), ipu(ours.size());
+        const MMI::YuvFrame yuv{w, h, planes.data(), planes.data() + area, planes.data() + area * 5 / 4, w, w / 2};
         double worst = 99;
         int worstAt = -1, samples = 0;
         bool ok = true;
         auto sample = [&](int index) {
-            if (!frames.decode(index, ours.data()) || !stream.DecodeFrameTo(index, ipu.data())) {
+            if (!frames.decode(index, planes.data()) || !stream.DecodeFrameTo(index, ipu.data())) {
                 std::fprintf(stderr, "movie check %s: picture %d failed\n", v.name, index);
                 ok = false;
                 return;
             }
+            // (the game leaves this conversion to the texture unit)
+            if (bpp == 4) MMI::FastYuvToRgba::Shared().rows(yuv, ours.data(), 0, h);
+            else MMI::FastYuvToRgba::Shared().rows16(yuv, ours.data(), 0, h);
             ++samples;
             const double psnr = moviePsnr(ours, ipu, bpp);
             if (psnr < worst) worst = psnr, worstAt = index;

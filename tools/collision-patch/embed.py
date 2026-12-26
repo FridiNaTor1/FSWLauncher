@@ -11,15 +11,16 @@ def emit(out, source):
     print('        ;\n        return {bytes, sizeof(bytes) - 1};', file=out)
 
 
-with open(sys.argv[1], 'w') as out:
-    print('#include "main/collision_patch.h"', file=out)
-    print('#include "main/motion_patch.h"', file=out)
-    print('std::string_view fsw::MotionPatch() {', file=out)
-    emit(out, Path(sys.argv[2]))
-    print('}', file=out)
-    print('std::span<const char> fsw::CollisionPatch([[maybe_unused]] std::string_view level) {', file=out)
-    for source in map(Path, sys.argv[3:]):
-        print(f'    if (level == "{source.stem}") {{', file=out)
-        emit(out, source)
-        print('    }', file=out)
-    print('    return {};\n}', file=out)
+if __name__ == '__main__':
+    with open(sys.argv[1], 'w') as out:
+        print('#include "main/collision_patch.h"', file=out)
+        print('#include "main/motion_patch.h"', file=out)
+        print('std::string_view fsw::MotionPatch() {', file=out)
+        emit(out, Path(sys.argv[2]))
+        print('}', file=out)
+        print('std::span<const char> fsw::CollisionPatch([[maybe_unused]] std::string_view level) {', file=out)
+        for source in map(Path, sys.argv[3:]):
+            print(f'    if (level == "{source.stem}") {{', file=out)
+            emit(out, source)
+            print('    }', file=out)
+        print('    return {};\n}', file=out)

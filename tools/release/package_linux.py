@@ -7,7 +7,8 @@
 The AppDir:
   AppRun                        starts usr/bin/fsw-launcher
   fsw-launcher.desktop, .png    the desktop entry and icon (dist/linux)
-  usr/bin/fsw-launcher, fsw     the launcher and the game (the launcher starts the fsw beside it)
+  usr/bin/fsw-launcher          the launcher, which starts the games beside it
+  usr/bin/fsw, fswth            the two games
   usr/bin/ffmpeg                separate GPL encoder for Vita preparation
   usr/bin/fsw-package.ini       kind = linux-appimage: this launcher updates itself (launcher/core/update.h)
   usr/lib/*.so*                 the libraries a distribution may lack (SDL2, FFmpeg's, ...), found through the
@@ -68,7 +69,7 @@ def dependencies(binary, search):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--build', required=True, type=pathlib.Path, help='the CMake build folder (bin/fsw-launcher, bin/fsw)')
+    ap.add_argument('--build', required=True, type=pathlib.Path, help='the CMake build folder (bin/fsw-launcher, fsw, fswth)')
     ap.add_argument('--output', default=pathlib.Path('dist'), type=pathlib.Path)
     ap.add_argument('--appimagetool', required=True, type=pathlib.Path)
     ap.add_argument('--runtime', required=True, type=pathlib.Path, help='the AppImage type2 runtime (pinned)')
@@ -81,7 +82,7 @@ def main():
     for tool in ('patchelf', 'ldd'):
         if not shutil.which(tool):
             raise SystemExit(f'package_linux: {tool} is needed')
-    bins = [a.build / 'bin' / 'fsw-launcher', a.build / 'bin' / 'fsw']
+    bins = [a.build / 'bin' / name for name in ('fsw-launcher', 'fsw', 'fswth')]
     encoder = a.build / 'bin/ffmpeg'
     if not encoder.is_file() or not encoder.stat().st_size or not os.access(encoder, os.X_OK):
         raise SystemExit(f'package_linux: missing or unusable Vita encoder {encoder}')

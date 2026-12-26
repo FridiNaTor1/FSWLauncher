@@ -1,4 +1,5 @@
 #include "platform/gxm_resources.h"
+#include "platform/gxm_pool.h"
 #include "platform/gxm_texture.h"
 #include "platform/gxm_stream.h"
 #include "platform/gxm_rigid.h"
@@ -15,144 +16,12 @@
 namespace fsw::gxm {
 namespace {
 
-// CDRAM allocations are multiples of 256 KiB. Suballocate small surfaces,
-// vertex streams and indices together, coalescing holes on store eviction.
-struct Page {
-    SceUID id = -1;
-    uint8_t* base = nullptr;
-    std::map<unsigned, unsigned> holes;
-    unsigned live = 0;
-
-    bool init(unsigned size) {
-        size = (size + 0x3ffff) & ~0x3ffffu;
-        id = sceKernelAllocMemBlock("FSW resources", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, size, nullptr);
-        if (id < 0) return false;
-        void* ptr = nullptr;
-        if (sceKernelGetMemBlockBase(id, &ptr) < 0 || sceGxmMapMemory(ptr, size, SCE_GXM_MEMORY_ATTRIB_READ) < 0)
-            return false;
-        base = static_cast<uint8_t*>(ptr);
-        holes.emplace(0, size);
-        return true;
-    }
-
-    ~Page() {
-        if (base) sceGxmUnmapMemory(base);
-        if (id >= 0) sceKernelFreeMemBlock(id);
-    }
-};
-
-struct Range {
-    Page* page = nullptr;
-    unsigned start = 0, size = 0;
-    uint8_t* data() const { return page->base + start; }
-};
-
 template<class T> struct Entry {
     Range range;
     T value;
 };
 
-struct Pool {
-    std::list<Page> pages;
-
-    static bool take(Page& p, unsigned size, Range& out) {
-        for (auto it = p.holes.begin(); it != p.holes.end(); ++it) {
-            auto [start, available] = *it;
-            if (available < size) continue;
-            p.holes.erase(it);
-            if (available > size) p.holes.emplace(start + size, available - size);
-            ++p.live;
-            out = {&p, start, size};
-            return true;
-        }
-        return false;
-    }
-
-    bool allocate(unsigned bytes, Range& out) {
-        const unsigned size = (bytes + 63) & ~63u;
-        for (auto& page : pages) if (take(page, size, out)) return true;
-        auto& page = pages.emplace_back();
-        if (page.init(size)) return take(page, size, out);
-        pages.pop_back();
-        return false;
-    }
-
-    void release(Range& r) {
-        auto* page = r.page;
-        if (!page) return;
-        if (--page->live == 0) {
-            pages.remove_if([page](const Page& p) { return &p == page; });
-        } else {
-            auto& holes = page->holes;
-            auto next = holes.lower_bound(r.start);
-            if (next != holes.end() && next->first == r.start + r.size) {
-                r.size += next->second;
-                next = holes.erase(next);
-            }
-            if (next != holes.begin()) {
-                auto prev = std::prev(next);
-                if (prev->first + prev->second == r.start) {
-                    r.start = prev->first;
-                    r.size += prev->second;
-                    holes.erase(prev);
-                }
-            }
-            holes.emplace(r.start, r.size);
-        }
-        r = {};
-    }
-};
-
 }  // namespace
-
-// Smallest alpha over the texels of every level (palette entries the
-// pixels use), in draw.fp units. Rows are padded to eight pixels.
-static unsigned MinAlpha(const render::PreparedTexture& data, unsigned width, unsigned height, size_t levels) {
-    const uint8_t* palette = data.bytes.data();
-    const uint8_t* p = data.bytes.data() + data.offset;
-    const uint8_t* end = data.bytes.data() + data.bytes.size();
-    unsigned lowest = 255;
-    unsigned w = width, h = height;
-    for (size_t level = 0; level < levels && lowest; ++level) {
-        const size_t row = size_t((w + 7) & ~7u) * data.bits / 8;
-        if (p + row * h > end) return 0;
-        for (unsigned y = 0; y < h && lowest; ++y, p += row) {
-            for (unsigned x = 0; x < w; ++x) {
-                unsigned a;
-                if (data.bits == 4) a = palette[((p[x / 2] >> ((x & 1) * 4)) & 15) * 4 + 3];
-                else if (data.bits == 8) a = palette[p[x] * 4 + 3];
-                else if (data.bits == 16) a = (p[x * 2 + 1] & 0x80) ? 128 : 0;
-                else a = p[x * 4 + 3];
-                lowest = std::min(lowest, a);
-            }
-        }
-        w = std::max(1u, w / 2);
-        h = std::max(1u, h / 2);
-    }
-    return lowest;
-}
-
-// Linear rows (padded to eight pixels) to the swizzled layout: Morton
-// order over the square part with y in the even bits and x in the odd
-// ones, the longer side's extra bits above it, levels in sequence (the
-// order Vita3K decodes commercial games' textures with; same order as the
-// self-test's layout check).
-size_t SwizzledBytes(unsigned width, unsigned height, size_t levels, unsigned bits) {
-    size_t n = 0;
-    for (size_t l = 0; l < levels; ++l)
-        n += (size_t(std::max(1u, width >> l)) * std::max(1u, height >> l) * bits + 7) / 8;
-    return n;
-}
-void Swizzle(const uint8_t* src, uint8_t* dst, unsigned width, unsigned height, size_t levels, unsigned bits) {
-    unsigned w = width, h = height;
-    for (size_t level = 0; level < levels; ++level) {
-        SwizzleLevel(src, dst, w, h, bits);
-        src += size_t((w + 7) & ~7u) * h * bits / 8;
-        dst += (size_t(w) * h * bits + 7) / 8;
-        w = std::max(1u, w / 2);
-        h = std::max(1u, h / 2);
-    }
-}
 
 struct Resources::State {
     SceGxmContext* context;
@@ -304,6 +173,24 @@ struct Resources::State {
         r = {};
     }
 
+    // What the stores have let go since the last call.
+    void retireDestroyed(render::TextureStore& textureStore, render::MeshStore& meshStore) {
+        for (auto id : textureStore.takeDestroyed()) if (id < textures.size()) retire(textures[id].range);
+        for (auto id : meshStore.takeDestroyed()) {
+            if (id < meshes.size()) retire(meshes[id].range);
+            if (id < lighting.size()) {
+                auto& cache = lighting[id];
+                litBytes -= cache.range.size;
+                retire(cache.range);
+                for (auto& instance : cache.instances) {
+                    litBytes -= instance.range.size;
+                    retire(instance.range);
+                }
+                cache = {};
+            }
+        }
+    }
+
     void collect(unsigned completed) {
         size_t kept = 0;
         for (auto& [range, last] : retired) {
@@ -320,6 +207,7 @@ struct Resources::State {
         if (textures.size() <= id) textures.resize(id + 1);
         auto& e = textures[id];
         if (e.range.page && e.value.version == image->version) return true;
+        if (!image->planes.empty()) return uploadPlanes(store, id, *image, e);
         if (image->dynamic && !image->prepared && !image->compact && image->levels.size() == 1)
             return uploadDynamic(store, id, *image, e);
         LinearTexture packed;
@@ -355,7 +243,13 @@ struct Resources::State {
         const size_t bytes = swizzle ? data.offset + SwizzledBytes(w, h, levels, data.bits) : linear.size();
         if (!pool.allocate(bytes, e.range)) return false;
         auto* dst = e.range.data();
-        if (swizzle) {
+        if (data.swizzled) {
+            if (!swizzle || data.bytes.size() != bytes) {
+                pool.release(e.range);
+                return false;
+            }
+            std::memcpy(dst, data.bytes.data(), bytes);
+        } else if (swizzle) {
             // Build in cached memory: CDRAM reads are slow.
             std::vector<uint8_t> swizzled(bytes);
             std::memcpy(swizzled.data(), data.bytes.data(), data.offset);
@@ -377,7 +271,7 @@ struct Resources::State {
         }
         e.value.bits = data.bits;
         e.value.fullAlpha = false;
-        e.value.minAlpha = MinAlpha(data, image->width, image->height, image->levels.size());
+        e.value.minAlpha = data.minAlpha ? data.minAlpha - 1 : MinAlpha(data, w, h, levels);
         e.value.version = image->version;
         store.uploaded(id);
         return true;
@@ -403,6 +297,28 @@ struct Resources::State {
         e.value.fullAlpha = false;
         e.value.minAlpha = lowest;
         e.value.maxAlpha = 255;
+        e.value.version = image.version;
+        store.uploaded(id);
+        return true;
+    }
+
+    // A film's Y, Cb and Cr planes: the texture unit converts them to colours (BT.601 with video range, the
+    // coefficients of the IPU, which every context starts with for CSC0). The CPU's conversion of a 640x480 picture
+    // took both other cores 19-25 ms and four times the bytes went through two more copies.
+    bool uploadPlanes(render::TextureStore& store, unsigned id, const render::TextureImage& image, Entry<Texture>& e) {
+        retire(e.range);
+        if (!pool.allocate(image.planes.size(), e.range)) return false;
+        std::memcpy(e.range.data(), image.planes.data(), image.planes.size());
+        // No mip chain at all (0, not 1): only then the chroma planes follow
+        // the luma directly; a mip count puts them at power-of-two offsets.
+        if (sceGxmTextureInitLinear(&e.value.handle, e.range.data(), SCE_GXM_TEXTURE_FORMAT_YUV420P3_CSC0,
+                                    image.width, image.height, 0) < 0) {
+            pool.release(e.range);
+            return false;
+        }
+        e.value.bits = 12;
+        e.value.fullAlpha = true;  // (sampled as 1: the GS's 128, opaque)
+        e.value.minAlpha = e.value.maxAlpha = 128;
         e.value.version = image.version;
         store.uploaded(id);
         return true;
@@ -471,7 +387,12 @@ struct Resources::State {
                    narrow ? SCE_GXM_INDEX_FORMAT_U16 : SCE_GXM_INDEX_FORMAT_U32};
         e.value.version = ++nextVersion;
         stream.writeExtent(e.value.extent);
-        if (stride == 4) e.value.minAlpha = MinVertexAlpha(src->vertices);
+        if (stride == 4) {
+            const auto [low, high] = VertexColourRange(src->vertices);
+            e.value.minAlpha = low[3];
+            e.value.maxAlpha = high[3];
+            e.value.maxColour = std::max({high[0], high[1], high[2]});
+        }
         store.uploaded(id);
         return true;
     }
@@ -492,20 +413,7 @@ bool Resources::prepare(const render::DisplayList& list, render::TextureStore& t
     s.frame = frame - 1;
     s.collect(completed);
     textures.prepareUploads(true);
-    for (auto id : textures.takeDestroyed()) if (id < s.textures.size()) s.retire(s.textures[id].range);
-    for (auto id : meshes.takeDestroyed()) {
-        if (id < s.meshes.size()) s.retire(s.meshes[id].range);
-        if (id < s.lighting.size()) {
-            auto& cache = s.lighting[id];
-            s.litBytes -= cache.range.size;
-            s.retire(cache.range);
-            for (auto& instance : cache.instances) {
-                s.litBytes -= instance.range.size;
-                s.retire(instance.range);
-            }
-            cache = {};
-        }
-    }
+    s.retireDestroyed(textures, meshes);
     for (const auto& draw : list.draws()) {
         if (!s.upload(textures, draw.state.texture) || !s.upload(textures, draw.state.secondTexture))
             return false;
@@ -525,6 +433,12 @@ bool Resources::prepare(const render::DisplayList& list, render::TextureStore& t
     // Between frames, an eager upload may replace a handle read by this frame.
     s.frame = frame;
     return true;
+}
+
+void Resources::releaseDestroyed(render::TextureStore& textures, render::MeshStore& meshes) {
+    state->retireDestroyed(textures, meshes);
+    for (auto& [range, last] : state->retired) state->pool.release(range);
+    state->retired.clear();
 }
 
 bool Resources::upload(render::TextureStore& textures, render::TextureId id) {

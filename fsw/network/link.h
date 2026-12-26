@@ -24,7 +24,7 @@ enum RelayType : uint8_t {
     MappedPort = 0x43,    // client: cookie, side, external port (UPnP), game
     RelayData = 0x44,     // token, side, counter, sealed payload, tag, server MAC
 };
-inline constexpr size_t relayHeader = 25, relayTag = 16, relayMac = 16, relayLimit = 1400;
+inline constexpr size_t relayHeader = 25, relayTag = 16, relayMac = 16, relayLimit = maxDatagram;
 
 struct RelayState;
 struct RelayStateDeleter { void operator()(RelayState*) const; };

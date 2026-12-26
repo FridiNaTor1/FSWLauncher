@@ -109,6 +109,10 @@ public:
     scene::Vec3 GetNormal() const;     // 0x1a0040 (-v.z, 0, v.x)
 };
 
+// Counts every change of what a path over the cells depends on: the cells, their edges and block bits, where the
+// dynamic cells stand and whether they are active. The pathfinder keeps its graph while the count stands still.
+inline uint32_t cellmapRevision = 0;
+
 class CAICellEdge {
 public:
     scene::Vec3 v1, v2;             // +0, +0xc (y 0)
@@ -199,7 +203,10 @@ public:
     void SetMatrix(const scene::Mat4& m);            // 0x2883e0 (no prop: no BuildFromHavok)
     // SetActive 0x288a40: a change marks the cell dirty (slot 17)
     void SetActive(bool on) {
-        if (active != on) Dirty();
+        if (active != on) {
+            Dirty();
+            ++cellmapRevision;
+        }
         active = on;
     }
     // SetMatrixFast 0x288718 (CAIManager::UpdateMovingDynamicCellStatus): the edges through the whole matrix (y

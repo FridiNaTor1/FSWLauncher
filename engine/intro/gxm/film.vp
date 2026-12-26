@@ -1,0 +1,17 @@
+// The start-up film's pieces for the PS Vita: ../film.vert
+void main(float4 inPosition, float4 inNormal, float4 inDiffuse, float4 inLight, float4 inTangent,
+          out float4 position : POSITION, out float4 uv : TEXCOORD0, out float4 k : TEXCOORD1, out float4 first : TEXCOORD2,
+          out float4 second : TEXCOORD3, out float2 red : TEXCOORD4, out float2 blue : TEXCOORD5, out float2 one : TEXCOORD6,
+          out float2 two : TEXCOORD7, out float2 grain : TEXCOORD8) {
+    position = float4(inPosition.xy, 0.0, inPosition.w);
+    uv = inNormal;
+    k = inDiffuse;
+    first = inLight;
+    second = inTangent;
+    // Where a program reads its textures: a place worked out there costs it more
+    red = float2(inNormal.x + inDiffuse.y, inNormal.y);
+    blue = float2(inNormal.x - inDiffuse.y, inNormal.y);
+    one = inDiffuse.xy;
+    two = inDiffuse.zw;
+    grain = inNormal.xy * float2(0.0014, 0.0075);
+}

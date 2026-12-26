@@ -1,5 +1,11 @@
+#include "dev_switch.h"
+#include "platform/xr_menu.h"
+#include "platform/xr_rifle.h"
+#include "game/point.h"
+#include "game/rifle.h"
+#include "platform/xr_preferences.h"
 #include "main/cycle.h"
-#include "platform/frame_profile.h"
+#include "platform/instruction_counter.h"
 #ifdef FSW_ASSET_TOOL
 #include "modding/asset_tool.h"
 #endif
@@ -8,16 +14,27 @@
 // (launcher/README.md). It opens the platform (window, Vulkan display, pads, audio, the 50 Hz VBlank clock) and runs
 // the original's boot chain (fsw/main/boot.h) until the first step that is not ported yet, then keeps the platform
 // running with what the game put on the display (the loading picture) until the window is closed or --frames ends.
+#include "intro/reel.h"
+#include "runtime/map_pack.h"
+#include "runtime/start_film.h"
+#include "ui/bind_menu.h"
+#include "ui/map_pictures.h"
 #include "ui/display_menu.h"
+#include "ui/settings_file.h"
 #include "ui/discord_menu.h"
 #include "platform/open_url.h"
 #include "render/frame_layout.h"
+#include "game/dev_pupil.h"
 #include "game/dev_squad.h"
+#include "network/sign_in.h"
 #include "network/warriorspy.h"
+#include "network/way.h"
+#include "ui/online_menu.h"
 #include "game/objects.h"
 #include <SDL.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -30,8 +47,12 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 
 #include "imgui.h"
+#include "stb_image_write.h"
 #include "audio/wav.h"
 #include "audio/output.h"
 #include "ui/audio_menu.h"
@@ -45,15 +66,18 @@
 #include "main/location.h"
 #include "main/settings.h"
 #include "main/sharp_fonts.h"
+#include "main/menu_text.h"
 #include "main/mission_handler.h"
 #include "game/dev_protection.h"
 #include "managers/cheat_code_manager.h"
 #include "game/hud_cmd.h"
+#include "game/hud_gps.h"
 #include "game/kbm_bindings.h"
 #include "game/kbm_input.h"
+#include "game/late_camera.h"
 #include "game/pc_options.h"
-#include "options_page.h"
 #include "ui/ui_menu.h"
+#include "ui/ui_video.h"
 #include "zero/input.h"
 #include "mmi/audio.h"
 #include "mmi/controller.h"
@@ -67,19 +91,36 @@
 #include "network/voice.h"
 #include "platform/debug_overlay.h"
 #include "platform/frame_pacer.h"
+#include "platform/headset_costs.h"
 #include "platform/fs_util.h"
 #include "platform/input_frame.h"
 #include "platform/log.h"
 #include "platform/pad.h"
+#include "render/pose_blend.h"
 #include "platform/touch_input.h"
 #include "platform/prompt_atlas.h"
 #include "platform/settings_ini.h"
+#include "platform/stand_still.h"
+#ifndef __vita__
+#include "prepared/level.h"
+#endif
 #include "platform/vk_display.h"
+#include "platform/vk_gpu.h"
 #include "platform/vk_gs.h"
 #include "import/ps2/gs_memory.h"
 #include "render/display_list.h"
 #include "platform/window.h"
+#include "render/stereo.h"
+#include "runtime/jump_search.h"
+#include "runtime/vr_commands.h"
+#include "runtime/vr_look.h"
+#include "runtime/vr_pupil.h"
+#include "game/vr_prop.h"
+#include "game/vr_grip.h"
+#include "network/presence.h"
+#include "network/session.h"
 #include "sound/sound_engine.h"
+#include "ui/shader_page.h"
 #include "ui/touch_ui.h"
 #include "ui/ui_kbm.h"
 #include "version.h"
@@ -91,8 +132,8 @@ namespace {
 
 struct Args {
     fs::path data, settings, record, replay, screenshot, logFile, saves;
+    bool vr = false;
     bool headless = false, hidden = false, overlay = false, quiet = false;
-    int optionsPage = -1;      // --options-page: the PC options page open from the start (0 graphics, 1 keys)
     long frames = -1;          // stop after this many VBlanks (-1: run until closed)
     long screenshotFrame = -1; // -1: at the end
     std::vector<long> screenshotFrames;  // a comma list: one picture per VBlank, <name>_<VBlank>.png
@@ -122,18 +163,10 @@ struct GameIni {
     // to back without presenting until the simulation is on schedule again (at least one picture per 1/10 s), so the
     // game keeps its speed instead of slowing down; the simulation itself is unchanged. The Vita's rule
     // (vita_main.cpp paced). Default on Android, off on the desktop (there a late frame slows the game, as before).
-#ifdef __ANDROID__
-    bool catchUp = true;
-#else
-    bool catchUp = false;
-#endif
+    bool catchUp = fsw::Handheld();
     // [display] fx_separable, half_bloom (vkgs::VideoOptions): the lighter PC bloom / visibility blur. On by default on
     // Android (owner 2026-12-17; the Vita's defaults), off on the desktop; an explicit setting wins on both.
-#ifdef __ANDROID__
-    bool separableFx = true, halfBloom = true;
-#else
-    bool separableFx = false, halfBloom = false;
-#endif
+    bool separableFx = fsw::Handheld(), halfBloom = fsw::Handheld();
 };
 
 Args gArgs;
@@ -149,9 +182,15 @@ fsw::FramePacer gPacer;
 // the VBlanks in a row that presented none
 bool gSkipNext = false;
 int gSkipped = 0, gSkippedLog = 0;
+std::atomic<bool> gMissionSkip{false};  // FSW_DEV_SKIP is running (the audio thread reads it: silence)
 const bool gUnpaced = [] {
-    const char* v = std::getenv("FSW_DEV_UNPACED");
+    const char* v = fsw::DevSwitch("FSW_DEV_UNPACED");
     return v && *v && *v != '0';
+}();
+// FSW_DEV_FPS=N (development): a --headless run draws only N pictures a second of the game, for whole missions.
+const int gHeadlessFps = [] {
+    const char* v = fsw::DevSwitch("FSW_DEV_FPS");
+    return v ? std::max(0, std::atoi(v)) : 0;
 }();
 fsw::PresentationClock presentation;
 fsw::input::Recorder gRecorder;
@@ -167,6 +206,10 @@ void usage(std::FILE* out) {
     std::fprintf(out,
                  "fsw %s: Full Spectrum Warrior\n"
                  "usage: fsw --data <install dir> [--settings <fsw.ini>] [options]\n"
+                 "  --vr                    request an OpenXR headset (flat fallback)\n"
+                 "  --vr-hands | --vr-controllers   prefer tracked joints or disable them with --vr\n"
+                 "  --vr-classic-hud                    show classic HUD on a spatial panel\n"
+                 "  --vr-chase --vr-seated --vr-smooth   optional comfort settings with --vr\n"
                  "  --headless              no window, no swapchain, no audio device (Vulkan off-screen if available)\n"
                  "  --frames N              stop after N VBlanks (50 or 60 per second: --sim-hz)\n"
                  "  --sim-hz 50|60          the VBlank rate (default: the settings' [game] sim_hz, 60; a replay: its own)\n"
@@ -178,14 +221,13 @@ void usage(std::FILE* out) {
                  "  --size WxH              window / headless target size (overrides the settings)\n"
                  "  --window-mode MODE      windowed | borderless | fullscreen (overrides the settings)\n"
                  "  --hidden                create the window hidden\n"
-                 "  --options-page TAB      open the PC options page from the start (0 graphics, 1 keyboard & mouse, 2 controller)\n"
-                 "  --debug-overlay         show the developer overlay from the start (F1 toggles it)\n"
+                 "  --debug-overlay         show the developer overlay from the start (F9 toggles it)\n"
                  "  --log FILE              log file (default: <data folder>/FSWLauncher/logs/fsw.log)\n"
                  "  --quiet                 no log copy on stderr\n"
                  "  --audio-wav FILE        write the sound output (48 kHz stereo) to a WAV, 48000 / rate frames per VBlank\n"
                  "  --play-cue CUE[@N]      play a sound cue at VBlank N (name like Menu::x, or Bank:0xCRC)\n"
                  "  --music CUE[@N]         play a music cue as the shell starts its music (e.g. music::shell_music)\n"
-                 "Keys: F1 overlay, F2 PC options, F12 screenshot, Alt+Enter fullscreen / window.\n",
+                 "Keys, unless bound to a command: F9 debug menu, F12 screenshot, Alt+Enter fullscreen / window.\n",
                  FSW_VERSION_STRING);
 }
 
@@ -207,7 +249,6 @@ bool parseArgs(int argc, char** argv) {
         else if (a == "--replay") { if (!(v = next("a file"))) return false; gArgs.replay = fsw::pathFromUtf8(v); }
         else if (a == "--screenshot") { if (!(v = next("a file"))) return false; gArgs.screenshot = fsw::pathFromUtf8(v); }
         else if (a == "--log") { if (!(v = next("a file"))) return false; gArgs.logFile = fsw::pathFromUtf8(v); }
-        else if (a == "--options-page") { if (!(v = next("a tab"))) return false; gArgs.optionsPage = std::atoi(v); }
         else if (a == "--sim-hz") {
             if (!(v = next("50 or 60"))) return false;
             gArgs.simHz = std::atoi(v);
@@ -251,6 +292,13 @@ bool parseArgs(int argc, char** argv) {
             }
             gArgs.cues.push_back(c);
         }
+        else if (a == "--vr") gArgs.vr = true;
+        else if (a == "--vr-hands") fsw::xr::options.hands = true;
+        else if (a == "--vr-controllers") fsw::xr::options.controllers = true;
+        else if (a == "--vr-seated") fsw::xr::options.seated = true;
+        else if (a == "--vr-smooth") fsw::xr::options.smooth = true;
+        else if (a == "--vr-classic-hud") fsw::xr::options.classic = true;
+        else if (a == "--vr-chase") fsw::xr::options.chase = true;
         else if (a == "--headless") gArgs.headless = true;
         else if (a == "--hidden") gArgs.hidden = true;
         else if (a == "--debug-overlay") gArgs.overlay = true;
@@ -281,6 +329,9 @@ void loadIni(const fs::path& file) {
         if (const std::string* v = doc.find(sec, key)) out = std::atoi(v->c_str());
     };
     str("game", "language", gIni.language);
+#ifndef __vita__
+    if (const auto* value = doc.find("game", "prepared")) fsw::prepared::enabled = *value != "0";
+#endif
     num("game", "sim_hz", gIni.simHz);
     gIni.simHz = gIni.simHz == 50 ? 50 : 60;
     // Online: the public WarriorSpy server, compiled in (network/warriorspy.h). Only development builds may name a
@@ -295,6 +346,9 @@ void loadIni(const fs::path& file) {
     int upnp = 1;
     num("warriorspy", "upnp", upnp);
     fsw::warriorspy::upnpEnabled = upnp != 0;
+    int pingRouters = fsw::warriorspy::pingRouters;
+    num("warriorspy", "ping_routers", pingRouters);
+    fsw::warriorspy::pingRouters = pingRouters != 0;
     int protection = 0;
     constexpr const char* rosterKeys[] = {"alpha_exclude", "bravo_exclude", "charlie_exclude"};
     for (int i = 0; i < 3; ++i) num("developer", rosterKeys[i], fsw::game::squadSettings.excluded[i]);
@@ -357,6 +411,7 @@ void loadIni(const fs::path& file) {
     str("input", "button_prompts", gIni.prompts);
     auto& a = ui::AudioOptions();
     a.load(doc);
+    fsw::xr::preferences.load(doc);
     // QoL: the PC options and the keyboard / mouse bindings ([graphics], [controls])
     fsw::game::Options() = fsw::game::ReadOptions(doc);
     fsw::game::kbm::PlayerBindings(0) = fsw::game::kbm::ReadBindings(doc, 0);
@@ -388,6 +443,8 @@ int systemLanguage() {
 
 void bootLog(const char* line) {
     fsw::log::print("boot: %s", line);
+    if (constexpr std::string_view mission = "RunLevel: mission "; std::string_view(line).starts_with(mission))
+        fsw::vk::noteHeadset("mission " + std::string(line + mission.size(), std::strcspn(line + mission.size(), " ,")));
     std::lock_guard<std::mutex> lock(gBootMutex);
     gBootLines.emplace_back(line);
     if (gBootLines.size() > 200) gBootLines.pop_front();
@@ -431,7 +488,7 @@ void renderAudio(fsw::audio::Mixer& mixer, int16_t* pcm, int frames) {
 // The audio device's mixer callback: the native mixer's output (silence before MMI::InitAudio, and while
 // --audio-wav renders it frame by frame instead).
 void mixAudio(float* out, int frames, void*) {
-    fsw::audio::Mixer* d = gArgs.audioWav.empty() ? MMI::AudioMixer() : nullptr;
+    fsw::audio::Mixer* d = gArgs.audioWav.empty() && !gMissionSkip ? MMI::AudioMixer() : nullptr;
     if (!d) {
         std::fill(out, out + size_t(frames) * 2, 0.0f);
         return;
@@ -524,15 +581,10 @@ void soundOverlay() {
 }
 
 void overlayContent(void*) {
-    {
-        int w, h;
-        fsw::vk::targetSize(&w, &h);
-        fsw::options_page::Draw(w, h);
-    }
     if (!fsw::overlay::visible()) return;
     ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(760, 480), ImGuiCond_FirstUseEver);
-    if (ImGui::Begin("FSW debug (F1)")) {
+    if (ImGui::Begin("FSW debug (F9)")) {
         int w, h;
         fsw::vk::targetSize(&w, &h);
         ImGui::Text("fsw %s  |  %s  |  target %dx%d  |  window %s", FSW_VERSION_STRING, fsw::vk::deviceName().c_str(), w, h,
@@ -631,7 +683,7 @@ struct DevTouch {
 std::vector<DevTouch> gDevTouches;
 int gTouchWinW = 0, gTouchWinH = 0;
 void parseDevTouches() {
-    const char* spec = std::getenv("FSW_DEV_TOUCH_EVENTS");
+    const char* spec = fsw::DevSwitch("FSW_DEV_TOUCH_EVENTS");
     for (const char* p = spec; p && *p;) {
         DevTouch t{};
         char kind = 0, phase = 0;
@@ -652,7 +704,198 @@ void devTouches(bool mission, long when) {
             fsw::touch::push({t.phase, t.finger, t.x * float(gTouchWinW), t.y * float(gTouchWinH)});
 }
 
+// FSW_DEV_SKIP=N (development): the first mission runs up to its tick N as fast as it can: without pictures (but for a
+// few a second, so that a headset sees the game is alive), without waiting, its sound rendered on the game's own
+// clock. Places far into a mission are reached in a minute.
+struct Skip {
+    int to = [] {
+        const char* v = fsw::DevSwitch("FSW_DEV_SKIP");
+        return v ? std::atoi(v) : 0;
+    }();
+    std::chrono::steady_clock::time_point began{}, picture{};
+    bool pictureDue(uint32_t blank) const {
+        static const bool even = fsw::DevSwitch("FSW_DEV_XR_RATE") != nullptr;  // (the same ones in every run)
+        return even ? blank % 64 == 0 : std::chrono::steady_clock::now() - picture >= std::chrono::milliseconds(300);
+    }
+    void mission(int tick) {
+        if (to <= 0 || (gMissionSkip && tick < to)) return;
+        const auto now = std::chrono::steady_clock::now();
+        if (!gMissionSkip) began = now;
+        else {
+            fsw::log::print("skip: at tick %d after %.1f s", tick, std::chrono::duration<double>(now - began).count());
+            to = 0;
+            gPacer.Resync();
+        }
+        gMissionSkip = !gMissionSkip;
+    }
+} gSkip;
+
+// FSW_DEV_HOLD=T:S[,T:S..] (development, headset sessions): at the mission's tick T the game stands still for S seconds
+// while its picture is drawn again and again, and what those frames cost goes to the log. FSW_DEV_AB=M[,M..]: the held
+// frames take turns, a second each, with the renderer variants M (bits of vk::devSwitches) after the normal one.
+// FSW_DEV_HOLD_SHOTS=1: both eyes of each variant as PNG, holdT-M-left.png and -right.png.
+// FSW_DEV_HOLD_POSE=0..1: how far between the last two ticks the held picture is (1: the newest).
+void hold(int tick) {
+    struct Stop { int tick; double seconds; };
+    static const auto stops = [] {
+        std::vector<Stop> out;
+        const char* v = fsw::DevSwitch("FSW_DEV_HOLD");
+        for (Stop at; v && std::sscanf(v, "%d:%lf", &at.tick, &at.seconds) == 2;) {
+            out.push_back(at);
+            v = std::strchr(v, ',');
+            if (v) ++v;
+        }
+        return out;
+    }();
+    static const auto variants = [] {
+        std::vector<uint32_t> out{0};
+        const char* v = fsw::DevSwitch("FSW_DEV_AB");
+        while (v && *v && out.size() < 11) {
+            char* end = nullptr;
+            out.push_back(uint32_t(std::strtoul(v, &end, 0)));
+            v = *end == ',' ? end + 1 : nullptr;
+        }
+        return out;
+    }();
+    static const bool shots = fsw::DevSwitch("FSW_DEV_HOLD_SHOTS") != nullptr;
+    const auto stop = std::find_if(stops.begin(), stops.end(), [&](const Stop& s) { return s.tick == tick; });
+    if (stop == stops.end() || !fsw::stereo::enabled) return;
+    using Clock = std::chrono::steady_clock;
+    const auto until = Clock::now() + std::chrono::duration<double>(stop->seconds);
+    static const float pose = [] { const char* v = fsw::DevSwitch("FSW_DEV_HOLD_POSE"); return v ? float(std::atof(v)) : 1.f; }();
+    fsw::vkgs::setPoseFraction(pose);
+    for (size_t turn = 0; Clock::now() < until && !gQuit; ++turn) {
+        const size_t variant = turn % variants.size();
+        fsw::vk::devSwitches = variants[variant];
+        // (the first frames after a change still wait for the other variant's)
+        fsw::vk::measureCosts(-1);
+        for (int i = 0; i < 12 && !gQuit; ++i) gQuit = !fsw::vk::frame(nullptr);
+        if (shots && turn < variants.size()) {
+            char name[64];
+            std::snprintf(name, sizeof name, "hold%d-%x", tick, variants[variant]);
+            fsw::vk::saveEyes(fsw::pathToUtf8(gArgs.logFile.parent_path() / name).c_str());  // (beside the log)
+            for (int i = 0; i < 3 && !gQuit; ++i) gQuit = !fsw::vk::frame(nullptr);
+        }
+        fsw::vk::measureCosts(int(variant) + 1);
+        for (const auto next = Clock::now() + std::chrono::seconds(1); Clock::now() < next && !gQuit;)
+            gQuit = !fsw::vk::frame(nullptr);
+    }
+    fsw::vk::devSwitches = fsw::vk::devStart;
+    for (size_t i = 0; i < variants.size(); ++i) {
+        char label[64];
+        std::snprintf(label, sizeof label, "hold %d variant 0x%x", tick, variants[i]);
+        fsw::vk::reportCosts(int(i) + 1, label);
+    }
+    fsw::vk::measureCosts(0);
+    gPacer.Resync();
+    gSkipNext = false;
+}
+
+// FSW_DEV_COMPARE=FROM:TO:STEP:M[:N] (development, headset sessions): every STEPth of the mission's ticks between them the picture
+// is drawn twice from where the head is, as it is and with the renderer variant M (as above), and the two are compared. The
+// pictures lie at different moments between the last two ticks. One that differs is counted in the log and saved, unless
+// the first one drawn again differs as well. In between the game runs as with FSW_DEV_SKIP. N: so many pictures at each of
+// these ticks, the head a frame further on in each (FSW_DEV_XR_HEAD=quick; the log's frame F again: quick=F).
+// FROM:TO:STEP:sum[:N]: the pictures' checksums go into the log instead, for two programs or two sets of start switches (with
+// FSW_DEV_XR_RATE they draw the same pictures). Those of the ticks TICK,TICK,.. in FSW_DEV_COMPARE_KEEP are saved.
+uint64_t checksum(const std::vector<uint8_t>& bytes) {
+    uint64_t sum = bytes.size();
+    for (size_t i = 0; i + 8 <= bytes.size(); i += 8) {
+        uint64_t eight;
+        std::memcpy(&eight, &bytes[i], 8);
+        sum = (sum ^ eight) * 0x9e3779b97f4a7c15u;
+        sum ^= sum >> 29;
+    }
+    return sum;
+}
+void compare(int tick) {
+    static const auto what = [] {
+        struct { int from = 0, to = -1, step = 1, heads = 1; unsigned variant = 0; bool sum = false; std::string keep; } w;
+        if (const char* v = fsw::DevSwitch("FSW_DEV_COMPARE")) {
+            char text[16] = "";
+            std::sscanf(v, "%d:%d:%d:%15[^:]:%d", &w.from, &w.to, &w.step, text, &w.heads);
+            w.sum = !std::strcmp(text, "sum");
+            w.variant = unsigned(std::strtoul(text, nullptr, 0));
+        }
+        if (const char* v = fsw::DevSwitch("FSW_DEV_COMPARE_KEEP")) w.keep = "," + std::string(v) + ",";
+        return w;
+    }();
+    if (tick < what.from || tick > what.to || !fsw::stereo::enabled) return;
+    constexpr int kAlive = 6;  // ticks with their pictures before each comparison
+    const int past = (tick - what.from) % what.step;
+    if (past) {
+        if (gMissionSkip && what.step - past <= kAlive) gMissionSkip = false, gPacer.Resync();
+        return;
+    }
+    static int pictures = 0, eyes = 0, different = 0, restless = 0, saved = 0;
+    fsw::vkgs::setPoseFraction(float(tick / what.step % 8) / 7);
+    const auto draw = [](unsigned variant, std::vector<uint8_t>& to) {
+        fsw::vk::devSwitches = variant;
+        to.clear();
+        fsw::vk::copyEyes(&to);
+        gQuit = gQuit || !fsw::vk::frame(nullptr);
+        fsw::vk::copyEyes(nullptr);  // (no picture was drawn)
+    };
+    const auto save = [](unsigned variant, const std::string& name) {
+        fsw::vk::devSwitches = variant;
+        fsw::vk::saveEyes(fsw::pathToUtf8(gArgs.logFile.parent_path() / name).c_str());
+        gQuit = gQuit || !fsw::vk::frame(nullptr);
+    };
+    for (int head = 0; head < what.heads && !gQuit; ++head) {
+        if (head) {
+            fsw::vk::devSwitches = fsw::vk::devStart;
+            fsw::vk::measureCosts(0);  // (the head moves on)
+            gQuit = !fsw::vk::frame(nullptr);
+        }
+        fsw::vk::measureCosts(-1);
+        const int frame = fsw::vk::headsetFrames();
+        const std::string of = what.heads > 1 ? "-" + std::to_string(frame) : "";
+        std::vector<uint8_t> is, other, again;
+        draw(fsw::vk::devStart, is);
+        const auto& world = fsw::stereo::anchor;
+        const bool both = world.scene && world.serial == fsw::render::GetDisplay().shownSerial();  // else the theatre screen
+        ++pictures, eyes += both;
+        if (what.sum) {
+            fsw::log::print("picture %d%s: %016llx %d", tick, of.c_str(), static_cast<unsigned long long>(checksum(is)), both);
+            if (what.keep.find("," + std::to_string(tick) + ",") != std::string::npos) save(fsw::vk::devStart, "sum" + std::to_string(tick) + of);
+        } else draw(what.variant, other);
+        if (!what.sum && is != other) {
+            draw(fsw::vk::devStart, again);
+            if (is != again) ++restless;
+            else {
+                size_t count = 0, first = 0;
+                int most = 0;
+                for (size_t i = 0; i + 4 <= std::min(is.size(), other.size()); i += 4) {
+                    int by = 0;
+                    for (size_t k = i; k < i + 3; ++k) by = std::max(by, std::abs(int(is[k]) - other[k]));
+                    if (by && !count++) first = i / 4;
+                    most = std::max(most, by);
+                }
+                ++different;
+                fsw::log::print("compare %d: %zu pixels differ, at most by %d, the first is %zu of %zu, frame %d", tick, count, most, first, is.size() / 4,
+                                frame);
+                for (int i = 0; i < 2 && saved < 40 && !gQuit; ++i, ++saved) {
+                    const unsigned variant = i ? what.variant : fsw::vk::devStart;
+                    char name[64];
+                    std::snprintf(name, sizeof name, "cmp%d-%x%s", tick, i ? variant : 0, of.c_str());
+                    save(variant, name);
+                }
+            }
+        }
+        if (pictures % 100 == 0 || (tick + what.step > what.to && head + 1 == what.heads))
+            fsw::log::print("compare: up to tick %d %d pictures, %d for both eyes, %d different, %d restless", tick, pictures, eyes, different, restless);
+    }
+    fsw::vk::devSwitches = fsw::vk::devStart;
+    fsw::vk::measureCosts(0);
+    gPacer.Resync();
+    gSkipNext = false;
+    gMissionSkip = what.step > 2 * kAlive;
+}
+
 void missionTick(int tick) {
+    gSkip.mission(tick);
+    fsw::profile::missionTick = tick;
+    if (tick >= 0) hold(tick), compare(tick);
     if (tick >= 0) devTouches(true, tick);
     // a mission loaded: the replayed route's next `Mission` anchor
     if (tick < 0) {
@@ -676,7 +919,7 @@ void parseDevShots() {
     parseDevTouches();
     fsw::cycle::devTick = missionTick;
     fsw::cycle::devScript = scriptCallback;
-    const char* spec = std::getenv("FSW_DEV_SHOTS");
+    const char* spec = fsw::DevSwitch("FSW_DEV_SHOTS");
     const char* colon = spec ? std::strrchr(spec, ':') : nullptr;
     if (!colon) return;
     gDevShots.prefix.assign(spec, colon);
@@ -700,11 +943,76 @@ struct PresentCount {
 // --screenshot-frame one picture of each (NAME_<VBlank>_s<k>.png), so the frames between ticks can be compared.
 int devSubframes() {
     static const int n = [] {
-        const char* v = std::getenv("FSW_DEV_SUBFRAMES");
+        const char* v = fsw::DevSwitch("FSW_DEV_SUBFRAMES");
         return v ? std::clamp(std::atoi(v), 0, 16) : 0;
     }();
     return n;
 }
+// FSW_DEV_JUMPS=FROM:TO[:LENGTH:EVERY] (development, headless): for each VBlank between them (LENGTH of every EVERY, the others
+// have no picture) the picture at the very start of its way is compared with the last one of the VBlank before
+// (jump_search.h). Every place that differs goes to jumps.csv beside the log (VBlank, mission tick, the box, how many pixels,
+// by how much, for how many ticks by now), and now and then as a picture: before, start, end.
+struct JumpSearch {
+    long from = 0, to = -1, length = 1, every = 1;
+    JumpSearch() {
+        const char* v = fsw::DevSwitch("FSW_DEV_JUMPS");
+        if (const int n = v ? std::sscanf(v, "%ld:%ld:%ld:%ld", &from, &to, &length, &every) : 0; n != 2 && n != 4) to = -1;
+        every = std::max(every, 1l);
+    }
+    bool on() const { return to >= from; }
+    bool due(long frame) const {
+        const long past = frame + 1 - from;  // (the picture before the first one is needed, too)
+        return past >= 0 && frame <= to && (every == 1 || past % every <= length);
+    }
+    // false: the display failed
+    bool pictures(ImDrawData* overlay, bool fresh, double& pendingMs) {
+        const auto draw = [&](float fraction, std::vector<uint8_t>& picture) {
+            fsw::vkgs::setPoseFraction(fraction);
+            const bool ok = fsw::vk::frame(overlay, pendingMs);
+            pendingMs = 0;
+            return ok && fsw::vk::copyPicture(picture, &m_width, &m_height);
+        };
+        const long before = std::exchange(m_drawn, gFrames);
+        std::vector<fsw::jumps::Spot> spots;
+        if (fresh && before == gFrames - 1 && !m_last.empty()) {
+            if (!draw(0, m_start)) return false;
+            spots = fsw::jumps::Differences(m_last, m_start, m_width, m_height);
+            fsw::jumps::Follow(spots, m_spots);
+        }
+        if (!draw(1, m_end)) return false;
+        const fs::path beside = gArgs.logFile.parent_path();
+        if (!spots.empty() && !m_table.is_open()) m_table.open(beside / "jumps.csv");
+        for (const auto& s : spots)
+            m_table << gFrames << ',' << fsw::profile::missionTick << ',' << s.x0 << ',' << s.y0 << ',' << s.x1 << ',' << s.y1 << ','
+                    << s.pixels << ',' << s.most << ',' << s.run << '\n';
+        for (const auto& s : spots) {
+            const bool stays = s.run >= 4;
+            long& saved = stays ? m_saved : m_savedOnce;
+            if ((!stays && s.pixels < 1000) || gFrames - saved < 40) continue;
+            saved = gFrames;
+            int w = 0, h = 0;
+            const auto picture = fsw::jumps::Beside({&m_last, &m_start, &m_end}, m_width, m_height, s, &w, &h);
+            char name[96];
+            std::snprintf(name, sizeof name, "%s%06ld-%d-%d.png", stays ? "jump" : "once", gFrames, fsw::profile::missionTick, s.pixels);
+            stbi_write_png(fsw::pathToUtf8(beside / name).c_str(), w, h, 4, picture.data(), w * 4);
+        }
+        m_spots.swap(spots);
+        m_last.swap(m_end);
+        return true;
+    }
+
+private:
+    int m_width = 0, m_height = 0;
+    long m_saved = -1000, m_savedOnce = -1000, m_drawn = -1;
+    std::vector<uint8_t> m_last, m_start, m_end;
+    std::vector<fsw::jumps::Spot> m_spots;
+    std::ofstream m_table;
+};
+JumpSearch& jumpSearch() {
+    static JumpSearch search;
+    return search;
+}
+uint32_t gInputVBlank = 0;  // the VBlank whose input was read last
 // The display's refresh rate (Hz, 0 unknown), looked up again every few seconds (the window may move to another
 // display; Android reports the rate it switched to after a request)
 int displayRefresh() {
@@ -726,7 +1034,8 @@ int displayRefresh() {
 // The machine's own VBlank rate (settings / --sim-hz / a replay's); a co-op session may run a lower one.
 int gOwnRate = 0;
 bool betweenTicks(int simRate) {
-    if (gArgs.headless) return devSubframes() > 1;
+    if (fsw::stereo::enabled && !gArgs.headless) return true;
+    if (gArgs.headless) return devSubframes() > 1 || jumpSearch().on();
 #ifdef __ANDROID__
     // A phone runs its panel at 60 Hz until asked: ask for the cap's rate (unlocked: the fastest) while smooth motion
     // can use it, else leave the choice to the system again.
@@ -741,8 +1050,63 @@ bool betweenTicks(int simRate) {
     return fsw::PresentsBetweenTicks(ui::DisplayOptions().smooth != 0, gIni.fpsLimit, gIni.vsync, displayRefresh(),
                                      simRate, gOwnRate);
 }
-void presentBetweenTicks(ImDrawData* overlay, bool fresh, bool skip, int simRate, double& pendingMs) {
+void countPresents(int rate, int refresh) {
+    ++gPresentCount.ticks;
+    const auto now = std::chrono::steady_clock::now();
+    const double elapsed = std::chrono::duration<double>(now - gPresentCount.since).count();
+    if (elapsed >= 5) {
+        fsw::log::print("presentation: %.2f frames/s, %.2f ticks/s (between ticks, display rate %d, refresh %d)",
+                        gPresentCount.presents / elapsed, gPresentCount.ticks / elapsed, rate, refresh);
+        gPresentCount = {now, 0, 0};
+    }
+}
+// A headset sets the pace itself: the ticks that are due by the frame's time run before it is drawn. After a
+// frame that took longer than a tick several run in a row, so the game keeps its speed (at most a tenth of a second goes
+// by without a picture). Until then the frames follow each other without waiting for a tick. The tick for the next frame
+// runs right after this one, while the runtime would only wait, so its time is not missing between the wait and the
+// picture. False: no session runs.
+bool presentToHeadset(ImDrawData* overlay, bool fresh, bool once, int simRate, double& pendingMs) {
+    static int undrawn = 0;
+    const double tick = 1.0 / simRate;
+    // FSW_DEV_XR_RATE=N (development): N pictures for each second of the game, however long they take: the same ones in
+    // every run, to be measured or compared
+    static const int rate = fsw::DevSwitch("FSW_DEV_XR_RATE") ? std::atoi(fsw::DevSwitch("FSW_DEV_XR_RATE")) : 0;
+    if (rate > 0) {
+        static double at = 0;  // the next picture, in ticks since the last one
+        if (once) at = 1 - 1e-6;
+        for (; at < 1; at += double(simRate) / rate) {
+            if (!fsw::vk::nextHeadsetFrame()) return false;
+            fsw::vkgs::setPoseFraction(fresh ? float(at) : 1.0f);
+            if (!fsw::vk::frame(overlay, pendingMs)) return gQuit = true;
+            pendingMs = 0;
+            ++gPresentCount.presents;
+        }
+        --at;
+        return true;
+    }
+    const double due = std::chrono::duration<double>(gPacer.Upcoming(simRate).time_since_epoch()).count();
+    for (bool drawn = false;; drawn = true) {
+        const double time = fsw::vk::nextHeadsetFrame();
+        if (!time) return drawn;
+        if (time >= due && (drawn || undrawn < std::max(1, simRate / 10)) && !(once && !drawn)) {
+            undrawn = drawn ? 0 : undrawn + 1;
+            return true;
+        }
+        fsw::vkgs::setPoseFraction(fresh ? float(std::clamp((time - due) / tick + 1, 0.0, 1.0)) : 1.0f);
+        if (!fsw::vk::frame(overlay, pendingMs)) { gQuit = true; return true; }
+        pendingMs = 0;
+        undrawn = 0;
+        ++gPresentCount.presents;
+        if (once || time + fsw::vk::headsetRefresh() >= due) return true;
+    }
+}
+// (true: a headset set the pace)
+bool presentBetweenTicks(ImDrawData* overlay, bool fresh, bool skip, int simRate, double& pendingMs) {
     using Clock = std::chrono::steady_clock;
+    if (gArgs.headless && jumpSearch().on()) {
+        if (!skip && !jumpSearch().pictures(overlay, fresh, pendingMs)) gQuit = true;
+        return false;
+    }
     if (gArgs.headless) {
         const int n = devSubframes();
         const bool shots = !gArgs.screenshot.empty() &&
@@ -750,7 +1114,7 @@ void presentBetweenTicks(ImDrawData* overlay, bool fresh, bool skip, int simRate
                                gArgs.screenshotFrames.end();
         for (int k = 1; k <= n; ++k) {
             fsw::vkgs::setPoseFraction(fresh ? float(k) / float(n) : 1.0f);
-            if (!fsw::vk::frame(overlay, pendingMs)) { gQuit = true; return; }
+            if (!fsw::vk::frame(overlay, pendingMs)) { gQuit = true; return false; }
             pendingMs = 0;
             if (shots && k < n) {
                 fs::path file = gArgs.screenshot;
@@ -759,16 +1123,20 @@ void presentBetweenTicks(ImDrawData* overlay, bool fresh, bool skip, int simRate
                 screenshotNow(file);
             }
         }
-        return;
+        return false;
     }
     auto seconds = [](Clock::time_point t) { return std::chrono::duration<double>(t.time_since_epoch()).count(); };
     const int refresh = displayRefresh();
-    const int rate = fsw::PresentRate(gIni.fpsLimit, gIni.vsync, refresh);
+    const int rate = fsw::stereo::enabled ? 0 : fsw::PresentRate(gIni.fpsLimit, gIni.vsync, refresh);
     static fsw::PresentationSlots slots;
     if (rate > 0) slots.begin(rate, simRate);
     if (skip) {
         ++gPresentCount.ticks;
-        return;
+        return false;
+    }
+    if (fsw::stereo::enabled && presentToHeadset(overlay, fresh, gMissionSkip, simRate, pendingMs)) {
+        countPresents(rate, refresh);
+        return true;
     }
     const auto due = gPacer.Upcoming(simRate);
     const auto tick = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / simRate));
@@ -794,47 +1162,55 @@ void presentBetweenTicks(ImDrawData* overlay, bool fresh, bool skip, int simRate
         if (!rate) window.presented(std::chrono::duration<double>(Clock::now() - start).count());
         ++gPresentCount.presents;
     }
-    ++gPresentCount.ticks;
-    const auto now = Clock::now();
-    const double elapsed = std::chrono::duration<double>(now - gPresentCount.since).count();
-    if (elapsed >= 5) {
-        fsw::log::print("presentation: %.2f frames/s, %.2f ticks/s (between ticks, display rate %d, refresh %d)",
-                        gPresentCount.presents / elapsed, gPresentCount.ticks / elapsed, rate, refresh);
-        gPresentCount = {now, 0, 0};
-    }
+    countPresents(rate, refresh);
+    return false;
+}
+
+// The player's own game signs in to WarriorSpy by itself (network/sign_in.h); a recorded or measured run never does.
+void beginSignIn() {
+    bool own = !gReplaying && !gArgs.headless && gArgs.record.empty() && gArgs.frames <= 0 && !fsw::cycle::shell;
+#ifdef FSW_WARRIORSPY_DEV_SERVER
+    if (fsw::DevSwitch("FSW_DEV_SIGNIN")) own = true;  // (pictures and tests against a private server)
+#endif
+    if (!own || gArgs.settings.empty()) return;
+    fsw::warriorspy::SignIn::get().begin(gArgs.settings.parent_path() / fsw::warriorspy::accountsFile);
 }
 
 // One VBlank: the platform's side of MMI::WaitVSync.
 bool platformFrame() {
     if (gQuit || gStopped) return false;
+    fsw::standstill::at("the network");
+    ui::TickOnline();
+    fsw::standstill::at("window events");
     const bool hasWindow = fsw::window::handle() != nullptr;
-    bool optionsOwnInput = fsw::options_page::IsOpen();
     if (hasWindow) {
         SDL_Event e;
         int ww = 1, wh = 1, dw = 1, dh = 1;
         SDL_GetWindowSize(fsw::window::handle(), &ww, &wh);
         fsw::window::drawableSize(&dw, &dh);
         const float scale = ww > 0 ? float(dw) / float(ww) : 1.0f;
+        const uint32_t field = gReplaying ? 0 : ui::kbm::TypingField();
+        const auto screen = ui::kbm::ScreenField();
+        fsw::pad::setTyping(field, field && !fsw::stereo::enabled ? &screen : nullptr);
+        ui::kbm::SetScreenKeyboard(fsw::keyboard::shown());
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_QUIT) gQuit = true;
             // (Android: an app in the background is killed without a shutdown, so keep the pipelines made so far)
             if (e.type == SDL_APP_WILLENTERBACKGROUND || e.type == SDL_APP_TERMINATING) fsw::vkgs::flushPipelineCache();
-            if (fsw::options_page::HandleEvent(e)) {
-                fsw::pad::noteKeyboardMouse();
-                continue;
-            }
             if (e.type == SDL_KEYDOWN && !e.key.repeat) {
-                if (e.key.keysym.sym == SDLK_F2) {
-                    if (fsw::options_page::IsOpen()) fsw::options_page::Close();
-                    else fsw::options_page::Open(0);
-                }
-                if (e.key.keysym.sym == SDLK_F1) fsw::overlay::setVisible(!fsw::overlay::visible());
-                if (e.key.keysym.sym == SDLK_F12) {
+                const int alt = e.key.keysym.mod & KMOD_LALT ? SDL_SCANCODE_LALT : e.key.keysym.mod & KMOD_RALT ? SDL_SCANCODE_RALT : 0;
+                using fsw::game::kbm::PortKey;
+                switch (fsw::game::kbm::PortKeyFor(e.key.keysym.scancode, alt, ui::RebindWaiting() != 0)) {
+                case PortKey::DebugMenu: fsw::overlay::setVisible(!fsw::overlay::visible()); break;
+                case PortKey::Screenshot: {
                     char name[64];
                     std::snprintf(name, sizeof name, "fsw_%06ld.png", gFrames);
                     screenshotNow(fsw::userDataDir("FSWLauncher") / "screenshots" / name);
+                    break;
                 }
-                if (e.key.keysym.sym == SDLK_RETURN && (e.key.keysym.mod & KMOD_ALT)) fsw::window::toggleFullscreen();
+                case PortKey::Fullscreen: fsw::window::toggleFullscreen(); break;
+                case PortKey::None: break;
+                }
             }
             if (fsw::window::handleEvent(e)) {
                 fsw::window::drawableSize(&dw, &dh);
@@ -845,13 +1221,14 @@ bool platformFrame() {
             fsw::pad::handleEvent(e);
         }
     }
+    fsw::standstill::at("input");
     // input of this VBlank -> the pad layer's read buffers
-    const uint32_t vblank = MMI::BOLTVBlankCount;
-    // QoL: in a mission with the HUD taking input (no pause menu, no options page) the keyboard / mouse bindings
-    // (game/kbm_input.h) make pad 1 instead of the platform's fixed keyboard pad
+    const uint32_t vblank = gInputVBlank = MMI::BOLTVBlankCount;
+    // QoL: in a mission with the HUD taking input (no pause menu) the keyboard / mouse bindings
+    // (game/kbm_input.h) make pad 1 instead of the platform's fixed keyboard pad. A question in the mission (a save point)
+    // pauses nothing, but it is a menu.
     const fsw::game::CHUDCmd* hud = fsw::game::CHUDCmd::Get();
-    const bool missionHud = g_IsInShell == 0 && hud->state && (hud->flags & 1) && !MissionHandler::IsPaused() &&
-                            !fsw::options_page::IsOpen();
+    const bool missionHud = g_IsInShell == 0 && hud->state && (hud->flags & 1) && !MissionHandler::IsPaused() && !MenuManager()->IsActive();
     fsw::game::kbm::SetMissionHud(missionHud);
     using fsw::pad::Assignment;
     fsw::pad::assign(!fsw::coop::Split() ? Assignment::Active :
@@ -861,7 +1238,8 @@ bool platformFrame() {
         fsw::pad::setButtonMap(fsw::game::kbm::PlayerButtonMap(player), player);
     fsw::input::InputFrame in;
     if (gReplaying) in = gReplay.at(vblank);
-    else if (hasWindow) in = fsw::pad::poll(fsw::window::hasFocus() && !missionHud && !fsw::options_page::IsOpen());
+    else if (hasWindow) in = fsw::pad::poll(fsw::window::hasFocus() && !missionHud);
+    if (auto text = fsw::pad::typed(); !fsw::overlay::visible()) ui::kbm::SetTyped(std::move(text));
     in.pad[0].connected = true;  // the keyboard is always pad 1 on a PC
     if (fsw::cycle::shell && !fsw::cycle::scriptedMenus && !(fsw::cycle::scriptedOrders && missionHud) &&
         gFrames % 8 == 2)
@@ -874,12 +1252,151 @@ bool platformFrame() {
     else ww = tw, wh = th;  // headless (a replayed route): the pointer in target pixels
     // QoL (Android): the touch controls make pad 1's buttons / sticks (recorded with the frame) and the menus' mouse
     // while touch is the device in use; a replay brings its own input
+    if (fsw::game::DevPupil::Pad() && fsw::game::hands::Work(fsw::game::DevPupil::Wish(), in, ww, wh, fsw::touch::push)) {
+        SDL_Event key{};
+        key.key.keysym.scancode = SDL_SCANCODE_F13;
+        for (const auto type : {SDL_KEYDOWN, SDL_KEYUP}) key.type = type, fsw::pad::handleEvent(key);
+    }
     gTouchWinW = ww, gTouchWinH = wh;
     devTouches(false, long(vblank));
-    const std::vector<fsw::touch::Event> touches = fsw::touch::take();
-    ui::touch::Frame(!gReplaying && fsw::touch::enabled() && fsw::pad::touchActive(), touches, in, ww, wh, tw, th,
-                     1.0f / float(MMI::VBlankRate()));
-    gRecorder.add(vblank, in);
+    {
+        auto touches = fsw::touch::take();
+        using namespace fsw;
+        xr::resting=g_IsInShell || MenuManager()->IsActive();
+        const bool theatre=stereo::enabled && !gReplaying && xr::resting;
+        // In a headset a hand or a controller is the finger on the menus' screen.
+        static bool pointing=false, byHand=false;
+        if (stereo::enabled && !gReplaying) {
+            // The words are for what the player used last.
+            const auto& s=xr::sample();
+            const auto held=[&](int i) { return s.hand[i].valid && !s.hand[i].tracked; };
+            const auto bare=[&](int i) { return s.hand[i].valid && s.hand[i].tracked; };
+            const bool controller=held(0) || held(1);
+            const bool sticks=std::any_of(std::begin(s.sticks),std::end(s.sticks),[](float v) { return std::abs(v)>.5f; });
+            if (s.buttons || sticks) byHand=false;
+            else if ((bare(0) && (!controller || s.hand[0].press)) || (bare(1) && (!controller || s.hand[1].press))) byHand=true;
+            else if (controller && !bare(0) && !bare(1)) byHand=false;
+            else if (!controller && (xr::options.hands || std::getenv("FSW_VR_HANDS"))) byHand=true;
+        }
+        if (theatre) {
+            const auto& s=xr::sample();
+            const bool sticks=std::any_of(std::begin(s.sticks),std::end(s.sticks),[](float v) { return std::abs(v)>.5f; });
+            xr::handMenu=byHand;
+            pointing|=s.hand[0].valid || s.hand[1].valid;
+            const auto layout=render::ComputeFrameLayout(tw,th);
+            const auto place=[&](scene::Vec3 at) {
+                return scene::Vec3{(layout.rectX+at.x*layout.rectW)*ww/std::max(tw,1),(layout.rectY+at.y*layout.rectH)*wh/std::max(th,1),0};
+            };
+            auto& ray=xr::menuRay;
+            const bool down=ray.down;
+            ray.update(s,sticks || (s.buttons & ~(input::kCross|input::kL1)),[&](scene::Vec3 at, bool hand, bool on) {
+                const auto p=place(at);
+                return ui::kbm::TakesFinger(p.x,p.y,ww,wh,tw,th,hand,on);
+            });
+            touches.clear();
+            if (ray.visible || down) {
+                const auto p=place(ray.hit);
+                in.kbm.hasMousePosition=ray.visible;
+                in.kbm.mouseX=int(p.x);
+                in.kbm.mouseY=int(p.y);
+                if (ray.down || down)
+                    touches.push_back({!down ? touch::Phase::Down : ray.down ? touch::Phase::Move : touch::Phase::Up,0,p.x,p.y});
+            }
+        } else {
+            xr::handMenu=pointing=false;
+            xr::menuRay={};
+        }
+        if (stereo::enabled && !gReplaying) xr::report(theatre);
+        ui::touch::Frame(stereo::enabled ? pointing : !gReplaying && touch::enabled() && pad::touchActive(), touches, in,
+                         ww, wh, tw, th, 1.0f / float(MMI::VBlankRate()));
+        if (stereo::enabled) menutext::SetTouch(false);  // (fingers there, but not that screen's words)
+        menutext::SetHeadset(!stereo::enabled ? menutext::Headset::None : byHand ? menutext::Headset::Hands : menutext::Headset::Controllers);
+    }
+    if (static const char* pupil = fsw::DevSwitch("FSW_DEV_XR_PUPIL"); pupil && fsw::stereo::enabled && !gReplaying && !gMissionSkip) {
+        static fsw::xr::Pupil player(pupil);
+        player.tick(missionHud ? hud : nullptr);
+    }
+    // (development: a pad's own pupil has his pad to himself)
+    if (fsw::stereo::enabled && !gReplaying && !fsw::game::DevPupil::Pad()) {
+        const int mode = !missionHud ? 0 : hud->state == &fsw::game::CHUDGPSState::s_Instance ? 3 :
+                         fsw::game::CTargetCursor::Get()->active ? 2 : 1;
+        in.rifle = fsw::xr::rifleControl.update(fsw::xr::sample(),
+            missionHud && mode!=3 && fsw::stereo::anchor.scene && !fsw::stereo::chase &&
+            fsw::xr::displaySample.focused && (!fsw::coop::Active() || fsw::coop::PartnerRifle()),
+            mode>0 && !fsw::xr::binoculars.held && fsw::xr::magnification<=1 && fsw::game::rifle::carried(),mode>0 && fsw::game::rifle::enabled(),fsw::game::rifle::rounds());
+        if (fsw::xr::rifleControl.raised) in.rifle = fsw::game::rifle::aimed(in.rifle,fsw::xr::rifleControl.direction);
+        else fsw::game::rifle::shown.weapon = nullptr;
+        fsw::xr::rifleControl.refused |= !fsw::game::rifle::clear(in.rifle);
+        fsw::xr::apply(in.pad[0], mode, 1.f / MMI::VBlankRate());
+        if (auto& drag=fsw::xr::receiver.drag; mode==3) {
+            fsw::game::CHUDGPSManager::Get()->ForTeam(hud->GetCurrTeam()).Drag(drag);
+            drag={};
+        }
+        // Nobody sees or steers: the pause menu opens, as with a press of Start. With a partner the game goes on.
+        if (missionHud && !fsw::coop::Active() && fsw::xr::left() && vblank % 32 < 4) in.pad[0].buttons |= fsw::input::kStart;
+        if (fsw::coop::Active()) {
+            const auto& s = fsw::xr::sample();
+            fsw::coop::Presence pose;
+            // The first mission tick can still have a theatre sample without a world reference.
+            if (s.focused && fsw::xr::displaySample.focused && missionHud && fsw::stereo::anchor.scene) {
+                pose.team = hud->GetCurrTeam();
+                if (fsw::coop::PartnerArms() && hud->viewed) pose.role=hud->GetUIRole(hud->viewed);
+                for (int i=0;i<3;++i) {
+                    if (i && !s.hand[i-1].valid) continue;
+                    const auto& m = i ? s.hand[i-1].grip : s.head;
+                    const auto& dir = i ? s.hand[i-1].aim : s.head;
+                    if (pose.role) {
+                        auto grip=Mul(m,s.reference);
+                        auto& part=pose.part[i];
+                        part.offset=grip.Translation()-fsw::stereo::anchor.origin;
+                        part.forward=grip.Row(2)*-1;
+                        part.up=grip.Row(1);
+                        if (i) {
+                            auto& hand=s.hand[i-1];
+                            if (hand.tracked) {
+                                part.forward=Normalize(TransformVector(hand.joints[12]-hand.joints[1],s.reference));
+                                auto edge=TransformVector(hand.joints[7]-hand.joints[22],s.reference);
+                                part.up=Normalize(edge-part.forward*Dot(edge,part.forward));
+                                if (fsw::coop::PartnerFingers()) {
+                                    bool valid=true;
+                                    for (int k=0;k<15;++k) {
+                                        int j=2+5*(k/3)+k%3;
+                                        auto delta=hand.joints[j+1]-hand.joints[j];
+                                        if (Dot(delta,delta)<1e-8f) { valid=false; break; }
+                                        pose.direction[i-1][k]=Normalize(TransformVector(delta,s.reference));
+                                    }
+                                    if (valid) pose.fingers|=1u<<i;
+                                }
+                            } else part.offset=part.offset-part.forward*.065f;
+                        }
+                    } else pose.part[i] = {m.Translation()-s.head.Translation(),dir.Row(2)*-1};
+                    pose.mask |= 1u<<i;
+                }
+                // Keep head lean relative to the calibrated LOCAL origin, never send absolute room coordinates.
+                const auto lean = TransformPoint(s.head.Translation(),s.reference)-fsw::stereo::anchor.origin;
+                if (!pose.role) for (auto& m:pose.part) m.offset = m.offset + fsw::scene::Vec3{
+                    Dot(lean,s.reference.Row(0)),lean.y,Dot(lean,s.reference.Row(2))};
+            }
+            fsw::coop::LocalPose(pose);
+        }
+        if (missionHud) in.point = fsw::xr::commands(in.pad[0], *hud, 1.f / MMI::VBlankRate());
+        else {
+            fsw::xr::rest();
+            // (what he has learnt about his own rifle is kept when nobody plays)
+            if (std::exchange(fsw::xr::lesson::ownRifle.news,false) && !gArgs.settings.empty())
+                ui::SaveSettings(gArgs.settings,fsw::window::modeName(gIni.mode));
+        }
+        if (missionHud) fsw::xr::look(in.pad[0], *hud, 1.f / MMI::VBlankRate());
+        else fsw::xr::lookStick.rest();
+    }
+    fsw::game::rifle::sample(in.rifle);
+    fsw::game::point::sample(in.point);
+    {
+        auto recorded = in;
+        if (fsw::pad::typing())
+            for (int shift : {SDL_SCANCODE_LSHIFT, SDL_SCANCODE_RSHIFT, SDL_SCANCODE_CAPSLOCK}) recorded.kbm.setKey(shift, false);
+        gRecorder.add(vblank, recorded);  // (never what is typed into a field: poll() leaves those keys out)
+    }
     if (missionHud) {
         auto view = fsw::render::Viewport{0, 0, ww, wh};
         if (fsw::coop::Split()) view = fsw::render::SplitViewport(ww, wh, fsw::coop::layout, false);
@@ -898,62 +1415,20 @@ bool platformFrame() {
             SDL_SetWindowGrab(fsw::window::handle(), hudMouse ? SDL_TRUE : SDL_FALSE);
         }
     }
-    // Select opens PC options from these menus. A modal page owns the entire input tick, including its closing action.
-    static uint16_t prevButtons = 0, capturedPadButtons = 0;
+    // Options > Controls' pages (ui/bind_menu.h) own the whole input tick while a cell waits for its key or button, its
+    // last one included. From the frame's input, so routes drive them too.
+    static uint16_t capturedPadButtons = 0;
     const uint16_t buttons = in.pad[0].buttons;
-    const uint16_t pressed = buttons & ~prevButtons;
-    prevButtons = buttons;
-    const uint32_t menu = MenuManager()->GetCurrentMenuCRC();
-    if (!optionsOwnInput && !fsw::options_page::IsOpen() && (pressed & fsw::input::kSelect)) {
-        if (menu == CalcStrCRC("ControlsMenu")) fsw::options_page::Open(1);
-        else if (menu == CalcStrCRC("OptionsMenu") || menu == CalcStrCRC("PauseMenu")) fsw::options_page::Open(0);
-    }
-    optionsOwnInput |= fsw::options_page::IsOpen();
-    {
-        // Options > Controls > Keyboard / mouse or Controller: a row waits for its key, mouse button or wheel (Esc
-        // cancels, Delete / Backspace clear; a pad's Circle cancels too) or controller button (Esc cancels). From the
-        // frame's input, so routes drive it too; the menus see none of it (their edge state still follows).
-        namespace kbm = fsw::game::kbm;
-        static uint16_t prevPhysical = 0;
-        static fsw::input::KbmState prevKbm;
-        const uint16_t physical = fsw::pad::physicalButtons(0) | fsw::pad::physicalButtons(1) |
-                                  (gReplaying ? in.pad[0].buttons : 0);
-        const uint16_t edges = physical & ~prevPhysical;
-        const fsw::input::KbmState& k = in.kbm;
-        prevPhysical = physical;
-        int key = -2;  // -2 none, -3 cancel
-        for (int code = 1; code < 512 && key == -2; ++code)
-            if (k.key(code) && !prevKbm.key(code)) key = code;
-        for (int b = 1; b <= 8 && key == -2; ++b)
-            if ((k.mouseButtons & ~prevKbm.mouseButtons) & (1u << b)) key = kbm::kMouseBase + b;
-        if (key == -2 && k.wheel != prevKbm.wheel) key = k.wheel > prevKbm.wheel ? kbm::kWheelUp : kbm::kWheelDown;
-        prevKbm = k;
-        if (const int waiting = ui::RebindWaiting()) {
-            optionsOwnInput = true;
-            if (key == SDL_SCANCODE_ESCAPE) {
-                ui::FinishRebind(0, true);
-            } else if (waiting == 1 && key != -2) {
-                ui::FinishRebind(key == SDL_SCANCODE_DELETE || key == SDL_SCANCODE_BACKSPACE ? kbm::kNoKey : key);
-            } else {
-                for (uint16_t bit : fsw::input::ButtonMap::kBits) {
-                    if (!(edges & bit)) continue;
-                    if (waiting == 2) ui::FinishRebind(bit);
-                    else if (bit == fsw::input::kCircle) ui::FinishRebind(0, true);
-                    break;
-                }
-            }
-        }
-    }
+    const bool rebinding = ui::RebindFrame(in, uint16_t(fsw::pad::physicalButtons(0) | fsw::pad::physicalButtons(1) |
+                                                        (gReplaying ? buttons : 0)), ww, wh, tw, th);
 
     auto family = std::optional<fsw::input::ControllerFamily>{};
     if (hasWindow && !gReplaying) family = fsw::pad::lastInputFamily();
     else if (ui::touch::Active()) family = fsw::input::ControllerFamily::PlayStation;  // (headless touch captures)
     ui::kbm::SetDualSense(family == fsw::input::ControllerFamily::PlayStation && fsw::pad::activeDualSense());
-    ui::kbm::SetFrame(in, ww, wh, tw, th, family, optionsOwnInput);
-    fsw::options_page::PadFrame(in.pad[0], ui::kbm::PromptFamily());
-    fsw::overlay::setPageActive(fsw::options_page::IsOpen());
+    ui::kbm::SetFrame(in, ww, wh, tw, th, family, rebinding);
     capturedPadButtons &= buttons;
-    if (optionsOwnInput) {
+    if (rebinding) {
         capturedPadButtons |= buttons;
         for (auto& state : in.pad) {
             const bool connected = state.connected;
@@ -972,10 +1447,11 @@ bool platformFrame() {
         fsw::input::BuildPs2PadData(in.pad[port], pad.data);
     }
     { fsw::profile::Scope timer(fsw::profile::Audio); soundFrame(); }
+    fsw::standstill::at("the game's own work in the vertical blank");
     MMI::VSyncInterrupt();
     MMI::DoBackgroundChores();
-    if (gWav.IsOpen() || !fsw::audio::isOpen()) {
-        // Frame-synchronous sound (--audio-wav or no audio device) follows the integer clock,
+    if (gWav.IsOpen() || !fsw::audio::isOpen() || gMissionSkip) {
+        // Frame-synchronous sound (--audio-wav, no audio device, a mission's skipped part) follows the integer clock,
         // including 33 / 34 ms steps in a 30 Hz recording. Render after the
         // VBlank's sound commands. Without a device the mixer still has to run on the game's clock: its status checks
         // are what tell the voice layer that sounds and streams have ended.
@@ -995,10 +1471,13 @@ bool platformFrame() {
     static uint64_t lastSerial = 0;
     const int simRate = MMI::VBlankRate();
     const bool between = betweenTicks(simRate);
-    auto plan = between ? fsw::Presentation{} : presentation.tick(gArgs.headless ? 0 : gIni.fpsLimit, simRate);
+    auto plan = between ? fsw::Presentation{} : presentation.tick(gArgs.headless ? gHeadlessFps : gIni.fpsLimit, simRate);
     // (catch_up: a VBlank that started behind the schedule presents no picture, between ticks either)
-    const bool skip = gSkipNext;
-    if (gSkipNext) {
+    const bool skip = gSkipNext || (gMissionSkip && !gSkip.pictureDue(MMI::BOLTVBlankCount)) || (jumpSearch().on() && !jumpSearch().due(gFrames));
+    if (gMissionSkip) {
+        plan.count = !skip;
+        if (!skip) gSkip.picture = std::chrono::steady_clock::now();
+    } else if (gSkipNext) {
         plan.count = 0;
         ++gSkipped;
         ++gSkippedLog;
@@ -1019,8 +1498,9 @@ bool platformFrame() {
     fsw::sharpfonts::Flush();  // the sharp fonts' cache uploads, replaced atlases freed
     // (a new picture this tick: its presents blend from the one before; else the newest stays)
     const bool fresh = serial == lastSerial + 1;
+    bool headset = false;
     if (between) {
-        presentBetweenTicks(overlay, fresh, skip, simRate, pendingMs);
+        headset = presentBetweenTicks(overlay, fresh, skip, simRate, pendingMs);
     } else {
         for (int i = 0; i < plan.count; ++i) {
             fsw::vkgs::setPoseFraction(i == 0 && fresh ? plan.fraction : 1);
@@ -1039,19 +1519,19 @@ bool platformFrame() {
         screenshotNow(file);
     }
     if (gArgs.frames >= 0 && gFrames >= gArgs.frames) gStopped = true;
-#ifdef __ANDROID__
-    // The pipeline cache file when new pipelines were made (every 10 s at most): the next start compiles none of them.
-    if (gFrames % 600 == 0 && fsw::vkgs::flushPipelineCache()) fsw::log::print("vk_gs: pipeline cache written");
-#endif
-    if (!gArgs.headless && !gUnpaced) {
+    if (!gArgs.headless && !gUnpaced && !gMissionSkip) {
         using namespace std::chrono_literals;
         // The last present may coincide with the tick deadline. Absorb the time
         // spent inside the present call without moving every subsequent deadline.
         const auto halfTick = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(0.5 / simRate));
-        gPacer.Wait(between ? simRate : plan.rate, false, 0,
-                    gIni.catchUp ? std::chrono::duration_cast<Clock::duration>(250ms)
-                                 : between ? halfTick : Clock::duration::zero());
-        gSkipNext = gIni.catchUp && gPacer.Lateness() > halfTick && gSkipped < std::max(1, simRate / 10);
+        fsw::standstill::at(nullptr);  // (the next tick's time)
+        if (headset) gPacer.Step(simRate, false, 0, std::chrono::duration_cast<Clock::duration>(250ms));
+        else gPacer.Wait(between ? simRate : plan.rate, false, 0,
+                         gIni.catchUp || fsw::stereo::enabled ? std::chrono::duration_cast<Clock::duration>(250ms)
+                                      : between ? halfTick : Clock::duration::zero());
+        // (a headset's frames are left out by their own times, presentToHeadset)
+        gSkipNext = gIni.catchUp && !fsw::stereo::enabled && gPacer.Lateness() > halfTick &&
+                    gSkipped < std::max(1, simRate / 10);
         static long logFrom = gFrames;
         if (gFrames - logFrom >= 600) {
             if (gSkippedLog) fsw::log::print("pacing: %d of the last %ld VBlanks presented no picture (behind schedule)",
@@ -1060,13 +1540,61 @@ bool platformFrame() {
             logFrom = gFrames;
         }
     }
+    fsw::standstill::at("the game");
     workStart = Clock::now();
     gTickStart = workStart;
     return !gQuit && !gStopped;
 }
 }  // namespace
 
+// The shaders are compiled before the game begins, never while it runs (vkgs::pipelinesReady). From the cache file that takes
+// some milliseconds. On the first start, or after an update or with another driver, it takes seconds, and a page says so.
+// Runs without a display do without (FSW_DEV_PIPELINES=1: they too). FSW_DEV_SHADER_PAGE=FILE: a picture of the page.
+void prepareShaders(int language) {
+    using namespace std::chrono_literals;
+    if (gArgs.headless) {
+        const char* v = fsw::DevSwitch("FSW_DEV_PIPELINES");
+        while (v && !std::strcmp(v, "1") && !fsw::vkgs::pipelinesReady(1s)) {
+        }
+        return;
+    }
+    if (fsw::vkgs::pipelinesReady(250ms)) return;
+    int width = 0, height = 0;
+    fsw::vk::targetSize(&width, &height);
+    ui::ShaderPage page(language, height);
+    fsw::vkgs::setPoseFraction(1);
+    for (bool shown = false; !gQuit && !fsw::vkgs::pipelinesReady(shown ? 0ms : 10ms);) {
+        SDL_Event e;
+        while (SDL_PollEvent(&e)) {
+            if (e.type == SDL_QUIT) gQuit = true;
+            if (fsw::window::handleEvent(e)) {
+                int w = 0, h = 0;
+                fsw::window::drawableSize(&w, &h);
+                fsw::vk::resize(w, h);
+            }
+            fsw::pad::handleEvent(e);  // (a controller that is there from the start)
+        }
+        const float done = fsw::vkgs::pipelinesDone();
+        page.Draw(done);
+        double work = 0;
+        if (fsw::stereo::enabled) {
+            shown = presentToHeadset(nullptr, false, true, MMI::VBlankRate(), work);
+        } else {
+            if (!fsw::vk::frame(nullptr, work)) gQuit = true;
+            gPacer.Wait(60);
+            shown = true;
+        }
+        static const char* file = fsw::DevSwitch("FSW_DEV_SHADER_PAGE");
+        if (file && shown && done > 0.4f) screenshotNow(std::exchange(file, nullptr));
+    }
+}
+
 int main(int argc, char** argv) {
+#if defined(__GLIBC__)
+    // Level import buffers go back to the system when they are freed. By default glibc raises this limit to the
+    // largest block freed so far (up to 32 MiB) and keeps such blocks in the arena of whichever thread had them.
+    mallopt(M_MMAP_THRESHOLD, 4 << 20);
+#endif
 #ifdef FSW_ASSET_TOOL
     if (const int r = fsw::modding::RunAssetTool(argc, argv); r >= 0) return r;  // --extract-assets / --rebuild-assets
 #endif
@@ -1077,7 +1605,11 @@ int main(int argc, char** argv) {
     fsw::log::setQuiet(gArgs.quiet);
     const fs::path logFile = gArgs.logFile.empty() ? fsw::userDataDir("FSWLauncher") / "logs" / "fsw.log" : gArgs.logFile;
     if (!fsw::log::open(logFile)) std::fprintf(stderr, "fsw: cannot write the log %s\n", fsw::pathToUtf8(logFile).c_str());
+    if (std::getenv("FSW_PROFILE") || fsw::DevSwitch("FSW_DEV_STANDSTILL")) fsw::log::inBackground();
     fsw::log::print("fsw %s, data %s, log %s", FSW_VERSION_STRING, fsw::pathToUtf8(gArgs.data).c_str(), fsw::pathToUtf8(logFile).c_str());
+    if (const char* v = std::getenv("FSW_PROFILE"); v && !std::strcmp(v, "instructions"))
+        fsw::log::print("profile: %s", fsw::profile::countInstructions() ? "in millions of instructions" :
+                                                                          "no instruction counter, in milliseconds");
     std::error_code ec;
     if (!fs::is_directory(gArgs.data, ec)) {
         fsw::log::print("fsw: the data folder %s does not exist", fsw::pathToUtf8(gArgs.data).c_str());
@@ -1087,6 +1619,18 @@ int main(int argc, char** argv) {
         fsw::log::print("fsw: %s has no install marker (fsw_install.ini): the launcher's install was not finished",
                         fsw::pathToUtf8(gArgs.data).c_str());
     loadIni(gArgs.settings);
+    // QoL: the mouse look of the picture being made (game/late_camera.h). A replayed route keeps to its own frames;
+    // with FSW_DEV_SUBFRAMES its next motion comes in evenly between them, as a mouse's would.
+    fsw::render::blend::late.place = [](float t) {
+        std::array<int, 2> motion{};
+        if (gReplaying && devSubframes() > 1) {
+            const auto now = gReplay.at(gInputVBlank).kbm, next = gReplay.at(gInputVBlank + 1).kbm;
+            motion = {int(float(next.mouseX - now.mouseX) * t), int(float(next.mouseY - now.mouseY) * t)};
+        } else if (!gReplaying && !gArgs.headless && fsw::window::handle()) {
+            motion = fsw::pad::freshMotion();
+        }
+        fsw::game::late::Prepare(t, motion[0], motion[1]);
+    };
 #ifdef FSW_WARRIORSPY_DEV_SERVER
     if (const char* v = std::getenv("FSW_WARRIORSPY_HOST")) fsw::warriorspy::host = v;
     if (const char* v = std::getenv("FSW_WARRIORSPY_KEY")) fsw::warriorspy::serverKey = v;
@@ -1095,16 +1639,8 @@ int main(int argc, char** argv) {
         fsw::log::print("WarriorSpy: development server %s", fsw::warriorspy::host.c_str());
 #endif
     ui::kbm::SetPromptStyle(gIni.prompts);
-    fsw::options_page::SetSettingsFile(gArgs.settings);
-    if (gArgs.optionsPage >= 0) fsw::options_page::Open(gArgs.optionsPage);
-    // The Online menu's Open Link (ui/discord_menu.h): the desktop's default handler / Android's ACTION_VIEW, on a
-    // worker thread. Dev (screen checks): FSW_DEV_OPEN_URL=ok / fail answers so without opening anything.
-    if (const char* dev = std::getenv("FSW_DEV_OPEN_URL"); dev && *dev) {
-        const bool ok = std::string_view(dev) == "ok";
-        ui::discord::SetLinkOpener([ok](const char*) { return ok; }, true);
-    } else {
-        ui::discord::SetLinkOpener(fsw::platform::openUrl, true);
-    }
+    // The Online menu's Open Link (ui/discord_menu.h): the desktop's default handler / Android's ACTION_VIEW
+    ui::discord::SetLinkOpener(fsw::platform::openUrl);
     if (!gArgs.replay.empty()) {
         if (!gReplay.open(gArgs.replay)) {
             fsw::log::print("fsw: cannot read the replay %s", fsw::pathToUtf8(gArgs.replay).c_str());
@@ -1127,7 +1663,7 @@ int main(int argc, char** argv) {
         fsw::log::print("simulation: %d Hz VBlank (%s timing)", MMI::VBlankRate(), MMI::VBlankRate() == 30 ? "Vita" : MMI::VBlankRate() == 60 ? "NTSC" : "PAL");
     }
     if (!gArgs.record.empty()) {
-        if (!gRecorder.open(gArgs.record, MMI::VBlankRate())) {
+        if (!gRecorder.open(gArgs.record, MMI::VBlankRate(), gArgs.vr || gReplaying)) {
             fsw::log::print("fsw: cannot write the recording %s", fsw::pathToUtf8(gArgs.record).c_str());
             return 2;
         }
@@ -1163,7 +1699,7 @@ int main(int argc, char** argv) {
         fsw::audio::open(mixAudio, nullptr);
     }
     // FSW_DEV_PADLOST=N: controller 1 counts as unplugged from VBlank N (the reconnect panel and pause in a test run)
-    if (const char* lost = std::getenv("FSW_DEV_PADLOST"); lost && *lost) {
+    if (const char* lost = fsw::DevSwitch("FSW_DEV_PADLOST"); lost && *lost) {
         static uint32_t from;
         from = uint32_t(std::strtoul(lost, nullptr, 10));
         ControllerReconnectManager::SetLostQuery([](int port) { return port == 0 && MMI::BOLTVBlankCount >= from; });
@@ -1172,7 +1708,11 @@ int main(int argc, char** argv) {
     // (Push to talk is a keyboard key: every pad button, R3 included, has a game action; pads and touch use open mic.)
     fsw::coop::voiceDevice = {fsw::audio::voice::openCapture, fsw::audio::voice::closeCapture,
                               fsw::audio::voice::readCapture, fsw::audio::voice::play,
-                              [] { return fsw::audio::voice::keyHeld(ui::AudioOptions().voiceKey.c_str()); },
+                              [] {
+                                  const char* key = ui::AudioOptions().voiceKey.c_str();
+                                  return !fsw::pad::typing() && fsw::game::kbm::FreeKey(SDL_GetScancodeFromName(key)) &&
+                                         fsw::audio::voice::keyHeld(key);
+                              },
                               fsw::audio::voice::requestAccess};
 #ifdef __ANDROID__
     // LAN co-op discovery receives broadcasts only under a Wi-Fi MulticastLock.
@@ -1185,12 +1725,23 @@ int main(int argc, char** argv) {
     vo.width = targetW;
     vo.height = targetH;
     vo.vsync = gIni.vsync;
+    vo.vr = gArgs.vr;
     if (!fsw::vk::init(vo)) {
         fsw::log::print("fsw: no Vulkan display");
         return 4;
     }
     fsw::vkgs::setPipelineCache(fsw::userDataDir("FSWLauncher") / "cache" / "vk_pipelines.bin");
     fsw::vkgs::init();
+    // (recorded routes count the VBlanks of the logo films)
+    if (!gReplaying && gArgs.record.empty()) {
+        gStartFilm = PlayStartFilm;
+        fsw::vkgpu::setPipelineCache(fsw::userDataDir("FSWLauncher") / "cache" / "vk_film.bin");
+        if (fsw::game::Options().startFilm == fsw::StartFilm::New) fsw::intro::PrepareReel();
+    }
+    if (fsw::stereo::enabled)
+        fsw::vk::logHeadset(logFile.parent_path() / "headset.csv",
+                            std::string("fsw ") + FSW_VERSION_STRING + ", " + fsw::vk::deviceName() + ", " + std::to_string(fsw::xr::preferences.refresh) +
+                                " Hz asked for, smaller eyes " + (fsw::xr::preferences.dynamicEyes ? "allowed" : "not allowed"));
     {
         int tw = 0, th = 0;
         fsw::vk::targetSize(&tw, &th);
@@ -1234,11 +1785,14 @@ int main(int argc, char** argv) {
         }
         gIni.fpsLimit = video.fps;
         fsw::vk::setVsync(gIni.vsync = video.vsync);
-        fsw::options_page::Save();
+        if (gArgs.settings.empty()) return;
+        const bool ok = ui::SaveSettings(gArgs.settings, fsw::window::modeName(fsw::window::Mode(video.mode)));
+        fsw::log::print("options: %s %s", ok ? "saved" : "cannot write", gArgs.settings.string().c_str());
     };
     fsw::overlay::init();
     fsw::overlay::setVisible(gArgs.overlay);
     ui::kbm::SetAtlasLoader(fsw::prompts::atlas);
+    fsw::maps::SetPack(fsw::MapPack());
 
     if (!gArgs.audioWav.empty()) {
         if (!gWav.Open(gArgs.audioWav, 2, fsw::audio::kSampleRate)) {
@@ -1252,8 +1806,13 @@ int main(int argc, char** argv) {
     MMI::SetDisplayImageSink(displayImage);
     MMI::presentationDue = [] {
         auto preview = presentation;
-        return gArgs.headless || (!gSkipNext && preview.tick(gIni.fpsLimit, MMI::VBlankRate()).count != 0);
+        if (gMissionSkip) return gSkip.pictureDue(MMI::BOLTVBlankCount + 1);
+        if (jumpSearch().on()) return jumpSearch().due(gFrames + 1);
+        if (gArgs.headless && !gHeadlessFps) return true;
+        const int cap = gArgs.headless ? gHeadlessFps : gIni.fpsLimit;
+        return fsw::stereo::enabled || (!gSkipNext && preview.tick(cap, MMI::VBlankRate()).count != 0);
     };
+    fsw::standstill::start();
     MMI::SetVSyncHook(platformFrame);
 
     // The language (no language menu): fsw.ini's language when the install has it, else the system's, else English
@@ -1265,16 +1824,22 @@ int main(int argc, char** argv) {
         fsw::log::print("language: setting %s (%d), system %d", gIni.language.c_str(), preset, systemLanguage());
     }
 
+#ifndef __vita__
+    if (fsw::stereo::enabled) fsw::game::prop::begin(), fsw::game::grip::begin();
+#endif
+    if (const int wanted = LanguageFromCode(gIni.language); !gQuit) prepareShaders(wanted ? wanted : systemLanguage());
+
     if (!gArgs.saves.empty()) CProfileManager::SetSaveRoot(gArgs.saves);
     fsw::log::print("saves: %s", fsw::pathToUtf8(CProfileManager::SaveRoot()).c_str());
 #ifdef FSW_LEVEL_CYCLER
     // (headless, or a hidden window: an online pair with the real presentation pacing)
-    if (std::getenv("FSW_DEV_CYCLE") && ((!gArgs.headless && !gArgs.hidden) || gArgs.saves.empty() || !fsw::cycle::Start()))
+    if (fsw::DevSwitch("FSW_DEV_CYCLE") && ((!gArgs.headless && !gArgs.hidden) || gArgs.saves.empty() || !fsw::cycle::Start()))
         return 2;
 #endif
     parseDevShots();
     PreConstructorInit();
     SetGameOptions(SettingsGameOptions());
+    beginSignIn();
     const BootResult boot = FswMain(nullptr);
     gSeam = boot.seam;
     if (boot.quit) fsw::log::print("boot: the platform stopped in the level (VBlank %u)", unsigned(MMI::BOLTVBlankCount));
@@ -1284,6 +1849,7 @@ int main(int argc, char** argv) {
     if (!boot.quit && !fsw::cycle::shell)
         while (platformFrame()) {
         }
+    fsw::warriorspy::SignIn::get().end();
     if (!gArgs.screenshot.empty() && gArgs.screenshotFrame == -1) screenshotNow(gArgs.screenshot);
     fsw::log::print("fsw: exit after %ld frames%s", gFrames, gStopped ? " (--frames)" : "");
     gRecorder.close();
@@ -1291,7 +1857,6 @@ int main(int argc, char** argv) {
         fsw::log::print("audio: %llu frames written", (unsigned long long)(gWav.Samples() / 2));
         gWav.Close();
     }
-    fsw::options_page::Close();
     fsw::overlay::shutdown();
     fsw::vkgs::shutdown();
     fsw::vk::shutdown();

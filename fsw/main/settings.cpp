@@ -38,7 +38,8 @@ int DefaultSubtitles() { return gDefaultSubtitles; }
 
 bool ApplyProgramDefaults() {
     const MMI::BOLTHeader* h = fsw::pc::installed() ? nullptr : FSWBLTHeader();
-    const bool retail = h && h->month == 4 && h->day == 21 && h->year == 5;
+    const int date = h ? h->year * 10000 + h->month * 100 + h->day : 0;
+    const bool retail = date >= 50421;
     gDefaultSubtitles = retail ? 1 : 0;
     // (objects made before: the settings singleton and the profile slots not holding a profile)
     CSettings::Get()->subtitles = gDefaultSubtitles;

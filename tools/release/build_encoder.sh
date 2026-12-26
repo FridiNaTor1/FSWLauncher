@@ -60,5 +60,6 @@ PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig" ./configure --prefix=
     --enable-gpl --enable-libx264 --pkg-config=pkg-config --pkg-config-flags=--static \
     --enable-protocol=pipe --enable-demuxer=rawvideo --enable-decoder=rawvideo --enable-encoder=libx264 \
     --enable-muxer=h264 "${fopts[@]}"
+sed -i.bak -E '/_(CONFIGURATION|DATADIR) /s#(["= ])/[^" ]*/#\1#g' config.h  # no folders of the build machine in the library
 make -j"$jobs" "$exe"
 install -m 755 "$exe" "$prefix/bin/$exe"

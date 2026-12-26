@@ -17,7 +17,7 @@ Display	ディスプレイ
 Advanced	詳細設定
 Rendering	レンダリング
 Brightness	明るさ
-Quality	画質
+Quality	画面品質
 Texture detail	テクスチャ詳細
 Environment detail	環境詳細
 Character detail	キャラクター詳細
@@ -51,10 +51,10 @@ Port	移植版
 Sharp fonts	鮮明なフォント
 Original menu textures	オリジナルのメニューテクスチャ
 Lowest	最低
-Lower	低め
-Normal	標準
+Lower	低
+Normal	ノーマル
 Low	低
-Medium	中
+Medium	普通
 High	高
 Highest	最高
 Custom	カスタム
@@ -66,20 +66,20 @@ Dynamic	動的
 Native	ネイティブ
 On	オン
 Off	オフ
-AUDIO	オーディオ
+AUDIO	サウンドオプション
 Disable sound	サウンドを無効化
 Quality level	品質レベル
 Sound effects	効果音
-Music	音楽
-Speech	音声
+Music	BGM
+Speech	ボイス
 Sound type	サウンドタイプ
-Mono	モノラル
+Mono	モノ
 Stereo 3D	ステレオ 3D
 Subtitles	字幕
 Language	言語
 Co-op voice: N/A	協力プレイ音声: なし
 Defaults	デフォルト
-Apply	適用
+Apply	決定
 Back	戻る
 Quit	終了
 Multiplayer	マルチプレイ
@@ -90,7 +90,7 @@ WarriorSpy protocol reference   OpenSpy	WarriorSpy プロトコル参照   OpenS
 Split Screen	画面分割
 Online	オンライン
 ONLINE	オンライン
-Deploy	出撃
+Deploy	作戦開始
 No missions installed	ミッションがインストールされていません
 Mission unavailable	ミッションは利用できません
 Host has an older game version	ホストのゲームは以前のバージョンです
@@ -101,7 +101,7 @@ P1 Pad 2   /   P2 Pad 1	P1 パッド 2   /   P2 パッド 1
 Layout   /   Auto	レイアウト   /   自動
 Layout   /   Side by side	レイアウト   /   左右
 Layout   /   Top and bottom	レイアウト   /   上下
-Create Game	ゲームを作成
+Create Game	ゲームの作成
 Join Game	ゲームに参加
 Logout	ログアウト
 WarriorSpy ACCOUNT	WarriorSpy アカウント
@@ -109,14 +109,14 @@ WarriorSpy LIVE LOBBY	WarriorSpy ロビー
 Create WarriorSpy Account	WarriorSpy アカウントを作成
 Login To WarriorSpy Account	WarriorSpy アカウントにログイン
 Disconnect From Network	ネットワークから切断
-ENTER USERNAME	ユーザー名を入力
-ENTER PASSWORD	パスワードを入力
-ENTER GAME SEARCH FILTER	ゲーム検索フィルタを入力
+ENTER USERNAME	ユーザーIDを入力してください
+ENTER PASSWORD	パスワードを入力してください
+ENTER GAME SEARCH FILTER	ゲーム検索フィルターを入力してください
 Space	スペース
 Del	削除
 Unknown	不明
 Chat	チャット
-Create Replay	リプレイを作成
+Create Replay	リプレイの作成
 Continue solo	ソロで続ける
 Mission complete. The session has ended.	ミッション完了。セッションを終了しました
 Your teammate left. You can continue offline without saving.	チームメイトが抜けました。セーブなしでオフラインのまま続けられます
@@ -124,18 +124,17 @@ Your teammate left. This chapter is locked at this difficulty. You can continue 
 # controller / keyboard page: player selector and status lines
 Player 1	プレイヤー1
 Player 2	プレイヤー2
-Player 1 controller defaults restored	プレイヤー1 コントローラー: デフォルトに戻しました
-Player 2 controller defaults restored	プレイヤー2 コントローラー: デフォルトに戻しました
-Keyboard and mouse defaults restored	キーボードとマウス: デフォルトに戻しました
 Ad Hoc	アドホック
 Disconnect	切断
 # LAN co-op (network/lan.h)
 LAN	LAN
-Host Game	ゲームをホスト
+Host Game	ゲームの作成
 PC EXTRAS	PC版の追加要素
 PC extras	PC版の追加要素
 Stressed voices	ストレス時のボイス
 Lasting bullet holes	消えない弾の跡
+Start-up film	起動ムービー
+New	新作
 Visible flies	見えるハエ
 Burning buildings	火事の建物
 Faster AI awareness	AIの素早い索敵
@@ -146,3 +145,324 @@ Auto	自動
 # the Online menu's Discord screen (ui/discord_menu.h)
 Join our Discord!	Discordに参加しよう！
 Open Link	リンクを開く
+# the control, voice and network game captions
+Co-op voice: Off	協力音声: オフ
+Co-op voice: Open mic	協力音声: 常時オン
+Co-op voice: Push to talk	協力音声: ボタンで会話
+L2  Report	L2  無線
+L3  Formation	L3  隊形
+Keyboard / mouse	キーボード / マウス
+Controller	コントローラー
+VR hand signals	VR ハンドサイン
+VR controllers	VR コントローラー
+R1 (unused)	R1 (未使用)
+Browse games	ゲームを探す
+Host game	ホストゲームの作成
+Sign out	ログアウト
+Message	メッセージ
+Mission version mismatch	ミッションのバージョンが違います
+Checkpoint unavailable	セーブポイントがありません
+Ready	準備完了
+Unready	準備取り消し
+   Ready	   準備完了
+Alpha	アルファ
+Bravo	ブラボー
+Connection: LAN	接続: LAN
+The host left the game.	ホストがゲームを抜けました。
+The host removed you from the game.	ホストによってゲームから外されました。
+Please wait...	しばらくお待ちください...
+OK	OK
+Zoom	ズーム
+Pause	ポーズ
+Select	選択
+Take cover	伏せ
+Frag grenade	破片手榴弾
+Smoke grenade	発煙手榴弾
+# the Controls pages and the level options
+Level fog	ステージのフォグ
+Draw distance	描画距離
+VR HAND SIGNALS	VR ハンドサイン
+VR CONTROLLERS	VR コントローラー
+# online pages, voice chat and mission buttons
+VERIFY PASSWORD	パスワードの確認
+The connection may be slow. Join anyway?	接続が遅い可能性があります。参加しますか?
+Wrong username or password.	ユーザー名かパスワードが違います。
+That username is taken or looks like another one.	その名前は使われているか、ほかの名前と見分けがつきません。
+Too many attempts. Wait ten minutes and try again.	試行回数が多すぎます。10分待ってください。
+WarriorSpy is not taking new accounts right now.	現在、新規アカウントは作れません。
+Online play is disabled.	オンラインプレイは停止中です。
+This account is disabled.	このアカウントは停止中です。
+WarriorSpy is under maintenance.	WarriorSpyはメンテナンス中です。
+Connection failed. Go back and retry.	接続できません。やり直してください。
+Connection lost. Sign in again.	切断されました。再度サインインしてください。
+You	自分
+# the VR headset's own page (VIDEO OPTIONS)
+Headset	ヘッドセット
+HEADSET	ヘッドセット
+Refresh rate	リフレッシュレート
+Less sharp, down to 75%, while the headset	処理が追いつかない時や本体が熱い時は
+cannot keep up or gets too warm.	画質を下げます（最低 75%）
+Posture	姿勢
+Standing	立位
+Seated	座位
+Under-fire warning	被弾警告
+Light	軽い
+Strong	強い
+Turning	回転
+Snap	段階
+Smooth	スムーズ
+# the VR pages of hand signs and controllers: what a row is for, what it does, the gesture or the button (ui/vr_reference.h, game/lesson_vr.h)
+Team or soldier	チームか兵士
+Open a fire sector	射撃区域を開く
+Order or cursor	命令かカーソル
+Stop or cancel	停止、取り消し
+Move cursor	移動カーソル
+Sustain covering fire	援護射撃を続ける
+Team view	チーム視点
+Get behind cover	物陰に隠れる
+Advance in pairs	二人ずつ前進
+Rotate formation	隊形を回す
+Open item keys	装備キーを開く
+Face the view	視線の方を向く
+Hold to magnify	そのまま保つと拡大
+Ground, door, man	地面、ドア、兵士
+Open and move cursor	カーソルを出して動かす
+Cursor or enemy	カーソルか敵
+Go, interact or fire	移動、操作、射撃
+Far spot	遠い場所
+Enemy or fire sector	敵か射撃区域
+While pointing	指さし中
+Close without an order	命令せずに閉じる
+Turn command camera	カメラを回す
+Target or grenade	目標か手榴弾
+Adjust aim	狙いを調整
+Report ready	報告あり
+Hear the report	報告を聞く
+Binoculars / chest	バイノキュラー / 胸
+Raise to eyes	目に当てる
+Binoculars / lower	バイノキュラー / 下ろす
+Open hand to stow	手を開いてしまう
+After dialogue	会話のあと
+Lift GPS or stow it	GPSを出す、しまう
+GPS / X and Y	GPS / XとY
+Twist to pan	回して移動
+GPS / ZOOM	GPS / ZOOM
+Clockwise zooms in	右回りで拡大
+GPS / PAGE or HELP	GPS / PAGEかHELP
+Objectives or help	目標かヘルプ
+GPS / REQUEST RECON	GPS / REQUEST RECON
+Request a pass	偵察飛行を要請
+GPS / EXIT	GPS / EXIT
+Close GPS	GPSを閉じる
+GPS / free hand	GPS / 空いた手
+Scroll the map	地図を動かす
+Zoom the map	地図を拡大
+Map or objectives	地図か目標
+Toggle help	ヘルプの切り替え
+Wrist / team view	手首 / チーム視点
+Change teams	チームを切り替える
+Asset available	第3班がいる時
+Select Charlie	チャーリーを選ぶ
+Team leader	チームリーダー
+Automatic rifleman	自動小銃手
+Grenadier	グレネード兵
+Rifleman	小銃手
+Aim as one soldier	一人の兵士で狙う
+Wrist / items	手首 / 装備
+Grenade launcher	グレネードランチャー
+Request support	支援を要請
+Wrist / mission	手首 / 任務中
+Open pause menu	ポーズメニューを開く
+Open fire sector	射撃区域を開く
+Accept or reorient	決定か方向転換
+Aim from shoulder	構えて狙う
+Rifle raised	銃を構えて
+A round with each pull	一回引くと一発
+Rifle / manual	小銃 / 手動
+Discard and refill	弾倉を交換
+Menus	メニュー
+Navigate options	メニュー内を移動
+Select option	選択する
+Go back	戻る
+Hold right trigger	右トリガーを押し続ける
+Poke Charlie	Charlieに触れる
+Hold Y	Yを押し続ける
+Hold A	Aを押し続ける
+Right trigger	右トリガー
+Fist to left ear	こぶしを左耳へ
+Squeeze at left ear	左耳でグリップ
+Grab at left hip, lift	左ポケットでつかみ、上げる
+Squeeze at left hip	左ポケットでグリップ
+Poke other team	別のチームに触れる
+Tap Y	Yを押す
+Hold B	Bを押し続ける
+Poke G	Gに触れる
+Poke R	Rに触れる
+Poke AR	ARに触れる
+Poke TL	TLに触れる
+Left trigger	左トリガー
+Hold X	Xを押し続ける
+Right stick	右スティック
+Point at the ground	地面を指さす
+Left stick	左スティック
+Right stick / north	右スティック / 北
+Right stick / south	右スティック / 南
+Right stick / east	右スティック / 東
+Right stick / west	右スティック / 西
+Point to aim	指さして狙う
+Left stick to aim	左スティックで狙う
+B to close	Bで閉じる
+Poke FRAG	FRAGに触れる
+Poke SMOKE	SMOKEに触れる
+Poke M203	M203に触れる
+Poke SUPPORT	SUPPORTに触れる
+Click right stick	右スティックを押し込む
+Drag the map	地図を引きずる
+Free stick	空いた手のスティック
+Tap the map	地図に触れる
+Left trigger / squeeze	左トリガー / グリップ
+Poke II	IIに触れる
+Menu / both sticks	メニュー / 両スティック
+Poke the center	中央に触れる
+Poke OK	OKに触れる
+Point either index	どちらかの手で指さす
+Pinch or drag	つまむか引きずる
+Pinch Back	「戻る」をつまむ
+Raise right grip	右グリップを上げる
+Curl right index	右の人さし指を曲げる
+Right A	右のA
+Pinch and twist	つまんで回す
+Grip and twist	グリップして回す
+Poke a key	キーに触れる
+Touch with tip	先端で触れる
+Left grip at belt	ベルトで左グリップ
+Point	指さす
+Thumb on right stick	右スティックに親指
+Pinch, turn the hand	つまんで手を回す
+Hold trigger and turn	トリガーを押したまま回す
+Make a fist	こぶしを握る
+Tap left B	左のBを押す
+Hold left B	左のBを押し続ける
+Hold left A	左のAを押し続ける
+Hold right A	右のAを押し続ける
+Left B	左のB
+Click both sticks	両スティックを押し込む
+Hold right B	右のBを押し続ける
+Right B	右のB
+MOVE OUT	前進
+COVER MY MOVE	交互前進
+FIRE	射撃
+THROW	投てき
+CEASE FIRE	射撃中止
+HALT	止まれ
+TAKE COVER	隠れろ
+FACE THAT WAY	あちらを向け
+CANCEL	取り消し
+SUPPRESS	制圧
+Arm higher	腕をもっと高く
+Arm out straight	腕をまっすぐに
+Flat hand	手を平らに
+Hand higher	手をもっと高く
+Palm ahead	手のひらを前に
+Start higher	もっと高くから
+All the way down	いちばん下まで
+Down again	もう一度下へ
+Tap twice	二回たたく
+Not seen, once more	見えません、もう一度
+Mark a place first	先に場所を指定
+Mark a target first	先に目標を指定
+BUSY	行動中
+Too far, mark nearer	遠すぎます、もっと近くに
+Too close, mark farther	近すぎます、もっと遠くに
+Something is in the way	障害物があります
+Mark the waypoint	目印の場所を指定
+Not here	ここは不可
+Not that way	そちらは不可
+Nothing is marked	何も指定していません
+Not now	今は不可
+Magazine is full	弾倉は満タン
+No magazines left	弾倉なし
+LEFT HAND TO THE BELT	左手をベルトへ
+RIGHT HAND TO THE BELT	右手をベルトへ
+GRIP AT THE BELT	ベルトでつかむ
+MARKED	場所を指定
+TARGET MARKED	目標を指定
+MARK REMOVED	指定を解除
+REMOVE	解除
+TARGET	目標
+PINCH: MARK	つまむ: 指定
+PINCH: FIRE	つまむ: 射撃
+FACING	方向
+BOUND	交互前進
+SUPPORT CALLED	支援を要請
+CASUALTY	負傷者
+MOVING	移動中
+SMOKE OUT	発煙弾
+FRAG OUT	手榴弾
+SUPPRESSING	制圧中
+FIRING	射撃中
+RELOAD	リロード
+Quick orders	クイック命令
+Rifle at the left	小銃を左に
+Pinch to mark	つまんで指定
+Tap your helmet twice	ヘルメットを二回たたく
+Hold the center key	中央のキーを押し続ける
+Arm up, swing it forward	腕を上げ、前へ振り下ろす
+Raise your open hand	開いた手を上げる
+Arm high aside, swing it down	腕を横に上げ、振り下ろす
+Point at them, then pinch	敵を指さして、つまむ
+Binoculars to your eyes	バイノキュラーを目に当てる
+Poke ONE	ONEに触れる
+Look round	周りを見る
+Look north, arm out that way	北を見て、腕をのばす
+Look south, arm out that way	南を見て、腕をのばす
+Look east, arm out that way	東を見て、腕をのばす
+Look west, arm out that way	西を見て、腕をのばす
+Point there, then pinch	そこを指さして、つまむ
+Arm out that way, hand flat	腕をそちらへのばし、手は平らに
+Arm level, sweep it	腕を水平に、左右に振る
+Arm back, then throw	腕を引いて、投げる
+Go on sweeping your arm	腕を振り続ける
+Hand before your face, up and down	顔の前で手を上下に
+Cross your wrists	手首を交差させる
+Poke PAGE	PAGEに触れる
+Poke EXIT	EXITに触れる
+Poke HELP	HELPに触れる
+Poke RECON	RECONに触れる
+Hold it at your shoulder	かたに当てて構える
+Both hands ahead, as on a rifle	ライフルのように両手を前に
+Left hand to the belt and back	左手をベルトへ、また戻す
+Grab at the chest	胸元でつかむ
+Ground, door, man down	地面、ドア、負傷者
+Stays until the order	命令まで残る
+An enemy you see	見えている敵
+A marked place	指定した場所
+The team goes there	チームがそこへ向かう
+Grenade or smoke	手榴弾か発煙弾
+It lands at the mark	指定した場所に落ちる
+Marked, or looked at	指定か視線の先の敵
+The team opens fire	チームが射撃を始める
+While they fire	射撃中
+Stop firing	射撃をやめる
+The mark is gone	指定が消える
+The camera follows	カメラが追う
+Both hands ahead	両手を前に
+# (end of the VR pages)
+How often the display shows a new picture.	画面が 1 秒間に表示する映像の数です。
+Default leaves that to the headset.	デフォルトはヘッドセットに任せます。
+Seated: your eyes are as high as your	座位：目の高さが兵士と同じになり、
+soldier's, your equipment hangs higher.	装備は高めの位置になります。
+What the right stick does. Snap: 30 degrees	右スティック：30 度ずつ回るか、
+at a time. Smooth: as long as you hold it.	倒している間スムーズに回ります。
+Warns you while your head is above the cover.	頭が遮蔽物の上に出ると警告します。
+Strong darkens the view even if you stand.	「強い」は立っていても視界が暗くなります。
+Hands out of view	視界外の手
+Keeps your hands when the cameras can't see	カメラに映らない時も手を表示し続けます。
+them. Uses body tracking, stores nothing.	体の動きを利用し、何も保存しません。
+The headset did not allow body tracking.	ヘッドセットが体の動きの利用を
+Its settings for this app can change that.	許可していません。アプリ設定で変更できます。
+Not allowed	許可なし
+# the held GPS while it starts up (game/vr_gpsboot.cpp)
+Self test	セルフテスト
+Searching for satellites	信号を検索中
+Position found	位置を確認

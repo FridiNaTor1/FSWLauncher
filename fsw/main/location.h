@@ -42,6 +42,14 @@ inline constexpr int kLanguageCustom = 16;  // the first id of a language packag
 
 const char* LocationGetLanguageName(int language);
 int LocationCurrLanguage();
+// The language of the loaded table: another one than LocationCurrLanguage for a language the install has only the
+// menus of (the port's menu text over the install's own table).
+int LocationTableLanguage();
+// Japanese has no spaces to break lines at: a line may break before any of its characters that is not one of the 35 a
+// line must not start with (the Japanese disc's HUDWordWrap, SLPM_662.63 0x1fd930, table 0x500580). False when neither
+// the language nor the loaded table is Japanese, and for Hangul, which breaks at spaces.
+bool LocationBreaksBefore(char16_t c, int language, int tableLanguage);
+inline bool LocationBreaksBefore(char16_t c) { return LocationBreaksBefore(c, LocationCurrLanguage(), LocationTableLanguage()); }
 // fsw.ini's language code (ENG, FRE, GER, ITA, SPA, JPN, KOR; case ignored) -> TLanguage; 0 for anything else.
 int LanguageFromCode(const std::string& code);
 // TLanguage -> fsw.ini's code ("" for none).
@@ -51,8 +59,8 @@ const char* LanguageDisplayName(int language);
 // An ISO 639-1 code ("fr", "de-AT", "ja_JP.UTF-8": the first two letters count) -> TLanguage; 0 when the game has
 // no such language.
 int LanguageFromLocale(const std::string& locale);
-// The languages whose text table the install has and holds strings (the PC's Chinese / Portuguese tables are empty),
-// in menu order (English first).
+// The languages whose text table the install has and holds strings (the PC's Chinese / Portuguese tables are empty)
+// and the menu-only ones (English, Japanese, Korean), in menu order (English first).
 std::vector<int> AvailableLanguages();
 bool LocationFontsCover(int language);  // the UI fonts can draw the language's script
 // The language to use (QoL, replaces the PS2 language menu): `wanted` when the install has it, else the system's
@@ -65,6 +73,9 @@ bool LocationSwitchLanguage(int language);
 std::string CDirectFilePath(const char* path);
 // SetupLanguage's file for a language: the game path ("d:\Language\Text_English.lng").
 std::string LanguageFilePath(int language);
+// The Asian releases' font file of a language (Language/JAPANESE.FON, Japanese.font or a language package's), empty when
+// the install has none.
+std::vector<uint8_t> LocationLanguageFont(int language);
 // SetupLanguage 0x15c510: loads the language's text table; true when the file exists, is not empty and holds a valid
 // table (`size` receives the file size). Sets LocationCurrLanguage on success. As in the original, a table that is
 // already set up refuses new data (SetupLanguage then cleans up and fails): call LocationCleanup first.

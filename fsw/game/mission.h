@@ -15,6 +15,7 @@
 #include "game/objects.h"
 #include "game/scene_manager.h"
 #include "game/camera.h"
+#include "game/draw_poses.h"
 #include "game/level_data.h"
 #include "game/zero_world.h"
 #include "render/display_list.h"
@@ -25,15 +26,19 @@
 namespace fsw::game {
 
 struct MissionLevel {
+    MissionLevel() = default;
+    ~MissionLevel();
     ZeroWorld world;
     GameSimWorld sim;
     std::vector<scene::AnimationSet> sets;
     LevelData data;  // the level's records, lighting and names (filled by the platform's level loader)
+    std::vector<LevelOccluder> drawBoxes;  // prepared graphics only, never used by the simulation
     std::string levelName, error;
     ZeroCamera secondCamera;
     ZeroCamera camera;       // the video camera (ZeroVideo::s_pVideo + 0xd0)
     float farPlane = 160.0f;  // g_PS2farPlane (RunLevel: aFarPlane[level + 1]; the caller sets it)
     float renderStep = 0.0f;  // CSceneManager::RenderAll's step: ProcessGame's frame time (DrawMission uses it once)
+    DrawPoses poses;
     // the object of each LitObject (null for objects without a game object of their own, e.g. the world's blocks)
     const CGameObject* ObjectOf(int node) const;
 };

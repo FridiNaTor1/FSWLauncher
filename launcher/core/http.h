@@ -4,11 +4,13 @@
 //   Linux / BSD: libcurl, loaded at run time from the system (every distribution has it), so the AppImage carries no
 //     TLS library and certificate store of its own; without it the curl program.
 //   Windows: WinHTTP (the system's proxy settings and certificate store).
+//   Android: HttpURLConnection, through `connect` (android/launcher_platform.cpp).
 // Nothing but the URL and a generic User-Agent ("FSWLauncher/<version>") is sent.
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <string>
 
 namespace fsw::net {
@@ -35,4 +37,17 @@ struct Request {
 void get(const Request& request);
 
 std::string userAgent();
+
+#ifdef __ANDROID__
+// One GET with the system's client. `status`: HTTP's, or one of the negative reasons; read(): bytes, 0 at the end, or
+// a negative reason. `length`: bytes in all, -1 unknown.
+struct Connection {
+    static constexpr int kInterrupted = -2, kTimedOut = -3, kNoConnection = -4;
+    virtual ~Connection() = default;
+    virtual int read(char* data, int size) = 0;
+    int status = kNoConnection;
+    int64_t length = -1;
+};
+extern std::unique_ptr<Connection> (*connect)(const Request& request);
+#endif
 }  // namespace fsw::net

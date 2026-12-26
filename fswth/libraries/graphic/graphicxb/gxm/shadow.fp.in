@@ -1,0 +1,2 @@
+// The shadow volumes for the PS Vita: only the stencil buffer counts them.
+float4 main() : COLOR { return float4(0.0); }

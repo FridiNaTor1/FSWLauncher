@@ -53,11 +53,13 @@ namespace {
 // 0x3011e8 and 0x302ab8. Both rays originate at the camera.
 class CFireSectorCursorTrigger final : public CExpression {
 public:
+    PlayerGoal Goal() const override { return {PlayerGoal::TargetCursor}; }
     bool Update(float) override { return game::CTargetCursor::Get()->active; }
 };
 class CFireSectorTargetTrigger final : public CExpression {
 public:
     explicit CFireSectorTargetTrigger(scene::Vec3 p, float threshold = 0.94f) : target(p), cosine(threshold) {}
+    PlayerGoal Goal() const override { return {PlayerGoal::Aim, target}; }
     bool Update(float) override {
         const auto* cursor = game::CTargetCursor::Get();
         const auto* camera = game::GetVideoCamera();
@@ -85,6 +87,7 @@ private:
 class CBoundingTrigger final : public CExpression {
 public:
     explicit CBoundingTrigger(int id) : team(id) {}
+    PlayerGoal Goal() const override { return {PlayerGoal::Bound, {}, team}; }
     bool Update(float) override { return game::CAIManager::Get()->IsBounding(team); }
 private:
     int team;
@@ -489,6 +492,7 @@ void LessonBase::MakeSafe(bool on) {
 // L5_Charlie_G begins this exercise down and must not trigger a restart.
 int LessonBase::OnEnableDeath() {
     Kill("LessonBase::OnLessonFailed");
+    SetPlayerInvincible(false);
     CCondition down = CreateTrigger<CDownTrigger>(m_70c) ||
                       CreateTrigger<CDownTrigger>(m_714);
     for (auto* soldier : m_6ec) down = down || CreateTrigger<CDownTrigger>(soldier);
@@ -704,9 +708,10 @@ void LessonBase::ShowObjective(int n, const char* prefix) {
 
 // 0x1e1d8d8
 void LessonBase::PlayCinema(const char* name, game::CAISoldier* actor) {
-    // (the one caller with the last parameter false: the cast keeps its invincibility)
-    game::CCinematicManager::Get()->StartCinematic(actor, CalcStrCRC(name), false, false, nullptr, 1.0f, true, false,
-                                                   false);
+    // A line waits behind the one before it, once in the queue. (The one caller with the last parameter false: the cast
+    // keeps its invincibility.)
+    game::CCinematicManager::Get()->StartCinematic(actor, CalcStrCRC(name), false, false, nullptr, 1.0f, true, true,
+                                                   false, {.resetCamera = false});
     m_334 = CreateTrigger<CCinematicTrigger>(0u);
     SetIdlePosture(m_718, 36);
 }
@@ -2329,6 +2334,7 @@ void CScript::WatchPatrol(game::CAISoldier* actor, const game::LevelActorMove& m
         case 1: {  // CHumanScript::CornerFire 0x2e0b80
             HumanKillAIActions(actor);
             auto action = std::make_unique<game::CAISoldierCornerFireAction>();
+            action->second = game::IsStanding(*actor);  // (his clips: up or on a knee, as he is now)
             if (action->Setup(*actor, point)) game::CAIManager::Get()->AddAction(std::move(action), true);
             break;
         }
@@ -2789,6 +2795,7 @@ bool CScript::StartStatic(game::CAISoldier* actor, const game::LevelActorMove& m
             case 1: {  // CHumanScript::CornerFire 0x2e0b80
                 HumanKillAIActions(actor);
                 auto action = std::make_unique<game::CAISoldierCornerFireAction>();
+                action->second = game::IsStanding(*actor);  // (his clips: up or on a knee, as he is now)
                 if (action->Setup(*actor, point)) ai->AddAction(std::move(action), true);
                 break;
             }
@@ -4990,6 +4997,7 @@ int Lesson4::Lesson4Event6() {
     return 0;
 }
 
+// 0x1dff458
 int Lesson4::OnExpectBoundWaypoint() {
     HideAllIcons();
     auto* sm = CScriptManager::Get();
@@ -4998,7 +5006,9 @@ int Lesson4::OnExpectBoundWaypoint() {
     const auto* path = m_paths[size_t(boundTeam)];
     const auto* loc = path ? path->GetLocator(boundWaypoint) : nullptr;
     if (!loc) return 0;
-    auto done = CreateTrigger<CAIMoveActionDoneTrigger>(boundTeam == 1 ? kAlpha : kBravo, 0, loc->pos, 4.0f);
+    // AllAtWaypoint 0x1dfe150: a bound ends without MAIMoveActionDone, so the men's places tell
+    auto done = CreateTrigger<CAIMoveFormationDoneTrigger>(boundTeam == 1 ? kAlpha : kBravo,
+                                                          loc->pos + scene::Vec3{0, 2, 0}, 4.0f);
     Action(CB(Lesson4, OnAllAtWaypoint), done);
     Action(CB(Lesson4, OnExpectStopMoving), done);
     return 0;
@@ -5230,9 +5240,7 @@ void Lesson4::StartSupSequence(int team, ScriptCallback next) {
 int Lesson4::Lesson4Event18() {
     SkipAhead();
     Say("vo_tutorial_lesson4_pl_8");
-    // Two Say calls in this event. Keep the second in the cinema queue until the first ends.
-    game::CCinematicManager::Get()->StartCinematic(m_718, CalcStrCRC("vo_tutorial_lesson4_pl_9"),
-                                                 false, false, nullptr, 1.0f, false, true);
+    Say("vo_tutorial_lesson4_pl_9");
     NextAfterLine(CB(Lesson4, Lesson4Event19));
     return 0;
 }
@@ -6513,6 +6521,7 @@ int Lesson5::Lesson5Event43a() {
 
 class CSupportCursorTrigger final : public CExpression {
 public:
+    PlayerGoal Goal() const override { return {PlayerGoal::SupportCursor}; }
     bool Update(float) override {
         const auto* mc = game::CMovementCursor::Get();
         return mc->state != game::CMovementCursor::kStateOff && mc->mode == game::CMovementCursor::kModeTarget;
@@ -6632,16 +6641,16 @@ int Lesson5::Lesson5Event51() {
 int Lesson5::OnDestroyTank() {
     Kill("Lesson5::TankFire0");
     Kill("Lesson5::TankFire1");
-    if (auto* vehicle = TrainingArmor()) vehicle->StopEffect();
+    // CVehicleScript::Kill, then SetActive(false): out, hidden and its AI cell off. Whoever it had under fire knows it.
+    if (auto* vehicle = TrainingArmor()) {
+        vehicle->Kill();
+        vehicle->SetScriptActive(false);
+    }
     const auto* target = CScriptManager::Get()->GetSpawnLocator("L5_AirstrikePoint");
     if (!target) return 0;
     auto pos = target->pos;
     pos.y += 0.5f;
     auto* props = game::CPropManager::Get();
-    if (const auto* live = props->FindGenericProp(CalcStrCRC("L5_Armor_00"))) {
-        live->world->NodeAt(live->node).flags |= 2;
-        if (live->aiCell) live->aiCell->ClearFootprint();
-    }
     if (const auto* wreck = props->FindGenericProp(CalcStrCRC("L5_Armor_00Dead"))) {
         auto& world = *wreck->world;
         auto matrix = world.World(wreck->node);

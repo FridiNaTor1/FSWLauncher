@@ -9,6 +9,7 @@
 #include "game/physics.h"
 #include "managers/random_manager.h"
 #include "mmi/trig.h"
+#include "render/thing.h"
 
 namespace fsw::effects {
 
@@ -287,6 +288,9 @@ bool ParticleEmitter::Update(const Mat4& m, const Vec3& vel, float* bounds, floa
                         Particle& p = pool[pi];
                         const float speed = d.velocity + r->GetRandFloat() * d.velocityDelta;
                         p.index = (p.index & 0x80000000u) | (index & 0x7fffffffu);
+#ifndef __vita__
+                        p.which = render::newThing();
+#endif
                         p.next = -1;
                         p.time = 0;
                         p.pos = m.Row(3);
@@ -334,6 +338,18 @@ bool ParticleEmitter::Update(const Mat4& m, const Vec3& vel, float* bounds, floa
     if (alive == 0) return true;
     const bool collide = 0.0f < particleCollisions;
     const ParticleManager* pm = ParticleManager::Get();
+    // The bodies about the cloud are found once for all of its particles.
+    game::CHavokManager::Nearby around;
+    if (envCollisions == 2 && 2 < alive) {
+        Vec3 lo = pool[first].pos, hi = lo;
+        for (int i = first; i >= 0; i = pool[i].next) {
+            const Vec3 at = pool[i].pos;
+            lo = {std::min(lo.x, at.x), std::min(lo.y, at.y), std::min(lo.z, at.z)};
+            hi = {std::max(hi.x, at.x), std::max(hi.y, at.y), std::max(hi.z, at.z)};
+        }
+        constexpr Vec3 step{.25f, .25f, .25f};  // (a longer one looks for itself)
+        game::CHavokManager::Get()->Gather(lo - step, hi + step, &around);
+    }
     int prev = -1;
     for (int i = first; i >= 0;) {
         Particle& p = pool[i];
@@ -396,7 +412,7 @@ bool ParticleEmitter::Update(const Mat4& m, const Vec3& vel, float* bounds, floa
                 const Vec3 dd = c - lastPos;
                 if (0.001f < dd.x * dd.x + dd.y * dd.y + dd.z * dd.z) {
                     Vec3 hit, n;
-                    if (game::CHavokUtils::CastRay(lastPos, c, nullptr, &hit, &n, nullptr, 3)) {
+                    if (game::CHavokUtils::CastRay(lastPos, c, nullptr, &hit, &n, nullptr, 3, nullptr, nullptr, &around)) {
                         float dn = n.x * dd.x + n.y * dd.y + n.z * dd.z;
                         if (dn <= 0.0f) {
                             dn = -dn;

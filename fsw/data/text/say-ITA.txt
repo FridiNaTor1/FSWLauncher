@@ -1,0 +1,86 @@
+# How a lesson's spoken line names the touch screen's buttons or the bound keys (main/menu_text.h, Spoken).
+# <a word of the line it is for, several with ;, * every line> TAB <what is written>|<on touch>|<on the keyboard>, "-": not
+# there; one text after the | is for both. @xbox: only for the lines of the Xbox and PC releases, whose pad has other names; the rows after it know one pad.
+@xbox	Muovendo la levetta sinistra o destra|Muovendo la levetta analogica destra a sinistra o destra
+@xbox	pulsante|tasto
+@xbox	tasto X|tasto Quadrato
+@xbox	remi X|remi il tasto Quadrato
+@xbox	remendo X|remendo il tasto Quadrato
+@xbox	premuto X|premuto il tasto Quadrato
+@xbox	tasto "A"|tasto X
+@xbox	tasto A|tasto X
+@xbox	remi A|remi il tasto X
+@xbox	remendo A|remendo il tasto X
+@xbox	premuto A|premuto il tasto X
+@xbox	tasto B|tasto Cerchio
+@xbox	remi B|remi il tasto Cerchio
+@xbox	tasto Y|tasto Triangolo
+@xbox	remi Y|remi il tasto Triangolo
+@xbox	tasto nero|tasto R2
+@xbox	tasto bianco|tasto L2
+@xbox	grilletto sinistro|tasto L1
+@xbox	grilletto destro|tasto R1
+@xbox	Rilascia il grilletto|Rilascia il tasto R1
+@xbox	la levetta sinistra|la levetta analogica sinistra
+@xbox	la levetta destra|la levetta analogica destra
+@xbox	Premi senza rilasciarlo|Premi e tieni premuto
+@xbox	remi senza rilasciare|remi e tieni premuto
+@xbox	alle direzioni del tasto direzionale|ai tasti direzionali
+@xbox	sul tasto direzionale|sui tasti direzionali
+@xbox	Quando sposti la levetta,|Quando sposti la levetta analogica sinistra,
+Alpha! Adunata	Premi il tasto direzionale nella direzione indicata|Tocca il braccio della croce indicato|Premi il tasto indicato
+sposta Bravo	tieni premuto il tasto X per impartire l'ordine di fuoco|tieni premuto il tasto di fuoco per impartire l'ordine di fuoco|-
+premi e tieni	premuto il tasto X|premuto il tasto GO|-
+*	spostando la levetta analogica sinistra in una direzione qualsiasi|toccando MOVE|premendo {MOVEMENT_CURSOR}
+*	muovendo la levetta analogica sinistra in una direzione qualsiasi|toccando MOVE|premendo {MOVEMENT_CURSOR}
+*	con la levetta analogica destra|con il dito|con il mouse
+*	con la levetta analogica sinistra|con il dito|con il mouse
+*	la levetta analogica destra|il dito|il mouse
+*	la levetta analogica sinistra|il dito|il mouse
+*	la levetta|il dito|il mouse
+*	Premi e tieni premuto il tasto Quadrato|Tocca SPECIALS|Premi {FRAG_GRENADE}
+*	Tieni premuto il tasto Quadrato|Tocca SPECIALS|Premi {FRAG_GRENADE}
+far apparire	Premi il tasto Quadrato|Tocca SPECIALS|-
+premi destra	Premi e tieni premuto il tasto Cerchio|Tocca SPECIALS|Premi {FRAG_GRENADE}
+*	premi e tieni premuto il tasto L1|tocca il tasto zoom|-
+*	tieni premuto il tasto L1|tocca il tasto zoom|-
+*	Rilasciare il tasto L1|Toccare di nuovo il tasto zoom|-
+*	Finché terrai premuto il tasto R1|Finché guarderai con gli occhi di un soldato|-
+*	continua a tener premuto il tasto R1|resta in questa visuale|-
+*	Ora premi e tieni premuto il tasto R1|Ora tocca il tasto soldato|-
+*	Premi e tieni premuto il tasto R1|Tocca il tasto soldato|-
+*	tieni premuto il tasto R1|tocca il tasto soldato|-
+*	Tieni premuto il tasto R1|Tocca il tasto soldato|-
+*	Rilascia il tasto R1|Tocca di nuovo il tasto soldato|-
+*	premi il tasto L2|tocca la radio|-
+*	Premi il tasto L2|Tocca la radio|-
+*	premendo il tasto L2|toccando la radio|-
+*	con le selezioni sui tasti direzionali|con le selezioni sulla croce in basso a sinistra|con i tasti {SELECT_TL}/{SELECT_AR}/{SELECT_G}/{SELECT_R}
+adunata	Premi il tasto direzionale nella direzione indicata|Tocca il braccio della croce indicato|Premi il tasto indicato
+Alpha! Adunata	Premi i tasti direzionali nella direzione indicata|Tocca il braccio della croce indicato|Premi il tasto indicato
+*	corrispondono ai tasti direzionali|corrispondono ai bracci della croce|corrispondono ai tasti {FRAG_GRENADE}, {M4203_GRENADE}, {SMOKE_GRENADE}, {INDIRECT_FIRE}
+è abbastanza	premendo sinistra sui tasti direzionali|toccando il braccio sinistro della croce|premendo {SELECT_AR}
+tuoi fianchi	premendo destra sui tasti direzionali|toccando il braccio destro della croce|premendo {SELECT_R}
+*	premi giù sui tasti direzionali|tocca il braccio inferiore della croce|premi {M4203_GRENADE}
+*	Premi destra sui tasti direzionali|Tocca il braccio destro della croce|Premi {SMOKE_GRENADE}
+*	premi destra sui tasti direzionali|tocca il braccio destro della croce|premi {SMOKE_GRENADE}
+*	premi su sui tasti direzionali|tocca il braccio superiore della croce|premi {INDIRECT_FIRE}
+*	sui tasti direzionali|sul selettore dei soldati
+ovest	il tasto X|il tasto di orientamento|{FACING}
+obiettivi	il tasto X|il tasto OBJ|{ACTION_BUTTON}
+granata	il tasto X|il tasto di lancio|{ACTION_BUTTON}
+cursore sul;fuoco diretto;del settore;tasto Quadrato	il tasto X|il tasto di fuoco|{ACTION_BUTTON}
+premi e tieni	il tasto X|il tasto di fuoco|{ACTION_BUTTON}
+*	il tasto X|il tasto GO|{ACTION_BUTTON}
+stia facendo	il tasto Cerchio|il tasto indietro|{CANCEL}
+una trappola	il tasto Cerchio|il tasto di stop|{TAKE_COVER}
+premi destra	il tasto Cerchio|SPECIALS|{FRAG_GRENADE}
+*	il tasto Cerchio|il tasto di stop|{CANCEL}
+delle granate	il tasto Quadrato|SPECIALS|{FRAG_GRENADE}
+ricognizione	il tasto Quadrato|il tasto RECON|{MOVEMENT_CURSOR}
+*	il tasto Quadrato|il tasto AIM|{ACTION_BUTTON}
+*	il tasto Triangolo|il tasto squadra|{SWITCH_TEAMS}
+*	il tasto L1|il tasto zoom|{ZOOM}
+*	il tasto R1|il tasto soldato|{SOLDIER_VIEW}
+*	il tasto L2|la radio|{REPORTING}
+*	il tasto R2|il tasto GPS|{GPS}

@@ -1,5 +1,6 @@
 // The native sound mixer. See mixer.h.
 #include "audio/mixer.h"
+#include "render/workers.h"
 #ifdef __vita__
 #include "platform/vita_platform.h"
 #endif
@@ -21,7 +22,8 @@ constexpr int32_t kMainLevel = int16_t(uint16_t(0x3fff << 1));
 constexpr uint16_t kMaxStep = 0x4000;  // the resampler's largest step (four source samples per output sample)
 
 int32_t Clamp16(int32_t v) { return std::clamp(v, -0x8000, 0x7fff); }
-int32_t Q15(float g) { return int32_t(std::clamp(std::lround(double(g) * 32768.0), -32768L, 32767L)); }
+// (up to twice the sound's own level: a 16-bit sample times this still fits 32 bits)
+int32_t Q15(float g) { return int32_t(std::clamp(std::lround(double(g) * 32768.0), -32768L, 65535L)); }
 
 // One step of a linear envelope ramp at `rate` (see mixer.h); rate 0x7f never moves.
 void EnvelopeStep(int32_t& level, int32_t& counter, int rate, bool decreasing) {
@@ -71,6 +73,10 @@ struct Mixer::Voice {
     // ... or a stream's channel
     std::shared_ptr<Stream> stream;
     int streamCh = 0;
+    // ... or, until the reader thread has it, a sound's channel
+    std::shared_ptr<SoundLoader> loader;
+    int loadCh = 0;
+    uint8_t loadRelease = 0;  // its release rate (releaseRate ends the sound before it)
     bool loop = false;     // repeats the loop part
     bool oneShot = false;  // keyed off at the status check after its end (the driver's loop count -1)
     bool endFlag = false;  // passed an end since the last status check
@@ -86,8 +92,168 @@ struct Mixer::Voice {
     uint8_t attackRate = 0, releaseRate = 0;
 };
 
+struct Mixer::Command {
+    enum Kind : uint8_t { Sound, Load, Play, Release, Volume, Pitch, Stop, StopStream } kind;
+    int voice = 0;
+    int channel = 0;
+    bool loop = false;
+    VoiceParams params;  // (volume and pitch commands: their values)
+    std::shared_ptr<const SoundData> sound;
+    std::shared_ptr<SoundLoader> loader;
+    std::shared_ptr<Stream> stream;
+};
+
 Mixer::Mixer() : m_voice(kVoices) {}
 Mixer::~Mixer() = default;
+
+void Mixer::StartReader() {
+    if (m_reader) return;
+    m_posted.reserve(64);
+    m_applying.reserve(64);
+    m_retired.reserve(64);
+    m_reader = std::make_unique<render::Worker>();
+}
+
+void Mixer::Post(Command&& c) {
+    if (!m_reader) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        Apply(c);
+        return;
+    }
+    std::lock_guard<std::mutex> lock(m_postMutex);
+    ++m_postCount;
+    if (c.kind == Command::Sound || c.kind == Command::Load) m_started[c.voice] = m_postCount;
+    if (c.kind == Command::Play)
+        for (int c2 = 0; c2 < c.stream->channels; ++c2) m_started[c.stream->voice[c2]] = m_postCount;
+    m_posted.push_back(std::move(c));
+}
+
+// (m_mutex held)
+void Mixer::ApplyPosted() {
+    {
+        std::lock_guard<std::mutex> lock(m_postMutex);
+        if (m_posted.empty()) return;
+        m_posted.swap(m_applying);
+        m_applyCount += uint32_t(m_applying.size());
+    }
+    for (Command& c : m_applying) Apply(c);
+    m_applying.clear();
+}
+
+void Mixer::Apply(Command& c) {
+    // With a reader thread this can be the audio thread, which must not wait for the heap: what a voice lets go of is
+    // freed by the reader.
+    auto retire = [this](auto& p) {
+        if (!p) return;
+        if (m_reader) {
+            m_retired.push_back(std::move(p));
+            m_toRead.store(true, std::memory_order_relaxed);
+        }
+        p.reset();
+    };
+    if (c.voice < 0 || c.voice >= kVoices) return;
+    Voice& v = m_voice[size_t(c.voice)];
+    switch (c.kind) {
+    case Command::Sound:
+        DetachStream(c.voice);
+        retire(v.sound);
+        retire(v.loader);
+        v.sound = std::move(c.sound);
+        v.ch = &v.sound->channels[size_t(c.channel)];
+        v.loop = c.loop;
+        v.oneShot = !c.loop;
+        v.volL = Q15(c.params.volL);
+        v.volR = Q15(c.params.volR);
+        v.pitch = c.params.pitch;
+        v.attackRate = c.params.attack & 0x7f;
+        v.releaseRate = uint8_t((c.params.release & 0x1f) << 2);
+        KeyOn(v);
+        break;
+    case Command::Load:
+        DetachStream(c.voice);
+        v.releaseRate = 0;  // as before a stream: what the voice played ends at the fastest release
+        KeyOff(v);
+        retire(v.sound);
+        retire(v.loader);
+        v.ch = nullptr;
+        v.status = Starting;
+        v.oneShot = false;
+        v.loader = std::move(c.loader);
+        v.loadCh = c.channel;
+        v.loop = c.loop;
+        v.volL = Q15(c.params.volL);
+        v.volR = Q15(c.params.volR);
+        v.pitch = c.params.pitch;
+        v.attackRate = c.params.attack & 0x7f;
+        v.loadRelease = uint8_t((c.params.release & 0x1f) << 2);
+        m_toRead.store(true, std::memory_order_relaxed);
+        break;
+    case Command::Play: {
+        Stream& s = *c.stream;
+        for (int i = 0; i < s.channels; ++i) {
+            const int vi = s.voice[i];
+            DetachStream(vi);
+            Voice& sv = m_voice[size_t(vi)];
+            sv.releaseRate = 0;  // the driver keys the channel off at the fastest release before the stream starts
+            KeyOff(sv);
+            retire(sv.sound);
+            retire(sv.loader);
+            sv.ch = nullptr;
+            sv.status = Starting;
+            sv.oneShot = false;
+            sv.loop = false;
+            sv.stream = c.stream;
+            sv.streamCh = i;
+        }
+        m_streams.push_back(std::move(c.stream));
+        m_toRead.store(true, std::memory_order_relaxed);
+        break;
+    }
+    case Command::Release:
+        if (v.stream) {
+            Stream& s = *v.stream;
+            s.hold = false;
+            if (s.primed && !s.started) StartStreamVoices(s);
+        }
+        break;
+    case Command::Volume:
+        v.volL = Q15(c.params.volL);
+        v.volR = Q15(c.params.volR);
+        if (v.stream && !v.stream->started) {
+            v.stream->params[v.streamCh].volL = c.params.volL;
+            v.stream->params[v.streamCh].volR = c.params.volR;
+        }
+        break;
+    case Command::Pitch:
+        v.pitch = c.params.pitch;
+        if (v.stream && !v.stream->started) v.stream->params[v.streamCh].pitch = c.params.pitch;
+        break;
+    // The driver's StopSound: key off at the voice's own release; a voice that is already silent is free now.
+    case Command::Stop:
+        KeyOff(v);
+        if (v.level == 0 || v.loader) {
+            v.status = Free;
+            v.oneShot = false;
+        }
+        retire(v.loader);
+        break;
+    // The driver's StopStream: the stream ends, its voices are keyed off at the fastest release and free now.
+    case Command::StopStream: {
+        const std::shared_ptr<Stream> s = v.stream;
+        if (!s) break;
+        for (int i = 0; i < s->channels; ++i) {
+            if (s->voice[i] < 0) continue;
+            Voice& sv = m_voice[size_t(s->voice[i])];
+            KeyOff(sv);
+            sv.releaseRate = 0;
+            sv.status = Free;
+            sv.oneShot = false;
+        }
+        DetachStream(c.voice);
+        break;
+    }
+    }
+}
 
 std::shared_ptr<Mixer::Stream> Mixer::StreamOf(int voice) const {
     return (voice >= 0 && voice < kVoices) ? m_voice[size_t(voice)].stream : nullptr;
@@ -135,23 +301,25 @@ void Mixer::DetachStream(int voice) {
         s->voice[c] = -1;
     }
     m_streams.erase(std::remove(m_streams.begin(), m_streams.end(), s), m_streams.end());
+    if (m_reader) {  // (its file and buffers: not freed on the audio thread, see Apply)
+        m_retired.push_back(std::move(s));
+        m_toRead.store(true, std::memory_order_relaxed);
+    }
 }
 
 void Mixer::PlaySound(int voice, std::shared_ptr<const SoundData> sound, int channel, const VoiceParams& p, bool loop) {
     if (voice < 0 || voice >= kVoices || !sound || channel < 0 || channel >= int(sound->channels.size())) return;
-    std::lock_guard<std::mutex> lock(m_mutex);
-    DetachStream(voice);
-    Voice& v = m_voice[size_t(voice)];
-    v.sound = std::move(sound);
-    v.ch = &v.sound->channels[size_t(channel)];
-    v.loop = loop;
-    v.oneShot = !loop;
-    v.volL = Q15(p.volL);
-    v.volR = Q15(p.volR);
-    v.pitch = p.pitch;
-    v.attackRate = p.attack & 0x7f;
-    v.releaseRate = uint8_t((p.release & 0x1f) << 2);
-    KeyOn(v);
+    Command c{Command::Sound, voice, channel, loop, p, {}, {}, {}};
+    c.sound = std::move(sound);
+    Post(std::move(c));
+}
+
+void Mixer::PlaySound(int voice, std::shared_ptr<SoundLoader> loader, int channel, const VoiceParams& p, bool loop) {
+    if (voice < 0 || voice >= kVoices || !loader || channel < 0) return;
+    if (!m_reader) return PlaySound(voice, loader->Load(), channel, p, loop);
+    Command c{Command::Load, voice, channel, loop, p, {}, {}, {}};
+    c.loader = std::move(loader);
+    Post(std::move(c));
 }
 
 void Mixer::PlayStream(int voiceL, int voiceR, std::unique_ptr<StreamSource> source, const VoiceParams& pL,
@@ -169,22 +337,9 @@ void Mixer::PlayStream(int voiceL, int voiceR, std::unique_ptr<StreamSource> sou
     s->hold = holdStart;
     s->buffering = buffering;
     s->buffering.capacityFrames = std::max(buffering.capacityFrames, buffering.primeFrames);
-    std::lock_guard<std::mutex> lock(m_mutex);
-    for (int c = 0; c < s->channels; ++c) {
-        const int vi = s->voice[c];
-        DetachStream(vi);
-        Voice& v = m_voice[size_t(vi)];
-        v.releaseRate = 0;  // the driver keys the channel off at the fastest release before the stream starts
-        KeyOff(v);
-        v.sound.reset();
-        v.ch = nullptr;
-        v.status = Starting;
-        v.oneShot = false;
-        v.loop = false;
-        v.stream = s;
-        v.streamCh = c;
-    }
-    m_streams.push_back(std::move(s));
+    Command c{Command::Play, voiceL, 0, loop, pL, {}, {}, {}};
+    c.stream = std::move(s);
+    Post(std::move(c));
 }
 
 void Mixer::StartStreamVoices(Stream& s) {
@@ -202,87 +357,84 @@ void Mixer::StartStreamVoices(Stream& s) {
     }
 }
 
-void Mixer::ReleaseStreamStart(int voice) {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    std::shared_ptr<Stream> s = StreamOf(voice);
-    if (!s) return;
-    s->hold = false;
-    if (s->primed && !s->started) StartStreamVoices(*s);
-}
+void Mixer::ReleaseStreamStart(int voice) { Post({Command::Release, voice, 0, false, {}, {}, {}, {}}); }
 
 void Mixer::SetVolume(int voice, float l, float r) {
-    if (voice < 0 || voice >= kVoices) return;
-    std::lock_guard<std::mutex> lock(m_mutex);
-    Voice& v = m_voice[size_t(voice)];
-    v.volL = Q15(l);
-    v.volR = Q15(r);
-    if (v.stream && !v.stream->started) v.stream->params[v.streamCh].volL = l, v.stream->params[v.streamCh].volR = r;
+    Command c{Command::Volume, voice, 0, false, {}, {}, {}, {}};
+    c.params.volL = l;
+    c.params.volR = r;
+    Post(std::move(c));
 }
 
 void Mixer::SetPitch(int voice, uint16_t pitch) {
-    if (voice < 0 || voice >= kVoices) return;
-    std::lock_guard<std::mutex> lock(m_mutex);
-    Voice& v = m_voice[size_t(voice)];
-    v.pitch = pitch;
-    if (v.stream && !v.stream->started) v.stream->params[v.streamCh].pitch = pitch;
+    Command c{Command::Pitch, voice, 0, false, {}, {}, {}, {}};
+    c.params.pitch = pitch;
+    Post(std::move(c));
 }
 
-// The driver's StopSound: key off at the voice's own release; a voice that is already silent is free now.
-void Mixer::Stop(int voice) {
-    if (voice < 0 || voice >= kVoices) return;
-    std::lock_guard<std::mutex> lock(m_mutex);
-    Voice& v = m_voice[size_t(voice)];
-    KeyOff(v);
-    if (v.level == 0) {
-        v.status = Free;
-        v.oneShot = false;
-    }
-}
+void Mixer::Stop(int voice) { Post({Command::Stop, voice, 0, false, {}, {}, {}, {}}); }
 
-// The driver's StopStream: the stream ends, its voices are keyed off at the fastest release and free now.
-void Mixer::StopStream(int voice) {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    std::shared_ptr<Stream> s = StreamOf(voice);
-    if (!s) return;
-    for (int c = 0; c < s->channels; ++c) {
-        if (s->voice[c] < 0) continue;
-        Voice& v = m_voice[size_t(s->voice[c])];
-        KeyOff(v);
-        v.releaseRate = 0;
-        v.status = Free;
-        v.oneShot = false;
-    }
-    DetachStream(voice);
-}
+void Mixer::StopStream(int voice) { Post({Command::StopStream, voice, 0, false, {}, {}, {}, {}}); }
 
 void Mixer::StopAll() {
     std::lock_guard<std::mutex> lock(m_mutex);
+    ApplyPosted();
     for (Voice& v : m_voice) v = Voice{};
     m_streams.clear();
     m_pcm.clear();
     m_pcmPos = 0;
 }
 
-uint32_t Mixer::ReportCounter() const {
+void Mixer::DropStopped() {
+    std::vector<std::shared_ptr<const void>> ended;  // freed after the lock
     std::lock_guard<std::mutex> lock(m_mutex);
+    ApplyPosted();
+    ended.swap(m_retired);
+    if (m_reader) m_retired.reserve(64);
+    for (Voice& v : m_voice) {
+        if (v.env == Voice::Release) {
+            v.env = Voice::Off;
+            v.level = 0;
+            v.on = false;
+        }
+        if (v.on || !v.sound) continue;
+        ended.push_back(std::move(v.sound));
+        v.ch = nullptr;
+    }
+}
+
+uint32_t Mixer::ReportCounter() const {
+    std::lock_guard<std::mutex> lock(m_postMutex);
     return m_reportCounter;
 }
 
 void Mixer::Report(uint8_t status[kVoices], uint8_t streamReady[kVoices]) const {
-    std::lock_guard<std::mutex> lock(m_mutex);
+    std::lock_guard<std::mutex> lock(m_postMutex);
     std::memcpy(status, m_report, kVoices);
     std::memcpy(streamReady, m_reportReady, kVoices);
 }
 
-int Mixer::VoiceStatus(int voice) const {
+bool Mixer::NewReport(uint32_t& seen, uint8_t status[kVoices], uint8_t streamReady[kVoices], bool known[kVoices]) const {
+    std::lock_guard<std::mutex> lock(m_postMutex);
+    if (m_reportCounter == seen) return false;
+    seen = m_reportCounter;
+    std::memcpy(status, m_report, kVoices);
+    std::memcpy(streamReady, m_reportReady, kVoices);
+    for (int i = 0; i < kVoices; ++i) known[i] = int32_t(m_reportApplied - m_started[i]) >= 0;
+    return true;
+}
+
+int Mixer::VoiceStatus(int voice) {
     if (voice < 0 || voice >= kVoices) return 0;
     std::lock_guard<std::mutex> lock(m_mutex);
+    ApplyPosted();
     return m_voice[size_t(voice)].status;
 }
 
-bool Mixer::VoiceSounding(int voice) const {
+bool Mixer::VoiceSounding(int voice) {
     if (voice < 0 || voice >= kVoices) return false;
     std::lock_guard<std::mutex> lock(m_mutex);
+    ApplyPosted();
     return m_voice[size_t(voice)].level > 0;
 }
 
@@ -377,7 +529,10 @@ void Mixer::Tick() {
             v.oneShot = false;
         }
         v.endFlag = false;
+        if (m_reader && !v.on && v.sound) m_toRead.store(true, std::memory_order_relaxed);  // (FeedStreams takes it)
     }
+    std::lock_guard<std::mutex> lock(m_postMutex);
+    m_reportApplied = m_applyCount;
     for (int i = 0; i < kVoices; ++i) {
         const Voice& v = m_voice[size_t(i)];
         m_report[i] = v.status == Keyed ? uint8_t(Playing) : uint8_t(v.status & 3);
@@ -387,9 +542,79 @@ void Mixer::Tick() {
 }
 
 void Mixer::Feed() {
-    std::vector<std::shared_ptr<Stream>> work;
+    if (!m_reader) return FeedStreams();
+    {
+        std::lock_guard<std::mutex> lock(m_postMutex);
+        if (m_posted.empty() && !m_toRead.load(std::memory_order_relaxed)) return;
+    }
+    if (!m_reader->poll()) return;  // still at the last one: with the next call
+    // (no lane of its own: the system runs it where a core has nothing else to do. It has the world builder's priority,
+    // so a long read has to sleep now and then to let that one run: decodeInPieces, fsw/import/pc/audio.cpp)
+    m_reader->start([](void* p) {
+        auto& m = *static_cast<Mixer*>(p);
+#ifdef __vita__
+        static bool named = false;
+        if (!named) vita::perf::registerThread("read");
+        named = true;
+#endif
+        m.m_toRead.store(false, std::memory_order_relaxed);
+        do m.FeedStreams();
+        while (m.LoadSounds());
+    }, this, ~0u);
+}
+
+// The reader thread: the sounds voices wait for. One at a time, so that the streams are fed in between.
+bool Mixer::LoadSounds() {
+    std::shared_ptr<SoundLoader> loader;
+    std::vector<std::shared_ptr<const void>> retired;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
+        ApplyPosted();
+        retired.swap(m_retired);
+        m_retired.reserve(64);
+        for (const Voice& v : m_voice)
+            if (v.loader) {
+                loader = v.loader;
+                break;
+            }
+        if (!loader) {
+            if (!m_streams.empty()) m_toRead.store(true, std::memory_order_relaxed);
+            return false;
+        }
+    }
+    retired.clear();
+    const std::shared_ptr<const SoundData> sound = loader->Load();
+    std::lock_guard<std::mutex> lock(m_mutex);
+    ApplyPosted();
+    for (Voice& v : m_voice) {
+        if (v.loader != loader) continue;
+        v.loader.reset();
+        if (!sound || v.loadCh >= int(sound->channels.size())) {
+            v.status = Free;
+            continue;
+        }
+        v.sound = sound;
+        v.ch = &sound->channels[size_t(v.loadCh)];
+        v.oneShot = !v.loop;
+        v.releaseRate = v.loadRelease;
+        KeyOn(v);
+    }
+    return true;
+}
+
+void Mixer::FeedStreams() {
+    std::vector<std::shared_ptr<Stream>> work;
+    std::vector<std::shared_ptr<const void>> ended;  // freed after the lock
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        ApplyPosted();
+        // A voice that has gone silent starts again only with a new sound, so the old one goes: decoded music is 10 MB,
+        // and what the voices held at a level's end would lie in the heap through the next one's load.
+        for (Voice& v : m_voice)
+            if (!v.on && v.sound) {
+                ended.push_back(std::move(v.sound));
+                v.ch = nullptr;
+            }
         // a finished stream whose voices have played it out is dropped
         for (size_t i = 0; i < m_streams.size();) {
             const std::shared_ptr<Stream> s = m_streams[i];
@@ -462,6 +687,7 @@ void Mixer::Feed() {
 
 void Mixer::Render(int16_t* out, size_t frames) {
     std::lock_guard<std::mutex> lock(m_mutex);
+    ApplyPosted();
     // Voice by voice over the block: each voice's state only depends on
     // itself, and the integer sums are the same in any order.
     int32_t left[kTickFrames], right[kTickFrames];

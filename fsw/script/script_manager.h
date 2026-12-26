@@ -117,6 +117,11 @@ public:
     void Update(float dt);
     float clock = 0;  // the seconds Update has run (the save points' 30 s repeat)
     CExpression* GetLastExpression() const { return m_last; }
+    // dev only (game/dev_pupil.h): every waiting action's callback and condition
+    void ForEachAction(const std::function<void(uint32_t crc, const CCondition&)>& look) const {
+        for (const auto& a : m_actions)
+            if (a && !a->killed) look(a->crc, a->cond);
+    }
     int ActionCount() const { return int(m_actions.size()); }
     int EnabledCount() const;
     void NotifyExplosion(const scene::Vec3& pos, float radius, int type);
@@ -162,6 +167,7 @@ public:
     int GetAnalogIndex(int axes) const;
     bool GetDigitalIsLocked(int button, int event);
     bool GetAnalogIsLocked(int axes, bool outsideDeadZone);
+    bool KeepsGPSForNothing() const;
     void LockInput(int id, bool locked);
     bool IsLocked(int id) const { return id >= 0 && id < kActCount && m_lock[id]; }
     void LockAll(bool locked);

@@ -19,6 +19,7 @@
 //   at once, so a simulation that fell behind runs its next ticks back to back (Lateness() says by how much).
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <thread>
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -161,6 +162,24 @@ private:
     int m_presents = 0;
 };
 
+// A headset says when it will show the frame it asks for, in even steps of its display period; the moment that the work
+// for the frame can begin varies. The game's motion is drawn for the shown time less the usual head start, so it is as
+// even as the display. Times in seconds of one steady clock.
+class HeadsetClock {
+public:
+    // `shown`: the predicted display time, `now`: when the wait for the frame ended. The frame's time, never after `now`.
+    double frame(double shown, double now) {
+        // the longest head start of late, slowly forgotten; a new one after a pause
+        const double ahead = shown - now;
+        if (!(std::abs(ahead - m_ahead) < 0.1)) m_ahead = ahead;
+        else m_ahead = std::max(ahead, m_ahead + (ahead - m_ahead) * 0.02);
+        return shown - m_ahead;
+    }
+
+private:
+    double m_ahead = 1e9;
+};
+
 class FramePacer
 {
 public:
@@ -196,6 +215,12 @@ public:
     void Wait(int frameRate, bool fSwapPacesFrames = false, unsigned swapGeneration = 0,
               Clock::duration catchUp = Clock::duration::zero())
     {
+        if (Step(frameRate, fSwapPacesFrames, swapGeneration, catchUp)) SleepUntil(m_deadline);
+    }
+    // The same without the wait, for a caller that another clock paces. True: the new deadline is still ahead.
+    bool Step(int frameRate, bool fSwapPacesFrames = false, unsigned swapGeneration = 0,
+              Clock::duration catchUp = Clock::duration::zero())
+    {
         m_lateness = Clock::duration::zero();
         if (m_frameRate != frameRate)
         {
@@ -218,14 +243,14 @@ public:
             if (now - m_deadline < catchUp)
             {
                 m_lateness = now - m_deadline;
-                return;
+                return false;
             }
             m_deadline = now;
             m_waitStreak = 0;
-            return;
+            return false;
         }
         if (fLenient && ++m_waitStreak >= 30) m_fSwapNotPacing = true;
-        SleepUntil(m_deadline);
+        return true;
     }
 
     // Waits until `deadline` the same precise way, outside the frame-rate schedule (a caller's own time grid)

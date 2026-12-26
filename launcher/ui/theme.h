@@ -59,6 +59,7 @@ struct Fonts {
 };
 struct Theme {
     float scale = 1.0f;
+    float touch = 0;  // the least height of a control a finger can hit, in pixels; 0 on a computer
     Fonts font;
 };
 inline Theme& theme() {
@@ -72,7 +73,7 @@ inline Fonts& fonts() { return theme().font; }
 // framebuffer / window ratio (HiDPI): glyphs are rasterised at it and drawn back at 1 / it. `language` (the launcher's,
 // l10n::language()): Japanese and Korean add their text's glyphs from the bundled CJK fonts.
 void loadFonts(float scale, float rasterScale, const std::string& language = "ENG");
-void applyStyle(float scale);
+void applyStyle(float scale);  // (theme().touch too)
 
 // ---------------------------------------------------------------- HUD drawing helpers
 // Corner brackets around a rectangle ("[ ]" at each corner), `len` long.

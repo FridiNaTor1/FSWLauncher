@@ -30,6 +30,7 @@
 #include "game/ai_threat.h"
 #include "game/projectile.h"
 #include "game/target_cursor.h"
+#include "render/thing.h"
 #include "scene/scene_math.h"
 
 class CSoundController;
@@ -148,6 +149,7 @@ public:
     void PointToPoint(const scene::Vec3& destination);
     std::vector<CAIAction*> actions;  // CAIActor +0x20 (NotifyActionAdded / NotifyActionRemoved: the actions whose
                                       // actor this soldier is)
+    render::Thing marks;              // (the port: whose the HUD's marks over him are, render::MarkerScope)
     ~CAISoldier();
     void ScannerSetup();                           // CAIScanner::Setup 0x2a10a8
     void ScannerUpdate(float dt);                  // CAIScanner::Update 0x2a2430
@@ -173,6 +175,8 @@ public:
     void IdleAtEase();                             // the at-ease block of Idle 0x248470
     void IdleAttackers();                          // the attackers block of Idle 0x248470 (0x248dd0..0x248f80)
     void SelfPreservation();                       // 0x249538
+    // The end of an action that locked the reactions (+0x98 bit 17). A scene that has taken the HUD keeps them locked
+    void UnlockReactions();
     // ChooseDuckingPosture 0x24a128: the ducking posture, standing or kneeling (the RPG's own; pinned down under
     // suppression; otherwise over the cover)
     int ChooseDuckingPosture(bool standing) const;
@@ -195,7 +199,8 @@ public:
     bool TakesFireFrom(int sourceSide, scene::Vec3 source, int bulletType, float shortRange) const;
     bool TakesFireFrom(const CAISoldier& shooter, int bulletType, float shortRange) const;
     void QueueTrainingDamageState(int damageState);
-    void QueueDamageState(int damageState, CAISoldier* source = nullptr, int cause = 0);
+    // (scripted: a script's own casualty, also one who is invincible or whom the developer's setting protects)
+    void QueueDamageState(int damageState, CAISoldier* source = nullptr, int cause = 0, bool scripted = false);
     bool ShouldEngage() const;        // 0x24cfd8
     // 0x249bd8 (formation type, edge, priority, the bool, the stop position): the TIdlePosture to stop in
     int ChooseStopPosture(int type, CAICellEdge* edge, int priority, bool b, const scene::Vec3& pos);
@@ -250,6 +255,7 @@ private:
     int pendingDamageState = 0;
     CAISoldier* pendingSource = nullptr;  // +0x1a4
     int pendingCause = 0;
+    bool pendingScripted = false;
 };
 
 class CAITeam {
@@ -290,6 +296,7 @@ public:
     void AddSoldier(CAISoldier& s, bool asLeader);
     CAISoldier* RandomMember(const std::vector<CAISoldier*>& excluded) const;  // 0x2537b8
     bool BoundsWithLeader(const CAISoldier& member) const;
+    bool IsCarrying() const;  // IsCarryingDeep 0x2533a8: the buddy teams' men are the team's
     CAISoldier* ChooseCarrier(bool carrying) const;
     // 0x251dc0. The root keeps the combined list for deep queries.
     int GetSoldierCount(bool withBuddies) const {

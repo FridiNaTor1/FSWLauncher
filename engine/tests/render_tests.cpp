@@ -6,6 +6,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
+#include <map>
+#include <optional>
 #include <vector>
 
 #include "interface/font.h"
@@ -14,6 +17,7 @@
 #include "render/compact_texture.h"
 #include "platform/gxm_texture.h"
 #include "platform/gxm_alpha.h"
+#include "platform/gxm_slim.h"
 #include "platform/gxm_dual.h"
 #include "platform/gxm_stream.h"
 #include "platform/gxm_view.h"
@@ -23,8 +27,14 @@
 #include "render/frame_layout.h"
 #include "render/fs_effects.h"
 #include "render/lightmap_merge.h"
+#include "render/range_allocator.h"
 #include "render/mesh_clip.h"
+#include "render/mesh_cull.h"
+#include "render/mesh_batch.h"
 #include "render/pose_blend.h"
+#include "render/quad_cutout.h"
+#include "render/stereo.h"
+#include "scene/mesh_shading.h"
 #include "import/ps2/gs_state.h"
 #include "reference/fx_cpu.h"
 #include "reference/vif.h"
@@ -189,17 +199,31 @@ static void DrawViewMapping() {
     CHECK(gxm::HalfBloomRows(544, true) == 544);
     CHECK(gxm::HalfBloomRows(204, true) == 204);
     DisplayList borders;
-    borders.addEffect(PcBloomPasses({}));
-    CHECK(!gxm::CoveredTiles(borders, 960, 544, 1));
-    borders.cinematicBorders = true;
-    CHECK(gxm::CoveredTiles(borders, 960, 544, 1));
-    CHECK(!gxm::CoveredTiles(borders, 960, 544, 0));
-    CHECK(!gxm::CoveredTiles(borders, 720, 408, 1));
+    auto clip = [&](size_t copy, bool bloom = true) {
+        return gxm::ClippedWorldEnd(borders, 960, 544, copy, 1, bloom);
+    };
+    const Vertex quad[2]{};
+    auto fill = [&](DisplayList& list) { list.add({}, PrimType::Sprites, quad, 2); };
+    fill(borders);
+    borders.deferWorld(fill);
+    fill(borders);
+    CHECK(!clip(2));
+    borders.cinematicBorders = 1;
+    borders.finishWorld();
+    CHECK(borders.draws().size() == 3 && clip(3, false) == 2);
+    CHECK(!clip(0));
+    CHECK(!gxm::ClippedWorldEnd(borders, 720, 408, 3, 1, false));
     borders.split = true;
-    CHECK(!gxm::CoveredTiles(borders, 960, 544, 1));
-    borders.split = false;
+    CHECK(!clip(3));
+    borders.clear();
+    fill(borders);
+    borders.addEffect(PcBloomPasses({}));
+    fill(borders);
+    CHECK(!clip(3));
+    borders.cinematicBorders = 2;
+    CHECK(clip(3) == 1 && !clip(3, false) && !clip(0));
     borders.addEffect(PcFowPasses({}));
-    CHECK(!gxm::CoveredTiles(borders, 960, 544, 2));
+    CHECK(!clip(4));
     gxm::DrawView cached;
     DrawState s;
     Viewport screen{0, 0, 960, 544};
@@ -568,6 +592,37 @@ static void List() {
     ref.firstIndex += 6;
     runs.addMeshDraw(twoPass, ref);
     CHECK(runs.draws().size() == 4);
+    // Half a triangle at a mesh's end never gets into the list, alone or behind a draw that it goes on from
+    for (uint32_t n = 0; n < 9; ++n) {
+        const uint32_t whole = n - n % 3;
+        MeshDrawRef cut = ref;
+        cut.firstIndex = 0, cut.indexCount = n;
+        DisplayList alone, behind;
+        alone.addMeshUniforms(u), behind.addMeshUniforms(u);
+        alone.addMeshDraw({}, cut);
+        alone.addMesh({}, cut, u);
+        CHECK(alone.draws().size() == (whole ? 2 : 0));
+        for (const Draw& d : alone.draws()) CHECK(d.mesh.indexCount == whole);
+        cut.indexCount = 9;
+        behind.addMeshDraw({}, cut);
+        cut.firstIndex = 9, cut.indexCount = n;
+        behind.addMeshDraw({}, cut);
+        CHECK(behind.draws().size() == 1 && behind.draws()[0].mesh.indexCount == 9 + whole);
+    }
+    // Objects with meshes of their own keep their draws, also beside each other in the same buffers
+    const MeshPart parts[] = {{7, 8, 0, 6}, {9, 8, 0, 6}, {7, 8, 6, 6}};
+    MeshDrawRef own;
+    own.geometry = 7, own.colours = 8, own.indexCount = 12, own.objects = 2;
+    own.parts = runs.addMeshParts({parts, 2});
+    CHECK(own.parts == 1);
+    runs.addMeshDraw({}, own);
+    own.parts = runs.addMeshParts({parts + 1, 2});
+    CHECK(own.parts == 3 && runs.meshParts().size() == 4 && runs.meshParts()[3].firstIndex == 6);
+    own.firstIndex = 12;
+    runs.addMeshDraw({}, own);
+    CHECK(runs.draws().size() == 6 && runs.draws()[4].mesh.parts == 1 && runs.draws()[5].mesh.parts == 3);
+    runs.clear();
+    CHECK(runs.meshParts().empty());
     {
         // extendMeshDraw: the same whole mesh for consecutive uniform rows joins one draw of the repeated copies
         DisplayList rep;
@@ -580,9 +635,13 @@ static void List() {
         blended.alphaTest = CompareOp::Greater;
         one.uniform = rep.addMeshUniforms(u);
         CHECK(!rep.extendMeshDraw(blended, one, 17, 18, 4));  // nothing before it
+        CHECK(!rep.joinsLast(blended, one, 0, 0, 4));
         rep.addMeshDraw(blended, one);
         for (int k = 0; k < 4; ++k) {
             one.uniform = rep.addMeshUniforms(u);
+            // asked before the copies exist, then with them: the first joins the single mesh, the others the run
+            CHECK(rep.joinsLast(blended, one, k ? 17 : 0, k ? 18 : 0, 4) == (k < 3));
+            CHECK(!rep.extendMeshDraw(blended, one, 0, 0, 4));  // no copies, no joined draw
             if (!rep.extendMeshDraw(blended, one, 17, 18, 4)) rep.addMeshDraw(blended, one);
         }
         CHECK(rep.draws().size() == 2);
@@ -618,12 +677,12 @@ static void List() {
     MeshUniforms oldPose{}, newPose{}, out[2]{};
     oldPose.modelView[3][0] = 10;
     newPose.modelView[3][0] = 14;
-    const PoseId pose{&list, 2, 3, 4, 1};
+    const PoseId pose{5, 2, 3, 4, 1};
     old.addBones(bones, 1);
     old.addMeshUniforms(oldPose, pose);
     now.addBones(bones + 1, 1);
     now.addMeshUniforms(newPose, pose);
-    now.addMeshUniforms(newPose, {&list, 4, 3, 4, 1});
+    now.addMeshUniforms(newPose, {5, 4, 3, 4, 1});
     float palette[16]{};
     now.writePose(out, palette, &old, 0.25f);
     CHECK(out[0].modelView[3][0] == 11 && palette[0] == 1.25f && out[1].modelView[3][0] == 14);
@@ -662,6 +721,13 @@ static void List() {
     Vertex quad[4]{};
     const uint16_t quadIndices[] = {0, 1, 2, 2, 1, 3, 0};
     stencil.stencil = StencilMode::Increment;
+    DisplayList joined;
+    CHECK(!joined.extendIndexed(quad, quadIndices));
+    joined.addIndexed(stencil, quad, 4, quadIndices, 6);
+    CHECK(!joined.extendIndexed(quad, quadIndices));
+    CHECK(joined.extendIndexed(quad, std::span(quadIndices).first(6)));
+    CHECK(joined.vertices().size() == 8 && joined.indices().size() == 12 && joined.draws().size() == 1);
+    for (unsigned i = 0; i < 6; ++i) CHECK(joined.indices()[6 + i] == quadIndices[i] + 4);
     passes.addIndexed(stencil, quad, 4, quadIndices, 7);
     stencil.stencil = StencilMode::Decrement;
     passes.repeat(stencil);
@@ -706,6 +772,12 @@ static void List() {
         c.encode(round);
         CHECK(c.stride == 2 && ExpandCompact(c, 2, 2, 2) == std::vector<uint32_t>({0x80f8f8f8, 8, 0x00000800, 0x80081018, 8}));
         CHECK(ExpandCompact(direct, 1, 1, 1).empty());
+        CHECK(CompactTexels(c, 2, 2, 2) == 5 && CompactTexels(c, 2, 2, 1) == 4 && CompactTexels(direct, 1, 1, 1) == 0);
+        std::vector<uint32_t> direct4(6, 77);  // into the caller's memory, nothing past the end
+        ExpandCompact(c, 2, 2, 2, direct4.data());
+        CHECK(direct4 == std::vector<uint32_t>({0x80f8f8f8, 8, 0x00000800, 0x80081018, 8, 77}));
+        c.bytes.resize(6);
+        CHECK(CompactTexels(c, 2, 2, 2) == 0 && ExpandCompact(c, 2, 2, 2).empty());
     }
     {
         // Stress linear probing and wraparound with 256 distinct colours
@@ -814,7 +886,15 @@ static void List() {
     pending.finishImport();
     pending.prepareUploads(true);
     CHECK(pending.get(pendingId)->compact && pending.get(pendingId)->levels[0].empty());
-    CHECK(surface.pack(*pending.get(pendingId)) && surface.bytes == expectedBytes);
+    // Another level may finish before first use. Even a change of
+    // mip packing policy must preserve the only copy of both levels.
+    const auto pendingData = pending.get(pendingId)->compact;
+    for (bool allow : {true, false}) {
+        pending.finishImport();
+        pending.prepareUploads(allow);
+        CHECK(pending.get(pendingId)->compact == pendingData);
+        CHECK(surface.pack(*pending.get(pendingId)) && surface.bytes == expectedBytes);
+    }
 
 
     TextureStore store;
@@ -1435,13 +1515,224 @@ static void CutoutAlpha() {
     }
 }
 
+// tone.fp in half precision against the display ramp's table.
+static void ToneProgram() {
+    auto half = [](double v) {
+        int e;
+        const double m = std::frexp(v, &e);
+        return std::ldexp(std::nearbyint(m * 2048), e - 11);
+    };
+    int different = 0;
+    std::array<float, 8> k;
+    for (int brightness = 50; brightness <= 130; ++brightness) {
+        CHECK(gxm::ToneParams(brightness, k));
+        double f[8];
+        for (int i = 0; i < 8; ++i) f[i] = half(k[i]);
+        for (int c = 0; c < 256; ++c) {
+            const double s = half(c / 255.), x = half(s * f[0] + f[1]), y = half(x * x), q = half(s * f[2] + f[3]);
+            const double r = half(half(half(y * f[4] + f[5]) * y + f[6]) * y + q);
+            const int got = int(std::min(std::max(r, 0.), 1.) * 255 + .5);
+            const int want = PcGammaChannel(uint8_t(std::min(c * brightness * .01 + .5, 255.)));
+            CHECK(std::abs(got - want) <= (brightness == 100 ? 1 : 2));
+            different += brightness == 100 && got != want;
+        }
+    }
+    std::printf("tone program: %d of 256 inputs one level beside the table\n", different);
+    CHECK(different <= 90);
+    CHECK(!gxm::ToneParams(131, k));
+}
+
+// The pixel programs of gxm_slim.h run here on their folded constants,
+// against fast.fp.in's formulas (its exact alpha where a test reads it).
+static void SlimPrograms() {
+    using Colour = std::array<float, 4>;
+    auto clamp01 = [](float v) { return std::min(std::max(v, 0.f), 1.f); };
+    auto reference = [&](const DrawState& s, const Colour& t, const Colour& c, float fog, gxm::SlimScale k) {
+        Colour o;
+        for (int i = 0; i < 3; ++i) {
+            o[i] = clamp01(t[i] * c[i] * k.rgb + (s.fog ? 0 : -.499f / 255));
+            if (s.fog) o[i] = s.fogColour[i] / 256.f * (1 - fog) + o[i] * (255.f / 256) * fog - .499f / 255;
+            o[i] = clamp01(o[i]);
+        }
+        const float x = t[3] * c[3] * k.alpha - .499f / 128;
+        o[3] = x >= 254.3f / 128 ? 1 : clamp01(std::min(x, 254.f / 255));
+        return o;
+    };
+    // slim.fp.in; false: the pixel is dropped
+    auto slim = [&](const std::array<float, 20>& f, bool fogged, gxm::SlimAlpha kind, const Colour& t, const Colour& c,
+                    float fog, Colour& out) {
+        Colour p, o;
+        for (int i = 0; i < 4; ++i) p[i] = t[i] * c[i];
+        if (kind == gxm::SlimAlpha::Discard && p[3] < f[15]) return false;
+        for (int i = 0; i < 4; ++i) o[i] = std::min(p[i], f[i]);
+        if (fogged) {
+            Colour r;
+            for (int i = 0; i < 4; ++i) r[i] = fog * f[4 + i] + f[8 + i];
+            for (int i = 0; i < 3; ++i) out[i] = o[i] * r[3] + r[i];
+            out[3] = o[3] * f[16];
+        } else
+            for (int i = 0; i < 4; ++i) out[i] = o[i] * f[4 + i] + f[8 + i];
+        for (int i = 0; i < 4; ++i) {
+            const bool below = p[i] - f[12 + i] < 0;
+            if (kind == gxm::SlimAlpha::Marker && !below) out[i] = 1;
+            if (kind == gxm::SlimAlpha::Zero && below) out[i] = 0;
+            out[i] = clamp01(out[i]);
+        }
+        return true;
+    };
+    DrawState s;
+    s.fogColour[0] = 200, s.fogColour[1] = 97, s.fogColour[2] = 13;
+    s.blend = {true, BlendFactor::SrcAlpha, BlendFactor::OneMinusSrcAlpha};
+    unsigned random = 1;
+    auto next = [&] { return (random = random * 1664525 + 1013904223) >> 24; };
+    const gxm::SlimScale scales[] = {{255, 255}, {255, 128}, {248, 128}};
+    float worst = 0, worstAlpha = 0;
+    for (const auto& k : scales) {
+        for (int round = 0; round < 40000; ++round) {
+            s.fog = round & 1;
+            s.alphaTest = round & 2 ? CompareOp::Greater : CompareOp::GreaterOrEqual;
+            s.alphaRef = round & 4 ? 4 : round & 8 ? 99 : 0;
+            Colour t, c;
+            for (int i = 0; i < 4; ++i) t[i] = next() / 255.f, c[i] = next() / 255.f;
+            if (round % 7 == 0) t[3] = c[3] = 1;
+            const float fog = next() / 255.f;
+            const float alpha = t[3] * c[3] * k.alpha * 128;  // GS units, before the floor
+            const auto want = reference(s, t, c, fog, k);
+            for (auto kind : {gxm::SlimAlpha::Plain, gxm::SlimAlpha::Marker, gxm::SlimAlpha::Zero, gxm::SlimAlpha::Discard}) {
+                if (kind == gxm::SlimAlpha::Plain && alpha >= 254.2f) continue;  // the renderer takes Marker
+                if (kind >= gxm::SlimAlpha::Zero && alpha >= 254.2f) continue;
+                if (std::fabs(alpha - 254.8f) < .3f) continue;
+                Colour got{};
+                const bool drawn = slim(gxm::SlimParams(s, kind, k), s.fog, kind, t, c, fog, got);
+                if (kind >= gxm::SlimAlpha::Zero) {
+                    // the byte in half steps, as cutout.fp
+                    const float edge = s.alphaRef + (s.alphaTest == CompareOp::Greater ? .5f : -.5f);
+                    if (std::fabs(alpha - edge) < .001f) continue;
+                    const bool passes = alpha >= edge;
+                    CHECK(kind == gxm::SlimAlpha::Discard ? drawn == passes : (got[3] > 0) == (passes && alpha > 0));
+                    if (!passes) continue;
+                }
+                for (int i = 0; i < 3; ++i) worst = std::max(worst, std::fabs(got[i] - want[i]));
+                worstAlpha = std::max(worstAlpha, std::fabs(got[3] - want[3]));
+            }
+        }
+    }
+    CHECK(worst < 1.01f / 255);
+    CHECK(worstAlpha < .6f / 128);
+
+    // layer.vp and its pixel programs: linear in the vertex, exact alpha test.
+    worst = worstAlpha = 0;
+    for (const auto& k : scales) {
+        for (int round = 0; round < 40000; ++round) {
+            s.fog = round & 1;
+            s.alphaTest = round & 2 ? CompareOp::Greater : CompareOp::GreaterOrEqual;
+            s.alphaRef = round & 4 ? 4 : round & 8 ? 99 : 0;
+            const bool textured = round % 5 != 0;
+            const float factor = round % 3 ? 1 : .37f;
+            const float topAlpha = k.alpha > 1.5f ? 128.f / 255 : 1;  // no texel above 128
+            Colour t, c;
+            for (int i = 0; i < 4; ++i) t[i] = next() / 255.f * (i == 3 ? topAlpha : 1), c[i] = (next() & 127) / 255.f;
+            const float fog = next() / 255.f;
+            for (auto kind : {gxm::SlimAlpha::Plain, gxm::SlimAlpha::Zero}) {
+                if (!textured && kind == gxm::SlimAlpha::Zero) continue;
+                const auto fold = gxm::LayerParams(s, textured, kind, textured ? k : gxm::SlimScale(128, 128), factor);
+                const auto& f = fold.vertex;
+                Colour mul, add, got{};
+                for (int i = 0; i < 4; ++i) mul[i] = c[i] * f[i];
+                for (int i = 0; i < 3; ++i) mul[i] *= fog * f[7] + f[11];
+                for (int i = 0; i < 3; ++i) add[i] = f[4 + i] * (1 - fog) + f[8];
+                add[3] = f[9];
+                if (!textured) {
+                    CHECK(f[10] == 1);
+                    const float a = mul[3] >= 254.5f / 128 ? 1 : std::min(mul[3], 254.f / 255);
+                    for (int i = 0; i < 3; ++i) got[i] = clamp01(add[i] + mul[i]);
+                    got[3] = a;
+                } else {
+                    CHECK(f[10] == 0);
+                    for (int i = 0; i < 4; ++i) got[i] = t[i] * mul[i] + add[i];
+                    if (kind == gxm::SlimAlpha::Zero) {
+                        // Exactly on the edge passes; the margin below it stays under the next product.
+                        const float a = t[3] * c[3] * k.alpha * 128, edge = s.alphaRef + (s.alphaTest == CompareOp::Greater);
+                        const float margin = std::max(.0040f, .0016f * edge);
+                        if (a >= edge) CHECK(got[3] >= fold.test[3]);
+                        if (a < edge - margin) CHECK(got[3] < fold.test[3]);
+                        if (got[3] < fold.test[3]) continue;
+                    }
+                    for (auto& v : got) v = clamp01(v);
+                }
+                auto want = reference(s, textured ? t : Colour{1, 1, 1, 1}, c, fog, textured ? k : gxm::SlimScale(128, 128));
+                if (!textured) want[3] = std::min(c[3] * 255 / 128, 254.f / 255);
+                for (int i = 0; i < 3; ++i) worst = std::max(worst, std::fabs(got[i] - want[i] * factor));
+                worstAlpha = std::max(worstAlpha, std::fabs(got[3] - want[3]));
+            }
+        }
+    }
+    CHECK(worst < 1.01f / 255);
+    CHECK(worstAlpha < .6f / 128);
+
+    // Which draws take which program.
+    const auto plan = PlanAlphaTest(CompareOp::Greater, AlphaFail::Keep, false, true);
+    s.alphaTest = CompareOp::Greater;
+    s.alphaRef = 4;
+    CHECK(gxm::SlimKind(s, plan, true, 128) == gxm::SlimAlpha::Zero);
+    CHECK(gxm::SlimKind(s, plan, false, 128) == gxm::SlimAlpha::Plain);
+    CHECK(gxm::SlimKind(s, plan, false, 255) == gxm::SlimAlpha::Marker);
+    CHECK(gxm::SlimKind(s, plan, true, 255) == gxm::SlimAlpha::Not);
+    auto other = s;
+    other.depthWrite = true;
+    CHECK(gxm::SlimKind(other, plan, true, 128) == gxm::SlimAlpha::Discard);
+    other = s;
+    other.stencil = StencilMode::Increment;
+    CHECK(gxm::SlimKind(other, plan, true, 128) == gxm::SlimAlpha::Discard);
+    other = s;
+    other.blend.dst = BlendFactor::Zero;
+    CHECK(gxm::SlimKind(other, plan, true, 128) == gxm::SlimAlpha::Discard);
+    other.blend = {true, BlendFactor::SrcAlpha, BlendFactor::One, BlendOp::ReverseSubtract};
+    CHECK(gxm::SlimKind(other, plan, true, 128) == gxm::SlimAlpha::Zero);
+    other.blend.op = BlendOp::Subtract;
+    CHECK(gxm::SlimKind(other, plan, true, 128) == gxm::SlimAlpha::Discard);
+    other = s;
+    other.alphaTest = CompareOp::Equal;
+    CHECK(gxm::SlimKind(other, plan, true, 128) == gxm::SlimAlpha::Not);
+    CHECK(gxm::SlimKind(s, PlanAlphaTest(CompareOp::Greater, AlphaFail::ColourOnly, true, true), true, 128) == gxm::SlimAlpha::Not);
+
+    CHECK(gxm::TopLevelOnly(s));
+    other = s;
+    other.lod.mipmap = true;
+    other.lod.maxLevel = 0;
+    CHECK(gxm::TopLevelOnly(other));
+    other.lod.maxLevel = 3;
+    CHECK(!gxm::TopLevelOnly(other));
+    other = s;
+    other.lod.gradients = true;
+    CHECK(!gxm::TopLevelOnly(other));
+    other = s;
+    other.sampler.wrapV = Wrap::RegionClamp;
+    CHECK(!gxm::TopLevelOnly(other));
+    CHECK(gxm::Replaces({true, BlendFactor::One, BlendFactor::Zero}) && !gxm::Replaces({}));
+    CHECK(!gxm::Replaces({true, BlendFactor::One, BlendFactor::One}));
+    CHECK(gxm::DimMaterial(std::nextafter(1.f, 2.f)) && gxm::DimMaterial(0) && !gxm::DimMaterial(1.01f) && !gxm::DimMaterial(-1.f));
+
+    Vertex v[3];
+    auto range = gxm::ListRange(v);
+    CHECK(range.known && range.unitQ && !range.bright && range.low == 128 && range.high == 128);
+    v[1].g = 129;
+    v[2].a = 7;
+    range = gxm::ListRange(v);
+    CHECK(range.bright && range.low == 7 && range.high == 128);
+    v[1].q = .5f;
+    CHECK(!gxm::ListRange(v).unitQ && !gxm::ListRange().known);
+}
+
 static void MeshAlphaBounds() {
     uint8_t stream[] = {0, 0, 0, 128, 0, 0, 0, 71, 0, 0, 0, 255};
-    CHECK(gxm::MinVertexAlpha(stream) == 71);
-    CHECK(gxm::MinVertexAlpha({}) == 0);
-    CHECK(gxm::MinVertexAlpha(std::span(stream).first(11)) == 0);
+    CHECK(gxm::VertexColourRange(stream).low[3] == 71 && gxm::VertexColourRange(stream).high[3] == 255);
+    CHECK(gxm::VertexColourRange({}).low[3] == 0 && gxm::VertexColourRange({}).high[0] == 255);
+    CHECK(gxm::VertexColourRange(std::span(stream).first(11)).low[3] == 0);
     stream[11] = 0;
-    CHECK(gxm::MinVertexAlpha(stream) == 0);
+    stream[4] = 9;
+    const auto range = gxm::VertexColourRange(stream);
+    CHECK(range.low[3] == 0 && range.high[3] == 128 && range.low[0] == 0 && range.high[0] == 9 && range.high[1] == 0);
 
     MeshUniforms u[2]{};
     DisplayList::MeshBinding rows[2];
@@ -1705,6 +1996,50 @@ static void SimpleDual() {
     CHECK(!gxm::SimpleDual(b));
 }
 
+// Places in the device's shared mesh buffers
+static void Ranges() {
+    RangeAllocator none, a(100);
+    CHECK(none.take(1) == RangeAllocator::kNone && a.empty() && a.size() == 100);
+    CHECK(a.take(0) == RangeAllocator::kNone && a.take(101) == RangeAllocator::kNone);
+    CHECK(a.take(10) == 0 && a.take(20) == 10 && a.take(30) == 30 && a.take(40) == 60 && a.take(1) == RangeAllocator::kNone);
+    // What is given back joins the gap before it, the one after it, or both
+    a.give(10, 20);
+    CHECK(a.take(21) == RangeAllocator::kNone && a.take(5) == 10);
+    a.give(60, 40);
+    a.give(30, 30);
+    CHECK(a.take(86) == RangeAllocator::kNone && a.take(85) == 15 && a.take(1) == RangeAllocator::kNone);
+    a.give(0, 10), a.give(15, 85);
+    CHECK(!a.empty());
+    a.give(10, 5);
+    CHECK(a.empty() && a.take(100) == 0);
+    // Against a plain map of every element
+    RangeAllocator b(500);
+    std::vector<int> owner(500);
+    std::map<int, std::pair<uint32_t, uint32_t>> held;
+    uint32_t seed = 1;
+    auto random = [&](uint32_t n) { return (seed = seed * 1664525 + 1013904223) / 65536 % n; };
+    for (int id = 1; id < 4000; ++id) {
+        if (!held.empty() && random(5) < 2) {
+            auto it = std::next(held.begin(), random(uint32_t(held.size())));
+            const auto [first, count] = it->second;
+            CHECK(std::all_of(owner.begin() + first, owner.begin() + first + count, [&](int o) { return o == it->first; }));
+            std::fill_n(owner.begin() + first, count, 0);
+            b.give(first, count);
+            held.erase(it);
+            continue;
+        }
+        const uint32_t count = 1 + random(40);
+        const auto fits = std::search_n(owner.begin(), owner.end(), int(count), 0);
+        const uint32_t first = b.take(count);
+        CHECK(first == (fits == owner.end() ? RangeAllocator::kNone : uint32_t(fits - owner.begin())));
+        if (first == RangeAllocator::kNone) continue;
+        std::fill_n(owner.begin() + first, count, id);
+        held[id] = {first, count};
+    }
+    for (const auto& [id, range] : held) b.give(range.first, range.second);
+    CHECK(b.empty());
+}
+
 static void LightmapMerge() {
     MeshUniforms u[3]{};
     for (int i = 0; i < 3; ++i) u[i].mode[0] = kMeshLightmap, u[i].mode[1] = i;
@@ -1763,6 +2098,8 @@ static void LightmapMerge() {
         return !LightmapPasses(e, 3, v, 3);
     };
     CHECK(broken([](Draw* e, MeshUniforms*) { e[1].mesh.firstIndex = 0; }));
+    CHECK(broken([](Draw* e, MeshUniforms*) { e[0].mesh.parts = e[1].mesh.parts = 1, e[2].mesh.parts = 3; }));
+    CHECK(!broken([](Draw* e, MeshUniforms*) { e[0].mesh.parts = e[1].mesh.parts = e[2].mesh.parts = 1; }));
     CHECK(broken([](Draw*, MeshUniforms* v) { v[2].mode[1] = 1; }));
     CHECK(broken([](Draw* e, MeshUniforms*) { e[0].state.fog = true; }));
     CHECK(broken([](Draw* e, MeshUniforms*) { e[2].state.texture = 8; }));
@@ -1843,7 +2180,7 @@ static void HighRefresh() {
     auto viewAt = [](float x, float yaw, float (&out)[4][4]) {
         const float c = std::cos(yaw), s = std::sin(yaw);
         const float world[4][4] = {{c, 0, -s, 0}, {0, 1, 0, 0}, {s, 0, c, 0}, {x, 1.5f, -4, 1}};
-        pb::M4 w, inv;
+        pb::M4 w, inv{};
         pb::Load(w, world);
         pb::Invert(inv, w);
         for (int r = 0; r < 4; ++r)
@@ -1876,28 +2213,30 @@ static void HighRefresh() {
                 if (std::fabs(a[r][k] - b[r][k]) > eps) return false;
         return true;
     };
-    int scene = 0;
-    auto build = [&](DisplayList& list, const float (&view)[4][4], uint32_t cuts, const float (&objectWorld)[4][4]) {
-        const uint16_t camera = list.useCamera(&scene, view, proj, cuts);
-        CHECK(camera == 1 && list.useCamera(&scene, view, proj, cuts) == 1);
-        MeshUniforms u{};
-        modelView(objectWorld, view, u.modelView);
-        std::memcpy(u.proj, proj, sizeof proj);
-        list.addMeshUniforms(u, {&scene, 7, 0, 3, 0, camera, true});    // matched by its node
-        list.addMeshUniforms(u, {&scene, 8, 0, 3, 0, camera, false});   // a dynamic submission: never matched
-        list.addMeshUniforms(u, {&scene, 9, 0, 3, 0, 0, true});         // no camera: matched as before
-        // a world point projected on the CPU as the scene's immediate draws do
-        const VertexCameraScope scope(list, camera);
-        Vertex v{};
-        const float p[3] = {objectWorld[3][0], objectWorld[3][1], objectWorld[3][2]};
+    // a world point projected on the CPU as the scene's immediate draws do
+    auto point = [&](float x, float y, float z, const float (&view)[4][4]) {
         float vv[3], clip[4];
-        for (int k = 0; k < 3; ++k) vv[k] = view[3][k] + view[0][k] * p[0] + view[1][k] * p[1] + view[2][k] * p[2];
+        for (int k = 0; k < 3; ++k) vv[k] = view[3][k] + view[0][k] * x + view[1][k] * y + view[2][k] * z;
         for (int k = 0; k < 4; ++k) clip[k] = proj[3][k] + proj[0][k] * vv[0] + proj[1][k] * vv[1] + proj[2][k] * vv[2];
+        Vertex v{};
         v.x = clip[0] - (2048.0f - kFrameWidth / 2) * clip[3];
         v.y = clip[1] - (2048.0f - kFrameHeight / 2) * clip[3];
         v.z = clip[2] / 16777216.0f;
         v.w = clip[3];
-        list.add({}, PrimType::Triangles, std::vector<Vertex>(3, v).data(), 3);
+        return v;
+    };
+    const Thing scene;
+    auto build = [&](DisplayList& list, const float (&view)[4][4], uint32_t cuts, const float (&objectWorld)[4][4]) {
+        const uint16_t camera = list.useCamera(scene, view, proj, cuts);
+        CHECK(camera == 1 && list.useCamera(scene, view, proj, cuts) == 1);
+        MeshUniforms u{};
+        modelView(objectWorld, view, u.modelView);
+        std::memcpy(u.proj, proj, sizeof proj);
+        list.addMeshUniforms(u, {scene, 7, 0, 3, 0, camera, true});    // matched by its node
+        list.addMeshUniforms(u, {scene, 8, 0, 3, 0, camera, false});   // a dynamic submission: never matched
+        list.addMeshUniforms(u, {scene, 9, 0, 3, 0, 0, true});         // no camera: matched as before
+        const VertexCameraScope scope(list, camera);
+        list.add({}, PrimType::Triangles, std::vector<Vertex>(3, point(objectWorld[3][0], objectWorld[3][1], objectWorld[3][2], view)).data(), 3);
     };
     DisplayList old, now;
     build(old, v0, 5, world);
@@ -1940,13 +2279,81 @@ static void HighRefresh() {
     CHECK(!std::memcmp(out[0].modelView, now.meshUniforms()[0].modelView, sizeof out[0].modelView));
     CHECK(!std::memcmp(verts.data(), now.vertices().data(), verts.size() * sizeof(Vertex)));
 
+    // Late eye poses use the same scene for both eyes, even without a previous list.
+    // The right eye sees a fixed point to its left. Asymmetric tangents shift the optical centre.
+    {
+        namespace xr = fsw::stereo;
+        xr::anchor.scene = scene;
+        auto ref = xr::basis({0,0,1}, {});
+        float x[2]{},wrist[2]{};
+        DisplayList ui;
+        ui.useCamera(scene,v1,proj,0);
+        ui.setVertexCamera(xr::worldCamera);
+        Vertex face[]={{0,0,.4f},{.1f,0,.4f},{0,.1f,.4f}};
+        ui.add({},PrimType::Triangles,face,3);
+        for (int i = 0; i < 2; ++i) {
+            fsw::scene::Mat4 pose;
+            pose.m[3][0] = i ? .032f : -.032f;
+            xr::Eye eye{xr::eyeView(pose, ref), -.8f, 1.2f, 1, -1};
+            xr::current = &eye;
+            auto layout=ComputeFrameLayout(1832,1920);
+            CHECK(layout.rectW==1832 && layout.rectH==1920);
+            double depth[4][4]{};
+            depth[2][2]=8192.-16760831.*.2/(160.-.2);
+            depth[3][2]=16760831.*160.*.2/(160.-.2);
+            xr::project(depth,eye,640,448);
+            CHECK(std::abs(depth[3][2]/(16769023.-depth[2][2])-.04)<1e-6);
+            CHECK(std::abs(depth[3][2]/(8192.-depth[2][2])-160)<1e-4);
+            auto projected=ui.vertices();
+            ui.writePose(nullptr,nullptr,nullptr,1,projected.data());
+            CHECK(std::abs(projected[0].w-.4f)<1e-5f);
+            wrist[i]=projected[0].x/projected[0].w;
+            CHECK(projected[2].y<projected[0].y);
+            for (float alpha : {1.f, .5f}) {
+                now.writePose(out, bones, alpha == 1 ? nullptr : &old, alpha, verts.data());
+                CHECK(std::abs(out[0].proj[2][0] - 1983.5f) < .001f);
+                CHECK(std::abs(out[0].modelView[3][2] - 8) < .001f);
+                CHECK(near(out[0].modelView, out[1].modelView, .001f));
+                CHECK(std::abs(verts[0].w - 8) < .001f);
+                x[i] = verts[0].x / verts[0].w;
+            }
+        }
+        // A tag over a man who walks stands over him between two ticks as well. The depth test takes it for near (reach).
+        {
+            const xr::Eye eye{xr::eyeView({}, ref), -1, 1, 1, -1};
+            xr::current = &eye;
+            DisplayList ticks[2];
+            for (int i = 0; i < 2; ++i) {
+                DisplayList& list = ticks[i];
+                const float z = i ? 10.f : 8.f;
+                list.useCamera(scene, v1, proj, 0);
+                list.setVertexCamera(xr::worldCamera);
+                const Vertex close[] = {{0, 0, 1}, {.1f, 0, 1}, {0, .1f, 1}}, tag[] = {{0, 0, z}, {.1f, 0, z}, {0, .1f, z}};
+                list.add({}, PrimType::Triangles, close, 3);
+                DrawState state;
+                state.reach = 1;
+                const MarkerScope over(list, 0, 0, z, scene);
+                list.add(state, PrimType::Triangles, tag, 3);
+            }
+            for (float f : {.25f, 1.f}) {
+                auto seen = ticks[1].vertices();
+                ticks[1].writePose(nullptr, nullptr, &ticks[0], f, seen.data());
+                CHECK(std::abs(seen[0].w - 1) < 1e-5f && std::abs(seen[3].w - (8 + 2 * f)) < 1e-4f);
+                CHECK(std::abs(seen[3].z / seen[3].w - seen[0].z / seen[0].w) < 1e-5f);
+            }
+        }
+        CHECK(std::abs(x[0] - x[1] - .064f * 320 / 8) < .001f);
+        CHECK(std::abs(wrist[0]-wrist[1]-.064f*320/.4f)<.001f);
+        xr::current = nullptr;
+        xr::anchor = {};
+    }
     // The skin palette is bind * joint world. The point (1,0,0)
     // must follow the joint's translation while its axes turn by 90 degrees.
     {
         const float bind[1][16] = {{1,0,0,0, 0,1,0,0, 0,0,1,0, -1,0,0,1}};
         const float before[1][16] = {{1,0,0,0, 0,1,0,0, 0,0,1,0, 9,0,0,1}};
         const float after[1][16] = {{0,0,-1,0, 0,1,0,0, 1,0,0,0, 11,0,1,1}};
-        const PoseId id{&scene, 1, 0, 3, 1};
+        const PoseId id{scene, 1, 0, 3, 1};
         DisplayList a, b;
         a.addBones(before, 1, bind);
         b.addBones(after, 1, bind);
@@ -1975,8 +2382,8 @@ static void HighRefresh() {
         moved[3][0] += 1;
         build(a, v0, 5, world);
         build(b, v1, 5, moved);
-        a.recordParticle(0, 3, 7, 8, .2f);
-        b.recordParticle(0, 3, 7, 8, .3f);
+        a.recordParticle(0, 3, 7, 8);
+        b.recordParticle(0, 3, 7, 8);
         auto vb = b.vertices();
         b.writePose(out, bones, &a, t, vb.data());
         moved[3][0] = world[3][0] + t;
@@ -1987,9 +2394,284 @@ static void HighRefresh() {
         CHECK(std::abs(vb[0].x - x) < .01f && std::abs(vb[0].w - attachment[3][2]) < 1e-4f);
         a.clear();
         build(a, v0, 5, world);
-        a.recordParticle(0, 3, 7, 7, .2f);
+        a.recordParticle(0, 3, 7, 7);
         b.writePose(out, bones, &a, t, vb.data());
         CHECK(std::abs(vb[0].x - x) > 1);
+    }
+
+    // A thing's number goes with it to another place in memory. A copy is another thing.
+    {
+        std::vector<Thing> things(3);
+        const std::vector<uint32_t> numbers(things.begin(), things.end());
+        things.reserve(things.capacity() + 1);
+        CHECK(std::ranges::equal(things, numbers) && numbers[0] && numbers[0] != numbers[1] && numbers[1] != numbers[2]);
+        const Thing copy = things[0];
+        CHECK(copy != numbers[0] && things[0] == numbers[0]);
+        things[1] = things[0];
+        CHECK(std::ranges::count(numbers, uint32_t(things[1])) == 0);
+        things.erase(things.begin());
+        CHECK(things[1] == numbers[2]);
+        things[1].renew();
+        CHECK(things[1] != numbers[2] && things[1]);
+    }
+    // Several things of one node: each known by its number goes its own way, whatever their order. One that has a new
+    // number, or none, is held in the world.
+    {
+        const uint32_t one = newThing(), two = newThing();
+        CHECK(one && two && one != two);
+        DisplayList a, b;
+        auto place = [&](DisplayList& list, const float (&view)[4][4], float x, uint32_t which) {
+            float at[4][4];
+            std::memcpy(at, world, sizeof world);
+            at[3][0] = x;
+            MeshUniforms u{};
+            modelView(at, view, u.modelView);
+            std::memcpy(u.proj, proj, sizeof proj);
+            list.addMeshUniforms(u, {scene, 7, 0, 3, 0, list.useCamera(scene, view, proj, 5), false, which});
+        };
+        place(a, v0, 1, one), place(a, v0, 3, two), place(a, v0, 5, 0);
+        place(b, v1, 3.5f, two), place(b, v1, 1.5f, one), place(b, v1, 5.5f, 0), place(b, v1, 1.5f, newThing());
+        MeshUniforms seen[4]{};
+        for (float f : {t, 1.f}) {
+            float middle[4][4];
+            std::memcpy(middle, vt, sizeof vt);
+            const auto& view = f < 1 ? middle : v1;
+            b.writePose(seen, bones, &a, f);
+            const float x[] = {3 + .5f * f, 1 + .5f * f, 5.5f, 1.5f};
+            for (int i = 0; i < 4; ++i) {
+                float at[4][4], want[4][4];
+                std::memcpy(at, world, sizeof world);
+                at[3][0] = x[i];
+                modelView(at, view, want);
+                CHECK(near(seen[i].modelView, want, 1e-4f));
+            }
+        }
+    }
+    // Points projected on the CPU that are one thing (MovingScope): each on its way from where it was. With another number
+    // of points, as another thing, 3 m further on or after a cut they are where they are now.
+    {
+        auto line = [&](DisplayList& list, const float (&view)[4][4], uint32_t cuts, float x, int count, uint32_t which) {
+            const VertexCameraScope scope(list, list.useCamera(scene, view, proj, cuts));
+            const MovingScope moving(list, which, {x, 0, 8});
+            std::vector<Vertex> v;
+            for (int i = 0; i < count; ++i) v.push_back(point(x + .1f * i, .2f * i, 8, view));
+            list.add({}, PrimType::Triangles, v.data(), count);
+        };
+        const uint32_t which = newThing();
+        struct { float from, to; int before; uint32_t was, cuts; float seen; } cases[] = {
+            {1, 1.5f, 6, which, 5, 1 + .5f * t}, {1, 1.5f, 3, which, 5, 1.5f}, {1, 1.5f, 6, newThing(), 5, 1.5f},
+            {1, 4.5f, 6, which, 5, 4.5f},        {1, 1.5f, 6, which, 6, 1.5f},
+        };
+        for (const auto& c : cases) {
+            DisplayList a, b;
+            line(a, v0, 5, c.from + 7, 6, newThing());  // (another one, which was there and has gone)
+            line(a, v0, 5, c.from, c.before, c.was);
+            line(b, v1, c.cuts, c.to, 6, which);
+            auto v = b.vertices();
+            b.writePose(nullptr, bones, &a, t, v.data());
+            float middle[4][4];
+            std::memcpy(middle, vt, sizeof vt);
+            const auto& view = c.cuts == 5 ? middle : v1;
+            for (int i = 0; i < 6; ++i) {
+                const Vertex want = point(c.seen + .1f * i, .2f * i, 8, view);
+                CHECK(std::abs(v[i].x / v[i].w - want.x / want.w) < 1e-2f && std::abs(v[i].y / v[i].w - want.y / want.w) < 1e-2f);
+                CHECK(std::abs(v[i].w - want.w) < 1e-3f);
+            }
+            v = b.vertices();
+            b.writePose(nullptr, bones, &a, 1, v.data());
+            CHECK(!std::memcmp(v.data(), b.vertices().data(), v.size() * sizeof(Vertex)));
+        }
+    }
+    // A trail of lines, the newest first, goes along itself: a line is where the one is that came so much earlier as there is
+    // still to go. Behind its end, and as another trail, nothing moves.
+    {
+        const auto along = [](double at) {
+            const auto place = [](double n) { return std::array{2 * std::cos(.5 * n), 2 * std::sin(.5 * n)}; };
+            const double whole = std::floor(at), part = at - whole;
+            const auto a = place(whole), z = place(whole + 1);
+            return std::array{float(a[0] + (z[0] - a[0]) * part), float(a[1] + (z[1] - a[1]) * part)};
+        };
+        const auto trail = [&](DisplayList& list, const float (&view)[4][4], uint32_t lines, int count, uint32_t which) {
+            const VertexCameraScope scope(list, list.useCamera(scene, view, proj, 5));
+            const MovingScope moving(list, which, {}, lines);
+            std::vector<Vertex> v;
+            for (int i = 0; i < count; ++i)
+                for (int corner : {0, 1, 2, 1, 3, 2}) {
+                    const auto at = along(int(lines) - i - (corner >> 1));
+                    v.push_back(point(at[0], at[1] + (corner & 1 ? -.01f : .01f), 8, view));
+                }
+            list.add({}, PrimType::Triangles, v.data(), int(v.size()));
+        };
+        const uint32_t which = newThing();
+        for (const bool same : {true, false})
+            for (const float f : {0.f, t}) {
+                DisplayList a, b;
+                trail(a, v0, 20, 12, same ? which : newThing()), trail(b, v1, 25, 14, which);
+                auto v = b.vertices();
+                b.writePose(nullptr, bones, &a, f, v.data());
+                float middle[4][4];
+                std::memcpy(middle, vt, sizeof vt);
+                for (int i = 0; i < int(v.size()); ++i) {
+                    constexpr int corners[] = {0, 1, 2, 1, 3, 2};
+                    const int corner = corners[i % 6];
+                    const double at = std::max(25. - 14, 25 - i / 6 - (corner >> 1) - (same ? 5 * (1 - double(f)) : 0));
+                    const auto there = along(at);
+                    const Vertex want = point(there[0], there[1] + (corner & 1 ? -.01f : .01f), 8, f > 0 ? middle : v0);
+                    CHECK(std::abs(v[size_t(i)].x / v[size_t(i)].w - want.x / want.w) < 2e-2f &&
+                          std::abs(v[size_t(i)].y / v[size_t(i)].w - want.y / want.w) < 2e-2f);
+                }
+                if (same && f == 0)
+                    for (size_t i = 0; i < 8 * 6; ++i)
+                        CHECK(std::abs(v[i].x / v[i].w - a.vertices()[i].x / a.vertices()[i].w) < 2e-2f);
+            }
+    }
+    // Flat markers go with their world point between two ticks, seen through the blended camera, and how they stand beside it
+    // changes evenly, too. Without the marker of the tick before they keep to where the point is now; after a cut, on a tick and
+    // without a camera they are as they were drawn.
+    {
+        using Place = std::array<float, 2>;
+        const auto on = [&](float x, const float (&view)[4][4]) -> Place {
+            const Vertex v = point(x, 0, 8, view);
+            return {v.x / v.w, v.y / v.w};
+        };
+        const auto triangle = [](DisplayList& list, Place at) {
+            const Vertex flat[3] = {{at[0], at[1], .5f}, {at[0] + 10, at[1], .5f}, {at[0], at[1] + 10, .5f}};
+            list.add({}, PrimType::Triangles, flat, 3);
+        };
+        const auto stands = [&](const DisplayList& before, const DisplayList& now, float f, Place at) {
+            auto v = now.vertices();
+            now.writePose(nullptr, bones, &before, f, v.data());
+            return std::abs(v[0].x - at[0]) < 1e-2f && std::abs(v[0].y - at[1]) < 1e-2f && std::abs(v[1].x - at[0] - 10) < 1e-2f &&
+                   std::abs(v[2].y - at[1] - 10) < 1e-2f && v[0].z == .5f && v[0].w == 1;
+        };
+        float middle[4][4];
+        std::memcpy(middle, vt, sizeof vt);
+        const auto mark = [&](DisplayList& list, const float (&view)[4][4], uint32_t cuts, float x, Place beside, uint32_t of, bool known = true) {
+            const uint16_t camera = list.useCamera(scene, view, proj, cuts);
+            if (known) list.setMarkerCamera(camera);
+            const MarkerScope at(list, x, 0, 8, of, 1);
+            const Place p = on(x, view);
+            triangle(list, {p[0] + beside[0], p[1] + beside[1]});
+        };
+        const Thing whose, other;
+        struct { uint32_t of; float to; Place beside; uint32_t cuts; bool known; float seen; Place seenBeside; } cases[] = {
+            {whose, 2.5f, {0, 0}, 5, true, 2 + .5f * t, {4 - 4 * t, 8 - 8 * t}},
+            {0, 2.5f, {3, 2}, 5, true, 2.5f, {3, 2}},
+            {other, 2.5f, {3, 2}, 5, true, 2.5f, {3, 2}},
+            {whose, 5.5f, {3, 2}, 5, true, 5.5f, {3, 2}},           // (3.5 m further on: another place)
+            {whose, 2.5f, {300, 2}, 5, true, 2 + .5f * t, {300, 2}},  // (from one edge of the picture to the other)
+            {whose, 2.5f, {3, 2}, 6, true, -1, {}},
+            {whose, 2.5f, {3, 2}, 5, false, -1, {}},
+        };
+        for (const auto& c : cases) {
+            DisplayList a, b;
+            mark(a, v0, 5, 2, {4, 8}, whose, c.known);
+            mark(b, v1, c.cuts, c.to, c.beside, c.of, c.known);
+            const Place now{b.vertices()[0].x, b.vertices()[0].y};
+            const Place then = c.seen < 0 ? now : on(c.seen, middle);
+            CHECK(stands(a, b, t, {then[0] + c.seenBeside[0], then[1] + c.seenBeside[1]}));
+            CHECK(stands(a, b, 1, now));
+            CHECK(c.seen < 0 || std::abs(then[0] - now[0]) > 5);
+        }
+        // Another man where the first one lay in memory is not that man.
+        {
+            std::optional<Thing> man(std::in_place);
+            const auto* address = &*man;
+            DisplayList a, b;
+            mark(a, v0, 5, 2, {4, 8}, *man);
+            man.emplace();
+            CHECK(&*man == address);
+            mark(b, v1, 5, 2.5f, {3, 2}, *man);
+            const Place then = on(2.5f, middle);
+            CHECK(stands(a, b, t, {then[0] + 3, then[1] + 2}));
+        }
+        // Split views: the same man's name in each, by that view's camera
+        float vb0[4][4], vb1[4][4], vbt[4][4];
+        viewAt(1.0f, .1f, vb0), viewAt(1.2f, .1f, vb1), viewAt(1.0f + .2f * t, .1f, vbt);
+        DisplayList a, b;
+        for (DisplayList* list : {&a, &b}) {
+            const bool now = list == &b;
+            list->split = true;
+            mark(*list, now ? v1 : v0, 5, now ? 2.5f : 2, {}, whose);
+            list->secondView();
+            mark(*list, now ? vb1 : vb0, 5, now ? 2.5f : 2, {}, whose);
+        }
+        auto v = b.vertices();
+        b.writePose(nullptr, bones, &a, t, v.data());
+        CHECK(std::abs(v[0].x - on(2 + .5f * t, middle)[0]) < 1e-2f && std::abs(v[3].x - on(2 + .5f * t, vbt)[0]) < 1e-2f);
+
+        // What has no point in the world goes from one place in the picture to the other, a mark of the compass with the
+        // camera's turn; once round is no way.
+        for (const float turned : {.05f, -.05f}) for (const float from : {0.f, 3.12f}) {
+            float before[4][4], after[4][4];
+            viewAt(0, from, before), viewAt(0, from + turned, after);
+            DisplayList older, newer;
+            constexpr float perRadian = 400;
+            for (DisplayList* list : {&older, &newer}) {
+                const bool now = list == &newer;
+                list->setMarkerCamera(list->useCamera(scene, now ? after : before, proj, 5));
+                triangle(*list, {200 + (now ? turned * perRadian : 0), now ? 20.f : 24.f});
+                list->recordHeading(0, 3, perRadian, 7);
+                {
+                    const MarkerScope flat(*list, whose, 2);
+                    triangle(*list, now ? Place{120, 40} : Place{100, 60});
+                }
+                const auto first = uint32_t(list->vertices().size());
+                triangle(*list, {200 + (now ? turned * perRadian : 0), 20});
+                list->recordHeading(first, 3, perRadian, now ? 8 : 9);  // (one that has just come round the edge)
+            }
+            auto seen = newer.vertices();
+            newer.writePose(nullptr, bones, &older, t, seen.data());
+            CHECK(std::abs(seen[0].x - (200 + turned * perRadian * t)) < 2e-2f && std::abs(seen[0].y - (24 - 4 * t)) < 1e-3f);
+            CHECK(std::abs(seen[3].x - (100 + 20 * t)) < 1e-3f && std::abs(seen[3].y - (60 - 20 * t)) < 1e-3f);
+            CHECK(std::abs(seen[6].x - (200 + turned * perRadian * t)) < 2e-2f && seen[6].y == 20);
+        }
+    }
+    // Cloth: a new mesh every tick, whose object goes along: both are on their way
+    {
+        DisplayList a, b, c;
+        std::vector<MeshVertex> cloth(3), moved(3), out;
+        for (int i = 0; i < 3; ++i) {
+            cloth[size_t(i)].pos[0] = float(i), moved[size_t(i)].pos[0] = float(i) + .25f, moved[size_t(i)].pos[1] = 1;
+            cloth[size_t(i)].uv[0] = moved[size_t(i)].uv[0] = .5f * float(i);
+        }
+        const auto record = [&](DisplayList& list, int node, MeshBufferId geometry, const float (&view)[4][4], float x,
+                                const std::vector<MeshVertex>& vertices) {
+            MeshUniforms u{};
+            float at[4][4];
+            std::memcpy(at, world, sizeof at);
+            at[3][0] += x;
+            modelView(at, view, u.modelView);
+            std::memcpy(u.proj, proj, sizeof u.proj);
+            PoseId id{scene, node, 0};
+            id.camera = list.useCamera(scene, view, proj, 5);
+            list.recordCloth(id, geometry, vertices);
+            list.addMeshUniforms(u, id);
+        };
+        record(a, 7, 3, v0, 0, cloth);
+        record(b, 7, 4, v1, .5f, moved);
+        record(b, 8, 5, v1, .5f, moved);
+        b.recordCloth({scene, 7, 0}, 4, moved);  // (another pass over it)
+        CHECK(b.cloth().size() == 2 && b.cloth()[0].count == 3);
+        CHECK(b.poseCloth(b.cloth()[0], &a, t, out) && out.size() == 3);
+        for (int i = 0; i < 3; ++i) {
+            CHECK(std::abs(out[size_t(i)].pos[0] - (float(i) + .25f * t)) < 1e-5f && std::abs(out[size_t(i)].pos[1] - t) < 1e-5f);
+            CHECK(out[size_t(i)].uv[0] == .5f * float(i));
+        }
+        MeshUniforms rows[2]{};
+        b.writePose(rows, nullptr, &a, t);
+        float at[4][4], expected[4][4];
+        std::memcpy(at, world, sizeof at);
+        at[3][0] += .5f * t;
+        modelView(at, vt, expected);
+        CHECK(near(rows[0].modelView, expected, 1e-4f));
+        CHECK(!b.poseCloth(b.cloth()[0], &a, 1, out) && !b.poseCloth(b.cloth()[0], nullptr, t, out));
+        CHECK(!b.poseCloth(b.cloth()[1], &a, t, out));  // (it wasn't there)
+        cloth.resize(2);
+        record(c, 7, 3, v0, 0, cloth);
+        CHECK(!b.poseCloth(b.cloth()[0], &c, t, out));
+        a.trim();  // its level has gone
+        CHECK(!b.poseCloth(b.cloth()[0], &a, t, out));
     }
 
     // a jump: the object 10 m further in one tick shows where it is now (through the blended camera)
@@ -2004,6 +2686,30 @@ static void HighRefresh() {
         float held[4][4];
         modelView(moved, vt, held);
         CHECK(near(out[0].modelView, held, 1e-4f) && near(out[1].modelView, held, 1e-4f));
+    }
+    // ... unless it goes on as it did in the tick before: the blades of a rotor, 9 m from its middle, turn by 20 degrees a tick.
+    // The first tick isn't known to be one of several, a jump out of the circle is none of them.
+    {
+        std::array<DisplayList, 6> ticks;
+        std::array<std::array<float, 2>, 6> stood;
+        for (int i = 0; i < 6; ++i) {
+            const float angle = .35f * float(i), away = i == 4 ? 12.f : 0.f;
+            stood[size_t(i)] = {9 * std::cos(angle), 9 * std::sin(angle) + away};
+            float blade[4][4];
+            std::memcpy(blade, world, sizeof world);
+            blade[3][0] = stood[size_t(i)][0], blade[3][1] = stood[size_t(i)][1];
+            build(ticks[size_t(i)], v0, 5, blade);
+        }
+        for (int i = 1; i < 6; ++i) for (const float f : {0.f, t, t}) {  // (as often as the screen asks for one)
+            ticks[size_t(i)].writePose(out, bones, &ticks[size_t(i - 1)], f);
+            const bool goesOn = i == 2 || i == 3;
+            const auto &from = stood[size_t(goesOn ? i - 1 : i)], &to = stood[size_t(i)];
+            float blade[4][4], seen[4][4];
+            std::memcpy(blade, world, sizeof world);
+            for (size_t k = 0; k < 2; ++k) blade[3][k] = from[k] + (to[k] - from[k]) * f;
+            modelView(blade, v0, seen);
+            CHECK(near(out[0].modelView, seen, 1e-4f));
+        }
     }
     // camera cuts: a big move or turn, or the game's own cut signal with any move, shows the newest tick as it is
     auto cutCase = [&](const float (&view)[4][4], uint32_t cuts, bool cut) {
@@ -2026,6 +2732,45 @@ static void HighRefresh() {
     cutCase(v1, 5, false);
     cutCase(tiny, 5, false);
     cutCase(tiny, 6, true);  // signalled: 5 cm is a cut
+    // A camera newer than both ticks (the mouse look): the draws and the markers of its view are seen through it at
+    // any fraction, 2D draws and other views stay, a cut shows the newest tick as it is.
+    {
+        float ahead[4][4], held[4][4];
+        viewAt(.1f, .12f, ahead);
+        modelView(world, ahead, held);
+        auto& late = pb::late;
+        std::memcpy(late.view, v1, sizeof v1);
+        pb::M4 view, inverse, placed;
+        pb::LoadAffine(view, v1), pb::LoadAffine(placed, ahead);
+        CHECK(pb::Invert(inverse, view));
+        pb::Mul(late.moved, placed, inverse);
+        for (int m = 0; m < 3; ++m) {  // placed, a cut since the last tick, nothing placed
+            DisplayList a, b;
+            build(a, v0, 5, world);
+            build(b, v1, m == 1 ? 6 : 5, world);
+            const Vertex flat[3] = {{100, 50, .5f}, {110, 50, .5f}, {100, 60, .5f}};
+            b.add({}, PrimType::Triangles, flat, 3);
+            {
+                const MarkerScope at(b, world[3][0], world[3][1], world[3][2]);
+                b.add({}, PrimType::Triangles, flat, 3);
+            }
+            CHECK(b.vertices().size() == 9);
+            late.valid = m != 2;
+            const float x0 = b.vertices()[0].x / b.vertices()[0].w, x = held[3][0] * 600 / held[3][2] + kFrameWidth / 2;
+            for (float f : {.25f, 1.f}) {
+                auto vb = b.vertices();
+                b.writePose(out, bones, &a, f, vb.data());
+                const bool ours = m == 0 || (m == 1 && f == 1);  // (whole, it is the newest tick's own camera)
+                CHECK(near(out[0].modelView, held, 1e-4f) == ours && near(out[1].modelView, held, 1e-4f) == ours);
+                CHECK(!std::memcmp(&vb[3], flat, sizeof flat));
+                CHECK((std::fabs(vb[0].x / vb[0].w - x) < 1e-2f) == ours);
+                const float moved = ours ? x - x0 : 0;
+                CHECK(std::fabs(vb[6].x - (100 + moved)) < 1e-2f && std::fabs(vb[7].x - (110 + moved)) < 1e-2f);
+                CHECK(!ours || std::fabs(moved) > 10);
+            }
+        }
+        late.valid = false;
+    }
     // the math alone: the correction of an unmoved camera is the identity
     pb::CameraStep still = pb::StepCamera(v1, proj, v1, proj, false, 0.5);
     CHECK(still.valid);
@@ -2036,7 +2781,449 @@ static void HighRefresh() {
     CHECK(std::fabs(pb::TurnAngle(identM, turnedM) - 1.5707963) < 1e-6);
 }
 
+// The pictures between two ticks share what the first of them worked out (DisplayList::between), and with `held` only
+// the rows that move are written again: the same bytes as a picture made from nothing, in every way they are drawn.
+static void PosesBetweenTicks() {
+    using fsw::scene::Mat4;
+    using fsw::scene::Vec3;
+    namespace pb = fsw::render::blend;
+    const float proj[4][4] = {{600, 0, 0, 0}, {0, 600, 0, 0}, {2048, 2048, 8.0e6f, 1}, {0, 0, -1.6e6f, 0}};
+    const auto turned = [](float yaw, float pitch, Vec3 at, float scale = 1) {
+        const float c = std::cos(yaw), s = std::sin(yaw), d = std::cos(pitch), e = std::sin(pitch);
+        Mat4 m{{{c, 0, -s, 0}, {s * e, d, c * e, 0}, {s * d, -e, c * d, 0}, {at.x, at.y, at.z, 1}}};
+        for (int r = 0; r < 3; ++r)
+            for (int k = 0; k < 3; ++k) m.m[r][k] *= scale;
+        return m;
+    };
+    const auto viewFrom = [&](float yaw, Vec3 at) {
+        Mat4 v;
+        Inverse(turned(yaw, 0, at), &v);
+        for (int r = 0; r < 4; ++r) v.m[r][3] = 0;
+        return v;
+    };
+    const auto near = [](const float (&a)[4][4], const Mat4& b, float eps) {
+        for (int r = 0; r < 4; ++r)
+            for (int k = 0; k < 3; ++k)
+                if (std::fabs(a[r][k] - b.m[r][k]) > eps) return false;
+        return true;
+    };
+    const Thing scene, room;  // the headset stands in the first
+    const float bind[2][16] = {{1,0,0,0, 0,1,0,0, 0,0,1,0, -1,0,0,1}, {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,-.5f,0,1}};
+    // What the tick `at` (0, 1, ..) looks like: rigid things that move, stand, jump to and fro and leave; a soldier whose
+    // three materials share one palette, the second in two index runs; one whose bones are scaled; a second view
+    const auto tick = [&](DisplayList& list, int at, const Mat4& view, uint32_t cuts) {
+        const float x = float(at);
+        const uint16_t camera = list.useCamera(scene, view.m, proj, cuts);
+        const uint16_t other = list.useCamera(room, viewFrom(.02f * x, {0, 1, -2}).m, proj, 0);
+        const auto rigid = [&](int node, const Mat4& world, uint16_t cam, const Mat4& seen, bool stable = true) {
+            MeshUniforms u{};
+            const Mat4 mv = Mul(world, seen);
+            std::memcpy(u.modelView, mv.m, sizeof u.modelView);
+            std::memcpy(u.proj, proj, sizeof proj);
+            if (node == 5) u.proj[3][2] += 100;  // (a decal, a little nearer)
+            u.ambient[0] = float(node) + x;
+            list.addMeshUniforms(u, {cam == other ? room : scene, node, 0, 3, 0, cam, stable});
+        };
+        rigid(1, turned(.1f * x, .03f * x, {2 + .2f * x, 0, 8}), camera, view);
+        rigid(2, turned(.4f, 0, {-2, 0, 9}), camera, view);
+        rigid(3, turned(0, 0, {3 + 9 * float(at % 2), 0, 9}), camera, view);
+        rigid(4 + 10 * at, turned(0, 0, {1, 1, 6}), camera, view);
+        rigid(5, turned(.2f * x, 0, {1, 0, 7 + .1f * x}), camera, view);
+        rigid(6, turned(0, 0, {1 + .1f * x, 0, 7}), camera, view, false);
+        rigid(7, turned(.1f * x, 0, {.1f * x, 0, 4}, 1.3f), camera, view);
+        rigid(8, turned(.1f * x, 0, {.3f * x, 1, 5}), other, viewFrom(.02f * x, {0, 1, -2}));
+        const float two[2][16] = {{1,0,0,0, 0,1,0,0, 0,0,1,0, 4,0,0,1}, {1,0,0,0, 0,1,0,0, 0,0,1,0, 4,1,0,1}};
+        const auto soldier = [&](int node, float scale, float far) {
+            float bones[2][16];
+            for (int b = 0; b < 2; ++b) {
+                const Mat4 m = Mul(turned(.3f * x + .1f * float(b), .1f * x, {.05f * x + far * float(at % 2), 0, 0}, scale), Mat4::FromFloats(two[b]));
+                std::memcpy(bones[b], m.m, sizeof bones[b]);
+            }
+            const int32_t base = list.addBones(bones, 2, bind);
+            for (int part : {0, 1, 1, 2}) {
+                MeshUniforms u{};
+                std::memcpy(u.modelView, view.m, sizeof u.modelView);
+                std::memcpy(u.proj, proj, sizeof proj);
+                u.mode[3] = base;
+                list.addMeshUniforms(u, {scene, node, part, 3, 2, camera, true});
+            }
+        };
+        soldier(20, 1, 0), soldier(21, 1.2f, 0), soldier(22, 1, 30);
+        // a particle, projected on the CPU
+        const VertexCameraScope scope(list, camera);
+        const Vec3 p = TransformPoint({1, .3f * x, 6}, view);
+        Vertex v[3]{};
+        for (Vertex& o : v) {
+            o.w = p.z, o.x = p.x * proj[0][0] + p.z * (proj[2][0] - (2048.0f - kFrameWidth / 2));
+            o.y = p.y * proj[1][1] + p.z * (proj[2][1] - (2048.0f - kFrameHeight / 2));
+            o.z = (p.z * proj[2][2] + proj[3][2]) / 16777216.0f;
+        }
+        list.add({}, PrimType::Triangles, v, 3);
+        list.recordParticle(0, 3, 7, 8);
+    };
+    const auto same = [](const std::vector<MeshUniforms>& a, const std::vector<MeshUniforms>& b, const std::vector<float>& p, const std::vector<float>& q) {
+        return !std::memcmp(a.data(), b.data(), a.size() * sizeof a[0]) && !std::memcmp(p.data(), q.data(), p.size() * 4);
+    };
+    fsw::stereo::Eye eye{viewFrom(.3f, {.5f, 1.6f, -1}), -.8f, 1.2f, 1, -1};
+    for (int way = 0; way < 4; ++way) {  // flat; flat behind a cut; a headset; a headset behind a cut
+        const bool headset = way >= 2, cut = way % 2;
+        fsw::stereo::current = headset ? &eye : nullptr;
+        fsw::stereo::anchor.scene = headset ? uint32_t(scene) : 0;
+        DisplayList lists[2];
+        std::vector<MeshUniforms> kept;
+        std::vector<float> keptBones;
+        uint64_t held = 0;
+        for (int n = 0; n < 4; ++n) {  // the two lists in turns, as a game reuses them
+            DisplayList &now = lists[n & 1], &old = lists[~n & 1];
+            now.clear();
+            const Mat4 view = viewFrom(.05f * float(n), {.1f * float(n) + (cut ? 7.f * float(n) : 0), 1.5f, -4});
+            tick(now, n, view, cut ? uint32_t(n) : 0);
+            const size_t rows = now.meshUniforms().size(), bones = now.boneMatrices().size();
+            CHECK(rows == 20 && bones == 6 * 16);
+            kept.resize(rows), keptBones.resize(bones);
+            for (float f : {.2f, .7f, .4f, 1.f, .9f}) {
+                std::vector<MeshUniforms> fresh(rows);
+                std::vector<float> freshBones(bones);
+                now.writePose(fresh.data(), freshBones.data(), n ? &old : nullptr, f);
+                now.writePose(kept.data(), keptBones.data(), n ? &old : nullptr, f, nullptr, held);
+                held = now.contents();
+                CHECK(held && held != old.contents());
+                CHECK(same(kept, fresh, keptBones, freshBones));
+                {
+                    // nothing left of another pair of ticks: a copy has a number of its own
+                    const DisplayList again = now;
+                    CHECK(again.contents() != now.contents());
+                    std::vector<MeshUniforms> anew(rows);
+                    std::vector<float> anewBones(bones);
+                    again.writePose(anew.data(), anewBones.data(), n ? &old : nullptr, f);
+                    CHECK(same(anew, fresh, anewBones, freshBones));
+                }
+                // The joints: each blended about its own pivot, all index runs from the one palette; scaled ones by
+                // their numbers; the soldier who jumped stands where the newest tick has them
+                const float t = n && !(cut && !headset) ? f : 1;
+                for (int s = 0; s < 3; ++s)
+                    for (int b = 0; b < 2; ++b) {
+                        const size_t at = size_t(s * 2 + b) * 16;
+                        const Mat4 z = Mat4::FromFloats(&now.boneMatrices()[at]), a = n ? Mat4::FromFloats(&old.boneMatrices()[at]) : z;
+                        const Mat4 want = pb::Pose(a, z, s == 2 ? 1 : t, b ? Vec3{0, .5f, 0} : Vec3{1, 0, 0});
+                        CHECK(!std::memcmp(&freshBones[at], want.m, sizeof want.m));
+                    }
+                if (!headset) continue;
+                // A headset sees the world move on, whatever the game's own camera does
+                const float x = float(n) - 1 + t;
+                const Vec3 where = {2 + .2f * x, 0, 8}, seen = TransformPoint(where, eye.view);
+                CHECK(std::fabs(fresh[0].modelView[3][0] - seen.x) < 1e-3f && std::fabs(fresh[0].modelView[3][1] - seen.y) < 1e-3f &&
+                      std::fabs(fresh[0].modelView[3][2] - seen.z) < 1e-3f);
+                CHECK(near(fresh[1].modelView, Mul(turned(.4f, 0, {-2, 0, 9}), eye.view), 1e-3f));
+                CHECK(near(fresh[2].modelView, Mul(turned(0, 0, {3 + 9 * float(n % 2), 0, 9}), eye.view), 1e-3f));
+                CHECK(std::fabs(fresh[4].proj[3][2] - fresh[0].proj[3][2] - 100) < 1);
+                std::vector<Vertex> dust(now.vertices().size());
+                now.writePose(fresh.data(), freshBones.data(), n ? &old : nullptr, f, dust.data());
+                CHECK(std::fabs(dust[0].w - TransformPoint({1, .3f * x, 6}, eye.view).z) < 1e-3f);
+            }
+            if (n < 3) continue;
+            // Nothing goes on from a level that is over, though the next one's scene lies at the same address
+            old.trim();
+            std::vector<MeshUniforms> between(rows), end(rows);
+            std::vector<float> betweenBones(bones), endBones(bones);
+            now.writePose(between.data(), betweenBones.data(), &old, .3f);
+            now.writePose(end.data(), endBones.data(), nullptr, 1);
+            CHECK(same(between, end, betweenBones, endBones));
+        }
+    }
+    fsw::stereo::current = nullptr;
+    fsw::stereo::anchor = {};
+}
+
+// A headset eye's exact culling: nothing with a vertex on screen is dropped, what lies wholly outside mostly is
+static void EyeCulling() {
+    unsigned seed = 77;
+    const auto next = [&seed] { return float((seed = seed * 1664525 + 1013904223) >> 8) / 16777216.f; };
+    MeshBuffer mesh;
+    mesh.stride = sizeof(MeshVertex);
+    float cx = 0, cy = 0, cz = 0;
+    for (uint32_t tri = 0; tri < 900; ++tri) {
+        if (tri % 50 == 0) cx = next() * 80 - 40, cy = next() * 20 - 10, cz = next() * 80 - 40;
+        for (uint32_t k = 0; k < 3; ++k) {
+            MeshVertex v;
+            v.pos[0] = cx + next() * 2, v.pos[1] = cy + next() * 2, v.pos[2] = cz + next() * 2;
+            const auto* bytes = reinterpret_cast<const uint8_t*>(&v);
+            mesh.vertices.insert(mesh.vertices.end(), bytes, bytes + sizeof v);
+            mesh.indices.push_back(tri * 3 + k);
+        }
+    }
+    const auto pieces = MeshPieces(mesh);
+    CHECK(pieces.size() == 15 && pieces.back().first + pieces.back().count == 2700);
+    const float map[4] = {2.f / 640, -2.f / 448, 0.02f, -0.03f};
+    size_t dropped = 0;
+    for (int view = 0; view < 200; ++view) {
+        MeshUniforms u{};
+        const float a = next() * 6.283f;
+        const float rows[4][4] = {{std::cos(a), 0, std::sin(a), 0}, {0, 1, 0, 0}, {-std::sin(a), 0, std::cos(a), 0},
+                                  {next() * 60 - 30, next() * 4 - 2, next() * 60 - 30, 1}};
+        const float proj[4][4] = {{300, 0, 0, 0}, {0, -280, 0, 0}, {2040, 2050, 8191, 1}, {0, 0, 670000, 0}};
+        std::memcpy(u.modelView, rows, sizeof rows);
+        std::memcpy(u.proj, proj, sizeof proj);
+        u.frame[0] = 1728, u.frame[1] = 1824;
+        // (indices that start and end inside pieces)
+        MeshSpans spans;
+        CHECK(VisibleSpans(pieces, 30, 2640, u, map, spans));
+        std::vector<char> drawn(2700);
+        uint32_t last = 0;
+        for (const auto& [from, count] : spans) {
+            CHECK(count && count % 3 == 0 && from >= 30 && from + count <= 2670 && from >= last);
+            last = from + count;
+            std::fill_n(drawn.begin() + from, count, 1);
+        }
+        for (uint32_t i = 30; i < 2670; ++i) {
+            if (drawn[i / 3 * 3]) continue;
+            ++dropped;
+            MeshVertex v;
+            std::memcpy(&v, mesh.vertices.data() + i * sizeof v, sizeof v);
+            float e[3], c[4];
+            for (int k = 0; k < 3; ++k)
+                e[k] = u.modelView[3][k] + u.modelView[0][k] * v.pos[0] + u.modelView[1][k] * v.pos[1] + u.modelView[2][k] * v.pos[2];
+            for (int k = 0; k < 4; ++k) c[k] = u.proj[3][k] + u.proj[0][k] * e[0] + u.proj[1][k] * e[1] + u.proj[2][k] * e[2];
+            const float x = (c[0] - u.frame[0] * c[3]) * map[0] + map[2] * c[3], y = (c[1] - u.frame[1] * c[3]) * map[1] + map[3] * c[3];
+            CHECK(!(std::fabs(x) <= c[3] && std::fabs(y) <= c[3] && c[2] / 16777216.f <= c[3]));
+        }
+        u.mode[2] = kMeshSkinned;
+        CHECK(!VisibleSpans(pieces, 30, 2640, u, map, spans));  // bones move the vertices: drawn whole
+    }
+    CHECK(dropped > 200 * 2640 / 4);
+}
+
+// One pass for both eyes (render/eye_step.h): the right eye's picture from the left one's is the one it would have drawn
+// itself, and the culling keeps what either of them sees
+static void EyesTogether() {
+    unsigned seed = 4711;
+    const auto next = [&seed] { return float((seed = seed * 1664525 + 1013904223) >> 8) / 16777216.f; };
+    MeshBuffer mesh;
+    mesh.stride = sizeof(MeshVertex);
+    for (uint32_t tri = 0; tri < 2560; ++tri) {
+        const float turn = float(tri / 64) * .16f, away = 3 + float(tri / 64 % 7) * 5;
+        for (uint32_t k = 0; k < 3; ++k) {
+            MeshVertex v;
+            v.pos[0] = std::sin(turn) * away + next(), v.pos[1] = next() * 6 - 3, v.pos[2] = std::cos(turn) * away + next();
+            const auto* bytes = reinterpret_cast<const uint8_t*>(&v);
+            mesh.vertices.insert(mesh.vertices.end(), bytes, bytes + sizeof v);
+            mesh.indices.push_back(tri * 3 + k);
+        }
+    }
+    const auto pieces = MeshPieces(mesh);
+    const float map[4] = {2.f / 640, 2.f / 448, 0.02f, -0.03f};
+    size_t kept = 0, oneEyed = 0;
+    for (int view = 0; view < 200; ++view) {
+        stereo::Eye eyes[2]{};
+        for (int i = 0; i < 2; ++i) {
+            eyes[i].left = -1.1f + next() * .4f, eyes[i].right = .7f + next() * .4f;
+            eyes[i].up = .8f + next() * .2f, eyes[i].down = -1 + next() * .2f;
+        }
+        eyes[1].move = {-.063f - next() * .01f, next() * .002f, 0};
+        double proj[2][4][4] = {{{300, 0, 0, 0}, {0, -280, 0, 0}, {2047.5, 2047.5, 8191.5, 1}, {0, 0, 838000, 0}}};
+        std::memcpy(proj[1], proj[0], sizeof proj[0]);
+        for (int i = 0; i < 2; ++i) stereo::project(proj[i], eyes[i], kFrameWidth, kFrameHeight);
+        const auto step = stereo::eyeStep(proj[0], proj[1], eyes[1].move.x, eyes[1].move.y, 1728, 1824);
+        CHECK(step.stereo);
+        for (int point = 0; point < 50; ++point) {
+            const double v[3] = {next() * 20 - 10, next() * 8 - 4, next() * 40 - 2};
+            for (int k = 0; k < 2; ++k) {
+                const double offset = k ? 1824 : 1728, at = k ? eyes[1].move.y : eyes[1].move.x;
+                const double left = v[k] * proj[0][k][k] + v[2] * (proj[0][2][k] - offset);
+                const double right = (v[k] + at) * proj[1][k][k] + v[2] * (proj[1][2][k] - offset);
+                CHECK(std::fabs(left * step.scale[k] + v[2] * step.lean[k] + step.shift[k] - right) < .01);
+            }
+        }
+        MeshUniforms u[2]{};
+        const float angle = next() * 6.283f;
+        for (int i = 0; i < 2; ++i) {
+            const float rows[4][4] = {{std::cos(angle), 0, std::sin(angle), 0}, {0, 1, 0, 0}, {-std::sin(angle), 0, std::cos(angle), 0},
+                                      {eyes[i].move.x, eyes[i].move.y, 0, 1}};
+            std::memcpy(u[i].modelView, rows, sizeof rows);
+            for (int r = 0; r < 4; ++r) for (int c = 0; c < 4; ++c) u[i].proj[r][c] = float(proj[i][r][c]);
+            u[i].frame[0] = 1728, u[i].frame[1] = 1824;
+        }
+        const auto drawn = [&](const MeshUniforms& row, const stereo::EyeStep* right) {
+            MeshSpans spans;
+            CHECK(VisibleSpans(pieces, 0, uint32_t(mesh.indices.size()), row, map, spans, right));
+            std::vector<char> out(mesh.indices.size());
+            for (const auto& [from, count] : spans) std::fill_n(out.begin() + from, count, 1);
+            return out;
+        };
+        const auto left = drawn(u[0], nullptr), right = drawn(u[1], nullptr), both = drawn(u[0], &step);
+        for (size_t i = 0; i < both.size(); ++i) {
+            CHECK(both[i] == (left[i] | right[i]));
+            kept += both[i];
+            oneEyed += left[i] != right[i];
+        }
+    }
+    CHECK(kept && oneEyed);
+    // Whether they look the same way: a runtime works out each eye's turn by itself, so the last digits differ
+    for (int i = 0; i < 20000; ++i) {
+        const auto turned = [](const scene::Quat& q, float s) {  // about its own y axis; `s`: the sine of half the angle
+            const float c = std::sqrt(1 - s * s);
+            return scene::Quat{q.x * c - q.z * s, q.y * c + q.w * s, q.z * c + q.x * s, q.w * c - q.y * s};
+        };
+        const float a = next() * 6.283f, b = next() * 6.283f, h = next(), k = std::sqrt(1 - h * h), out = next() * .1f;
+        const scene::Quat head{std::sin(a) * k, std::cos(a) * k, std::sin(b) * h, std::cos(b) * h};
+        const auto eye = turned(turned(head, out), -out);
+        CHECK(stereo::angleBetween(head, eye) < stereo::kSameWay / 50);
+        CHECK(stereo::angleBetween(head, scene::Quat{-eye.x, -eye.y, -eye.z, -eye.w}) < stereo::kSameWay / 50);
+        CHECK(stereo::angleBetween(head, turned(head, 1e-4f)) > stereo::kSameWay);
+    }
+}
+
+// The bound that lets a mesh draw do without discard: no vertex the programs shade lies below it
+static void LowestAlpha() {
+    unsigned seed = 99;
+    const auto pick = [&seed](unsigned n) { return ((seed = seed * 1664525 + 1013904223) >> 8) % n; };
+    unsigned above = 0;
+    for (int i = 0; i < 20000; ++i) {
+        MeshUniforms u[2]{};
+        const unsigned low = pick(256);
+        for (auto& row : u) {
+            row.mode[0] = int(pick(3)), row.mode[1] = int(pick(3)), row.mode[2] = int(pick(8)) | (pick(8) ? 0 : kMeshEnv);
+            for (float& m : row.material) m = pick(4) ? 1.f : float(pick(300)) / 200;
+        }
+        const unsigned bound = LowestMeshAlpha(u, 0, low);
+        above += bound != 0;
+        for (const auto& row : u) {
+            if ((row.mode[2] & kMeshEnv) && row.mode[1] == 1) { CHECK(bound <= 128); continue; }  // (mesh.vert: 128)
+            MeshVertex v;
+            v.normal[1] = 1, v.flags = pick(2);
+            CHECK(scene::ShadeVertex(row, v, (low + pick(256 - low)) << 24 | 0x808080, nullptr).rgba[3] >= bound);
+        }
+    }
+    CHECK(above > 10000);
+    MeshUniforms shadow{};
+    shadow.mode[0] = kMeshShadow;
+    CHECK(!LowestMeshAlpha({&shadow, 1}, 0, 255) && !LowestMeshAlpha({}, 0, 255));
+}
+
+// Particles cut to what can be seen of them: no pixel that passes the alpha test is lost
+static void QuadCutouts() {
+    const auto inside = [](const Cutout::Shape& s, float u, float v) {
+        for (int i = 0; i < s.count; ++i) {
+            const float *a = s.at[i], *b = s.at[(i + 1) % s.count];
+            if ((b[0] - a[0]) * (v - a[1]) - (b[1] - a[1]) * (u - a[0]) < -1e-5f) return false;
+        }
+        return s.count > 2;
+    };
+    const auto area = [](const Cutout::Shape& s) {
+        float sum = 0;
+        for (int i = 0, j = s.count - 1; i < s.count; j = i++) sum += (s.at[j][0] * s.at[i][1] - s.at[i][0] * s.at[j][1]) / 2;
+        return sum;
+    };
+    for (int kind = 0; kind < 4; ++kind) {
+        const int w = kind == 1 ? 16 : 32, h = kind == 2 ? 16 : 32;
+        std::vector<uint8_t> alpha(size_t(w * h));
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                // a round spot off the middle, one with a ragged edge, a leaning streak, a spot over the edges (its other
+                // parts are in the other corners when the texture repeats)
+                const float dx = (float(x) + .5f) / float(w) - (kind == 3 ? .05f : .55f), dy = (float(y) + .5f) / float(h) - (kind == 3 ? .95f : .45f);
+                float a = 255 - 700 * std::hypot(dx, dy) + (kind == 1 ? float((x * 37 + y * 101) % 60) : 0.f);
+                if (kind == 2) a = 200 - 1500 * std::fabs(dx + dy) - 900 * std::max(0.f, std::fabs(dx - dy) - .5f);
+                alpha[size_t(y * w + x)] = uint8_t(std::clamp(a, 0.f, 255.f));
+            }
+        const auto cutout = Cutout::make(w, h, alpha.data());
+        CHECK(!cutout == (kind == 3));
+        if (!cutout) continue;
+        CHECK(cutout->width() == w && cutout->height() == h);
+        int lost = 0;
+        float last = 1.001f;
+        for (unsigned least : {1u, 2u, 5u, 9u, 10u, 33u, 64u, 100u, 129u, 200u, 255u, 256u, 640u}) {
+            const auto& shape = cutout->shape(least);
+            CHECK(area(shape) <= last);
+            last = area(shape) + 1e-5f;
+            for (int j = 0; j < 101; ++j)
+                for (int i = 0; i < 101; ++i) {
+                    const float u = float(i) / 100, v = float(j) / 100, x = u * float(w) - .5f, y = v * float(h) - .5f;
+                    const float fx = x - std::floor(x), fy = y - std::floor(y);
+                    const auto texel = [&](int ox, int oy) {
+                        return float(alpha[size_t((int(std::floor(y)) + oy + h) % h * w + (int(std::floor(x)) + ox + w) % w)]);
+                    };
+                    const float a = (texel(0, 0) * (1 - fx) + texel(1, 0) * fx) * (1 - fy) + (texel(0, 1) * (1 - fx) + texel(1, 1) * fx) * fy;
+                    lost += std::floor(a + .5f) >= float(least) && !inside(shape, u, v);
+                }
+        }
+        CHECK(!lost);
+        CHECK(!cutout->shape(256).count);
+        if (kind == 0) CHECK(area(cutout->shape(1)) < .6f && area(cutout->shape(128)) < .2f);
+    }
+    std::vector<uint8_t> full(64, 128);
+    CHECK(!Cutout::make(8, 8, full.data()));
+
+    std::vector<uint8_t> spot(8 * 8);
+    spot[8 * 3 + 3] = spot[8 * 3 + 4] = spot[8 * 4 + 3] = spot[8 * 4 + 4] = 75;
+    const auto cutout = Cutout::make(8, 8, spot.data());
+    CHECK(cutout);
+    if (!cutout) return;
+    // A quad that leans away from the eye (homogeneous corners), 100 frame pixels wide
+    const auto quad = [](float size, uint8_t alpha) {
+        std::vector<Vertex> v(6);
+        const float place[4][4] = {{100, 100, .5f, 1}, {100 + size, 100, .5f, 1}, {200, 200 + size, .25f, 2}, {200 + size, 200 + size, .25f, 2}};
+        const int order[6] = {0, 1, 2, 1, 2, 3};
+        for (int i = 0; i < 6; ++i) {
+            const float* c = place[order[i]];
+            v[size_t(i)].x = c[0], v[size_t(i)].y = c[1], v[size_t(i)].z = c[2], v[size_t(i)].w = c[3];
+            v[size_t(i)].s = float(order[i] & 1), v[size_t(i)].t = float(order[i] >> 1), v[size_t(i)].r = 9, v[size_t(i)].a = alpha, v[size_t(i)].fog = 77;
+        }
+        return v;
+    };
+    const auto big = quad(200, 128);
+    CHECK(WholeQuads(big.data(), 6));
+    std::vector<Vertex> out(2);
+    CHECK(CutQuads(big.data(), 6, *cutout, 5, 1, 1, out) && out.size() > 5 && (out.size() - 2) % 3 == 0);
+    float sum = 0;
+    for (size_t i = 2; i + 2 < out.size(); i += 3) {
+        const Vertex *a = &out[i], *b = a + 1, *c = a + 2;
+        sum += std::fabs((b->s - a->s) * (c->t - a->t) - (b->t - a->t) * (c->s - a->s)) / 2;
+    }
+    CHECK(near(sum, area(cutout->shape(5)), 1e-4f) && sum < .35f);
+    for (size_t i = 2; i < out.size(); ++i) {
+        const Vertex& v = out[i];
+        CHECK(near(v.x, 100 + 200 * v.s + 100 * v.t, 1e-2f) && near(v.y, 100 + 300 * v.t, 1e-2f) && near(v.w, 1 + v.t) &&
+              near(v.z, .5f - .25f * v.t) && v.r == 9 && v.a == 128 && v.fog == 77 && v.q == 1);
+    }
+    // Nothing passes: nothing is left. Small on the screen, or not flat: drawn whole
+    out.clear();
+    const auto faint = quad(200, 4);
+    CHECK(CutQuads(faint.data(), 6, *cutout, 5, 1, 1, out) && out.empty());
+    CHECK(!CutQuads(big.data(), 6, *cutout, 5, .1f, .1f, out) && out.empty());
+    auto bent = big;
+    bent[5].x += 30;
+    CHECK(!CutQuads(bent.data(), 6, *cutout, 5, 1, 1, out) && out.empty());
+    // A corner behind the eye is large; beside it a small one stays whole
+    auto both = quad(200, 128);
+    for (Vertex& v : both) v.w -= 1.5f;
+    const auto small = quad(4, 128);
+    both.insert(both.end(), small.begin(), small.end());
+    CHECK(CutQuads(both.data(), 12, *cutout, 5, 1, 1, out) && out.size() > 6 && out[out.size() - 1].x == small[5].x);
+
+    // The list knows such draws, and forgets it when others join them
+    DrawState s;
+    s.blend.enable = true;
+    s.texture = 3;
+    DisplayList list;
+    list.add(s, PrimType::Triangles, big.data(), 6);
+    list.add(s, PrimType::Triangles, small.data(), 6);
+    CHECK(list.draws().size() == 1 && list.draws()[0].quads && list.draws()[0].count == 12);
+    auto shaded = big;
+    shaded[4].g = 1;
+    CHECK(!WholeQuads(shaded.data(), 6));
+    list.add(s, PrimType::Triangles, shaded.data(), 6);
+    CHECK(list.draws().size() == 1 && !list.draws()[0].quads);
+    list.clear();
+    list.add(s, PrimType::Triangles, big.data(), 6);
+    list.add(s, PrimType::Sprites, big.data(), 2);
+    CHECK(list.draws().size() == 1 && !list.draws()[0].quads);
+}
+
 int main() {
+    EyeCulling();
+    EyesTogether();
+    LowestAlpha();
     CHECK(threadLimit("", 0) == 1 && threadLimit("auto", 16) == 4);
     CHECK(threadLimit("1", 16) == 1 && threadLimit("2", 1) == 2);
     CHECK(threadLimit("99", 2) == maxThreads && threadLimit("-1", 2) == 2);
@@ -2060,6 +3247,7 @@ int main() {
     }
     ModelClipRows();
     HighRefresh();
+    PosesBetweenTicks();
     PcGamma();
     Remap();
     Blend();
@@ -2085,11 +3273,15 @@ int main() {
     FaintParticles();
     CutoutAlpha();
     MeshAlphaBounds();
+    SlimPrograms();
+    ToneProgram();
     DualColours();
     DualInstances();
     FogDepth();
     SimpleDual();
     LightmapMerge();
+    Ranges();
+    QuadCutouts();
     if (g_failures == 0) std::puts("render_tests: ok");
     return g_failures;
 }

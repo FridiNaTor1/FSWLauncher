@@ -15,6 +15,7 @@
 #include "platform/fs_util.h"
 #include "platform/settings_ini.h"
 #include "platform/sha256.h"
+#include "prepare.h"
 #include "xbox_manifest.h"
 
 namespace fsw::install {
@@ -28,14 +29,24 @@ std::string lower(std::string_view s) {
 
 // ---------------------------------------------------------------- releases and levels
 std::span<const Release> releases() {
+    static constexpr auto th = [](size_t i) { return thReleases()[i].platform == ThRelease::Platform::Pc     ? Family::Pc
+                                                     : thReleases()[i].platform == ThRelease::Platform::Xbox ? Family::Xbox
+                                                                                                             : Family::Ps2; };
     static const Release table[] = {
         {"ps2-eu", "PS2 Europe (review build)", Family::Ps2, &defaultManifest},
         {"ps2-eu-retail", "PS2 Europe", Family::Ps2, &ps2PalManifest},
         {"ps2-usa", "PS2 USA", Family::Ps2, &ps2UsaManifest},
+        {"ps2-japan", "PS2 Japan", Family::Ps2, &ps2JapanManifest},
+        {"ps2-korea", "PS2 Korea", Family::Ps2, &ps2KoreaManifest},
         {"pc", "PC (Steam / GOG)", Family::Pc, &pcManifest},
         {"xbox-eu10", "Xbox Europe 1.0", Family::Xbox, [] () -> const Manifest& { return kXboxReleases[0].manifest; }},
         {"xbox-eu11", "Xbox Europe 1.1", Family::Xbox, [] () -> const Manifest& { return kXboxReleases[1].manifest; }},
         {"xbox-usa", "Xbox USA", Family::Xbox, [] () -> const Manifest& { return kXboxReleases[2].manifest; }},
+        {"xbox-asia", "Xbox Asia", Family::Xbox, [] () -> const Manifest& { return kXboxReleases[3].manifest; }},
+#define TH_RELEASE(i) {thReleases()[i].folder, thReleases()[i].manifest.disc.title, th(i), [] () -> const Manifest& { return thReleases()[i].manifest; }}
+        TH_RELEASE(0), TH_RELEASE(1), TH_RELEASE(2), TH_RELEASE(3), TH_RELEASE(4),
+        TH_RELEASE(5), TH_RELEASE(6), TH_RELEASE(7), TH_RELEASE(8), TH_RELEASE(9),
+#undef TH_RELEASE
     };
     return table;
 }
@@ -92,7 +103,7 @@ std::vector<std::string> languagesOf(const Release& release) {
     static const std::pair<const char*, const char*> kNames[] = {
         {"eng", "English"}, {"english", "English"}, {"fre", "French"}, {"french", "French"}, {"ger", "German"},
         {"german", "German"}, {"ita", "Italian"}, {"italian", "Italian"}, {"spa", "Spanish"}, {"spanish", "Spanish"},
-        {"japanese", "Japanese"}, {"korean", "Korean"}, {"chinese", "Chinese"}, {"portuguese", "Portuguese"},
+        {"japanese", "Japanese"}, {"jap", "Japanese"}, {"korean", "Korean"}, {"kor", "Korean"}, {"chinese", "Chinese"}, {"portuguese", "Portuguese"},
     };
     std::vector<std::pair<std::string, std::string>> tables;  // name, sha256
     for (const ManifestFile& f : release.manifest().files) {
@@ -170,6 +181,17 @@ int compareLevel(Family a, Family b, int level) {
 }  // namespace
 
 // ---------------------------------------------------------------- state
+std::vector<ExtraFile> extraFiles(const fs::path& dest) {
+    std::vector<ExtraFile> out;
+    std::string text;
+    if (!ini::readFile(dest / kUpgradeRecord, text)) return out;
+    const ini::Document doc = ini::parse(text);
+    if (const auto* section = doc.section("files"))
+        for (const auto& e : section->entries)
+            if (const Release* r = releaseById(e.value); r && hasFile(r->manifest(), e.key)) out.push_back({e.key, r});
+    return out;
+}
+
 namespace {
 const Release* ps2Release(const std::string& source, const std::string& serial) {
     for (const Release& r : releases())
@@ -187,6 +209,7 @@ InstallState installState(const fs::path& dest) {
     if (quickCheck(dest, manifest).kind != VerifyReport::Kind::Ok) return s;
     s.primary = releaseOf(manifest);
     if (!s.primary) return s;
+    s.extras = extraFiles(dest);
     std::string source, serial;
     const std::vector<std::string> levels = importedLevels(dest, &source, &serial);
     if (!levels.empty()) s.imported = ps2Release(source, serial);
@@ -221,6 +244,11 @@ UpgradePlan planUpgrade(const InstallState& state, const Release& source) {
         plan.blocked = "Install the game first.";
         return plan;
     }
+    if (state.primary->th() != source.th()) {
+        plan.blocked = "That is the other game.";
+        return plan;
+    }
+    if (source.th()) return planUpgradeTh(state, source);
     const LevelSet sourceLevels = levelsOf(source);
     // languages per language (languages.h): the install's now (its primary's merged with the language packages it
     // keeps), the source's own
@@ -230,8 +258,15 @@ UpgradePlan planUpgrade(const InstallState& state, const Release& source) {
     const auto sourceLanguages = mergeLanguagePacks(source.manifest(), source.id, {});
 
     // A: the source becomes the primary (a PC / Xbox release over anything, or a PS2 release over a PS2 primary).
+    // Between PS2 releases the levels are the same, but each level holds the subtitles of its disc's languages only: the
+    // disc with English, then the one with more languages, is the better primary, and the other's text is added to it.
+    auto subtitles = [](const Release& r) {
+        const auto names = languagesOf(r);
+        return std::pair(std::ranges::find(names, "English") != names.end(), names.size());
+    };
     const bool canSwitch = &source != state.primary &&
-                           (source.family != Family::Ps2 || state.primary->family == Family::Ps2);
+                           (source.family != Family::Ps2 ||
+                            (state.primary->family == Family::Ps2 && subtitles(source) > subtitles(*state.primary)));
     bool switchOk = canSwitch;
     std::array<const Release*, kLevelCount> after = state.levelSource;
     LevelSet keep = 0;
@@ -367,7 +402,7 @@ struct UiText {
     const char *training, *chapter, *epilogue;
     const char *gainHeading, *resultHeading;
     const char *english, *french, *german, *italian, *spanish, *japanese, *korean, *chinese, *portuguese;
-    const char *speech, *keptText, *languageMovies, *keptMovies;  // per-language lines (languages.h)
+    const char *speech, *keptText, *languageMovies, *keptMovies, *keptFiles, *intactSounds;  // per-language lines (languages.h)
 };
 // %s: a list; %u: a count; the audio rate line takes two strings ("44.1", "12")
 constexpr UiText kText[] = {
@@ -376,15 +411,17 @@ constexpr UiText kText[] = {
      "Languages: %s", "Movies from %s (%u)", "Nothing to gain \xE2\x80\x94 you already have everything from this version.",
      "Training", "Chapter", "Epilogue", "WHAT YOU'LL GAIN", "UPGRADE COMPLETE: WHAT WAS ADDED", "English", "French", "German", "Italian", "Spanish", "Japanese", "Korean",
      "Chinese", "Portuguese",
-     "Higher-quality %s speech (%s kHz instead of %s kHz)", "Keeps text in %s (from %s)", "Attract movie in %s",
-     "Keeps the attract movie in %s"},
+     "Higher-quality %s speech (%s kHz instead of %s kHz)", "Keeps text in %s (from %s); its subtitles are not kept", "Attract movie in %s",
+     "Keeps the attract movie in %s",
+     "Keeps movies from %s (%u)", "Undamaged recordings of the soldiers' calls (%u)"},
     {"RUS", "Новые уровни — %s", "Текстуры высокого разрешения (%u)", "Модели (уровней — %u, на %u%% больше треугольников)",
      "Звук более высокого качества (%s кГц вместо %s кГц)", "Больше звуков без сжатия (%u)",
      "Языки — %s", "Ролики из %s (%u)", "Всё содержимое этой версии уже установлено.",
      "Обучение", "Глава", "Эпилог", "ЧТО ДОБАВИТСЯ", "ОБНОВЛЕНИЕ ЗАВЕРШЕНО", "английский", "французский",
      "немецкий", "итальянский", "испанский", "японский", "корейский", "китайский", "португальский",
-     "Улучшенная озвучка — %s (%s кГц вместо %s кГц)", "Сохранится перевод — %s (из %s)", "Язык деморолика — %s",
-     "Сохранится деморолик — %s"},
+     "Улучшенная озвучка — %s (%s кГц вместо %s кГц)", "Сохранится перевод — %s (из %s), кроме субтитров", "Язык деморолика — %s",
+     "Сохранится деморолик — %s",
+     "Сохранятся ролики из %s (%u)", "Неповреждённые записи возгласов солдат (%u)"},
     {"FRE", "Nouveaux niveaux : %s", "Textures en plus haute r\xC3\xA9solution (%u)",
      "Mod\xC3\xA8les plus d\xC3\xA9taill\xC3\xA9s (%u niveaux, %u %% de triangles en plus)",
      "Son de meilleure qualit\xC3\xA9 (%s kHz au lieu de %s kHz)", "Son de meilleure qualit\xC3\xA9 (%u sons de plus non compress\xC3\xA9s)",
@@ -392,15 +429,17 @@ constexpr UiText kText[] = {
      "Rien \xC3\xA0 gagner \xE2\x80\x94 vous avez d\xC3\xA9j\xC3\xA0 tout ce que contient cette version.",
      "Entra\xC3\xAEnement", "Chapitre", "\xC3\x89pilogue", "CE QUE VOUS GAGNEZ", "MISE \xC3\x80 NIVEAU TERMIN\xC3\x89" "E : AJOUTS", "anglais", "fran\xC3\xA7" "ais", "allemand", "italien", "espagnol",
      "japonais", "cor\xC3\xA9" "en", "chinois", "portugais",
-     "Voix de meilleure qualit\xC3\xA9 en %s (%s kHz au lieu de %s kHz)", "Conserve les textes en %s (de %s)",
-     "Vid\xC3\xA9o de d\xC3\xA9monstration en %s", "Conserve la vid\xC3\xA9o de d\xC3\xA9monstration en %s"},
+     "Voix de meilleure qualit\xC3\xA9 en %s (%s kHz au lieu de %s kHz)", "Conserve les textes en %s (de %s), sans leurs sous-titres",
+     "Vid\xC3\xA9o de d\xC3\xA9monstration en %s", "Conserve la vid\xC3\xA9o de d\xC3\xA9monstration en %s",
+     "Conserve des vid\xC3\xA9os de %s (%u)", "Enregistrements intacts des appels des soldats (%u)"},
     {"GER", "Neue Level: %s", "H\xC3\xB6her aufgel\xC3\xB6ste Texturen (%u)", "Detailliertere Modelle (%u Level, %u %% mehr Dreiecke)",
      "Bessere Tonqualit\xC3\xA4t (%s kHz statt %s kHz)", "Bessere Tonqualit\xC3\xA4t (%u Kl\xC3\xA4nge mehr unkomprimiert)",
      "Sprachen: %s", "Videos der %s-Version (%u)", "Nichts zu gewinnen \xE2\x80\x94 Sie haben bereits alles aus dieser Version.",
      "Training", "Kapitel", "Epilog", "DAS GEWINNEN SIE", "UPGRADE FERTIG: HINZUGEF\xC3\x9CGT", "Englisch", "Franz\xC3\xB6sisch", "Deutsch", "Italienisch", "Spanisch", "Japanisch",
      "Koreanisch", "Chinesisch", "Portugiesisch",
-     "Bessere Sprachausgabe auf %s (%s kHz statt %s kHz)", "Beh\xC3\xA4lt Texte auf %s (aus %s)", "Demo-Video auf %s",
-     "Beh\xC3\xA4lt das Demo-Video auf %s"},
+     "Bessere Sprachausgabe auf %s (%s kHz statt %s kHz)", "Beh\xC3\xA4lt Texte auf %s (aus %s), ohne Untertitel", "Demo-Video auf %s",
+     "Beh\xC3\xA4lt das Demo-Video auf %s",
+     "Beh\xC3\xA4lt Filme von %s (%u)", "Unbesch\xC3\xA4" "digte Aufnahmen der Rufe der Soldaten (%u)"},
     {"ITA", "Nuovi livelli: %s", "Texture a risoluzione pi\xC3\xB9 alta (%u)",
      "Modelli pi\xC3\xB9 dettagliati (%u livelli, %u%% di triangoli in pi\xC3\xB9)",
      "Audio di qualit\xC3\xA0 superiore (%s kHz invece di %s kHz)", "Audio di qualit\xC3\xA0 superiore (%u suoni in pi\xC3\xB9 non compressi)",
@@ -408,8 +447,9 @@ constexpr UiText kText[] = {
      "Niente da guadagnare \xE2\x80\x94 hai gi\xC3\xA0 tutto ci\xC3\xB2 che contiene questa versione.",
      "Addestramento", "Capitolo", "Epilogo", "COSA OTTIENI", "AGGIORNAMENTO COMPLETATO: AGGIUNTO", "inglese", "francese", "tedesco", "italiano", "spagnolo", "giapponese",
      "coreano", "cinese", "portoghese",
-     "Voci di qualit\xC3\xA0 superiore in %s (%s kHz invece di %s kHz)", "Mantiene i testi in %s (da %s)",
-     "Filmato dimostrativo in %s", "Mantiene il filmato dimostrativo in %s"},
+     "Voci di qualit\xC3\xA0 superiore in %s (%s kHz invece di %s kHz)", "Mantiene i testi in %s (da %s), senza sottotitoli",
+     "Filmato dimostrativo in %s", "Mantiene il filmato dimostrativo in %s",
+     "Mantiene filmati della versione %s (%u)", "Registrazioni intatte dei richiami dei soldati (%u)"},
     {"SPA", "Niveles nuevos: %s", "Texturas de mayor resoluci\xC3\xB3n (%u)",
      "Modelos m\xC3\xA1s detallados (%u niveles, %u %% m\xC3\xA1s tri\xC3\xA1ngulos)",
      "Sonido de mayor calidad (%s kHz en lugar de %s kHz)", "Sonido de mayor calidad (%u sonidos m\xC3\xA1s sin comprimir)",
@@ -417,8 +457,9 @@ constexpr UiText kText[] = {
      "Nada que ganar \xE2\x80\x94 ya tienes todo lo de esta versi\xC3\xB3n.",
      "Entrenamiento", "Cap\xC3\xADtulo", "Ep\xC3\xADlogo", "LO QUE GANAS", "MEJORA COMPLETADA: A\xC3\x91" "ADIDO", "ingl\xC3\xA9s", "franc\xC3\xA9s", "alem\xC3\xA1n", "italiano",
      "espa\xC3\xB1ol", "japon\xC3\xA9s", "coreano", "chino", "portugu\xC3\xA9s",
-     "Voces de mayor calidad en %s (%s kHz en lugar de %s kHz)", "Conserva los textos en %s (de %s)",
-     "V\xC3\xAD" "deo de demostraci\xC3\xB3n en %s", "Conserva el v\xC3\xAD" "deo de demostraci\xC3\xB3n en %s"},
+     "Voces de mayor calidad en %s (%s kHz en lugar de %s kHz)", "Conserva los textos en %s (de %s), sin subt\xC3\xAD""tulos",
+     "V\xC3\xAD" "deo de demostraci\xC3\xB3n en %s", "Conserva el v\xC3\xAD" "deo de demostraci\xC3\xB3n en %s",
+     "Conserva v\xC3\xAD" "deos de la versi\xC3\xB3n %s (%u)", "Grabaciones intactas de los gritos de los soldados (%u)"},
 };
 const UiText& uiText(std::string_view language) {
     for (const UiText& t : kText)
@@ -452,7 +493,9 @@ std::string join(const std::vector<std::string>& items) {
 }
 std::string khz(uint32_t hz, const UiText& t) {
     char b[16];
-    if (hz % 1000) std::snprintf(b, sizeof b, "%u%s%u", hz / 1000, std::string_view(t.code) == "ENG" ? "." : ",", hz % 1000 / 100);
+    const char* point = std::string_view(t.code) == "ENG" ? "." : ",";
+    if (hz % 100) std::snprintf(b, sizeof b, "%u%s%02u", hz / 1000, point, hz % 1000 / 10);
+    else if (hz % 1000) std::snprintf(b, sizeof b, "%u%s%u", hz / 1000, point, hz % 1000 / 100);
     else std::snprintf(b, sizeof b, "%u", hz / 1000);
     return b;
 }
@@ -498,8 +541,11 @@ std::vector<std::string> describeGains(const UpgradePlan& plan, std::string_view
             break;
         }
         case Gain::Kind::Movies:
-            out.push_back(format(t.movies, g.source ? (g.source->family == Family::Pc ? "PC" : g.source->family == Family::Xbox ? "Xbox" : "PS2") : "", g.count));
+        case Gain::Kind::KeptFiles:
+            out.push_back(format(g.kind == Gain::Kind::Movies ? t.movies : t.keptFiles,
+                                 g.source ? (g.source->family == Family::Pc ? "PC" : g.source->family == Family::Xbox ? "Xbox" : "PS2") : "", g.count));
             break;
+        case Gain::Kind::IntactSounds: out.push_back(format(t.intactSounds, g.count)); break;
         }
     }
     return out;
@@ -509,7 +555,7 @@ std::string gainHeading(std::string_view language) { return uiText(language).gai
 std::string resultHeading(std::string_view language) { return uiText(language).resultHeading; }
 
 // ---------------------------------------------------------------- sources
-UpgradeSource identifyUpgradeSource(const fs::path& source) {
+UpgradeSource identifyUpgradeSource(const fs::path& source, bool th) {
     UpgradeSource s;
     std::error_code ec;
     if (fs::is_directory(source, ec) && fs::is_regular_file(source / kMarkerName, ec)) {
@@ -523,7 +569,7 @@ UpgradeSource identifyUpgradeSource(const fs::path& source) {
         s.check.kind = DiscCheck::Kind::Supported;
         return s;
     }
-    s.check = checkDisc(source);
+    s.check = th ? checkDisc(source, thManifest()) : checkDisc(source);
     if (s.check.kind != DiscCheck::Kind::Supported) {
         s.error = describe(s.check);
         return s;
@@ -631,6 +677,39 @@ Status copyInstall(const fs::path& from, const Manifest& m, const fs::path& to, 
     if (auto pos = marker.find("\n[assets]"); pos != std::string::npos) marker.resize(pos + 1);
     return ini::writeFileAtomic(to / kMarkerName, marker) ? Status::Ok : Status::IoError;
 }
+// The files of `extras` that `from` gives, as a manifest.
+OwnedManifest filesOf(const std::vector<ExtraFile>& extras, const Release* from) {
+    OwnedManifest out;
+    for (const ManifestFile& f : from->manifest().files)
+        for (const ExtraFile& e : extras)
+            if (e.from == from && e.path == f.path) out.files.push_back(f);
+    const Manifest& all = from->manifest();
+    out.manifest = Manifest{out.files, all.disc, all.game};
+    return out;
+}
+// Copies the files `subset` names from an install folder or a disc into `to`, checked by SHA-256.
+Result takeFiles(const fs::path& sourcePath, const UpgradeSource& source, const Manifest& subset, const fs::path& to,
+                 const ProgressFn& progress) {
+    if (!source.installFolder) return install(sourcePath, to, progress, subset);
+    Progress p;
+    p.phase = Progress::Phase::Copying;
+    p.fileCount = subset.files.size();
+    p.bytesTotal = totalBytes(subset);
+    const Status s = copyInstall(sourcePath, subset, to, progress, p);
+    if (s == Status::Cancelled) return {s, "Cancelled."};
+    if (s != Status::Ok) return {s, "Cannot copy the install in " + sourcePath.string() + "."};
+    return {Status::Ok, {}, subset.files.size(), 0, p.bytesTotal};
+}
+// Moves the files `subset` names from `from` to `to`, over what stands there.
+bool moveFiles(const fs::path& from, const Manifest& subset, const fs::path& to) {
+    for (const ManifestFile& f : subset.files) {
+        std::error_code ec;
+        fs::create_directories((to / f.path).parent_path(), ec);
+        fs::rename(from / f.path, to / f.path, ec);
+        if (ec) return false;
+    }
+    return true;
+}
 // Removes the old primary's files from `dest`: the marker first, the packages (not the rebuilt mods), every manifest
 // file, the PS2 import, the folders that became empty.
 bool removePrimary(const fs::path& dest, const Manifest& m, std::string* error) {
@@ -674,11 +753,10 @@ std::map<std::string, fs::path> recordedSources(const fs::path& dest) {
 // Where to find `release` again for a repair: the path the player chose, or for an install folder the source that
 // folder was installed from (an install folder can give PS2 levels back, not a primary).
 fs::path sourceToRecord(const fs::path& chosen, bool installFolder) {
-    std::error_code ec;
-    const fs::path path = fs::absolute(chosen, ec);
+    const fs::path path = sourceRecord(chosen);
     if (installFolder)
         if (const fs::path from = installSource(path); !from.empty()) return from;
-    return ec ? chosen : path;
+    return path.empty() ? chosen : path;
 }
 bool writeRecord(const fs::path& dest, const InstallState& before, const UpgradePlan& plan,
                  const std::map<std::string, fs::path>& sources) {
@@ -693,6 +771,8 @@ bool writeRecord(const fs::path& dest, const InstallState& before, const Upgrade
     w.section("levels");
     for (int i = 0; i < kLevelCount; ++i)
         if (plan.levelSource[size_t(i)]) w.value(kLevels[i].name, plan.levelSource[size_t(i)]->id);
+    if (!plan.extras.empty()) w.section("files");
+    for (const ExtraFile& f : plan.extras) w.value(f.path, f.from->id);
     w.section("gained");
     int n = 0;
     for (const auto& line : describeGains(plan, "ENG")) w.value(std::to_string(++n), line);
@@ -740,7 +820,7 @@ Result upgrade(const fs::path& sourcePath, const fs::path& dest, const InstallOp
     if (const auto kind = checkImportedLevels(dest, false).kind;
         kind != VerifyReport::Kind::Ok && kind != VerifyReport::Kind::NotInstalled)
         return finish(Status::BadData, "Verify or repair the installation first.");
-    const UpgradeSource source = identifyUpgradeSource(sourcePath);
+    const UpgradeSource source = identifyUpgradeSource(sourcePath, state.primary->th());
     if (!source.release) return finish(Status::DiscRejected, source.error);
     std::error_code ec;
     if (source.installFolder && fs::equivalent(sourcePath, dest, ec)) return finish(Status::DiscRejected, "That is this install.");
@@ -764,6 +844,13 @@ Result upgrade(const fs::path& sourcePath, const fs::path& dest, const InstallOp
     Progress p;
     auto stepProgress = [&](const Progress& q) { return !progress || progress(q); };
     const Manifest& sourceManifest = source.release->manifest();
+    const bool th = state.primary->th();
+    // Ten Hammers: the files other releases give, those of the source out of it, the others from where they stand now
+    OwnedManifest taken = filesOf(plan.extras, source.release);
+    std::erase_if(taken.files, [&](const ManifestFile& f) {
+        return std::ranges::any_of(state.extras, [&](const ExtraFile& e) { return e.from == source.release && e.path == f.path; });
+    });
+    taken.manifest.files = taken.files;
 
     // where each release came from (the record's [sources]; the old primary's from its marker)
     std::map<std::string, fs::path> sources = recordedSources(dest);
@@ -775,6 +862,13 @@ Result upgrade(const fs::path& sourcePath, const fs::path& dest, const InstallOp
             if (r.status != Status::Ok) return r;
             result.filesWritten = r.filesWritten;
             result.bytesWritten = r.bytesWritten;
+        }
+        if (!taken.files.empty()) {
+            const Result r = takeFiles(sourcePath, source, taken.manifest, stage / "files", stepProgress);
+            if (r.status != Status::Ok) return r;
+            result.filesWritten = r.filesWritten;
+            result.bytesWritten = r.bytesWritten;
+            if (!moveFiles(stage / "files", taken.manifest, dest)) return finish(Status::IoError, "Cannot move the files into place.");
         }
         // the source's languages / per-language movies the install lacks, as language packages (languages.h)
         if (!plan.addLanguages.empty()) {
@@ -842,6 +936,16 @@ Result upgrade(const fs::path& sourcePath, const fs::path& dest, const InstallOp
             if (writeLanguageParts(dest, state.languages, plan.keepLanguages, fresh, &error) != Status::Ok)
                 return finish(Status::IoError, error);
         }
+        // the files that stay go beside the new primary's as links, or copies where the disk has no links
+        for (const ExtraFile& f : plan.extras) {
+            if (f.from == source.release) continue;
+            const fs::path to = fresh / f.path;
+            fs::create_directories(to.parent_path(), ec);
+            fs::remove(to, ec);
+            fs::create_hard_link(dest / f.path, to, ec);
+            if (ec) fs::copy_file(dest / f.path, to, ec);
+            if (ec) return finish(Status::IoError, "Cannot keep " + f.path + ".");
+        }
         // swap: the old primary goes, the new one moves in (the marker last)
         if (progress) {
             p.phase = Progress::Phase::Finishing;
@@ -850,6 +954,7 @@ Result upgrade(const fs::path& sourcePath, const fs::path& dest, const InstallOp
         }
         std::string error;
         if (!removePrimary(dest, oldManifest, &error)) return finish(Status::IoError, error);
+        for (const ExtraFile& f : state.extras) fs::remove(dest / f.path, ec);
         fs::remove_all(dest / assets::kLanguagesDir, ec);  // (loose language files: the stage has what stays)
         for (const auto& e : fs::directory_iterator(fresh, ec)) {
             if (e.path().filename() == kMarkerName) continue;
@@ -865,6 +970,7 @@ Result upgrade(const fs::path& sourcePath, const fs::path& dest, const InstallOp
     lock.release();
     result.status = Status::Ok;
     result.message = "Upgraded with " + std::string(source.release->name) + ".";
+    if (th) return options.prepareGraphics ? finishPrepared(std::move(result), dest, progress, packNote) : result;
     return finishPacked(result, dest, options, progress, packNote);
 }
 
@@ -949,6 +1055,8 @@ std::vector<RepairSource> repairSources(const fs::path& dest) {
     out.push_back({primary, path(primary), 0});
     const Release* from = nullptr;
     if (const LevelSet levels = importNeeded(dest, primary, &from); levels && from) out.push_back({from, path(from), levels});
+    for (const ExtraFile& f : extraFiles(dest))
+        if (std::ranges::none_of(out, [&](const RepairSource& s) { return s.release == f.from; })) out.push_back({f.from, path(f.from), 0});
     return out;
 }
 
@@ -973,9 +1081,52 @@ VerifyReport checkImportedLevels(const fs::path& dest, bool hash, const Progress
     return checkEpilogue3(dest, hash, progress);
 }
 
+namespace {
+// One file of another release: it takes the primary's file's place in the report.
+void checkExtra(const fs::path& dest, const ExtraFile& f, const ProgressFn* progress, VerifyReport& report) {
+    const auto& files = f.from->manifest().files;
+    const auto want = std::ranges::find_if(files, [&](const ManifestFile& m) { return f.path == m.path; });
+    if (want == files.end()) return;
+    std::erase_if(report.bad, [&](const FileState& b) { return b.path == f.path; });
+    ++report.checked;
+    std::error_code ec;
+    const uint64_t size = fs::file_size(dest / f.path, ec);
+    if (ec) report.bad.push_back({f.path, FileState::Kind::Missing});
+    else if (size != want->size) report.bad.push_back({f.path, FileState::Kind::WrongSize});
+    else if (progress) {
+        Progress p;
+        p.phase = Progress::Phase::Verifying;
+        p.file = f.path;
+        p.bytesTotal = size;
+        bool cancelled = false;
+        const std::string hash = hashFile(dest / f.path, [&](uint64_t n) {
+            p.bytesDone += n;
+            cancelled = *progress && !(*progress)(p);
+            return !cancelled;
+        });
+        if (cancelled) report.kind = VerifyReport::Kind::Cancelled;
+        else if (hash != want->sha256) report.bad.push_back({f.path, FileState::Kind::WrongHash});
+    }
+    if (report.kind == VerifyReport::Kind::Ok || report.kind == VerifyReport::Kind::Damaged)
+        report.kind = report.bad.empty() ? VerifyReport::Kind::Ok : VerifyReport::Kind::Damaged;
+}
+}  // namespace
+
+VerifyReport verifyAll(const fs::path& dest, const ProgressFn& progress) {
+    VerifyReport report = verify(dest, progress, installedManifest(dest));
+    const bool same = report.kind != VerifyReport::Kind::Damaged || report.markerManifest == manifestId(installedManifest(dest));
+    for (const ExtraFile& f : extraFiles(dest))
+        if (same && (report.kind == VerifyReport::Kind::Ok || report.kind == VerifyReport::Kind::Damaged)) checkExtra(dest, f, &progress, report);
+    return report;
+}
+
 VerifyReport quickCheckAll(const fs::path& dest) {
     VerifyReport report = quickCheck(dest, installedManifest(dest));
     if (report.kind != VerifyReport::Kind::Ok) return report;
+    if (holdsTh(dest)) {
+        for (const ExtraFile& f : extraFiles(dest)) checkExtra(dest, f, nullptr, report);
+        return report;
+    }
     const VerifyReport e3 = checkImportedLevels(dest, false);
     if (e3.kind == VerifyReport::Kind::Ok || e3.kind == VerifyReport::Kind::NotInstalled) return report;
     report.kind = VerifyReport::Kind::Damaged;
@@ -1005,7 +1156,7 @@ Result repair(const fs::path& dest, const std::vector<fs::path>& chosen, const I
     std::map<std::string, fs::path> sources = recordedSources(dest);
     std::map<std::string, std::pair<fs::path, UpgradeSource>> picked;  // the sources the player chose now, by release
     for (const fs::path& c : chosen) {
-        UpgradeSource s = identifyUpgradeSource(c);
+        UpgradeSource s = identifyUpgradeSource(c, primary->th());
         if (!s.release) return finish(Status::DiscRejected, s.error);
         sources[s.release->id] = sourceToRecord(c, s.installFolder);
         picked[s.release->id] = {c, s};
@@ -1017,11 +1168,11 @@ Result repair(const fs::path& dest, const std::vector<fs::path>& chosen, const I
             return {};
         }
         const auto it = sources.find(r->id);
-        if (it == sources.end() || !fs::exists(it->second, ec))
+        if (it == sources.end() || !sourceExists(it->second))
             return "Choose your " + std::string(r->name) + " source (disc image, game folder or installer) to repair " +
                    (it == sources.end() ? std::string("this install.") : "it: " + pathToUtf8(it->second) + " is not there.");
         *path = it->second;
-        *s = identifyUpgradeSource(*path);
+        *s = identifyUpgradeSource(*path, primary->th());
         if (s->release != r) return pathToUtf8(*path) + " is no longer " + r->name + ": choose your " + r->name + " source.";
         return {};
     };
@@ -1055,28 +1206,79 @@ Result repair(const fs::path& dest, const std::vector<fs::path>& chosen, const I
             repaired.push_back(std::string(from->name) + " (" + list + ")");
         }
     }
-    // 2. the primary release: every file's SHA-256 (through the packages of a packed install)
-    const VerifyReport v = verify(dest, progress, manifest);
+    // 2. the primary release: every file's SHA-256 (through the packages of a packed install). A file of another release
+    // that stands in the place of one of its own is not looked at here and stays aside while the primary is repaired.
+    const auto extras = extraFiles(dest);
+    const auto extraOf = [&](std::string_view path) {
+        return std::ranges::find_if(extras, [&](const ExtraFile& f) { return f.path == path; });
+    };
+    VerifyReport v = verify(dest, progress, manifest);
     if (v.kind == VerifyReport::Kind::Cancelled) return finish(Status::Cancelled, "Cancelled.");
+    if (const auto n = std::erase_if(v.bad, [&](const FileState& f) { return extraOf(f.path) != extras.end(); });
+        n && v.bad.empty() && v.kind == VerifyReport::Kind::Damaged)
+        v.kind = VerifyReport::Kind::Ok;
+    const fs::path aside = dest / ".fsw-upgrade" / "aside";
     if (v.kind != VerifyReport::Kind::Ok) {
         fs::path path;
         UpgradeSource s;
         if (const std::string why = sourceOf(primary, &path, &s); !why.empty()) return finish(Status::DiscRejected, why);
         if (s.installFolder)
             return finish(Status::DiscRejected, "Choose your " + std::string(primary->name) + " disc image, game folder or installer to repair it.");
+        std::vector<fs::path> put;
+        for (const ManifestFile& f : manifest.files)
+            if (const auto e = extraOf(f.path); e != extras.end() && fs::exists(dest / f.path, ec)) {
+                fs::create_directories((aside / f.path).parent_path(), ec);
+                fs::rename(dest / f.path, aside / f.path, ec);
+                if (!ec) put.push_back(f.path);
+            }
         Result r = install(path, dest, progress, manifest);
+        for (const fs::path& f : put) fs::rename(aside / f, dest / f, ec);
+        fs::remove_all(aside.parent_path(), ec);
         result.filesWritten += r.filesWritten;
         result.filesKept = r.filesKept;
         result.bytesWritten += r.bytesWritten;
         if (r.status != Status::Ok) return finish(r.status, r.message);
         repaired.insert(repaired.begin(), std::string(primary->name) + " (" + std::to_string(r.filesWritten) + (r.filesWritten == 1 ? " file)" : " files)"));
     }
+    // 3. the files of other releases, each from its own source
+    std::set<const Release*> givers;
+    for (const ExtraFile& f : extras) givers.insert(f.from);
+    for (const Release* giver : givers) {
+        std::vector<ExtraFile> bad;
+        for (const ExtraFile& f : extras) {
+            VerifyReport one;
+            one.kind = VerifyReport::Kind::Ok;
+            if (f.from == giver) checkExtra(dest, f, &progress, one);
+            if (one.kind == VerifyReport::Kind::Cancelled) return finish(Status::Cancelled, "Cancelled.");
+            if (one.kind != VerifyReport::Kind::Ok) bad.push_back(f);
+        }
+        if (bad.empty()) continue;
+        fs::path path;
+        UpgradeSource s;
+        if (const std::string why = sourceOf(giver, &path, &s); !why.empty()) return finish(Status::DiscRejected, why);
+        const OwnedManifest files = filesOf(bad, giver);
+        const fs::path stage = dest / ".fsw-upgrade";
+        fs::remove_all(stage, ec);
+        const Result r = takeFiles(path, s, files.manifest, stage / "files", progress);
+        const bool moved = r.status == Status::Ok && moveFiles(stage / "files", files.manifest, dest);
+        fs::remove_all(stage, ec);
+        if (r.status != Status::Ok) return r;
+        if (!moved) return finish(Status::IoError, "Cannot move the files into place.");
+        result.filesWritten += r.filesWritten;
+        result.bytesWritten += r.bytesWritten;
+        repaired.push_back(std::string(giver->name) + " (" + std::to_string(bad.size()) + (bad.size() == 1 ? " file)" : " files)"));
+    }
     updateRecordSources(dest, sources);
-    if (repaired.empty()) return finish(Status::Ok, "Nothing to repair: every file is right.");
+    if (repaired.empty()) {
+        if (!options.prepareGraphics || preparedCurrent(dest)) return finish(Status::Ok, "Nothing to repair: every file is right.");
+        // only the prepared levels are missing or of an older version
+        return finishPrepared(finish(Status::Ok, "Every file is right."), dest, progress, packNote);
+    }
     std::string message = "Repaired: ";
     for (size_t i = 0; i < repaired.size(); ++i) message += (i ? "; " : "") + repaired[i];
     result.status = Status::Ok;
     result.message = message + ".";
+    if (primary->th()) return options.prepareGraphics ? finishPrepared(std::move(result), dest, progress, packNote) : result;
     return finishPacked(result, dest, options, progress, packNote);
 }
 

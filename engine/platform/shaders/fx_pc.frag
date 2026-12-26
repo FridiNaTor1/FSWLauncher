@@ -1,8 +1,9 @@
 #version 450
+#include "views.glsl"
 // Keep these passes separate from the PAL shader. Combining the two changed
 // rounding in the PAL output even with the PC branch disabled on RADV.
-layout(set = 0, binding = 0) uniform sampler2D uColour;
-layout(set = 0, binding = 1) uniform sampler2D uAlpha;
+layout(set = 0, binding = 0) uniform SOURCE uColour;
+layout(set = 0, binding = 1) uniform SOURCE uAlpha;
 layout(push_constant) uniform PC {
     vec4 colour;
     vec4 params;
@@ -20,9 +21,9 @@ vec4 corner(ivec2 p) {
         // separable [1 2 1]/4 filter with zero response at pixel parity.
         vec2 centre = (gl_FragCoord.xy + vec2(p) + 0.5) * 0.5;
         centre = clamp(centre, pc.colour.xy + 0.5, pc.colour.zw + 0.5);
-        return textureLod(uColour, centre / vec2(textureSize(uColour, 0)), 0.0);
+        return LEVEL0(uColour, centre / vec2(SIZE(uColour)));
     }
-    return texelFetch(uColour, clamp(p, ivec2(pc.colour.xy), ivec2(pc.colour.zw)), 0);
+    return TEXEL(uColour, clamp(p, ivec2(pc.colour.xy), ivec2(pc.colour.zw)));
 }
 
 vec4 pcEffect(int mode, ivec2 p) {
@@ -32,11 +33,11 @@ vec4 pcEffect(int mode, ivec2 p) {
                  + corner(p + ivec2(1,1)) + corner(p + ivec2(-1,1));
         return sum * (mode == BLOOM_BLUR ? 0.26 : 0.25);
     }
-    vec4 t = texelFetch(uColour, p, 0);
+    vec4 t = TEXEL(uColour, p);
     if (mode == BLOOM_MASK) {
         // PSH_BloomBltDX9 selects the luminous pixels. The native sky marks them with 255
         // in the separate mask (ordinary opaque surfaces also have 1.0 in the blend attachment).
-        return texelFetch(uAlpha, p, 0).r == 1.0 ? vec4(t.rgb, 1.0) : vec4(0.0);
+        return TEXEL(uAlpha, p).r == 1.0 ? vec4(t.rgb, 1.0) : vec4(0.0);
     }
     if (mode == BLOOM_FINAL) {
         // PSH_BloomFinalDX9: add_x4 a,a followed by add a,a.

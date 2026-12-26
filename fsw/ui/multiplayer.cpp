@@ -37,7 +37,7 @@ void OpenWarriorSpy() {
     auto* menu = MenuManager()->GetCurrMenu();
     if (!menu) return;
     if (auto* online = dynamic_cast<CUIFunctionalButton*>(menu->FindControl(CalcStrCRC("Online"))))
-        OpenOnlineAccount(*online, fsw::warriorspy::titleKey);
+        OpenOnlineAccount(*online);
 }
 
 // Two nearby handhelds without a server: the same lobby, host and join
@@ -46,7 +46,7 @@ void OpenAdhoc() {
     auto* menu = MenuManager()->GetCurrMenu();
     if (!menu) return;
     if (auto* entry = dynamic_cast<CUIFunctionalButton*>(menu->FindControl(CalcStrCRC("AdHoc"))))
-        OpenOnlineAccount(*entry, {}, true);
+        OpenOnlineAccount(*entry, true);
 }
 
 // LAN: the original's system link (LoadLink 0x1c5798's LinkMenu, hidden on PAL), on every platform, with the
@@ -55,7 +55,7 @@ void OpenLan() {
     auto* menu = MenuManager()->GetCurrMenu();
     if (!menu) return;
     if (auto* entry = dynamic_cast<CUIFunctionalButton*>(menu->FindControl(CalcStrCRC("Lan"))))
-        OpenOnlineAccount(*entry, {}, false, true);
+        OpenOnlineAccount(*entry, false, true);
 }
 
 bool OnlineMissionAvailable(uint32_t missionCRC) {

@@ -1,4 +1,5 @@
 #include "platform/audio.h"
+#include "platform/xr_warning.h"
 
 #include <SDL.h>
 
@@ -18,6 +19,7 @@ void SDLCALL callback(void*, Uint8* stream, int bytes) {
     float* out = reinterpret_cast<float*>(stream);
     if (sMixer) sMixer(out, frames, sUser);
     else std::memset(stream, 0, size_t(bytes));
+    xr::warningTone.mix(out, frames);
     voice::mix(out, frames);  // the co-op partner's voice
 }
 }  // namespace

@@ -1,0 +1,43 @@
+// The shadow volumes for the PS Vita: ../shaders/zero_shadow.vert. What looks to the sun is moved along its light down to
+// the ground.
+uniform float4 rows[144] : BUFFER[3];
+
+float4 Local(float3 p) { return float4(p * surface.position.x + surface.position.y, 1); }
+
+float3 ByBone(float4 local, int bone) { return float3(dot(local, rows[bone]), dot(local, rows[bone + 1]), dot(local, rows[bone + 2])); }
+
+// Most corners hang on one bone, nearly all others on two. (One after the other: with all matrices in registers fewer corners are
+// under way at once.)
+float3 Skin(float3 position, float2 weights, float3 bones) {
+    float4 local = Local(position);
+    float3 p = ByBone(local, int(bones.x * 3.0));
+    if (weights.x < 0.999) {
+        float rest = 1.0 - weights.x - weights.y;
+        p = weights.x * p + weights.y * ByBone(local, int(bones.y * 3.0));
+        if (abs(rest) > 0.001) p += rest * ByBone(local, int(bones.z * 3.0));
+    }
+    return p;
+}
+
+void main(float4 inPosition, float4 inNormal,
+#if K_POSITION == POSITION_SKIN
+          float4 inTangent, float4 inBinormal, float4 inWeight, float4 inBone, float4 inWeight2, float4 inBone1,
+#endif
+          out float4 position : POSITION) {
+    float3 p, normal;
+#if K_POSITION == POSITION_SKIN
+    p = Skin(inPosition.xyz, inWeight.xy, inBone.xyz);
+    float3 p1 = Skin(inTangent.xyz, inWeight.zw, inBone1.xyz);
+    float3 p2 = Skin(inBinormal.xyz, inWeight2.xy, inNormal.xyz * 255.0);
+    normal = cross(p1 - p, p2 - p);
+#else
+    float4 local = Local(inPosition.xyz);
+    float3 n = inNormal.xyz * surface.direction.x + surface.direction.y;
+    p = float3(dot(rows[0], local), dot(rows[1], local), dot(rows[2], local));
+    normal = float3(dot(rows[0].xyz, n), dot(rows[1].xyz, n), dot(rows[2].xyz, n));
+#endif
+    float3 sun = frameBlock.sunDirection.xyz;
+    if (dot(sun, normal) < 0.0) p += (p.y - lighting.light[0].position.w) / -sun.y * sun;
+    float4 world = float4(p, 1);
+    position = float4(dot(frameBlock.clipRow[0], world), dot(frameBlock.clipRow[1], world), dot(frameBlock.clipRow[2], world), dot(frameBlock.clipRow[3], world));
+}

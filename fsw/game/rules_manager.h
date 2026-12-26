@@ -39,9 +39,20 @@ public:
     // CacheCoverCalculation 0x198198: the first free entry, or else the one touched longest ago
     void CacheCoverCalculation(const scene::Vec3& from, const scene::Vec3& target, const CAISoldier* s,
                                CCoverZone* zone, int rating);
-    void Flush();  // 0x197fd8 (CAICellmap::UpdateDirtyCells, before the cover zones are rebuilt)
+    void Flush();  // 0x197fd8 (CAICellmap::UpdateDirtyCells, before the cover zones are rebuilt); both caches
+    // While there is one of these Get() is a second cache. The original's HUD asks through the game's, for the men in its
+    // picture. An answer stays in there while a prop's health and a soldier's cover point change, so what one player looks at
+    // could decide how a shot ends, and end a co-op game: the other machine has another picture.
+    struct ForPicture {
+        ForPicture() { ++s_pictures; }
+        ~ForPicture() { --s_pictures; }
+        ForPicture(const ForPicture&) = delete;
+        ForPicture& operator=(const ForPicture&) = delete;
+    };
     int ValidEntries() const;
 private:
+    static inline int s_pictures = 0;
+    static CRulesCache s_caches[2];
     struct Entry {
         scene::Vec3 from, target;
         const CAISoldier* soldier = nullptr;

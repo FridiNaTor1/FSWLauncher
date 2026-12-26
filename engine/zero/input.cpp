@@ -72,6 +72,7 @@ void Update(unsigned) {
         in.button[kRight] = on(MMI::kButtonRight);
         in.button[kStart] = on(MMI::kButtonStart);
         in.button[kL3] = on(MMI::kButtonL3);
+        in.button[kR3] = on(MMI::kButtonR3);  // (QoL: not in the original, input.h)
         in.button[kR2] = on(MMI::kButtonR2);
         in.button[kL2] = on(MMI::kButtonL2);
         in.button[kCross] = on(MMI::kButtonCross);

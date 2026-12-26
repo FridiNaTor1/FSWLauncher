@@ -20,6 +20,7 @@
 #include "script/checkpoint.h"
 #include "game/weapon.h"
 #include "game/hud_cmd.h"
+#include "game/kbm_input.h"
 #include "game/hud_dpad.h"
 #include "game/hud_widgets.h"
 #include "game/movement_cursor.h"
@@ -745,7 +746,10 @@ void CScriptManager::BindCursorTriggers(const game::LevelData& data) {
         const char* Name() const override { return "CMoveAndFire"; }
     };
     // CDeadBehavior::OnActivate 0x2da410: ThrowDude queues the ragdoll's first impulse (SetInitialImpulse at the
-    // unit's position): Force along the direction to the TargetPoint locator
+    // unit's position): Force along the direction to the TargetPoint locator. A man of our side is knocked out, anyone
+    // else killed (AddWound 0x2e18b0: BulletHit's flag 1); the next Idle does it and tells the squads. CAISoldier::
+    // SetDamageState 0x2462b8 leaves a man who is down already as he lies: a checkpoint's "heart attack" also reaches
+    // the enemies the player has shot, and a body set up again from the kneeling idle would leap off its place at 30 m/s.
     const auto downActor = [this](game::CAISoldier* actor, const game::LevelActorMove& move) {
         if (!(actor->actorFlags & 2)) SetHumanActive(actor, true);
         if (move.throwDude && actor->body)
@@ -753,8 +757,8 @@ void CScriptManager::BindCursorTriggers(const game::LevelData& data) {
                 const auto from = actor->GetWorldPos();
                 actor->body->ragdoll.SetInitialImpulse(from, scene::Normalize(target->pos - from) * move.force);
             }
-        if (actor->human) actor->human->Down();
-        else if (auto* civilian = dynamic_cast<game::CCivilian*>(actor->body)) civilian->Down();
+        if (actor->side) game::CWeapon::ScriptedHit(*actor);
+        else if (actor->body && actor->body->bodyState < 4) actor->QueueDamageState(4, nullptr, 0, true);
     };
     const auto behaviorHost = [this] {
         if (!m_behaviorHost) {
@@ -1565,6 +1569,12 @@ bool GrenadeCursorUp() {
 bool MovementCursorActive() {
     return game::CMovementCursor::Get()->state != game::CMovementCursor::kStateOff;
 }
+// In team view FACING (8: R3, the keyboard's key) turns the team as Cross does, and with keyboard and mouse ACTION (9)
+// opens the fire sector, the pad's Square (CHUDInactiveState::HandleButton). The PC's Lesson 1 waits for FACING by an
+// action of its own (GetDigitalIndex 0x10234590 case 8 -> 0x1a, OnExpectFaceA 0x102a1890 unlocks it); here both keep
+// the pad's numbers.
+bool TeamView() { return game::CHUDCmd::Get()->State() == &game::CHUDInactiveState::s_Instance; }
+bool KeyboardTeamView() { return game::kbm::KeyboardPointer() && TeamView(); }
 }  // namespace
 
 // 0x2ef518: THUDButtonID (CHUDCmd's remapped button 1..14) and THUDButtonEvent (1 up, 2 repeat, 3 up after a hold;
@@ -1579,8 +1589,9 @@ int CScriptManager::GetDigitalIndex(int button, int event) {
     case 4: return kActDPadRight;
     case 6: return TargetCursorUp() ? kActButton6Target : kActButton6;
     case 7: return kActL3;
-    case 8: return kActR3;
+    case 8: return TeamView() ? kActMoveCursor : kActR3;
     case 9:
+        if (KeyboardTeamView()) return kActButton11;
         if (GrenadeCursorUp()) {
             const auto& cursor = game::CHUDCmd::Get()->grenade;
             if (cursor.count) targetPos = cursor.points[cursor.count - 1];
@@ -1616,6 +1627,15 @@ int CScriptManager::GetAnalogIndex(int axes) const {
     }
 }
 
+// QoL: a lesson locks both ways out of the GPS while it speaks about it. Lesson 3 locks them for the M203 as well and
+// waits for the grenade cursor. Who has the GPS open by then leaves it with the held Square that he is told to press, if
+// a recon flight can be had just now; hands in a headset have no such key and stood there for ever. With nobody speaking
+// and no recon to ask for, the GPS closes.
+bool CScriptManager::KeepsGPSForNothing() const {
+    return game::CHUDCmd::Get()->State() == &game::CHUDGPSState::s_Instance && m_lock[kActR2] && m_lock[kActButton10] &&
+           m_lock[kActButton11] && game::CCinematicManager::Get()->IsDone();
+}
+
 // 0x2ef860: with the locks on, the action becomes the last digital one; a locked action plays the refusal sound, puts
 // "button locked" (or "movement locked" for the cursor's hold while +0xbb) into the info text for half a second, and
 // moves to +0xd4 (+0xd0 becomes 0x20)
@@ -1624,6 +1644,7 @@ bool CScriptManager::GetDigitalIsLocked(int button, int event) {
     const int index = GetDigitalIndex(button, event);
     if (index == -1) return false;
     lastDigital = index;
+    if (m_lock[index] && (index == kActR2 || index == kActButton10) && KeepsGPSForNothing()) return false;
     if (m_lock[index]) {
         CScript::PlaySoundControlled(CalcLowerCRC("Menu::hud_cancel"));  // uGpffffad04 (CUIMisc's setup)
         const char* key = lastDigital == kActMoveCursorHold && movementLockedText ? "code.info.movement_locked"

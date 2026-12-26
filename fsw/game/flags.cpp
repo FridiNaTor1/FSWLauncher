@@ -143,10 +143,11 @@ void CFlagManager::Flag::Step(ZeroWorld& world, Vec3 wind, float dt) {
 
 // CFlag::Update skips culled objects. Scene keeps the result of the
 // last view on SceneObject, separately from the Zero node's flags.
-void CFlagManager::UpdateVisibility(const scene::Scene& sc) {
+void CFlagManager::UpdateVisibility(scene::Scene& sc, bool test) {
     for (auto& flag : flags) {
         const auto it = std::find_if(sc.objects.begin(), sc.objects.end(),
                                      [&](const auto& object) { return object.node == flag.node; });
+        if (test && it != sc.objects.end()) it->visible = sc.ObjectVisible(*it);
         flag.visible = it != sc.objects.end() && it->visible;
     }
 }

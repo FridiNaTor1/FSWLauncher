@@ -1,5 +1,26 @@
+#include "dev_switch.h"
+#include "platform/xr_rifle.h"
+#include "game/movement_cursor.h"
+#include "game/rifle.h"
 #include "game/hud_widgets.h"
+#include "game/vr_wrist.h"
+#include "game/vr_body.h"
+#include "game/vr_warning.h"
+#include "game/vr_equipment.h"
+#ifndef __vita__
+#include "game/vr_grip.h"
+#endif
+#include "sound/sound_engine.h"
+#include "game/spatial_hud.h"
+#include "game/lesson_vr.h"
+#include "game/vr_own_rifle.h"
+#include "utility/zero_file.h"
+#include "game/target_cursor.h"
+#include "platform/xr_orders.h"
+#include <cstdio>
 #include "game/pc_options.h"
+#include "network/session.h"
+#include "network/presence.h"
 
 #include <algorithm>
 #include <cmath>
@@ -19,11 +40,15 @@
 #include "game/kbm_input.h"
 #include "game/ui_config.h"
 #include "interface/crc.h"
+#include "interface/location_table.h"
 #include "main/location.h"
+#include "main/menu_text.h"
 #include "render/draw2d.h"
 #include "scene/viewport.h"
+#include "ui/touch_ui.h"
 #include "ui/ui_kbm.h"
 #include "ui/shell.h"
+#include "ui/vr_reference.h"
 
 namespace fsw::game {
 
@@ -153,6 +178,11 @@ HUDArea HUDCalcTextArea(const char16_t* text, const Font* font, int x, int y) {
 bool HUDWordWrap(const Font* font, const char16_t* text, int width, char16_t* out, unsigned outLen, unsigned* used) {
     *used = 0;
     if (!font || !text || width < 1 || !out || outLen == 0) return false;
+    std::u16string lessonText;
+    if (stereo::enabled && !CTrainingManager::Get()->Icons().empty() && LocationCurrLanguage()==kLanguageEnglish) {
+        lessonText=xr::lesson::wording(text,xr::lesson::handsMode());
+        text=lessonText.c_str();
+    }
     char16_t* o = out;
     for (;;) {
         while (*text == u' ' || *text == u'\t') ++text;
@@ -162,6 +192,7 @@ bool HUDWordWrap(const Font* font, const char16_t* text, int width, char16_t* ou
         char16_t prev = u' ';
         for (; *p; ++p) {
             if ((*p == u' ' || *p == u'\t') && prev != u' ' && prev != u'\t') brk = p;
+            if (p > text && LocationBreaksBefore(*p)) brk = p;  // (p > text: a line keeps its first character)
             prev = *p;
             w += font->Width(int(uint16_t(prev)));
             if (width < w) break;
@@ -178,13 +209,31 @@ bool HUDWordWrap(const Font* font, const char16_t* text, int width, char16_t* ou
 }
 
 CHUDSubtitleManager HUDSubtitles;
+static xr::lesson::Prompt spokenPrompt=xr::lesson::Count;
+static float spokenTime=0;
 
 // 0x210508, 0x210620, 0x2107d8. Wrapped lines share a start time.
 // Earlier lines start fading sooner, in proportion to the text read.
 void CHUDSubtitleManager::AddSubtitle(uint32_t speaker, int soundIndex, float duration) {
     const auto* font = HUDInfoText().font.font;
     if (!font) return;
-    const auto text = GetSubtitleText(soundIndex);
+    auto text = GetSubtitleText(soundIndex);
+    if (stereo::enabled && !CTrainingManager::Get()->Icons().empty()) {
+        // The training lip tables share sound ordinals across languages.
+        // Read the English instruction for classification only.
+        auto english=text;
+        if (LocationCurrLanguage()!=kLanguageEnglish) {
+            if (auto file=ZeroFile::FindMemFile("English.lip"))
+                english=SubtitleFromLip(file->data,file->size,soundIndex);
+        }
+        const auto p=xr::lesson::spoken(menutext::Spoken(kLanguageEnglish,SubtitlesXbox(),std::move(english)));
+        if (p!=xr::lesson::Count) {
+            spokenPrompt=p;
+            spokenTime=duration;
+        }
+    }
+    // QoL: a lesson's line names the touch screen's buttons or the bound keys, not the pad's
+    if (!CTrainingManager::Get()->Icons().empty()) text = menutext::Spoken(SubtitleLanguage(), SubtitlesXbox(), std::move(text));
     if (text.empty()) return;
     const char16_t* args[] = {LocationGetString(speaker), text.c_str()};
     char16_t formatted[1024], wrapped[1024];
@@ -748,6 +797,7 @@ CTrainingManager* CTrainingManager::Get() {
 }
 
 void CTrainingManager::Reset() {
+    spokenTime=0;
     m_cursor = {};
     m_arrows.clear();
     m_props.clear();
@@ -809,6 +859,12 @@ void CTrainingManager::SetTrainingPropRaised(const char* instanceName, bool rais
         }
         return;
     }
+}
+
+bool CTrainingManager::TrainingPropRaised(uint32_t name) const {
+    return std::any_of(m_props.begin(), m_props.end(), [name](const TrainingProp& entry) {
+        return entry.raised && CalcStrCRC(entry.instanceName.c_str()) == name;
+    });
 }
 
 bool CTrainingManager::TrainingPropDown(uint32_t name) const {
@@ -894,6 +950,7 @@ void CTrainingManager::UpdateProps() {
 // 0x2f1010 (UpdateIcons 0x2f1078 and UpdateProps 0x2f10f0)
 // 0x2f1010: UpdateIcons, UpdateProps, UpdateArrows 0x2f2330 (the cursor: its own task)
 void CTrainingManager::Update(float dt) {
+    if (spokenTime>0) spokenTime-=dt;
     for (CHUDIconPanelEx* i : m_icons) i->Update(dt);
     UpdateProps();
     for (auto& a : m_arrows) a->Update();
@@ -917,57 +974,6 @@ void CTrainingManager::SubmitArrows(ZeroWorld& world, render::DisplayList& list,
         local.m[3][0] = a->position.x, local.m[3][1] = a->position.y, local.m[3][2] = a->position.z;
         world.SetLocal(a->mesh, local);
         world.Scene().RenderNow(a->mesh, list, stats);
-    }
-}
-
-int KeyAtlasCell(int key) {
-    if (key >= 4 && key <= 29) return 13 + key - 4;  // A–Z
-    if (key >= 30 && key <= 38) return 40 + key - 30;  // 1–9
-    if (key == 39 || key == 98) return 39;  // 0, keypad 0
-    if (key >= 89 && key <= 97) return 40 + key - 89;  // keypad 1–9
-    if (key >= 58 && key <= 69) return key - 1;  // F1–F12 (cells 57..68)
-    // Mouse and editing keys use the corresponding cells of the bundled Kenney atlas.
-    switch (key) {
-    case 40: case 88: return 0;  // Enter
-    case 41: return 1;           // Escape
-    case 42: return 4;           // Backspace
-    case 43: return 2;           // Tab
-    case 44: return 3;           // Space
-    case kbm::kMouseBase + 1: return 5;
-    case kbm::kMouseBase + 3: return 49;
-    case kbm::kMouseBase + 2: return 50;
-    case kbm::kWheelUp: return 51;
-    case kbm::kWheelDown: return 52;
-    case kbm::kMouseBase + 4: return 53;
-    case kbm::kMouseBase + 5: return 54;
-    case 225: case 229: return 10;  // Shift
-    case 224: case 228: return 11;  // Ctrl
-    case 226: case 230: return 12;  // Alt
-    case 82: return 6;           // Up
-    case 81: return 7;           // Down
-    case 80: return 8;           // Left
-    case 79: return 9;           // Right
-    case 45: case 86: return 69;  // Minus
-    case 46: return 70;           // Equals
-    case 47: return 71;           // [
-    case 48: return 72;           // ]
-    case 51: return 73;           // Semicolon
-    case 52: return 74;           // Apostrophe
-    case 54: return 75;           // Comma
-    case 55: case 99: return 76;  // Period
-    case 56: case 84: return 77;  // Slash
-    case 49: return 78;           // Backslash
-    case 53: return 79;           // Grave
-    case 73: return 80;           // Insert
-    case 76: return 81;           // Delete
-    case 75: return 82;           // Page Up
-    case 78: return 83;           // Page Down
-    case 74: return 84;           // Home
-    case 77: return 85;           // End
-    case 57: return 86;           // Caps Lock
-    case 87: return 87;           // Keypad plus
-    case 85: return 88;           // Keypad multiply
-    default: return -1;
     }
 }
 
@@ -1032,6 +1038,23 @@ int AimPromptKey(int command) {
     return kbm::PromptKey(command, 0);
 }
 
+// The picture's command where it stands now: in team view the pad's Cross turns the team, the keyboard's FACING does.
+int PromptCommand(const HUDInputPrompt& prompt, int i) {
+    const int command = prompt.commands[i];
+    if (command == kbm::kActionButton && prompt.pad == input::PadPrompt::South && kbm::KeyboardPointer() &&
+        CHUDCmd::Get()->State() == &CHUDInactiveState::s_Instance)
+        return kbm::kFacing;
+    // in the special-item state the D-pad's arms are the items, which have keys of their own
+    if (kbm::KeyboardPointer() && CHUDCmd::Get()->State() == &CHUDGrenadeState::s_Instance) switch (command) {
+        case kbm::kSelectTL: return kbm::kIndirectFire;
+        case kbm::kSelectG: return kbm::kM203Grenade;
+        case kbm::kSelectAR: return kbm::kFragGrenade;
+        case kbm::kSelectR: return kbm::kSmokeGrenade;
+        default: break;
+    }
+    return command;
+}
+
 bool DrawInputPrompt(const HUDCanvas& c, const std::string& texture, float x, float y, float width, float height) {
     const CHUDConfig& config = HUDConfig();
     const HUDInputPrompt* prompt = FindInputPrompt(texture);
@@ -1039,6 +1062,10 @@ bool DrawInputPrompt(const HUDCanvas& c, const std::string& texture, float x, fl
     render::Material2D m;
     float uv[4];
     const float w = width * config.keyPromptScale, h = height * config.keyPromptScale;
+    if (ui::touch::PromptGlyph(texture, &m, uv)) {
+        PromptIcon(c, m, uv, x, y, w, h);
+        return true;
+    }
     if (!prompt->count || ui::kbm::PromptFamily() != ui::kbm::Family::Keyboard) {
         if (!ui::kbm::PadPromptMaterial(prompt->pad, &m, uv)) return false;
         PromptIcon(c, m, uv, x, y, w, h);
@@ -1050,7 +1077,7 @@ bool DrawInputPrompt(const HUDCanvas& c, const std::string& texture, float x, fl
     for (int i = 0; i < prompt->count; ++i) {
         const float cx = single ? x : x + offsets[i][0] * kw;
         const float cy = single ? y : y + offsets[i][1] * kh;
-        const int key = AimPromptKey(prompt->commands[i]);
+        const int key = AimPromptKey(PromptCommand(*prompt, i));
         if (ui::kbm::KeycapMaterial(KeyAtlasCell(key), &m, uv)) {
             if (key < kbm::kMouseBase)
                 PromptRect(c, cx - kw * 0.4f, cy - kh * 0.4f, kw * 0.8f, kh * 0.8f, 0xff202020u);
@@ -1068,8 +1095,9 @@ bool InputPromptGlyph(const std::string& texture, render::Material2D* m, float u
     const HUDInputPrompt* prompt = FindInputPrompt(texture);
     if (!prompt || prompt->count > 1) return false;
     *keycap = false;
+    if (ui::touch::PromptGlyph(texture, m, uv)) return true;
     if (prompt->count == 1 && ui::kbm::PromptFamily() == ui::kbm::Family::Keyboard) {
-        const int key = AimPromptKey(prompt->commands[0]);
+        const int key = AimPromptKey(PromptCommand(*prompt, 0));
         if (!ui::kbm::KeycapMaterial(KeyAtlasCell(key), m, uv)) return false;
         *keycap = key < kbm::kMouseBase;
         return true;
@@ -1082,6 +1110,7 @@ void CTrainingManager::RenderTrainingIcons(const HUDCanvas& c) const {
     if (!c.list) return;
     for (const CHUDIconPanelEx* i : m_icons) {
         if (!i->drawn) continue;
+        if (stereo::immersive() && xr::lesson::lookup(i->texture)!=xr::lesson::Count) continue;
         float x0, y0, x1, y1;
         CamRelToFrame(i->left, i->top, i->depth, &x0, &y0);
         CamRelToFrame(i->right, i->bottom, i->depth, &x1, &y1);
@@ -1184,7 +1213,460 @@ void SubmitReplay(const HUDCanvas& c, uint32_t time, uint32_t duration, bool pau
     render::DrawTriangles2D(*c.list, OrthoMaterial(c, font.surface), vertices.data(), vertices.size());
 }
 
+// Lines in the level that are as wide to the eye at any distance, in one draw
+struct Lines {
+    std::vector<render::Vertex>& v;
+    scene::Vec3 eye;
+    void beam(scene::Vec3 a,scene::Vec3 b,uint32_t colour,float width) {
+        const auto side=Normalize(Cross(b-a,eye-a));
+        const auto edge=[&](scene::Vec3 p) { return side*(width*scene::ik::distance(p-eye)); };
+        const auto u=edge(a),w=edge(b);
+        for (auto p:{a-u,a+u,b-w,b-w,a+u,b+w})
+            v.push_back({p.x,p.y,p.z,uint8_t(colour>>16),uint8_t(colour>>8),uint8_t(colour),uint8_t(colour>>25)});
+    }
+    // `axes`: of its plane, right and up
+    void ring(const scene::Mat4& axes,float radius,float part,uint32_t colour,float width=.0022f,int sides=48) {
+        const auto point=[&](float t) { const float a=6.2831853f*t; return TransformPoint({radius*std::sin(a),radius*std::cos(a),0},axes); };
+        for (int i=0;i<sides && i<sides*part;++i) beam(point(i/float(sides)),point(std::min(part,(i+1)/float(sides))),colour,width);
+    }
+    void submit(render::DisplayList& list,float reach=0) {
+        if (v.empty()) return;
+        render::DrawState state;
+        state.depthTest=render::CompareOp::GreaterOrEqual;
+        state.wide=true;
+        state.reach=reach;
+        state.blend=render::Material2D{}.blend;
+        const auto camera=list.vertexCamera();
+        list.setVertexCamera(stereo::worldCamera);
+        list.add(state,render::PrimType::Triangles,v.data(),v.size());
+        list.setVertexCamera(camera);
+        v.clear();
+    }
+};
+
+// What the teams have been shown (Marks, platform/xr_orders.h): where each man will stand, and over it a post with the team's name on it, which is found
+// again from afar; round a man whom it is to fire at, four corners.
+static void TeamMarks(render::DisplayList& list) {
+    constexpr uint32_t colours[]{0,0xffffb440,0xff62c8ff,0xffa8e070};  // Alpha, Bravo, Charlie
+    static std::vector<render::Vertex> room;
+    const auto eye=spatial::head().Translation();
+    Lines lines{room,eye};
+    const auto faded=[](uint32_t c,float share) { return uint32_t(float(c>>24)*share)<<24|(c&0xffffffu); };
+    const int current=CHUDCmd::Get()->GetCurrTeam()&3;
+    for (int t=1;t<4;++t) {
+        const auto& m=xr::marks[t];
+        const auto colour=faded(colours[t],t==current ? 1.f : .55f);
+        if (m.place.on) {
+            const auto flat=[](scene::Vec3 p) { return scene::Mat4{{{1,0,0,0},{0,0,1,0},{0,1,0,0},{p.x,p.y+.03f,p.z,1}}}; };
+            for (int i=0;i<m.place.count;++i) lines.ring(flat(m.place.men[i]),.32f,1,colour,.0016f,20);
+            const auto foot=m.place.stand;
+            const float far=std::max(.5f,scene::ik::distance(eye-foot)), size=std::clamp(.020f*far,.05f,.5f);
+            const auto head=foot+scene::Vec3{0,1.05f+1.6f*size,0};
+            lines.beam(foot+scene::Vec3{0,.03f,0},head-scene::Vec3{0,size,0},faded(colour,.7f),.0011f);
+            const auto axes=spatial::facing(head);
+            const auto at=[&](float x,float y) { return TransformPoint({x*size,y*size,0},axes); };
+            const scene::Vec3 corner[]{at(0,1),at(1,0),at(0,-1),at(-1,0)};
+            for (int i=0;i<4;++i) lines.beam(corner[i],corner[(i+1)%4],colour,.0018f);
+            if (m.place.turned) {
+                const auto way=Normalize(scene::Vec3{m.place.facing.x-foot.x,0,m.place.facing.z-foot.z}), aside=scene::Vec3{-way.z,0,way.x};
+                const auto from=foot+scene::Vec3{0,.04f,0}, tip=from+way*1.5f;
+                lines.beam(from+way*.5f,tip,colour,.0018f);
+                for (float side:{-.35f,.35f}) lines.beam(tip,tip-way*.4f+aside*side,colour,.0018f);
+            }
+            const auto font=HUDInfoText().font;
+            if (font.font && font.surface) {
+                const char16_t name[]{char16_t(u'A'+t-1),0};
+                render::DisplayList card;
+                std::vector<Font::Vertex> text;
+                font.font->Draw(text,-Width(font.font,name,1)/2,-LineHeight(font.font)/2,reinterpret_cast<const uint16_t*>(name),1,colour);
+                auto ink=font.surface->material;
+                ink.space=render::Space2D::Frame;
+                ink.blend.enable=true;
+                render::DrawTriangles2D(card,ink,text.data(),text.size());
+                spatial::mount(list,card,axes,1.15f*size/float(LineHeight(font.font)),0,0);
+            }
+        }
+        if (m.target.on) {
+            const float far=std::max(.5f,scene::ik::distance(eye-m.target.at)), r=std::clamp(.030f*far,.35f,1.2f);
+            const auto axes=spatial::facing(m.target.at);
+            const auto at=[&](float x,float y) { return TransformPoint({x*r,y*r,0},axes); };
+            for (float x:{-1.f,1.f}) for (float y:{-1.f,1.f}) {
+                lines.beam(at(x,y),at(.55f*x,y),colour,.0024f);
+                lines.beam(at(x,y),at(x,.55f*y),colour,.0024f);
+            }
+        }
+    }
+    lines.submit(list);
+}
+
+// The ray follows exactly the segments traced by the ordinary cursor input.
+// Depth-tested ribbons survive both near clipping and stereo disparity.
+static void Guidance(render::DisplayList& list) {
+    const auto& s=xr::displaySample;
+    if (!s.focused || CHUDCmd::Get()->State()==&CHUDGPSState::s_Instance) return;
+    TeamMarks(list);
+    const bool pointing=s.hand[1].valid, calls=xr::calling>.15f;
+    const double spoke=s.time-xr::said.time;
+    const bool says=xr::said.text && spoke>=0 && spoke<xr::said.stays(), holds=xr::holding.text;
+    if (!pointing && !calls && !says && !holds && !xr::rifleControl.raised) return;
+    const auto eye=spatial::head().Translation();
+    constexpr uint32_t gold=0xffffd375,green=0xff91ffb6,ink=0xf213211d;
+    static std::vector<render::Vertex> room;
+    Lines lines{room,eye};
+    // A part of the hand's line: its near end is in his hand, the other one where he points
+    const auto held=[&](scene::Vec3 a,scene::Vec3 b,uint32_t colour,float width) {
+        lines.beam(a,b,colour,width);
+        const auto first=uint32_t(list.vertices().size());
+        lines.submit(list);
+        if (list.vertices().size()!=first+6) return;
+        list.recordCarried(first,2), list.recordCarried(first+4,1);
+        list.recordPointed(first+2,2), list.recordPointed(first+5,1);
+    };
+    // What is said at a hand stands beside it on the side of the eyes' middle, and always in view, also when that hand has gone down.
+    const auto atHand=[&](int side,float width) {
+        const auto& h=s.hand[side];
+        scene::Mat4 inv;
+        scene::Inverse(spatial::head(),&inv);
+        auto p=h.valid ? TransformPoint(TransformPoint(h.tip,s.reference),inv) : scene::Vec3{side ? .24f : -.24f,-.30f,-.55f};
+        const float z=std::max(.25f,-p.z);
+        p.x=side ? std::clamp(p.x-.05f,width-.55f*z,.50f*z)-width : std::clamp(p.x+.05f,-.50f*z,.55f*z-width);
+        p.y=std::clamp(p.y-.005f,-.62f*z,.35f*z);
+        p.z=-z;
+        return spatial::facing(TransformPoint(p,spatial::head()));
+    };
+    const auto words=[](const char* label) {
+        const auto* own=menutext::Translate(std::string_view(label));
+        return own ? std::u16string(own) : std::u16string(label,label+std::strlen(label));
+    };
+    const auto wide=[&](const std::u16string& str,float metres) {
+        auto font=HUDInfoText().font;
+        return font.font ? (18+Width(font.font,str.c_str(),str.size())+LineHeight(font.font))*metres : 0.f;
+    };
+    enum class Sign { Up, Down, Tick, Cross, There };
+    // Towards what a lesson means, from straight up to the right: as the eyes see it, and what is behind him lies to one side
+    const auto towards=[&] {
+        scene::Mat4 inv;
+        scene::Inverse(spatial::head(),&inv);
+        const auto to=TransformPoint(xr::lesson::asks.at,inv);
+        return std::atan2(to.x,to.z<0 ? to.y : 0.f);
+    };
+    auto badge=[&](scene::Mat4 axes,const std::u16string& str,float fraction,float metres,Sign sign=Sign::Up) {
+        auto font=HUDInfoText().font;
+        if (!font.font || !font.surface) return;
+        int w=Width(font.font,str.c_str(),str.size()),h=LineHeight(font.font);
+        render::DisplayList card;
+        render::Material2D flat;
+        flat.space=render::Space2D::Frame;
+        render::DrawQuad2D(card,flat,-18,-14,18+w+h,14,0,0,1,1,ink);
+        auto mat=font.surface->material;
+        mat.space=render::Space2D::Frame;
+        mat.blend.enable=true;
+        std::vector<Font::Vertex> text;
+        font.font->Draw(text,15,-h/2,reinterpret_cast<const uint16_t*>(str.c_str()),unsigned(str.size()),gold);
+        render::DrawTriangles2D(card,mat,text.data(),text.size());
+        const float reach=spatial::clear(card,axes,metres,0,0);
+        spatial::mount(list,card,axes,metres,0,0,1,false,0,reach);
+        lines.ring(axes,metres*9,1,0xff46544a);
+        lines.ring(axes,metres*9,fraction,gold);
+        // Collect the rising sweep at a fixed twelve o'clock index.
+        auto tick=[&](float x,float y) { return TransformPoint({x*metres,y*metres,0},axes); };
+        if (sign==Sign::Tick) {
+            lines.beam(tick(-4,0),tick(-1,-4),green,.0024f);
+            lines.beam(tick(-1,-4),tick(5,4),green,.0024f);
+        } else if (sign==Sign::Cross) {
+            for (float x:{-3.4f,3.4f}) lines.beam(tick(-x,-3.4f),tick(x,3.4f),0xffff6a50,.0024f);
+        } else {
+            const bool there=sign==Sign::There;
+            const float turn=there ? towards() : sign==Sign::Down ? 3.1415927f : 0,along=std::cos(turn),across=std::sin(turn),width=there ? .0024f : .0016f;
+            const auto way=[&](float x,float y) { return tick(x*along+y*across,y*along-x*across); };
+            const uint32_t colour=there ? 0xffff6a50 : gold;
+            lines.beam(way(-3,2),way(0,5),colour,width);
+            lines.beam(way(0,5),way(3,2),colour,width);
+            lines.beam(way(0,5),way(0,-4),colour,width);
+        }
+        lines.submit(list,reach);
+    };
+    const float size=1.f/std::max(1.f,xr::magnification);
+    if (calls) {
+        // Nobody sees the hand at the ear: how soon it has the handset, and time to take it away.
+        render::CarriedScope carried(list);
+        badge(spatial::facing(TransformPoint({-.29f*size,-.17f*size,-.65f},spatial::head())),
+              LocationFromUtf8(ui::reference::name(ui::reference::Radio,LocationCurrLanguage())),xr::calling,.0016f*size);
+    }
+    if (xr::rifleControl.raised) {
+        auto* actor=CHUDCmd::Get()->viewed;
+        auto* weapon=actor && actor->human ? actor->human->weapons[0] : nullptr;
+        if (weapon && weapon->clipSize>0) {
+            render::CarriedScope carried(list);
+            const bool fires=!rifle::locked();
+            const auto dir=Normalize(TransformVector(xr::rifleControl.line,s.reference));
+            // (who looks through the sights sees where it points)
+#ifdef __vita__
+            constexpr float aimed=0;
+#else
+            const float aimed=grip::gun.aimed;
+#endif
+            if (const auto shown=uint32_t(255*(1-aimed));shown>8) {
+                lines.ring(spatial::facing(eye+dir*4.f),.037f,1,((fires && weapon->clip ? green : gold)&0xffffff)|shown<<24);
+                lines.submit(list);
+            }
+            // The magazine, and what the team has left as the HUD's panel says it. (Before a lesson hands out rounds there is nothing to tell.)
+            if (fires) {
+                char ammo[48];
+                std::snprintf(ammo,sizeof ammo,"%d   %d%%",weapon->clip,CHUDDPad::Get()->GetAmmoCount(CHUDCmd::Get()->GetCurrTeam()));
+                auto str=std::u16string(ammo,ammo+std::strlen(ammo));
+                // An empty one: what to do, and where the new one is.
+                const auto& magazine=xr::rifleControl.magazine;
+                if (weapon->clip<=weapon->clipSize/6 && xr::preferences.manualReload && !magazine.busy() && xr::rifleControl.rounds.spare>0) {
+                    const int other=1-xr::Rifle::side();
+                    // (over what it points at: there no arm is before it, and he looks there)
+                    if (!weapon->clip) {
+                        const auto what=words(!s.hand[other].tracked && s.hand[other].valid ? "GRIP AT THE BELT" : other ? "RIGHT HAND TO THE BELT" : "LEFT HAND TO THE BELT");
+                        const auto over=spatial::facing(eye+dir*.8f+scene::Vec3{0,.12f,0});
+                        badge(spatial::facing(TransformPoint({-.5f*wide(what,.0019f),0,0},over)),what,0,.0019f,Sign::Down);
+                    }
+                    const auto pouch=TransformPoint(TransformPoint(xr::reload::pouch(!other),xr::beltFrame(s)),s.reference);
+                    lines.ring(spatial::facing(pouch),.055f+.012f*float(std::sin(s.time*5)),1,weapon->clip ? 0xa0ffd375 : gold);
+                    lines.submit(list);
+                }
+                badge(spatial::roundsBoard(),str,float(weapon->clip)/weapon->clipSize,.0019f);
+            }
+            if (says && xr::said.kind!=xr::Said::Done && xr::said.time>=xr::rifleControl.came()) {
+                const auto why=words(xr::said.text);
+                const float metres=.00135f*size;
+                badge(atHand(xr::said.side,wide(why,metres)),why,0,metres);
+            }
+        }
+        return;
+    }
+    const auto& ray=xr::pointer;
+    list.pointed=ray.newer;
+    constexpr uint32_t red=0xffff6a50;
+    using Mark=xr::Pointer::Mark;
+    const uint32_t tone=ray.mark==Mark::Refused ? red : ray.mark==Mark::Enemy ? 0xffff9c40 : ray.mark==Mark::Good ? green : gold;
+    // The line is thin and pale: the mark is what one looks at.
+    if (pointing) for (unsigned i=1;i<ray.count;++i) {
+        const auto colour=((ray.held ? 0xe0u : ray.show ? 0xa0u : 0x60u)<<24)|(tone&0xffffff);
+        if (i==1) held(ray.path[0],ray.path[1],colour,.0011f);
+        else {
+            const render::PointedScope pointed(list,true);
+            lines.beam(ray.path[i-1],ray.path[i],colour,.0014f);
+            lines.submit(list);
+        }
+    }
+    if (pointing && ray.show) {
+        const render::PointedScope pointed(list);
+        const auto flat=[&](scene::Vec3 pos,float radius) {
+            return scene::Mat4{{{radius,0,0,0},{0,0,radius,0},{0,radius,0,0},{pos.x,pos.y+.05f,pos.z,1}}};
+        };
+        const auto distance=std::max(.1f,scene::ik::distance(eye-ray.target));
+        const bool body=ray.mark==Mark::Enemy;
+        // On the ground it lies flat, on a man or a wall it faces the eyes. It draws together while the fingers close.
+        const float radius=distance*(body ? .034f : .017f)*(ray.held ? .8f : 1.f);
+        const auto axes=body || !ray.lies ? spatial::facing(ray.target) : flat(ray.target,1);
+        lines.ring(axes,radius,1,tone);
+        if (ray.ring>0) lines.ring(axes,radius*(body ? 1.25f : 1.6f),ray.ring,0xffffffff);
+        // The cursor could not follow: where it stands (now, not when the hand was read)
+        const auto actual=ray.ground ? CMovementCursor::Get()->loc.pos : ray.actual;
+        if (ray.lies && !body && scene::ik::distance(actual-ray.target)>.6f) {
+            lines.beam(ray.target+scene::Vec3{0,.05f,0},actual+scene::Vec3{0,.05f,0},0x80000000|(tone&0xffffff),.0012f);
+            lines.ring(flat(actual,1),distance*.011f,1,ray.accepted ? green : red);
+        }
+        lines.submit(list);
+    }
+    if (const double age=s.time-xr::answer.time;age>=0 && age<.6) {
+        // An order went out or a mark was set (the ring opens), or not (it closes to a cross).
+        const auto at=xr::answer.at;
+        const float t=float(age/.6),distance=std::max(.1f,scene::ik::distance(eye-at)),size=distance*(xr::answer.yes ? .017f+.05f*t : .024f);
+        const auto axes=spatial::facing(at+scene::Vec3{0,.05f,0});
+        const uint32_t colour=(uint32_t(255*(1-t*t))<<24)|((xr::answer.yes ? green : red)&0xffffff);
+        lines.ring(axes,size,1,colour);
+        if (!xr::answer.yes) for (float side:{-1.f,1.f})
+            lines.beam(TransformPoint({-size*.6f,-size*.6f*side,0},axes),TransformPoint({size*.6f,size*.6f*side,0},axes),colour,.0024f);
+        lines.submit(list);
+    }
+    render::CarriedScope carried(list);  // (the line and the marks so far lie in the level, but for the line's end at the hand)
+    const float metres=.00135f*size;
+    if (holds) {
+        const auto str=words(xr::holding.text);
+        badge(atHand(xr::holding.side,wide(str,metres)),str,xr::holding.part,metres);
+    } else if (pointing && ray.count && ray.label && !(says && xr::said.kind!=xr::Said::Done)) {
+        const auto str=words(ray.label);
+        badge(atHand(1,wide(str,metres)),str,ray.ring,metres);
+    } else if (says) {
+        const auto str=words(xr::said.text);
+        const bool elsewhere=xr::lesson::asks.placed && !std::strcmp(xr::said.text,"Not that way");
+        badge(atHand(xr::said.side,wide(str,metres)),str,0,metres,elsewhere ? Sign::There :
+              xr::said.kind==xr::Said::Done ? Sign::Tick : xr::said.kind==xr::Said::No ? Sign::Cross : Sign::Up);
+    } else if (pointing && ray.count && ray.hint && !xr::wristVisible(s)) {
+        // Two words beside the hand, until the player has given their first orders
+        const auto str=words(ray.hint==1 ? "Point" : ray.hint==2 ? "Pinch to mark" : xr::lesson::guides[xr::lesson::Action].hands);
+        badge(atHand(1,wide(str,metres)),str,0,metres);
+    }
+}
+
+// The radio's handset in the hand that took it from the ear, on its cord from the player's back. The game's own one, which GetRadio puts into
+// the Team Leader's hand, is made to be seen from behind him. (A report is the Team Leader's: who takes the handset as another man is he at once.)
+static void Handset([[maybe_unused]] render::DisplayList& list) {
+#ifndef __vita__
+    const auto& sample=xr::displaySample;
+    if (!sample.focused || stereo::chase) return;
+    grip::update(sample);
+    if (!grip::handsetShown) return;
+    const auto plane=Mul(grip::handset,sample.reference);
+    equipment::handset(list,plane,equipment::cord(plane,TransformPoint(grip::radio.shoulder,sample.reference),
+                                                  TransformPoint(grip::radio.hook,sample.reference)));
+#endif
+}
+
+// Presentation only. The normal game cue selection can consume a random
+// stream, so play this one directly in the output mixer.
+static void ExposureWarning(render::DisplayList& list) {
+    static xr::Exposure state;
+    const auto& s=xr::displaySample;
+    auto* hud=CHUDCmd::Get();
+    auto* actor=hud->viewed;
+    if (!s.focused || !xr::preferences.pinnedWarning || stereo::chase || !actor ||
+        actor->IsDeadOrKnockedOut() || hud->State()==&CHUDGPSState::s_Instance) {
+        state.update(0,s.time,false,0);
+        return;
+    }
+    auto top=warning::cover(*actor);
+    // A presentation fixture for repeatable head sweeps in an empty street.
+    if (const char* at=fsw::DevSwitch("FSW_DEV_XR_COVER")) top=std::strtof(at,nullptr);
+    auto head=spatial::head();
+    const float clearance=head.Translation().y-top;
+    if (state.update(actor->name,s.time,std::isfinite(top),clearance,xr::preferences.pinnedVeil)) {
+        xr::warningTone.play(gfMMIAVolumeUI);
+        if (fsw::DevSwitch("FSW_DEV_XR_LOG"))
+            std::fprintf(stderr,"XR exposed %d actor %08x head %.3f cover %.3f\n",
+                         s.frame,actor->name,double(head.Translation().y),double(top));
+    }
+    const float fade=float(state.opacity());
+    if (!state.visible() && fade<=0) return;
+    auto font=HUDInfoText().font;
+    if (!font.font || !font.surface) return;
+    render::CarriedScope carried(list);
+    const auto alert=warning::message(LocationCurrLanguage());
+    const auto text=state.visible() ? alert.cue : alert.danger;
+    const int h=LineHeight(font.font),w=Width(font.font,text,std::char_traits<char16_t>::length(text));
+    const float half=w*.5f+15;
+    render::DisplayList card;
+    render::Material2D flat;
+    flat.space=render::Space2D::Frame;
+    const float scale=1.f/std::max(1.f,xr::magnification);
+    if (!state.visible()) {
+        // Overscan both asymmetric frusta. Head space keeps text level
+        // with the wearer even when leaning or looking straight up.
+        const auto alpha=uint32_t(255*fade+.5f)<<24;
+        render::DrawQuad2D(card,flat,-4096,-4096,4096,4096,0,0,1,1,alpha|0xdc5505);
+        std::vector<Font::Vertex> glyphs;
+        font.font->Draw(glyphs,-w/2,-h/2,reinterpret_cast<const uint16_t*>(text),
+                        unsigned(Len(text)),alpha|0xffffff);
+        auto ink=font.surface->material;
+        ink.space=render::Space2D::Frame;
+        ink.blend.enable=true;
+        render::DrawTriangles2D(card,ink,glyphs.data(),glyphs.size());
+        auto plane=xr::frame(head.Row(0),head.Row(1),head.Row(2),TransformPoint({0,0,-1.5f},head));
+        spatial::mount(list,card,plane,scale*std::min(.009f,1.35f/std::max(w,1)),0,0,1,true);
+        return;
+    }
+    render::DrawQuad2D(card,flat,-half,-h,half,h,0,0,1,1,0xf02f1712);
+    render::DrawQuad2D(card,flat,-half,-h,half,-h+3,0,0,1,1,0xffffa339);
+    const float remaining=float((state.until-s.time)/2.2);
+    render::DrawQuad2D(card,flat,-half,h-3,-half+2*half*remaining,h,0,0,1,1,0xffffa339);
+    std::vector<Font::Vertex> vertices;
+    font.font->Draw(vertices,-w/2,-h/2,reinterpret_cast<const uint16_t*>(text),
+                    unsigned(std::char_traits<char16_t>::length(text)),0xffffe5b1);
+    auto mat=font.surface->material;
+    mat.space=render::Space2D::Frame;
+    mat.blend.enable=true;
+    render::DrawTriangles2D(card,mat,vertices.data(),vertices.size());
+    auto pos=TransformPoint({0,.46f*scale,-.86f},head);
+    spatial::whole(list,card,spatial::facing(pos),.00235f*scale,0,0);
+}
+
+// Eyes in a wall see nothing (game/vr_body.h)
+static void Darken(render::DisplayList& list) {
+    const float dark=own::buried.value;
+    if (dark<=0 || stereo::chase || !xr::displaySample.focused) return;
+    render::CarriedScope carried(list);
+    render::DisplayList card;
+    render::Material2D flat;
+    flat.space=render::Space2D::Frame;
+    render::DrawQuad2D(card,flat,-4096,-4096,4096,4096,0,0,1,1,uint32_t(248*std::min(dark,1.f)+.5f)<<24);
+    spatial::mount(list,card,Mul(scene::PoseMatrix({},{0,0,-1.5f}),spatial::head()),.009f,0,0,1,true);
+}
+
+void SubmitHeadset(render::DisplayList& list) {
+    Darken(list);
+    if (!xr::binoculars.held && !xr::binoculars.mask) wrist::draw(list);
+    Handset(list);
+    Guidance(list);
+    const auto& icons=CTrainingManager::Get()->Icons();
+    if (!icons.empty() || xr::lesson::asks.on || xr::lesson::ownRifle.about() || fsw::DevSwitch("FSW_DEV_XR_LESSON")) {
+        using namespace xr::lesson;
+        Prompt prompt=Count;
+        for (auto i:icons) {
+            if (!i->visible) continue;
+            auto p=lookup(i->texture);
+            if (p!=Count) prompt=p;
+        }
+        static Prompt picture=Count, words=Count;
+        const bool same=prompt!=Count && prompt==std::exchange(picture,prompt);
+        const bool target=CTargetCursor::Get()->active;
+        const bool items=CHUDDPad::Get()->mode!=0;
+        auto* state=CHUDCmd::Get()->State();
+        if (prompt==Count && (target || state==&CHUDGrenadeState::s_Instance)) prompt=Aim;
+        if (prompt==Count && spokenTime>0) prompt=spokenPrompt;
+        prompt=context(prompt,target,state==&CHUDGPSState::s_Instance,items,handsMode(),asks);
+        // What the script waits for says more than its picture, but for the direction; and what it asked for with this very picture still counts
+        // when it only waits for the team.
+        if (asks.on && asks.prompt!=Count) {
+            if (!((asks.prompt==Face || asks.prompt==Camera) && prompt>=North && prompt<=West)) prompt=asks.prompt;
+            words=prompt;
+        } else if (same && words!=Count) prompt=words;
+        else words=Count;
+        if (asks.done) prompt=Count;
+        if (ownRifle.about()) prompt=ownRifle.did ? Count : ownRifle.shows;
+        // (from one step of the script to the next something else may stand for a tick or two)
+        static Prompt next=Count, shown=Count;
+        static double since=0;
+        const double now=xr::displaySample.time;
+        if (prompt!=std::exchange(next,prompt) || now<since) since=now;
+        if (now-since>=.1) shown=next;
+        render::CarriedScope carried(list);
+        draw(list,shown);
+    }
+    {
+        render::CarriedScope carried(list);
+        equipment::optics(list);
+    }
+    ExposureWarning(list);
+}
+
 void SubmitHUD(render::DisplayList& list) {
+    if (spatial::active()) {
+        if (CHUDCmd::Get()->flags & 0x1000) return;
+        CHUDDesignatorManager::Get()->Submit({&list});
+        render::DisplayList messages;
+        HUDCanvas panel{&messages};
+        CHUDIncomingFireIndMgr::Get()->Submit(panel);
+        CTrainingManager::Get()->RenderTrainingIcons(panel);
+        if (!(CHUDCmd::Get()->flags & 0x800) && !UIConfig::Get()->IsUIOpt(0x4000)) {
+            // (the hourglass that the instructor speaks of: the team is about its order)
+            spatial::Symbol waits;
+            CHUDCmd::Get()->busyIndicator.Submit(HUDCanvas{&waits.icon});
+            if (waits.any()) waits.read(list);
+            if (CRulesManager::CurrentDifficulty()!=CRulesManager::Difficulty::iron) {
+                if (HUDInfoText().state==2) HUDInfoText().Submit(panel);
+                if (HUDCompassBox().state>=3) HUDCompassBox().Submit(panel);
+                HUDObjectiveBox().Submit(panel);
+            }
+        }
+        spatial::read(list,messages);
+        return;
+    }
     switch (Options().hudAspect) {
     case HudAspect::Ratio4x3: list.hudAspect = 4.0f / 3; break;
     case HudAspect::Ratio16x9: list.hudAspect = 16.0f / 9; break;
@@ -1196,6 +1678,7 @@ void SubmitHUD(render::DisplayList& list) {
     const CHUDConfig& k = HUDConfig();
     HUDCanvas c;
     c.list = &list;
+    if (coop::PartnerVR()) LabelKeycap(c,"VR",560,45,32,17);
     // FUN_0030aed8 calls CHUDCmd::Submit with the video camera. Authentic
     // hides enemy, team and cover designators but keeps the radio flashes.
     c.anchor = k.AnchorOf(kHwDesignators);
@@ -1205,17 +1688,23 @@ void SubmitHUD(render::DisplayList& list) {
     CTrainingManager::Get()->RenderTrainingIcons(c);
     // CHUDCmd::SubmitCameraRelative 0x1f1c18.
     if (!(CHUDCmd::Get()->flags & 0x800) && !UIConfig::Get()->IsUIOpt(0x4000)) {
+        // (The panels open, close and slide in steps of a tick, too.)
+        static const render::Thing panels;
+        const auto panel = [&](auto& widget, int which) {
+            const render::MarkerScope at(list, panels, which);
+            widget.Submit(c);
+        };
         c.anchor = k.busy.anchor;
-        CHUDCmd::Get()->busyIndicator.Submit(c);
+        panel(CHUDCmd::Get()->busyIndicator, 0);
         c.anchor = k.AnchorOf(kHwDPad);
-        CHUDDPad::Get()->Submit(c);
+        panel(*CHUDDPad::Get(), 1);
         if (CRulesManager::CurrentDifficulty() != CRulesManager::Difficulty::iron) {
             c.anchor = k.AnchorOf(kHwInfoText);
-            HUDInfoText().Submit(c);
+            panel(HUDInfoText(), 2);
             c.anchor = k.AnchorOf(kHwCompassBox);
-            HUDCompassBox().Submit(c);
+            panel(HUDCompassBox(), 3);
             c.anchor = k.AnchorOf(kHwObjectiveBox);
-            HUDObjectiveBox().Submit(c);
+            panel(HUDObjectiveBox(), 4);
         }
     }
     // FUN_0030b000: CUICompass::Render (the drawing half; its logic ran in the tick), CBreachUI (the breach task)

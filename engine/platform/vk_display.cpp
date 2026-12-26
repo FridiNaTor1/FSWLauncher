@@ -1,6 +1,16 @@
+#include "dev_switch.h"
 #include "platform/frame_profile.h"
 #include "platform/frame_pacer.h"
+#include "platform/eye_scale.h"
+#include "platform/headset_costs.h"
+#include "platform/headset_log.h"
+#include "platform/power_state.h"
 #include "platform/vk_display.h"
+#include "platform/openxr.h"
+#include "platform/xr_preferences.h"
+#include "platform/debug_overlay.h"
+#include "render/stereo.h"
+#include "platform/vk_gpu.h"
 #include "platform/vk_gs.h"
 #include "render/display_list.h"
 #include <chrono>
@@ -14,9 +24,14 @@
 #include <cstring>
 #include <cstdlib>
 #include <deque>
+#include <future>
 #include <mutex>
 #include <thread>
 #include <vector>
+#ifdef __ANDROID__
+#include <sys/resource.h>
+#include <unistd.h>
+#endif
 
 #include "imgui.h"
 #include "platform/log.h"
@@ -32,11 +47,24 @@ const uint32_t kOverlayFrag[] = {
 #include "overlay.frag.inc"
 };
 
+// VK_KHR_portability_subset's features, as Vulkan's registry numbers and lists them. Declared here because the headers
+// don't agree on it: a beta header in some versions, in none of the files of the SDK that the release is built with.
+constexpr const char* kPortabilitySubset = "VK_KHR_portability_subset";
+struct PortabilitySubset {
+    VkStructureType sType = static_cast<VkStructureType>(1000163000);
+    void* pNext = nullptr;
+    VkBool32 constantAlphaColorBlendFactors = 0, events = 0, imageViewFormatReinterpretation = 0, imageViewFormatSwizzle = 0,
+             imageView2DOn3DImage = 0, multisampleArrayImage = 0, mutableComparisonSamplers = 0, pointPolygons = 0,
+             samplerMipLodBias = 0, separateStencilMaskRef = 0, shaderSampleRateInterpolationFunctions = 0,
+             tessellationIsolines = 0, tessellationPointMode = 0, triangleFans = 0, vertexAttributeAccessBeyondStride = 0;
+};
+
 struct Image {
     VkImage image = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
     VkImageView view = VK_NULL_HANDLE;
     int width = 0, height = 0;
+    uint32_t layers = 1;
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
 };
 struct Buffer {
@@ -62,6 +90,9 @@ struct Slot {
     bool submitted = false;    // the fence belongs to a submission (its queries hold results)
     Clock::time_point begin{};  // FSW_DEV_LATENCY: when its frame() started
     uint64_t watched = 0;       // FSW_DEV_LATENCY: the watcher's number of its last submission
+    int eyes = 0;               // both of a headset's eyes in one pass: at this size (eye_scale.h)
+    int costs = -1;             // headset: where its GPU time counts (measureCosts), and whether it ends its frame
+    bool lastView = true;
 };
 
 // FSW_DEV_LATENCY=1 (development): the time from the start of frame() (the input poll and the game update come
@@ -79,6 +110,22 @@ struct LatencyWatch {
     std::thread thread;
 };
 LatencyWatch gLatency;
+
+// The frames of a headset session (headset_costs.h)
+struct Headset {
+    static constexpr int states = 12;
+    HeadsetCosts costs[states];
+    int state = 0;
+    int views = 0;
+    int64_t display = 0, period = 0;
+    double waitedMs = 0, recordMs = 0;           // of the frame being made
+    double gpuMs = 0, pass[HeadsetCosts::passes]{};  // of the frame whose queries are being read
+    double clock = 0;                                // the GPU's
+    unsigned pipelines = 0;                          // made until the last frame
+    double cpuMs = 0;                                // of the last frame
+    Clock::time_point since{};
+} gHeadset;
+HeadsetLog gHeadsetLog(gpuClock, platform::powerState);
 struct State {
     Slot slots[internal::kMaxFramesInFlight];
     uint32_t inFlight = internal::kMaxFramesInFlight, slot = 0;
@@ -90,7 +137,7 @@ struct State {
     double workMs = 0, recordMs = 0, waitMs = 0, gpuMs = 0;
     FrameTiming timing;
     bool null = true;
-    bool tiler = false;
+    bool tiler = false, depthResolve = false, multiview = false, indirect = false, joined = false, fans = true;
     std::string deviceName = "none";
     SDL_Window* window = nullptr;
     bool vsync = true;
@@ -111,8 +158,12 @@ struct State {
     std::vector<VkImage> swapImages;
     std::vector<VkSemaphore> rendered;  // per swapchain image
     bool swapDirty = false;
-    // the target
-    Image target;
+    bool surfaceLost = false;
+    // the target, and in a headset the one with a layer for each eye (made when the runtime's image cannot be drawn to)
+    Image target, pair;
+    xr::EyeImage both;  // the image being drawn for both eyes in one pass
+    int eyes = 100;     // at which part of its size (internal::shrink)
+    EyeScale eyeScale;
     int targetW = 1280, targetH = 720;
     VkRenderPass overlayPass = VK_NULL_HANDLE;
     VkFramebuffer overlayFramebuffer = VK_NULL_HANDLE;
@@ -137,7 +188,7 @@ State s;
 internal::Hooks gHooks;
 
 void latencyStart() {
-    const char* v = std::getenv("FSW_DEV_LATENCY");
+    const char* v = fsw::DevSwitch("FSW_DEV_LATENCY");
     gLatency.enabled = v && *v && *v != '0';
     if (!gLatency.enabled) return;
     gLatency.stop = false;
@@ -228,13 +279,13 @@ void freeBuffer(Buffer& b) {
     b = Buffer{};
 }
 
-bool makeImage(Image& img, int w, int h, VkImageUsageFlags usage) {
+bool makeImage(Image& img, int w, int h, VkImageUsageFlags usage, uint32_t layers = 1) {
     VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     ii.imageType = VK_IMAGE_TYPE_2D;
     ii.format = VK_FORMAT_R8G8B8A8_UNORM;
     ii.extent = {uint32_t(w), uint32_t(h), 1};
     ii.mipLevels = 1;
-    ii.arrayLayers = 1;
+    ii.arrayLayers = layers;
     ii.samples = VK_SAMPLE_COUNT_1_BIT;
     ii.tiling = VK_IMAGE_TILING_OPTIMAL;
     ii.usage = usage;
@@ -250,10 +301,11 @@ bool makeImage(Image& img, int w, int h, VkImageUsageFlags usage) {
     vkBindImageMemory(s.device, img.image, img.memory, 0);
     VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vi.image = img.image;
-    vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    vi.viewType = layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
     vi.format = VK_FORMAT_R8G8B8A8_UNORM;
-    vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, layers};
     if (vkCreateImageView(s.device, &vi, nullptr, &img.view) != VK_SUCCESS) return false;
+    img.layers = layers;
     img.width = w;
     img.height = h;
     img.layout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -267,7 +319,7 @@ void freeImage(Image& img) {
     img = Image{};
 }
 
-void barrier(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageLayout to) {
+void barrier(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageLayout to, uint32_t layer = 0, uint32_t layers = 1) {
     VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     b.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
     b.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
@@ -275,13 +327,13 @@ void barrier(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageLayo
     b.newLayout = to;
     b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     b.image = image;
-    b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, layer, layers};
     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0,
                          nullptr, 1, &b);
 }
 void transition(VkCommandBuffer cmd, Image& img, VkImageLayout to) {
     if (img.layout == to) return;
-    barrier(cmd, img.image, img.layout, to);
+    barrier(cmd, img.image, img.layout, to, 0, img.layers);
     img.layout = to;
 }
 
@@ -302,10 +354,17 @@ void destroySwapchain() {
     s.swapchain = VK_NULL_HANDLE;
 }
 
+// The window went away meanwhile (Android): the next frame asks for the new one's surface
+bool windowGone(VkResult r) {
+    if (r != VK_ERROR_SURFACE_LOST_KHR && r != VK_ERROR_NATIVE_WINDOW_IN_USE_KHR) return false;
+    s.surfaceLost = s.swapDirty = true;
+    return true;
+}
+
 bool createSwapchain() {
     if (!s.surface) return true;
     VkSurfaceCapabilitiesKHR caps;
-    vkGetPhysicalDeviceSurfaceCapabilitiesKHR(s.physical, s.surface, &caps);
+    if (windowGone(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(s.physical, s.surface, &caps))) return true;
     if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
         log::print("vulkan: the surface cannot be a copy destination");
         return false;
@@ -361,8 +420,10 @@ bool createSwapchain() {
                                                                                          : VkCompositeAlphaFlagBitsKHR(caps.supportedCompositeAlpha & -caps.supportedCompositeAlpha);
     ci.presentMode = present;
     ci.clipped = VK_TRUE;
-    if (vkCreateSwapchainKHR(s.device, &ci, nullptr, &s.swapchain) != VK_SUCCESS) {
-        log::print("vulkan: cannot create the swapchain");
+    if (const VkResult r = vkCreateSwapchainKHR(s.device, &ci, nullptr, &s.swapchain); r != VK_SUCCESS) {
+        s.swapchain = VK_NULL_HANDLE;
+        if (windowGone(r)) return true;
+        log::print("vulkan: cannot create the swapchain (%d)", int(r));
         return false;
     }
     vkGetSwapchainImagesKHR(s.device, s.swapchain, &n, nullptr);
@@ -381,6 +442,7 @@ bool createSwapchain() {
 
 void destroyTarget() {
     if (gHooks.release && s.device) gHooks.release(false);
+    freeImage(s.pair);
     if (s.overlayFramebuffer) vkDestroyFramebuffer(s.device, s.overlayFramebuffer, nullptr);
     s.overlayFramebuffer = VK_NULL_HANDLE;
     freeImage(s.target);
@@ -620,7 +682,9 @@ bool init(const Options& o) {
 #endif
     ii.enabledExtensionCount = uint32_t(exts.size());
     ii.ppEnabledExtensionNames = exts.data();
-    if (vkCreateInstance(&ii, nullptr, &s.instance) != VK_SUCCESS) {
+    if (o.vr) xr::start();
+    if (xr::instance(ii, &s.instance) != VK_SUCCESS) {
+        if (o.vr) { xr::stop(); auto flat = o; flat.vr = false; return init(flat); }
         log::print("vulkan: no instance: null display");
         s.instance = VK_NULL_HANDLE;
         return !s.window;  // headless runs go on without a device
@@ -633,8 +697,10 @@ bool init(const Options& o) {
     vkEnumeratePhysicalDevices(s.instance, &n, nullptr);
     std::vector<VkPhysicalDevice> devices(n);
     vkEnumeratePhysicalDevices(s.instance, &n, devices.data());
+    auto headsetGPU = xr::physical(s.instance);
     int best = -1;
     for (VkPhysicalDevice d : devices) {
+        if (headsetGPU && d != headsetGPU) continue;
         uint32_t qn = 0;
         vkGetPhysicalDeviceQueueFamilyProperties(d, &qn, nullptr);
         std::vector<VkQueueFamilyProperties> qs(qn);
@@ -662,6 +728,7 @@ bool init(const Options& o) {
         }
     }
     if (!s.physical) {
+        if (o.vr) { shutdown(); auto flat = o; flat.vr = false; return init(flat); }
         log::print("vulkan: no usable device%s", s.window ? "" : ": null display");
         return !s.window;
     }
@@ -670,24 +737,53 @@ bool init(const Options& o) {
     qi.queueFamilyIndex = s.queueFamily;
     qi.queueCount = 1;
     qi.pQueuePriorities = &priority;
-    const char* deviceExts[2]{};
+    const char* deviceExts[4]{};
     uint32_t deviceExtCount = 0;
     if (s.surface) deviceExts[deviceExtCount++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
-#ifdef __APPLE__
-    // The device extension is mandatory when advertised. Its name macro
-    // requires the beta headers, although we use no beta structures.
-    uint32_t count = 0;
-    vkEnumerateDeviceExtensionProperties(s.physical, nullptr, &count, nullptr);
-    std::vector<VkExtensionProperties> supported(count);
-    vkEnumerateDeviceExtensionProperties(s.physical, nullptr, &count, supported.data());
-    for (const auto& extension : supported) {
-        if (std::strcmp(extension.extensionName, "VK_KHR_portability_subset") == 0) {
-            deviceExts[deviceExtCount++] = "VK_KHR_portability_subset";
-            break;
+    // Not every driver has all of Vulkan (MoltenVK on Metal): one that says so with this extension tells what it leaves out,
+    // and is asked for everything it does have.
+    PortabilitySubset subset;
+    bool partial = false;
+    {
+        uint32_t count = 0;
+        vkEnumerateDeviceExtensionProperties(s.physical, nullptr, &count, nullptr);
+        std::vector<VkExtensionProperties> supported(count);
+        vkEnumerateDeviceExtensionProperties(s.physical, nullptr, &count, supported.data());
+        const auto has = [&](const char* name) {
+            return std::any_of(supported.begin(), supported.end(),
+                               [&](const auto& e) { return !std::strcmp(e.extensionName, name); });
+        };
+        partial = has(kPortabilitySubset);
+        if (partial) {
+            deviceExts[deviceExtCount++] = kPortabilitySubset;  // mandatory where it is listed
+            VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &subset};
+            vkGetPhysicalDeviceFeatures2(s.physical, &features);
+        }
+        s.fans = !partial || subset.triangleFans;
+        if (fsw::DevSwitch("FSW_DEV_NO_FANS")) s.fans = false;
+        if (!s.fans) log::print("vulkan: triangle fans as lists");
+        s.depthResolve = o.vr && has(VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME) && has(VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME);
+        if (s.depthResolve) {
+            deviceExts[deviceExtCount++] = VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME;
+            deviceExts[deviceExtCount++] = VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME;
         }
     }
-#endif
+    // Both eyes in one pass (stereo::second): core in Vulkan 1.1, still a feature to ask for. FSW_VR_ONE_PASS=0 / 1
+    // overrides the choice, which is on for the headsets' own tile GPUs.
+    VkPhysicalDeviceMultiviewFeatures multiview{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_FEATURES};
+    if (o.vr) {
+        VkPhysicalDeviceProperties props{};
+        vkGetPhysicalDeviceProperties(s.physical, &props);
+        VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &multiview};
+        if (props.apiVersion >= VK_API_VERSION_1_1) vkGetPhysicalDeviceFeatures2(s.physical, &features);
+        const char* wish = std::getenv("FSW_VR_ONE_PASS");
+        s.multiview = multiview.multiview && (wish && *wish ? *wish != '0' : internal::tileVendor(props.vendorID) || fsw::DevSwitch("FSW_DEV_QUEST"));
+        multiview = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_FEATURES};
+        multiview.multiview = s.multiview;
+    }
     VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+    if (s.multiview) di.pNext = &multiview;
+    if (partial) subset.pNext = const_cast<void*>(di.pNext), di.pNext = &subset;
     di.queueCreateInfoCount = 1;
     di.pQueueCreateInfos = &qi;
     di.enabledExtensionCount = deviceExtCount;
@@ -695,20 +791,31 @@ bool init(const Options& o) {
     VkPhysicalDeviceFeatures available{}, enabled{};
     vkGetPhysicalDeviceFeatures(s.physical, &available);
     enabled.samplerAnisotropy = available.samplerAnisotropy;
+    enabled.textureCompressionBC = available.textureCompressionBC;
+    enabled.sampleRateShading = available.sampleRateShading;  // vk_gpu
     enabled.independentBlend = available.independentBlend;  // separate write mask and blend for the frame's alpha copy
+    s.indirect = available.multiDrawIndirect && available.drawIndirectFirstInstance;
+    enabled.multiDrawIndirect = enabled.drawIndirectFirstInstance = s.indirect;
     di.pEnabledFeatures = &enabled;
-    if (vkCreateDevice(s.physical, &di, nullptr, &s.device) != VK_SUCCESS) {
+    if (xr::device(s.physical, di, &s.device) != VK_SUCCESS) {
+        if (o.vr) { shutdown(); auto flat = o; flat.vr = false; return init(flat); }
         log::print("vulkan: cannot create the device");
         return false;
     }
     VkPhysicalDeviceProperties props{};
     vkGetPhysicalDeviceProperties(s.physical, &props);
-    s.tiler = internal::tileVendor(props.vendorID);
+    s.tiler = internal::tileVendor(props.vendorID) || fsw::DevSwitch("FSW_DEV_QUEST");
     if (const char* value = std::getenv("FSW_VK_TILER")) {
         if (!std::strcmp(value, "0")) s.tiler = false;
         if (!std::strcmp(value, "1")) s.tiler = true;
     }
+    xr::dynamicEyesOffered = s.tiler;
     log::print("vulkan: tile GPU path %s", s.tiler ? "on" : "off");
+    // Several objects in one indirect call: a gain on a desktop. A headset's GPU (Adreno 740) took twice as long for them as
+    // for direct draws, so mobile chips get those. FSW_VK_INDIRECT=0 / 1 forces either.
+    s.joined = !s.tiler && !fsw::Handheld();
+    if (const char* value = std::getenv("FSW_VK_INDIRECT"); value && *value) s.joined = *value != '0';
+    log::print("vulkan: %s", s.indirect && s.joined ? "joined draws" : "direct draws");
     if (const char* value = std::getenv("FSW_VK_FRAMES"))
         s.inFlight = std::clamp<uint32_t>(uint32_t(std::atoi(value)), 1, internal::kMaxFramesInFlight);
     bool timestamps = s.timestampMask != 0;
@@ -730,6 +837,7 @@ bool init(const Options& o) {
                props.vendorID, props.deviceID, props.driverVersion, VK_VERSION_MAJOR(props.apiVersion),
                VK_VERSION_MINOR(props.apiVersion), timestamps ? "on" : "unavailable", s.inFlight);
     vkGetDeviceQueue(s.device, s.queueFamily, 0, &s.queue);
+    xr::bind(s.instance, s.physical, s.device, s.queueFamily, s.multiview);
     VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     pi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
     pi.queueFamilyIndex = s.queueFamily;
@@ -755,6 +863,7 @@ bool init(const Options& o) {
         s.targetW = std::max(w, 16);
         s.targetH = std::max(h, 16);
     }
+    if (stereo::enabled) xr::targetSize(s.targetW,s.targetH);
     if (!createOverlayPipeline() || !createTarget() || !createSwapchain()) {
         log::print("vulkan: setup failed");
         return false;
@@ -766,8 +875,10 @@ bool init(const Options& o) {
 }
 
 void shutdown() {
+    gHeadsetLog.close();
+    if (s.device) vkDeviceWaitIdle(s.device);
+    xr::stop();
     if (s.device) {
-        vkDeviceWaitIdle(s.device);
         latencyStop();
         if (gHooks.release) gHooks.release(true);
         destroySwapchain();
@@ -800,6 +911,8 @@ void shutdown() {
 
 bool isNull() { return s.null; }
 
+// (whole blocks of pixels, never less than asked for)
+static int eyePart(int size) { return s.eyes < EyeScale::full ? std::min(size, (size * s.eyes / 100 + 15) & ~15) : size; }
 namespace internal {
 // Reserve the last query for frame completion even on unusually long lists.
 void endPass(VkCommandBuffer cmd, Pass pass) {
@@ -814,6 +927,7 @@ const Context* context() {
     gContext.slot = s.slot;
     gContext.queueFamily = s.queueFamily;
     gContext.tiler = s.tiler;
+    gContext.depthResolve = s.depthResolve;
     gContext.picture = s.pictureShown && s.picture.image;
     gContext.physical = s.physical;
     gContext.device = s.device;
@@ -822,10 +936,42 @@ const Context* context() {
     gContext.targetView = s.target.view;
     gContext.targetW = s.targetW;
     gContext.targetH = s.targetH;
+    gContext.multiview = s.multiview;
+    gContext.indirect = s.indirect;
+    gContext.joined = s.joined;
+    gContext.fans = s.fans;
+    gContext.views = 1;
+    gContext.imageW = s.targetW;
+    gContext.imageH = s.targetH;
+    if (s.both.image) {
+        gContext.views = 2;
+        gContext.targetImage = s.both.view ? s.both.image : s.pair.image;
+        gContext.targetView = s.both.view ? s.both.view : s.pair.view;
+        gContext.imageW = s.both.width;
+        gContext.imageH = s.both.height;
+        gContext.targetW = eyePart(s.both.width);
+        gContext.targetH = eyePart(s.both.height);
+    }
     return &gContext;
 }
+int eyePercent() {
+    if (devSwitches & 0x2000000) return EyeScale::least;
+    // (a held picture is measured at its full size)
+    if (!s.tiler || !xr::preferences.dynamicEyes || gHeadset.state || (devSwitches & 0x1000000)) return EyeScale::full;
+    constexpr int warm[] = {EyeScale::full, 85, EyeScale::least};
+    return std::min(s.eyeScale.percent(), warm[xr::heat()]);
+}
+void shrink(int percent) { s.eyes = percent; }
 uint32_t memoryType(uint32_t bits, VkMemoryPropertyFlags want) { return fsw::vk::memoryType(bits, want); }
+void inBackground() {
+#ifdef __ANDROID__  // (SDL changes nothing there)
+    setpriority(PRIO_PROCESS, id_t(gettid()), 10);
+#else
+    SDL_SetThreadPriority(SDL_THREAD_PRIORITY_LOW);
+#endif
+}
 void setHooks(const Hooks& hooks) { gHooks = hooks; }
+const Hooks& hooks() { return gHooks; }
 }  // namespace internal
 const std::string& deviceName() { return s.deviceName; }
 
@@ -842,6 +988,7 @@ void setVsync(bool enabled) {
 void resize(int width, int height) {
     if (s.null || width <= 0 || height <= 0) return;
     vkDeviceWaitIdle(s.device);
+    if (stereo::enabled) xr::targetSize(width,height);
     if (width != s.targetW || height != s.targetH) {
         destroyTarget();
         s.targetW = width;
@@ -850,6 +997,15 @@ void resize(int width, int height) {
     }
     destroySwapchain();
     createSwapchain();
+}
+
+// Android gives an app that comes back from behind another one a new window. What was made for the old one stays black.
+static void renewSurface() {
+    vkDeviceWaitIdle(s.device);
+    destroySwapchain();
+    if (s.surface) vkDestroySurfaceKHR(s.instance, s.surface, nullptr);
+    s.surface = VK_NULL_HANDLE;
+    s.surfaceLost = !SDL_Vulkan_CreateSurface(s.window, s.instance, &s.surface);  // no window yet: with a later frame
 }
 
 std::vector<uint32_t> convertPSMCT16(const uint16_t* pixels, int count) {
@@ -928,7 +1084,10 @@ static bool needsNewSwapchain(VkResult result) {
 
 FrameTiming timing() { return s.timing; }
 
-bool frame(ImDrawData* overlay, double workMs, Clock::time_point presentAt) {
+// `target`: the headset image to draw (none: the window alone), with stereo::second set both its layers in one pass;
+// `mirror`: the frame's last picture, the one that the window shows as well
+static bool submit(ImDrawData* overlay, double workMs, Clock::time_point presentAt, const xr::EyeImage& target = {},
+                   bool mirror = true) {
     if (s.null) {
         // No upload pass will consume the retired handles on a null display.
         render::Textures().takeDestroyed();
@@ -936,11 +1095,15 @@ bool frame(ImDrawData* overlay, double workMs, Clock::time_point presentAt) {
         return true;
     }
     const auto begin = Clock::now();
+    const VkImage eye = target.image;
     if (s.start == Clock::time_point{}) s.start = begin;
     // The slot's previous frame (two frames back with two in flight) must have finished: its command buffer, buffers,
     // descriptor pools and queries are reused now. The other slot's frame may still be on the GPU.
     Slot& slot = s.slots[s.slot];
+    standstill::at("the GPU: the picture before the last");
     vkWaitForFences(s.device, 1, &slot.fence, VK_TRUE, UINT64_MAX);
+    standstill::at("recording");
+    if (eye) gHeadset.waitedMs += Milliseconds(Clock::now() - begin).count();
     latencyDone(slot);
     double gpu[5]{};
     // Read that submission's queries only after its normal fence. No profiling stall.
@@ -950,22 +1113,49 @@ bool frame(ImDrawData* overlay, double workMs, Clock::time_point presentAt) {
                                   VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
             const double ms = double((ticks[slot.queries - 1] - ticks[0]) & s.timestampMask) * s.timestampMs;
             if (vkgs::dynamicResolution()) vkgs::recordRenderTime(float(ms * 0.001));
+            if (vkgpu::dynamicResolution()) vkgpu::recordRenderTime(float(ms * 0.001));
             if (profile::enabled)
                 for (uint32_t i = 1; i < slot.queries; ++i)
                     gpu[int(slot.passes[i])] += double((ticks[i] - ticks[i - 1]) & s.timestampMask) * s.timestampMs;
             s.gpuMs += ms;
             ++s.gpuSamples;
+            if (slot.eyes) s.eyeScale.measured(ms, slot.eyes, double(gHeadset.period) * 1e-6);
+            if (slot.costs >= 0) {
+                auto& h = gHeadset;
+                h.gpuMs += ms;
+                for (int i = 0; i < HeadsetCosts::passes; ++i) h.pass[i] += gpu[i];
+                if (slot.lastView) {
+                    auto& costs = h.costs[slot.costs];
+                    costs.gpu.push_back(float(h.gpuMs));
+                    costs.cycles += h.gpuMs * h.clock;
+                    if (slot.eyes) ++costs.eyes[slot.eyes];
+                    for (int i = 0; i < HeadsetCosts::passes; ++i) costs.pass[i] += h.pass[i], h.pass[i] = 0;
+                    h.gpuMs = 0;
+                }
+            }
         }
     }
-    if (s.swapDirty) {
-        resize(s.targetW, s.targetH);
+    slot.costs = -1;
+    slot.eyes = 0;
+    s.eyes = EyeScale::full;
+    if (s.surfaceLost) renewSurface();
+    if (s.swapDirty && !s.surfaceLost) {
         s.swapDirty = false;
+        resize(s.targetW, s.targetH);
     }
     uint32_t imageIndex = UINT32_MAX;
-    if (s.swapchain) {
-        const VkResult r = vkAcquireNextImageKHR(s.device, s.swapchain, UINT64_MAX, slot.acquired, VK_NULL_HANDLE, &imageIndex);
-        if (r == VK_ERROR_OUT_OF_DATE_KHR) {
+    // The compositor sets the pace in XR. An occluded, slower or suspended
+    // desktop mirror must never make xrEndFrame miss its display interval.
+    bool showWindow = mirror && s.swapchain && !s.both.view;
+    if (eye && fsw::Handheld()) showWindow = false;
+    if (showWindow) {
+        const VkResult r = vkAcquireNextImageKHR(s.device, s.swapchain, eye ? 0 : UINT64_MAX,
+                                                 slot.acquired, VK_NULL_HANDLE, &imageIndex);
+        if (eye && (r == VK_NOT_READY || r == VK_TIMEOUT)) {
+            imageIndex = UINT32_MAX;
+        } else if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR) {
             s.swapDirty = true;
+            windowGone(r);
             imageIndex = UINT32_MAX;
         } else if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) {
             log::print("vulkan: acquire failed (%d)", int(r));
@@ -1005,13 +1195,15 @@ bool frame(ImDrawData* overlay, double workMs, Clock::time_point presentAt) {
         upload(cmd, s.font, s.fontStaging, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         s.fontDirty = false;
     }
-    if (s.pictureShown || !gHooks.clearsColour || !gHooks.clearsColour()) {
+    Image& canvas = s.both.image ? s.pair : s.target;
+    const bool direct = s.both.view;  // nothing between the passes and the runtime's image
+    if (!s.both.image && (s.pictureShown || !gHooks.clearsColour || !gHooks.clearsColour())) {
         transition(cmd, s.target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         const VkClearColorValue black{{0, 0, 0, 1}};
         const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         vkCmdClearColorImage(cmd, s.target.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
     }
-    if (s.pictureShown && s.picture.image) {
+    if (!s.both.image && s.pictureShown && s.picture.image) {
         int x, y, w, h;
         displayRect(s.targetW, s.targetH, &x, &y, &w, &h);
         VkImageBlit b{};
@@ -1023,23 +1215,36 @@ bool frame(ImDrawData* overlay, double workMs, Clock::time_point presentAt) {
                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, VK_FILTER_LINEAR);
     }
     if (gHooks.draw) {
-        transition(cmd, s.target, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        if (!direct) transition(cmd, canvas, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         internal::endPass(cmd, internal::Pass::Upload);
         gHooks.draw(cmd);
     }
-    if (overlay && overlay->TotalVtxCount > 0) {
+    if (overlay && overlay->TotalVtxCount > 0 && !s.both.image) {
         transition(cmd, s.target, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         drawOverlay(cmd, overlay, slot);
     }
-    transition(cmd, s.target, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    if (!direct) transition(cmd, canvas, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    if (eye && !direct) {
+        const uint32_t layers = canvas.layers;
+        barrier(cmd, eye, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, target.layer, layers);
+        VkImageBlit blit{};
+        blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT,0,0,layers};
+        blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT,0,target.layer,layers};
+        blit.srcOffsets[1] = {canvas.width,canvas.height,1};
+        blit.dstOffsets[1] = {target.width,target.height,1};
+        vkCmdBlitImage(cmd, canvas.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, eye,
+                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
+        barrier(cmd, eye, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, target.layer, layers);
+    }
     if (imageIndex != UINT32_MAX) {
         VkImage swap = s.swapImages[imageIndex];
         barrier(cmd, swap, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         VkImageBlit b{};
         b.srcSubresource = b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        b.srcOffsets[1] = {s.targetW, s.targetH, 1};
+        b.srcSubresource.baseArrayLayer = canvas.layers - 1;  // (of both eyes the right one, as with a pass for each)
+        b.srcOffsets[1] = {s.both.image ? eyePart(canvas.width) : canvas.width, s.both.image ? eyePart(canvas.height) : canvas.height, 1};
         b.dstOffsets[1] = {int32_t(s.swapExtent.width), int32_t(s.swapExtent.height), 1};
-        vkCmdBlitImage(cmd, s.target.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, swap, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        vkCmdBlitImage(cmd, canvas.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, swap, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                        1, &b, VK_FILTER_NEAREST);
         barrier(cmd, swap, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     }
@@ -1060,17 +1265,27 @@ bool frame(ImDrawData* overlay, double workMs, Clock::time_point presentAt) {
         si.pSignalSemaphores = &s.rendered[imageIndex];
     }
     const auto submitted = std::chrono::steady_clock::now();
+    standstill::at("submit");
     if (vkQueueSubmit(s.queue, 1, &si, slot.fence) != VK_SUCCESS) {
         log::print("vulkan: submit failed");
         return false;
     }
     const auto queued = Clock::now();
+    standstill::at("after the submit");
     slot.submitted = true;
+    if (eye) {
+        slot.eyes = s.both.image ? s.eyes : 0;
+        slot.costs = gHeadset.state;
+        slot.lastView = mirror;
+        gHeadset.recordMs += Milliseconds(queued - recording).count();
+    }
     latencyWatch(slot);
-    if (vkgs::dynamicResolution() && !slot.timestamps) {
+    if ((vkgs::dynamicResolution() || vkgpu::dynamicResolution()) && !slot.timestamps) {
         // Measure completion separately from present blocking and the PAL tick pacer.
         if (vkWaitForFences(s.device, 1, &slot.fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS) return false;
-        vkgs::recordRenderTime(std::chrono::duration<float>(std::chrono::steady_clock::now() - submitted).count());
+        const float seconds = std::chrono::duration<float>(std::chrono::steady_clock::now() - submitted).count();
+        if (vkgs::dynamicResolution()) vkgs::recordRenderTime(seconds);
+        if (vkgpu::dynamicResolution()) vkgpu::recordRenderTime(seconds);
     }
     s.rendered_once = true;
     s.slot = (s.slot + 1) % s.inFlight;
@@ -1089,7 +1304,7 @@ bool frame(ImDrawData* overlay, double workMs, Clock::time_point presentAt) {
         pi.pSwapchains = &s.swapchain;
         pi.pImageIndices = &imageIndex;
         const VkResult r = vkQueuePresentKHR(s.queue, &pi);
-        if (needsNewSwapchain(r)) s.swapDirty = true;
+        if (windowGone(r) || needsNewSwapchain(r)) s.swapDirty = true;
     }
     const auto end = Clock::now();
     if (profile::enabled) {
@@ -1098,13 +1313,15 @@ bool frame(ImDrawData* overlay, double workMs, Clock::time_point presentAt) {
         log::print("profile: frame %.4f tick %.4f script %.4f decisions %.4f soldier %.4f list %.4f poses %.4f "
                    "cull %.4f light %.4f shadow %.4f particles %.4f audio %.4f video %.4f record %.4f submit %.4f "
                    "wait %.4f upload %.4f scene %.4f fx %.4f remap %.4f output %.4f draws %u sets %u lanes %u discard %u "
-                   "pipelines %u",
+                   "pipelines %u vertices %u objects %u hidden %u finer %u walls %.4f volumes %u behind %u "
+                   "pairs %.4f placing %.4f casting %.4f mission %d",
                    Milliseconds(end - (s.previous == Clock::time_point{} ? begin : s.previous)).count(),
                    ms[Tick], ms[Script], ms[Decisions], ms[Soldier], ms[List], ms[Poses], ms[Cull], ms[Lighting],
                    ms[Shadows], ms[Particles], ms[Audio], ms[Video], Milliseconds(submitted - recording).count(),
                    Milliseconds(queued - submitted).count(), Milliseconds(recording - begin + (end - queued - pacing)).count(),
                    gpu[0], gpu[1], gpu[2], gpu[3], gpu[4], stats.draws, stats.textureSets, stats.lanes,
-                   stats.discardDraws, stats.pipelines);
+                   stats.discardDraws, stats.pipelines, stats.vertices, stats.objects, stats.hidden, stats.finer, stats.hiddenMs,
+                   stats.volumes, stats.volumesBehind, ms[Pairs], ms[Placing], ms[Casting], missionTick);
         s.previous = end;
         for (double& value : ms) value = 0;
     }
@@ -1112,7 +1329,7 @@ bool frame(ImDrawData* overlay, double workMs, Clock::time_point presentAt) {
     s.recordMs += Milliseconds(queued - recording).count();
     s.waitMs += Milliseconds(recording - begin + (end - queued - pacing)).count();
     const double elapsed = Milliseconds(end - s.start).count();
-    if (++s.frames >= 2 && elapsed >= 2000) {
+    if (mirror && ++s.frames >= 2 && elapsed >= 2000) {
         const double n = s.frames;
         s.start = end;
         s.timing = {1000 * n / elapsed, elapsed / n, s.recordMs / s.frames, s.waitMs / s.frames,
@@ -1129,21 +1346,22 @@ bool frame(ImDrawData* overlay, double workMs, Clock::time_point presentAt) {
     return true;
 }
 
-bool screenshot(const std::filesystem::path& file) {
-    if (s.null || !s.rendered_once) return false;
-    waitFrames();  // the last frame drawn the target
+// One layer of an image that the last frame drew: its pixels (RGBA) behind what `pixels` has already
+static bool readPicture(std::vector<uint8_t>& pixels, VkImage image, VkImageLayout layout, uint32_t layer, int width, int height) {
+    waitFrames();
     Buffer readback;
-    if (!makeBuffer(readback, VkDeviceSize(s.targetW) * s.targetH * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true)) return false;
+    if (!makeBuffer(readback, VkDeviceSize(width) * height * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true)) return false;
     VkCommandBuffer cmd = s.readbackCmd;
     vkResetCommandBuffer(cmd, 0);
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vkBeginCommandBuffer(cmd, &bi);
-    transition(cmd, s.target, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    barrier(cmd, image, layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, layer);
     VkBufferImageCopy c{};
-    c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    c.imageExtent = {uint32_t(s.targetW), uint32_t(s.targetH), 1};
-    vkCmdCopyImageToBuffer(cmd, s.target.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback.buffer, 1, &c);
+    c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, layer, 1};
+    c.imageExtent = {uint32_t(width), uint32_t(height), 1};
+    vkCmdCopyImageToBuffer(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback.buffer, 1, &c);
+    if (layout != VK_IMAGE_LAYOUT_UNDEFINED) barrier(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, layout, layer);
     vkEndCommandBuffer(cmd);
     VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     si.commandBufferCount = 1;
@@ -1151,14 +1369,173 @@ bool screenshot(const std::filesystem::path& file) {
     vkResetFences(s.device, 1, &s.readbackFence);
     vkQueueSubmit(s.queue, 1, &si, s.readbackFence);
     vkWaitForFences(s.device, 1, &s.readbackFence, VK_TRUE, UINT64_MAX);
+    const size_t first = pixels.size(), size = size_t(width) * height * 4;
+    pixels.resize(first + size);
+    std::memcpy(pixels.data() + first, readback.mapped, size);
+    freeBuffer(readback);
+    for (size_t i = first + 3; i < pixels.size(); i += 4) pixels[i] = 255;  // the display has no alpha, a viewer of the file does
+    return true;
+}
+// The same as PNG
+static bool writePicture(const std::filesystem::path& file, const std::vector<uint8_t>& pixels, int width, int height) {
     std::error_code ec;
     std::filesystem::create_directories(file.parent_path(), ec);
     stbi_write_png_compression_level = 4;  // (stb's default 8 takes seconds for a 4K frame)
-    std::vector<uint8_t> pixels(size_t(s.targetW) * s.targetH * 4);
-    std::memcpy(pixels.data(), readback.mapped, pixels.size());
-    freeBuffer(readback);
-    const bool ok = stbi_write_png(file.string().c_str(), s.targetW, s.targetH, 4, pixels.data(), s.targetW * 4) != 0;
-    if (ok) log::print("screenshot: %s (%dx%d)", file.string().c_str(), s.targetW, s.targetH);
+    const bool ok = stbi_write_png(file.string().c_str(), width, height, 4, pixels.data(), width * 4) != 0;
+    if (ok) log::print("screenshot: %s (%dx%d)", file.string().c_str(), width, height);
     return ok;
+}
+static bool savePicture(const std::filesystem::path& file, VkImage image, VkImageLayout layout, uint32_t layer, int width,
+                        int height) {
+    std::vector<uint8_t> pixels;
+    return readPicture(pixels, image, layout, layer, width, height) && writePicture(file, pixels, width, height);
+}
+
+// The development captures of a headset's eyes: FSW_DEV_XR_FRAMES, FSW_DEV_XR_CAPTURE, or the next frame (saveEyes)
+std::string eyeCapture;
+void saveEyes(const char* name) { eyeCapture = name; }
+static std::vector<uint8_t>* eyeCopy;
+void copyEyes(std::vector<uint8_t>* to) { eyeCopy = to; }
+static void saveEye(int eye, bool last, VkImage image, VkImageLayout layout, uint32_t layer, int width, int height) {
+    if (eyeCopy) {
+        readPicture(*eyeCopy, image, layout, layer, width, height);
+        if (last) eyeCopy = nullptr;
+        return;
+    }
+    const char* side = eye ? "-right.png" : "-left.png";
+    std::string name;
+    if (!eyeCapture.empty()) name = eyeCapture + side;
+    else if (const int n = xr::captureFrame()) name = "xr-" + std::to_string(n) + side;
+    else if (xr::capture()) name = std::string("xr") + side;
+    if (last) eyeCapture.clear();
+    if (name.empty()) return;
+    // (written beside the game: whoever is moving his hands in the picture goes on)
+    static std::vector<std::future<void>> writing;
+    std::erase_if(writing, [](const auto& f) { return f.wait_for(std::chrono::seconds(0)) == std::future_status::ready; });
+    if (std::vector<uint8_t> pixels; readPicture(pixels, image, layout, layer, width, height))
+        writing.push_back(std::async(std::launch::async, [name, pixels = std::move(pixels), width, height] { writePicture(name, pixels, width, height); }));
+}
+
+// Both eyes in one pass, into the runtime's image or through `pair` when that cannot be drawn to or a window mirrors it
+// (`image` is left with the size that was drawn of it)
+static bool drawTogether(xr::EyeImage& image, double workMs, bool* ok) {
+    static const bool noMirror = fsw::Handheld() || fsw::DevSwitch("FSW_DEV_XR_DIRECT");  // (a headset's own window shows nothing)
+    if (s.swapchain && !noMirror) image.view = VK_NULL_HANDLE;
+    if (!image.view && (s.pair.width != image.width || s.pair.height != image.height)) {
+        waitFrames();
+        if (gHooks.release) gHooks.release(false);
+        freeImage(s.pair);
+        if (!makeImage(s.pair, image.width, image.height, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, 2))
+            return false;
+    }
+    s.both = image;
+    *ok = submit(nullptr, workMs, {}, image);
+    if (const auto* drawn = internal::context()) image.width = drawn->targetW, image.height = drawn->targetH;
+    s.both = {};
+    if (!*ok) return false;
+    for (int i = 0; i < 2; ++i) {
+        if (image.view) saveEye(i, i == 1, image.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, uint32_t(i), image.width, image.height);
+        else saveEye(i, i == 1, s.pair.image, s.pair.layout, uint32_t(i), image.width, image.height);
+    }
+    return true;
+}
+
+void reportCosts(int state, const char* label) {
+    auto& costs = gHeadset.costs[state];
+    if (!costs.cpu.empty()) log::print("%s: %s", label, costs.text(double(gHeadset.period) * 1e-6).c_str());
+    costs.clear();
+}
+void measureCosts(int state) {
+    auto& h = gHeadset;
+    xr::stand(state != 0);
+    h.state = std::min(state, Headset::states - 1);
+    h.display = 0;
+    if (state) return;
+    h.costs[0].clear();
+    h.since = Clock::now();
+}
+
+void logHeadset(const std::filesystem::path& file, const std::string& session) { gHeadsetLog.open(file, session); }
+void noteHeadset(const std::string& text) { gHeadsetLog.note(text); }
+// What was counted since the last line of the logs
+static void logCosts() {
+    auto& h = gHeadset;
+    if (h.costs[0].interval.size() > 9)
+        gHeadsetLog.row(h.views > 1 ? "world" : "theatre", profile::missionTick, h.costs[0].row(double(h.period) * 1e-6), xr::heat(), h.pipelines);
+    reportCosts(0, h.views > 1 ? "headset" : "headset theatre");
+}
+
+// The frame that just ended, `begin` .. now, with `workMs` of game before it
+static void countFrame(int views, double workMs, Clock::time_point begin) {
+    auto& h = gHeadset;
+    const auto now = Clock::now();
+    const auto clock = xr::frameClock();
+    h.waitedMs += clock.waitedMs;
+    double step = h.display && clock.display > h.display ? double(clock.display - h.display) * 1e-6 : 0;
+    const double cpu = workMs + std::max(0., Milliseconds(now - begin).count() - h.waitedMs), record = h.recordMs;
+    const unsigned pipelines = vkgs::lastFrameStats().pipelines;
+    if (const long shown = clock.period ? std::lround(step * 1e6 / double(clock.period)) : 0; shown > 3 && !h.state && views > 1 && h.views > 1)
+        gHeadsetLog.stood(profile::missionTick, shown, cpu, h.cpuMs, pipelines - std::min(pipelines, h.pipelines));
+    if (step > 1000) step = 0;  // (nobody wore it)
+    h.pipelines = pipelines, h.cpuMs = cpu;
+    h.display = clock.display;
+    h.period = clock.period;
+    h.waitedMs = h.recordMs = 0;
+    h.clock = gHeadsetLog.clock();
+    if (profile::enabled && clock.period)
+        log::print("shown: %ld refreshes after the last picture, work %.3f ms, GPU clock %.0f MHz, eyes %d %%%s",
+                   std::lround(step * 1e6 / double(clock.period)), cpu, h.clock, views > 1 ? internal::eyePercent() : 100, xr::dark() ? ", black" : "");
+    if (views != h.views && !h.state) {  // the theatre screen and the world are different work
+        logCosts();
+        h.since = now;
+    } else if (h.state >= 0) {
+        h.costs[h.state].frame(views == h.views ? step : 0, double(clock.period) * 1e-6, cpu, record);
+    }
+    h.views = views;
+    if (h.state || Milliseconds(now - h.since).count() < 5000) return;
+    h.since = now;
+    logCosts();
+}
+
+double nextHeadsetFrame() { return stereo::enabled ? xr::next() : 0; }
+double headsetRefresh() { return stereo::enabled ? xr::refresh() : 0; }
+int headsetFrames() { return stereo::enabled ? xr::frames() : 0; }
+bool frame(ImDrawData* overlay, double workMs, Clock::time_point presentAt) {
+    const auto begin = Clock::now();
+    const int views = stereo::enabled ? xr::begin() : 0;
+    if (!views) return submit(overlay, workMs, presentAt);
+    // One that stays black is drawn all the same: what the change of screens costs is paid with it.
+    const bool dark = xr::dark();
+    bool rendered = true, ok = true;
+    if (views == 2 && xr::together() && !(devSwitches & 1) && !s.pictureShown && gHooks.together && gHooks.together()) {
+        auto image = xr::acquireBoth();
+        rendered = image.image && drawTogether(image, workMs, &ok);
+        if (image.image) xr::release(true);
+        xr::end(rendered && ok && !dark, image.width, image.height);
+        countFrame(views, workMs, begin);
+        return ok;
+    }
+    for (int i = 0; i < views; ++i) {
+        const auto image = xr::acquire(i);
+        if (!image.image) { rendered = false; break; }
+        ok = submit(stereo::current ? nullptr : overlay, i ? 0 : workMs, {}, image, i == views - 1);
+        xr::release(i == views - 1);
+        if (!ok) break;
+        saveEye(i, i == views - 1, s.target.image, s.target.layout, 0, s.targetW, s.targetH);
+    }
+    xr::end(rendered && ok && !dark);
+    countFrame(views, workMs, begin);
+    return ok;
+}
+
+bool screenshot(const std::filesystem::path& file) {
+    if (s.null || !s.rendered_once) return false;
+    return savePicture(file, s.target.image, s.target.layout, 0, s.targetW, s.targetH);
+}
+
+bool copyPicture(std::vector<uint8_t>& rgba, int* width, int* height) {
+    rgba.clear();
+    *width = s.targetW, *height = s.targetH;
+    return !s.null && s.rendered_once && readPicture(rgba, s.target.image, s.target.layout, 0, s.targetW, s.targetH);
 }
 }  // namespace fsw::vk

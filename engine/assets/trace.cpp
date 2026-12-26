@@ -8,6 +8,7 @@
 #include <tuple>
 #include <set>
 #include <vector>
+#include "dev_switch.h"
 
 namespace fsw::assettrace {
 namespace {
@@ -24,7 +25,7 @@ State& S() {
 }
 bool Open() {
     static const bool on = [] {
-        const char* path = std::getenv("FSW_DEV_ASSETTRACE");
+        const char* path = fsw::DevSwitch("FSW_DEV_ASSETTRACE");
         if (!path || !*path) return false;
         S().file = std::fopen(path, "a");
         return S().file != nullptr;

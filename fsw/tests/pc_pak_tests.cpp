@@ -42,6 +42,7 @@
 #include "assets/vfs.h"
 #include "assets/overrides.h"
 #include "assets/writer.h"
+#include "shadow_holes.h"
 
 // The files of a folder of the install and their bytes, for plain and packed installs (notes/ASSETS.md).
 static std::vector<std::filesystem::path> installFiles(const std::filesystem::path& root, const char* dir) {
@@ -327,6 +328,21 @@ int mapAudio(bool xbox) {
         }
         CHECK(zoom.HoldingMap() && closures && zooms && peak);
         CHECK(zoom.Finish(true));
+        // co-op holds the map with its loops until the partner has loaded: a message box in between (Chapter 1's
+        // unlocked bonus) ends them, before the game thread's next housekeeping
+        auto loudest = [] {
+            int top = 0;
+            for (int block = 0; block < 4; ++block) {
+                std::array<int16_t,3200> pcm{};
+                MMI::AudioMixer()->Render(pcm.data(),1600);
+                if (block) for (auto x : pcm) top = std::max(top, std::abs(int(x)));
+            }
+            return top;
+        };
+        CHECK(loudest() > 0);
+        fsw::MapZoom::Silence();
+        CHECK(loudest() == 0);
+        CHECK(zoom.HoldingMap());
         zoom.SetDoneLoading();
         zoom.Advance(1.f / 30);
         MMI::DrainStoppedSamples();
@@ -407,6 +423,45 @@ int audioBanks() {
                 for (size_t c = 0; wa && wb && c < wa->channels.size(); ++c) CHECK(wa->channels[c].pcm == wb->channels[c].pcm);
             }
             CHECK(inPak > 100);
+            {
+                // Voices of one wave share its decoded copy, per number of passes and within a budget; what is not
+                // there comes from a loader for the mixer's reader thread, the same PCM, also after the level is gone.
+                std::vector<uint32_t> ids;
+                size_t bytes = 0;
+                for (uint32_t i = 0; i < fromFile.waveCount(); ++i)
+                    if (!audio.inFolder(i) || i % 97 == 0)
+                        if (!audio.streamed(Audio::First + i)) ids.push_back(Audio::First + i);
+                const auto play = [&](const Audio& from, uint32_t id, unsigned repeats) {
+                    const auto asked = from.request(id, repeats);
+                    return asked.sound ? asked.sound : asked.loader ? asked.loader->Load() : nullptr;
+                };
+                const auto first = play(fromFile, ids[0], 0), looped = play(fromFile, ids[0], ~0u);
+                CHECK(first && looped && first != looped && looped->channels[0].repeats == ~0u && !first->channels[0].repeats);
+                CHECK(fromFile.wave(ids[0], ~0u) == looped && fromFile.request(ids[0], ~0u).sound == looped);
+                CHECK(!audio.request(ids[0], 0).sound && !audio.request(ids[0], 0).loader);  // (from memory: wave())
+                CHECK(!fromFile.request(Audio::First + uint32_t(fromFile.waveCount()), 0).loader);
+                unsigned folder = 0;
+                for (const uint32_t id : ids) {
+                    const auto a = audio.wave(id, 2), b = play(fromFile, id, 2);
+                    CHECK(a && b && a->rate == b->rate && b->rate == fromFile.waveRate(id) &&
+                          a->channels.size() == b->channels.size() && int(b->channels.size()) == fromFile.waveChannels(id));
+                    for (size_t c = 0; a && b && c < a->channels.size(); ++c)
+                        CHECK(a->channels[c].pcm == b->channels[c].pcm && a->channels[c].loop == b->channels[c].loop &&
+                              a->channels[c].repeats == b->channels[c].repeats && a->channels[c].endRepeats == b->channels[c].endRepeats &&
+                              a->channels[c].loopStart == b->channels[c].loopStart);
+                    const bool shared = audio.inFolder(id - Audio::First);
+                    if (a && !shared) bytes += a->Bytes();
+                    folder += shared;
+                }
+                CHECK(folder && bytes > 6 << 20);  // more than it keeps: the first ones are gone, the last is there
+                CHECK(!fromFile.request(ids[1], 2).sound && fromFile.request(ids[1], 2).loader);
+                const auto late = fromFile.request(ids[1], 0).loader;
+                const auto expected = audio.wave(ids[1], 0);
+                fromFile = {};
+                const auto sound = late ? late->Load() : nullptr;
+                CHECK(sound && expected && sound->channels[0].pcm == expected->channels[0].pcm);
+                std::cout << "Training1.PAK: " << ids.size() << " waves through the loader, " << folder << " of the folder\n";
+            }
             std::cout << "Training1.PAK: " << inPak << " in-pak waves read from the pak file as from memory\n";
         }
         CHECK(audio.find(0xa54bad41) && audio.find(0xa54bad41)->variants.size() == 3);
@@ -432,6 +487,7 @@ int audioBanks() {
             CHECK(a::Write(tmp / a::kFolder, a::kOverrideIndexName, "override-", {source}, {}, nullptr, nullptr));
             CHECK(a::Mount(tmp));
             const auto replaced = audio.wave(Audio::First + uint32_t(index), 0);
+            CHECK(!audio.request(Audio::First + uint32_t(index), 0).sound && !audio.request(Audio::First + uint32_t(index), 0).loader);
             a::Unmount();
             a::Mount(root);  // (a packed test install again)
             std::filesystem::remove_all(tmp);
@@ -483,6 +539,24 @@ int audioBanks() {
             }
             std::cout << "Training1 rendered peak " << peak << '\n';
             CHECK(peak > 0);
+            // The bank brings its own volumes: besides them only the sound's own slider counts, over its whole range.
+            const auto heard = [](const std::shared_ptr<CSoundController>& c) { return c->bolt->volume * c->bolt->bankScale; };
+            const float whole = heard(ctrl);
+            CHECK(whole > .7f && whole <= 1.0f && (ctrl->bolt->cueFlags & 0x20));
+            AdjustSoundLevel(0);
+            AdjustMusicLevel(0);
+            CHECK(heard(ctrl) == whole);
+            for (float level : {0.0f, .01f, .5f, 1.0f}) {
+                AdjustSpeechLevel(level);
+                CHECK(std::abs(heard(ctrl) - whole * level) < 1e-6f);
+            }
+            auto shot = engine->PlayControlled(CalcStrCRC("Weapons::wpn_smoke_grenade"), -1, true);
+            CHECK(shot && shot->bolt && shot->bolt->playback && heard(shot) == 0);
+            AdjustSoundLevel(1);
+            // as loud as speech but for the bank's volumes; the game itself goes on with the PAL's volume
+            CHECK(shot && shot->bolt && std::abs(heard(shot) - whole) < 1e-6f && shot->bolt->volume < .5f);
+            AdjustMusicLevel(1);
+            if (shot) shot->Stop(true);
             ctrl->Stop(true);
             CHECK(!ctrl->bolt);
             // Drive a known wave through overlapping starts, pitch and level
@@ -514,6 +588,17 @@ int audioBanks() {
                 CHECK(request.vol[0] == 8210);
             }
             CHECK(!overlap.update(20,{1,1}) && overlap.voices.empty());
+            // A flagged sound is twice as loud, also beyond full volume; the menu's levels stay below.
+            for (bool boost : {false, true}) for (float gain : {.25f, 1.0f}) {
+                Track one;
+                one.boost = boost;
+                one.events = {play};
+                CHECK(one.update(20,{gain,gain}) && one.voices.size() == 1);
+                const int slot = one.voices.empty() ? -1 : MMI::GetHandleVoice(one.voices.front().handle);
+                CHECK(slot >= 0);
+                if (slot >= 0) CHECK(MMI::VoiceAt(slot).vol[0] == int(gain * 16383) && MMI::VoiceAt(slot).boost == (boost ? 2 : 1));
+                one.stop();
+            }
         }
         CSoundEngine::Destroy();
         MMI::ShutdownAudio();
@@ -784,6 +869,12 @@ void synthetic() {
     CHECK(!decodeWave(block,0x158889,sound));
     CHECK(!decodeWave(Bytes(block).first(71),0x158889,sound));
     CHECK(decodeWave(Bytes(block).first(4),0x80158888,sound) && sound.channels[1].pcm[0] == 89);
+    // A mono PCM wave starting on an odd byte boundary, signed extremes included.
+    alignas(int16_t) const std::array<uint8_t, 9> mono{0xff, 0, 0x80, 0xff, 0xff, 0x34, 0x12, 0xff, 0x7f};
+    CHECK(decodeWave(Bytes(mono).subspan(1),0x80158884,sound));
+    CHECK(sound.rate == 44100 && sound.channels.size() == 1);
+    CHECK((sound.channels[0].pcm == std::vector<int16_t>{-32768, -1, 0x1234, 32767}));
+    CHECK(!decodeWave(mono,0x80158884,sound));
 
     TextureImage out;
     uint8_t pixels[] = {0x23, 0xf1, 0x80, 0x40};
@@ -917,6 +1008,7 @@ int data(bool xbox) {
         fsw::script::Chapter6Unregister();
     }
     int files = 0, textures = 0, fonts = 0, volumes = 0;
+    ShadowHoles holes;
     for (const auto& entry : installFiles(root, "Chapters")) {
         auto ext = entry.extension();
         if (ext != ".pak" && ext != ".PAK") continue;
@@ -1058,6 +1150,7 @@ int data(bool xbox) {
             }
         }
         if (original) std::cout << "shadow inputs " << original << " -> " << compact << " ";
+        holes.add(scene, entry.filename().string().c_str());
         if (!result.ok) { std::cerr << entry << " " << result.error << "\n"; ++failures; }
         Draw draw;
         for (unsigned j = 0; j < pak.count(Pak::Descriptor); ++j) {
@@ -1084,6 +1177,8 @@ int data(bool xbox) {
         }
     }
     std::cout << files << " archives, " << textures << " 2D textures, " << volumes << " volumes, " << fonts << " fonts\n";
+    holes.print(xbox ? "Xbox" : "PC");
+    CHECK(holes.good());
     const bool usa = xbox && std::filesystem::exists(std::filesystem::path(root) / "Language/Text_Japanese.lng");
     CHECK(files == (xbox ? 13 : 15) && textures == (usa ? 5391 : xbox ? 5404 : 6897) && volumes == 3);
     return failures != 0;

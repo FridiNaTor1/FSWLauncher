@@ -7,6 +7,7 @@
 #include "network/session.h"
 #include "network/trade.h"
 #include "interface/crc.h"
+#include "main/level.h"
 #include "mmi/system.h"
 #include "render/frame_layout.h"
 #include "ui/ui_kbm.h"
@@ -252,7 +253,11 @@ void LoadMyLive() {
 // the last button in the same style.
 void AddMyLiveButton() {
     CUIMenu* menu = MenuManager()->GetCurrMenu();
-    if (!menu || !fsw::coop::Active() || menu->FindControl(Crc("MyLiveButton"))) return;
+    // Port: a solo mission has the friends list alone, for a player who is signed in.
+    const auto* service = ui::friends::GetBackend();
+    const bool friends = !fsw::coop::Active() && service &&
+                         service->availability() == ui::friends::Backend::Availability::Ready;
+    if (!menu || (!fsw::coop::Active() && !friends) || menu->FindControl(Crc("MyLiveButton"))) return;
     CUIControl* first = menu->FindControl(Crc("ResumeButton"));
     CUIControl* second = menu->FindControl(Crc("OptionsButton"));
     CUIControl* last = menu->FindControl(Crc("RetreatButton"));
@@ -263,7 +268,8 @@ void AddMyLiveButton() {
         below = "ExitButton";
     }
     const float step = second->yPos - first->yPos;
-    auto* button = AddButton(*menu, *last, "MyLiveButton", "LOAD_MYLIVE", "menu.InGame.PauseMenu.MyLive",
+    auto* button = AddButton(*menu, *last, "MyLiveButton", friends ? "FRIENDS_LIST" : "LOAD_MYLIVE",
+                             friends ? "menu.XBoxLive.General.MyLiveMenu.FriendsList" : "menu.InGame.PauseMenu.MyLive",
                              last->yPos + step);
     SetCrc(button, "UpControl", below);
     SetCrc(button, "DownControl", "ResumeButton");
@@ -400,7 +406,8 @@ void RecentPlayersList() {
     // The local mute list overrides the partner's reported state.
     const bool active = fsw::coop::Active();
     for (const auto& name : recent) {
-        list->SetProperty(Crc("AppendItem"), Narrow(name).c_str());
+        const bool vr = active && name==fsw::coop::Teammate() && fsw::coop::PartnerVR();
+        list->SetProperty(Crc("AppendItem"), ((vr ? "[VR] " : "") + Narrow(name)).c_str());
         int icon = 0;
         if (active && name == fsw::coop::Teammate() && fsw::coop::PartnerVoice()) icon = fsw::coop::PartnerVoice() == 1 ? 7 : 8;
         if (fsw::coop::Muted(name)) icon = 8;
@@ -465,6 +472,21 @@ void RenderIndicator() {
         auto pos = ui::Convert(.16f, .105f);
         icon->SetPos(pos);
         icon->Submit(false, false, false);
+    }
+    // Port: beside a new message's icon, who it is from and where to answer it.
+    if (showMessage) {
+        const auto text = ui::friends::NewMessageText(), hint = ui::friends::NewMessageHint();
+        const auto font = FontSysGetFont(Crc("OCRAEXT12"));
+        if (font.font && !text.empty()) {
+            const float xs = ui::ConvertPixelWidth(1), ys = ui::ConvertPixelHeight(1);
+            const float line = float(font.font->headerByte(5)) * ys;
+            const auto at = ui::Convert(.16f + .06f, .105f);
+            float y = at.y + ind.message.height * .5f - line * (hint.empty() ? .5f : 1.f);
+            for (const auto* part : {&text, &hint}) {
+                if (!part->empty()) DrawText(font, xs, ys, xs + xs, at.x, y, part->c_str(), part->size(), 0xffffffff);
+                y += line;
+            }
+        }
     }
     if (!fsw::coop::Active()) return;
     if (fsw::coop::PeerTalking()) {

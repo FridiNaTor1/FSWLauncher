@@ -6,6 +6,7 @@
 #include <cstring>
 #include <mutex>
 
+#include "dev_switch.h"
 #include "platform/pad.h"
 
 namespace fsw::touch {
@@ -24,15 +25,11 @@ void queue(const Event& e) {
 }  // namespace
 
 bool enabled() {
-#ifdef __ANDROID__
-    return true;
-#else
     static const bool dev = [] {
-        const char* v = std::getenv("FSW_DEV_TOUCH");
+        const char* v = fsw::DevSwitch("FSW_DEV_TOUCH");
         return v && *v && std::strcmp(v, "0") != 0;
     }();
-    return dev;
-#endif
+    return dev || fsw::Handheld();
 }
 
 bool handleEvent(const SDL_Event& e, int winW, int winH) {

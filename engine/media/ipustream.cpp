@@ -61,6 +61,12 @@ bool IPUSTREAM::SetFrameDecoder(FrameDecoder decoder, int bytesPerPixel) {
     return true;
 }
 
+bool IPUSTREAM::SetPlaneDecoder(FrameDecoder decoder) {
+    if (!SetFrameDecoder(std::move(decoder), m_bpp)) return false;
+    SetupPixels(true);
+    return true;
+}
+
 void IPUSTREAM::DecodeAhead() {
     if (!m_lib || m_decoder || m_pending[0] || fsw::render::threadCount() < 2) return;
     // IPU frames are all intra: independent frames overlap on two
@@ -122,7 +128,8 @@ bool IPUSTREAM::Open(BOLTLib* lib, uint32_t id) {
     m_status &= 0xffc061c4u;
     m_failed = false;
     const BOLTMember* mem = SetupMemberInfo(lib, id);
-    if (!mem || mem->entry.type != BOLT_IPUStream || mem->entry.size < 0x20) return false;
+    // (Ten Hammers has them as plain files)
+    if (!mem || (mem->entry.type != BOLT_IPUStream && mem->entry.type != BOLT_LoadFile) || mem->entry.size < 0x20) return false;
     // InitIPUStream: the 0x20-byte header, then 8 bytes per frame.
     uint8_t head[0x20];
     if (!lib->file.read(mem->entry.offset, head, sizeof(head))) return false;
@@ -140,7 +147,7 @@ bool IPUSTREAM::Open(BOLTLib* lib, uint32_t id) {
     return true;
 }
 
-bool IPUSTREAM::OpenFrames(int width, int height, int frames, float fps, FrameDecoder decoder) {
+bool IPUSTREAM::OpenFrames(int width, int height, int frames, float fps, FrameDecoder decoder, bool planes) {
     if (!decoder || width < 1 || height < 1 || width > 2048 || height > 2048 ||
         frames <= 0 || !(fps > 0 && fps <= 60)) return false;
     Close();
@@ -152,6 +159,7 @@ bool IPUSTREAM::OpenFrames(int width, int height, int frames, float fps, FrameDe
     m_failed = false;
     m_decoder = std::move(decoder);
     SetupFrames();
+    if (planes) SetupPixels(true);
     return true;
 }
 
@@ -160,13 +168,19 @@ void IPUSTREAM::SetupFrames() {
     m_rangeStart = 0;
     m_rangeEnd = m_rangeLen = m_header.numFrames;
     m_next = m_rangeStart;
-    // SetupNewTexture: width x height x bytes per pixel, filled with 0x80.
     m_width = m_header.width;
     m_height = m_header.height;
-    m_pixels.assign(size_t(m_width) * m_height * m_bpp, 0x80);
+    SetupPixels(false);
     m_status |= kTexture;
     // IsReady: every frame is readable at once here.
     m_status |= kReady;
+}
+
+// SetupNewTexture: width x height x bytes per pixel, filled with 0x80 (grey as planes too).
+void IPUSTREAM::SetupPixels(bool planes) {
+    m_planar = planes;
+    const size_t area = size_t(m_width) * m_height;
+    m_pixels.assign(planes ? area * 3 / 2 : area * m_bpp, 0x80);
 }
 
 bool IPUSTREAM::Close() {
@@ -224,7 +238,10 @@ void IPUSTREAM::DecodeFrame(int frame) {
         }
     }
     const bool external = m_decoder && m_decoder(frame, m_pixels.data());
-    if (m_decoder && !external) m_decoder = {};  // release the failed cache before reading the original
+    if (m_decoder && !external) {
+        m_decoder = {};  // release the failed cache before reading the original
+        if (m_lib && m_planar) SetupPixels(false);
+    }
     if (ready && ready->ok) {
         m_pixels.swap(ready->pixels);
     } else if (!external) {

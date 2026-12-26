@@ -108,8 +108,9 @@ public:
     int AcquireClone(ZeroWorld& w, int model);
     void ReleaseClone(ZeroWorld& w, int model, int node);
     // a clone that was never a scene object (one attached to an object: an RPG round in a hand or on a muzzle)
-    // back to the free list, detached and hidden
-    void ReturnClone(ZeroWorld& w, int model, int node);
+    // back to the free list, detached and hidden. `goesOn`: what takes it at once is the same grenade on its way, which in
+    // the pictures between two ticks starts from the hand. Any other that the pool gives out is a new thing (Scene::Forget).
+    void ReturnClone(ZeroWorld& w, int model, int node, bool goesOn = false);
     bool InitBlock(ZeroWorld& w, const char* name, float f);
     // SetInactive 0x1a7c28 / SetActive 0x1a7c58: the object's LitObject (FindLitObject) +0x40 bit 0, which
     // UpdateObjects skips (neither culled nor drawn); nothing when the object has no LitObject
@@ -129,6 +130,9 @@ public:
     void UpdateLighting(ZeroWorld& w, float dt);
     void UpdateObjects(ZeroWorld& w, float dt);
     void UpdateLights(ZeroWorld& w, float dt);
+    // An undrawn tick: only the lights' own updates (their randoms, times and ends, in UpdateLights' order). The next
+    // UpdateObjects makes up for the time the objects' sun blend missed.
+    void AgeLights(ZeroWorld& w, float dt);
     CSceneLight* CreateLight(const float colour[4], int object, const scene::Vec3& pos, float radius, float life);
     CSceneLight* CreateDynamicLight(const float colour[4], const scene::Vec3& pos, float radius, float life);
     CSceneLight* CreateStaticLight(const float colour[4], const scene::Vec3& pos, float radius);
@@ -161,6 +165,7 @@ public:
 
 private:
     int SubmitLighting(ZeroWorld& w);  // ZeroVideo::SubmitLighting with no lights: the next set, emptied
+    float m_sunRest = 1;  // the part of the old sun colour AgeLights' ticks left
     std::vector<LitObject> m_list;
     std::unordered_map<int, std::vector<int>> m_freeClones;
     std::vector<int> m_dynamic;  // +0xa8: this frame's lit objects (list indices)

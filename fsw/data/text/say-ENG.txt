@@ -1,0 +1,174 @@
+# How a lesson's spoken line names the touch screen's buttons or the bound keys (main/menu_text.h, Spoken).
+# <a word of the line it is for, several with ;, * every line> TAB <what is written>|<on touch>|<on the keyboard>, "-": not
+# there; one text after the | is for both. @xbox: only for the lines of the Xbox and PC releases, whose pad has other names; the rows after it know one pad.
+@xbox	the X button|the Square button
+@xbox	hold the X to|hold the Square button to
+@xbox	ress X |ress the Square button 
+@xbox	ressing X,|ressing the Square button,
+@xbox	hold X.|hold the Square button.
+@xbox	the A button|the X button
+@xbox	ress A |ress the X button 
+@xbox	ress A.|ress the X button.
+@xbox	ressing A.|ressing the X button.
+@xbox	hold A |hold the X button 
+@xbox	hold A,|hold the X button,
+@xbox	the B button|the Circle button
+@xbox	ress B |ress the Circle button 
+@xbox	the Y button|the Triangle button
+@xbox	ress Y |ress the Triangle button 
+@xbox	the Black button|the R2 button
+@xbox	the White button|the L2 button
+@xbox	ull and hold down the right trigger|ress and hold down the R1 button
+@xbox	ull and hold the|ress and hold the
+@xbox	the left trigger|the L1 button
+@xbox	the right trigger|the R1 button
+@xbox	Release the trigger|Release the R1 button
+@xbox	pushing the left thumbstick|moving the left thumbstick
+@xbox	Moving the thumbstick|Moving the right analog stick
+@xbox	the right thumbstick|the right analog stick
+@xbox	your left thumbstick|your left analog stick
+@xbox	the left thumbstick|the left analog stick
+@xbox	the thumbstick|the left analog stick
+@xbox	your D-pad HUD|your directional button HUD
+@xbox	your D-pad|your directional buttons
+@xbox	the D-pad|the directional buttons
+you'd expect	hold the X button to issue the supp|hold the fire button to issue the supp|hold {ACTION_BUTTON} to issue the supp
+order a team;you'd expect	hold the X button|hold GO|hold {ACTION_BUTTON}
+*	moving the left analog stick in any direction|tapping MOVE|pressing {MOVEMENT_CURSOR}
+*	your left analog stick|your finger|the mouse
+*	the left analog stick|your finger|the mouse
+*	the right analog stick|your finger|the mouse
+*	Press and hold the Square button|Tap SPECIALS|Press {FRAG_GRENADE}
+your men can	Press and hold the Circle button|Tap SPECIALS|Press {FRAG_GRENADE}
+*	press and hold the L1 button|tap the zoom button|press and hold {ZOOM}
+while you're	hold the L1 button|tap the zoom button|hold {ZOOM}
+*	Releasing the L1 button|Tapping the zoom button again|Releasing {ZOOM}
+*	As long as you hold down the R1 button|As long as you look through a soldier's eyes|As long as you hold down {SOLDIER_VIEW}
+*	keep holding the R1 button and press|stay in this view and press|keep holding {SOLDIER_VIEW} and press
+*	press and hold down the R1 button|tap the soldier button|press and hold down {SOLDIER_VIEW}
+*	Press and hold the R1 button|Tap the soldier button|Press and hold {SOLDIER_VIEW}
+*	old down the R1 button|-|old down {SOLDIER_VIEW}
+*	Now hold down the R1 button|Now tap the soldier button|-
+*	Hold down the R1 button|Tap the soldier button|-
+*	Release the R1 button|Tap the soldier button again|Release {SOLDIER_VIEW}
+soldier in a	selections on your directional buttons|selections on the cross at the bottom left|selections with {SELECT_TL}/{SELECT_AR}/{SELECT_G}/{SELECT_R}
+soldier in a	Press the directional buttons in the direction indicated|Tap the arm of the cross that is shown|Press the key indicated
+*	directions on your directional buttons|arms of the cross|keys {FRAG_GRENADE}, {M4203_GRENADE}, {SMOKE_GRENADE}, {INDIRECT_FIRE}
+*	pressing left on the directional buttons|tapping the left arm of the cross|pressing {SELECT_AR}
+*	pressing right on the directional buttons|tapping the right arm of the cross|pressing {SELECT_R}
+*	press down on the directional buttons|tap the lower arm of the cross|press {M4203_GRENADE}
+*	press the down directional button|tap the lower arm of the cross|press {M4203_GRENADE}
+*	ress right on the directional buttons|-|ress {SMOKE_GRENADE}
+*	Press right on the directional buttons|Tap the right arm of the cross|-
+*	press right on the directional buttons|tap the right arm of the cross|-
+*	press up on the directional buttons|tap the upper arm of the cross|press {INDIRECT_FIRE}
+*	your directional button HUD|the soldier selector
+*	your directional buttons|the soldier selector
+to face west	the X button|the turn button|{FACING}
+objectives	the X button|OBJ|{ACTION_BUTTON}
+cursor at the	the X button|the throw button|{ACTION_BUTTON}
+over the target;fire order;you direct a;with the fog;soldier. For;bring up the	the X button|the fire button|{ACTION_BUTTON}
+order a team;you'd expect	the X button|the fire button|{ACTION_BUTTON}
+*	the X button|GO|{ACTION_BUTTON}
+you're making	the Circle button|the back button|{CANCEL}
+plain sloppy	the Circle button|the stop button|{TAKE_COVER}
+your men can	the Circle button|SPECIALS|{FRAG_GRENADE}
+*	the Circle button|the stop button|{CANCEL}
+grenade cursor	the Square button|SPECIALS|{FRAG_GRENADE}
+to request a	the Square button|RECON|{MOVEMENT_CURSOR}
+*	the Square button|AIM|{ACTION_BUTTON}
+*	the Triangle button|the team button|{SWITCH_TEAMS}
+*	the L1 button|the zoom button|{ZOOM}
+*	the R1 button|the soldier button|{SOLDIER_VIEW}
+*	the L2 button|the radio|{REPORTING}
+*	the R2 button|GPS|{GPS}
+*	Press and hold the turn|Hold the turn|-
+*	Press and hold OBJ|Hold OBJ|-
+*	Press and hold the throw|Hold the throw|-
+*	Press and hold the fire|Hold the fire|-
+*	Press and hold GO|Hold GO|-
+*	Press and hold the back|Hold the back|-
+*	Press and hold the stop|Hold the stop|-
+*	Press and hold SPECIALS|Hold SPECIALS|-
+*	Press and hold RECON|Hold RECON|-
+*	Press and hold AIM|Hold AIM|-
+*	Press and hold the team|Hold the team|-
+*	Press and hold the zoom|Hold the zoom|-
+*	Press and hold the soldier|Hold the soldier|-
+*	Press and hold the radio|Hold the radio|-
+*	Press and hold GPS|Hold GPS|-
+*	press and hold the turn|hold the turn|-
+*	press and hold OBJ|hold OBJ|-
+*	press and hold the throw|hold the throw|-
+*	press and hold the fire|hold the fire|-
+*	press and hold GO|hold GO|-
+*	press and hold the back|hold the back|-
+*	press and hold the stop|hold the stop|-
+*	press and hold SPECIALS|hold SPECIALS|-
+*	press and hold RECON|hold RECON|-
+*	press and hold AIM|hold AIM|-
+*	press and hold the team|hold the team|-
+*	press and hold the zoom|hold the zoom|-
+*	press and hold the soldier|hold the soldier|-
+*	press and hold the radio|hold the radio|-
+*	press and hold GPS|hold GPS|-
+*	Press the turn|Tap the turn|-
+*	Press OBJ|Tap OBJ|-
+*	Press the throw|Tap the throw|-
+*	Press the fire|Tap the fire|-
+*	Press GO|Tap GO|-
+*	Press the back|Tap the back|-
+*	Press the stop|Tap the stop|-
+*	Press SPECIALS|Tap SPECIALS|-
+*	Press RECON|Tap RECON|-
+*	Press AIM|Tap AIM|-
+*	Press the team|Tap the team|-
+*	Press the zoom|Tap the zoom|-
+*	Press the soldier|Tap the soldier|-
+*	Press the radio|Tap the radio|-
+*	Press GPS|Tap GPS|-
+*	press the turn|tap the turn|-
+*	press OBJ|tap OBJ|-
+*	press the throw|tap the throw|-
+*	press the fire|tap the fire|-
+*	press GO|tap GO|-
+*	press the back|tap the back|-
+*	press the stop|tap the stop|-
+*	press SPECIALS|tap SPECIALS|-
+*	press RECON|tap RECON|-
+*	press AIM|tap AIM|-
+*	press the team|tap the team|-
+*	press the zoom|tap the zoom|-
+*	press the soldier|tap the soldier|-
+*	press the radio|tap the radio|-
+*	press GPS|tap GPS|-
+*	Pressing the turn|Tapping the turn|-
+*	Pressing OBJ|Tapping OBJ|-
+*	Pressing the throw|Tapping the throw|-
+*	Pressing the fire|Tapping the fire|-
+*	Pressing GO|Tapping GO|-
+*	Pressing the back|Tapping the back|-
+*	Pressing the stop|Tapping the stop|-
+*	Pressing SPECIALS|Tapping SPECIALS|-
+*	Pressing RECON|Tapping RECON|-
+*	Pressing AIM|Tapping AIM|-
+*	Pressing the team|Tapping the team|-
+*	Pressing the zoom|Tapping the zoom|-
+*	Pressing the soldier|Tapping the soldier|-
+*	Pressing the radio|Tapping the radio|-
+*	Pressing GPS|Tapping GPS|-
+*	pressing the turn|tapping the turn|-
+*	pressing OBJ|tapping OBJ|-
+*	pressing the throw|tapping the throw|-
+*	pressing the fire|tapping the fire|-
+*	pressing GO|tapping GO|-
+*	pressing the back|tapping the back|-
+*	pressing the stop|tapping the stop|-
+*	pressing SPECIALS|tapping SPECIALS|-
+*	pressing RECON|tapping RECON|-
+*	pressing AIM|tapping AIM|-
+*	pressing the team|tapping the team|-
+*	pressing the zoom|tapping the zoom|-
+*	pressing the soldier|tapping the soldier|-
+*	pressing the radio|tapping the radio|-
+*	pressing GPS|tapping GPS|-

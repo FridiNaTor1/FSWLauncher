@@ -29,7 +29,9 @@
 #include "network/peer.h"
 #include "ui/multiplayer.h"
 #include "ui/online_menu.h"
-#include "ui/online_session.h"
+#include "network/online_session.h"
+#include "network/account_store.h"
+#include "network/sign_in.h"
 #include "ui/ui_menu.h"
 #include "ui/touch_ui.h"
 #include "ui/ui_kbm.h"
@@ -85,11 +87,10 @@ void enter(std::u16string_view text) {
 // Text written straight into the focused account editor's buffer (a system keyboard, IME or paste), then OK.
 void paste(const char* text) {
     auto* grid = dynamic_cast<CUITextEditControl*>(current()->Focus());
-    if (!grid || !grid->text || !grid->capitals) throw std::runtime_error("No capitals-only account editor");
+    if (!grid || !grid->text || grid->capitals || !grid->caseKey) throw std::runtime_error("No account editor");
     std::strncpy(grid->text, text, size_t(grid->capacity - 1));
-    grid->Render();  // shown in capitals as typed
-    for (const char* c = grid->text; *c; ++c)
-        if (*c >= 'a' && *c <= 'z') throw std::runtime_error("Account editor shows lower case");
+    grid->Render();
+    if (std::strcmp(grid->text, text)) throw std::runtime_error("Account editor changed what was typed");
     grid->col = 2;
     grid->row = 6;
     current()->ProcessMessage({1, kMsgA});
@@ -216,13 +217,18 @@ void checkChatLayout() {
 
 constexpr std::u16string_view kAlphaPassword = u"FSWALPHA12345678";  // 16 characters
 
-template<class F> void waitFor(F ready) {
-    for (int i = 0; i < 200; ++i) {
+template<class F> void waitFor(F ready, int line = __builtin_LINE()) {
+    for (int i = 0; i < 1500; ++i) {  // the server's password check takes seconds on a busy machine
         current()->Update(20);
         if (ready()) return;
         std::this_thread::sleep_for(10ms);
     }
-    throw std::runtime_error("Timed out on " + std::string(InvertCRC(current()->Crc())));
+    for (auto& [id, control] : current()->controls)
+        if (auto* b = dynamic_cast<CUIStaticControl*>(control.get()); b && !b->hidden)
+            std::cout << "  shown: " << std::string(b->wtext.begin(), b->wtext.end()) << b->text << "\n";
+        else if (auto* c = dynamic_cast<CUIButton*>(control.get()); c && !c->hidden)
+            std::cout << "  button: " << std::string(c->caption.begin(), c->caption.end()) << "\n";
+    throw std::runtime_error("Timed out on " + std::string(InvertCRC(current()->Crc())) + ", line " + std::to_string(line));
 }
 }
 
@@ -241,6 +247,7 @@ int main(int argc, char** argv) try {
     using namespace fsw::warriorspy;
     host = argv[1];
     if (auto install = std::getenv("FSW_TEST_INSTALL")) MMI::SetBOLTPath(install);
+    CSettings::Get()->inShell = true;
     CUIFunctionalButton style(0);
     style.height = 32;
     style.width = 160;
@@ -302,6 +309,15 @@ int main(int argc, char** argv) try {
         ",END_BUTTON,\nEND_CONTROL\n$End\n";
     ZeroFile::AddMemFiles({{CalcLowerCRC("MessageBoxMenu.csv"),
         reinterpret_cast<const uint8_t*>(box), sizeof box}}, box);
+    // A name the server would refuse is refused here, with the rule; then the name editor again.
+    enter(u"9LIVES");
+    if (auto* line = dynamic_cast<CUIStaticControl*>(current()->FindControl(CalcStrCRC("TheHeader")));
+        current()->Crc() != CalcStrCRC("MessageBoxMenu") || !line || line->hidden ||
+        line->textCRC != CalcStrCRC("menu.port.online.NameRule"))
+        throw std::runtime_error("No message about the rule of new names");
+    UIMB_SysUpdate(4.1f);
+    current()->Update(20);
+    if (current()->Crc() != CalcStrCRC("GSUserMenu")) throw std::runtime_error("Name editor not reopened");
     enter(u"ALPHA");
     // WarriorSpy account passwords: the server's 16 characters in Create, Verify and sign-in (the original: 8).
     auto* secret = dynamic_cast<CUITextEditControl*>(current()->Focus());
@@ -347,13 +363,15 @@ int main(int argc, char** argv) try {
         int joins = 0;
         auto join = [&] { ++joins; };
         auto* lobbyPage = current();
-        ui::ConfirmJoinGame(1, false, join);
-        ui::ConfirmJoinGame(75, false, join);
-        ui::ConfirmJoinGame(0, true, join);
-        ui::ConfirmJoinGame(76, true, join);
+        using fsw::warriorspy::Quality;
+        constexpr Quality unknown{}, poor{Quality::Kind::Sure, 3};
+        ui::ConfirmJoinGame({Quality::Kind::Sure, 0}, false, join);
+        ui::ConfirmJoinGame({Quality::Kind::AtLeast, 2}, false, join);
+        ui::ConfirmJoinGame(unknown, true, join);
+        ui::ConfirmJoinGame(poor, true, join);
         if (joins != 4 || current() != lobbyPage) return 1;
-        for (int ping : {0, 76}) {
-            ui::ConfirmJoinGame(ping, false, join);
+        for (bool ping : {false, true}) {
+            ui::ConfirmJoinGame(ping ? poor : unknown, false, join);
             auto* body = dynamic_cast<CUIStaticControl*>(current()->FindControl(CalcStrCRC("TheText")));
             if (joins != 4 || !body || body->textCRC != 0x11f8962b) return 1;
             if (ping) UIMB_Button1Pressed();
@@ -429,13 +447,137 @@ int main(int argc, char** argv) try {
         if (gotNick != "BRAVO" || gotPassword != "TEST" || current() != lobby)
             throw std::runtime_error("Cross-save prompt refused a short password");
         std::cout << "Cross-save account prompt takes 16-character passwords\n";
-        // Account names and passwords are capitals only, whatever wrote them (the server's passwords are capitals).
+        // Account names and passwords are kept as typed, whatever wrote them.
         ui::PromptAccount([&](std::string n, std::string p) { gotNick = std::move(n), gotPassword = std::move(p); });
         paste("Bravo");
         paste("fswBravo12");
-        if (gotNick != "BRAVO" || gotPassword != "FSWBRAVO12" || current() != lobby)
-            throw std::runtime_error("Account prompt kept lower case");
-        std::cout << "Account editors keep capitals only\n";
+        if (gotNick != "Bravo" || gotPassword != "fswBravo12" || current() != lobby)
+            throw std::runtime_error("Account prompt changed the case");
+        // The grid's case key: L1 and its label, Caps Lock, Shift while held. Every editor opens with capitals.
+        ui::PromptAccount([&](std::string n, std::string p) { gotNick = std::move(n), gotPassword = std::move(p); });
+        auto* cased = dynamic_cast<CUITextEditControl*>(current()->Focus());
+        if (!cased) return 1;
+        auto type = [&](char key) {
+            for (int r = 0; r < 7; ++r)
+                for (int c = 0; c < 6; ++c)
+                    if (CTextEditGrid::GetChar(c, r) == key) cased->col = c, cased->row = r;
+            current()->ProcessMessage({1, kMsgA});
+        };
+        auto keyboard = [](std::initializer_list<int> held) {
+            fsw::input::InputFrame in;
+            for (int key : held) in.kbm.setKey(key, true);
+            ui::kbm::SetFrame(in, 640, 480, 640, 480, fsw::input::ControllerFamily::Keyboard);
+            ui::kbm::Update(current(), true);
+        };
+        type('S');
+        current()->ProcessMessage({1, kMsgL1});
+        if (cased->KeyAt(0, 0) != 'a') return 1;
+        type('G');
+        type('T');
+        type('7');
+        keyboard({});
+        keyboard({225});  // Shift: the other case while it is held
+        if (cased->Small()) throw std::runtime_error("Shift does not change the case");
+        type('A');
+        keyboard({});
+        type('B');
+        keyboard({57});  // Caps Lock
+        keyboard({});
+        type('C');
+        if (std::string(cased->text) != "Sgt7AbC") throw std::runtime_error("Case key typed " + std::string(cased->text));
+        cased->Accept();
+        cased = dynamic_cast<CUITextEditControl*>(current()->Focus());
+        if (!cased || cased->Small()) return 1;
+        // the case key itself, right of OK, on the way round the last row
+        current()->ProcessMessage({1, kMsgRight});
+        if (cased->KeyAt(cased->col, cased->row) != CUITextEditControl::kCaseKey) return 1;
+        current()->ProcessMessage({1, kMsgA});
+        current()->ProcessMessage({1, kMsgRight});
+        if (cased->col != 0 || cased->row != 6 || !cased->Small() || *cased->text) return 1;
+        current()->ProcessMessage({1, kMsgLeft});
+        current()->ProcessMessage({1, kMsgDown});
+        if (cased->col != 3 || cased->row != 0) return 1;
+        current()->ProcessMessage({1, kMsgUp});
+        if (cased->col != 3 || cased->row != 6) return 1;
+        type('X');
+        cased->Accept();
+        if (gotNick != "Sgt7AbC" || gotPassword != "x" || current() != lobby) return 1;
+        std::cout << "Account editors keep the case; the grid's case key, Shift and Caps Lock\n";
+        // A keyboard types straight into the fields (ui_kbm.h SetTyped: the text, as SDL gives it).
+        auto typeText = [&](std::u32string text, std::initializer_list<int> keys = {}) {
+            keyboard({});
+            ui::kbm::SetTyped(std::move(text));
+            keyboard(keys);
+            keyboard({});
+        };
+        constexpr int Enter = 40, Escape = 41, Tab = 43, Delete = 76, Right = 79;
+        ui::PromptAccount([&](std::string n, std::string p) { gotNick = std::move(n), gotPassword = std::move(p); });
+        cased = dynamic_cast<CUITextEditControl*>(current()->Focus());
+        const auto openField = ui::kbm::TypingField();
+        if (!cased || !openField) return 1;
+        typeText(U"q");
+        typeText(U"Sg T\u00fc.7");  // no spaces, signs or umlauts in a name
+        // The system's screen keyboard: what the field holds, and its text line in the 640x480 window.
+        const auto screenField = [](fsw::keyboard::Kind kind, int top, int bottom) {
+            const auto f = ui::kbm::ScreenField();
+            if (f.kind != kind || f.w < 100 || f.h < 10 || f.x < 0 || f.x + f.w > 640 || f.y < top || f.y + f.h > bottom)
+                throw std::runtime_error("The screen keyboard's field: " + std::to_string(f.x) + "," + std::to_string(f.y) + " " +
+                                         std::to_string(f.w) + "x" + std::to_string(f.h));
+        };
+        screenField(fsw::keyboard::Kind::Name, 320, 400);
+        if (std::string(cased->text) != "qSgT7") throw std::runtime_error("Typed name " + std::string(cased->text));
+        if (cased->KeyAt(cased->col, cased->row) != '7') throw std::runtime_error("The typed key is not lit");
+        typeText(U"\b\bt");
+        if (std::string(cased->text) != "qSgt" || cased->KeyAt(cased->col, cased->row) != 't') return 1;
+        if (ui::kbm::LegendKeycap(2) != 81 || ui::kbm::LegendKeycap(3) != 2) throw std::runtime_error("Field prompts");
+        typeText({}, {Delete});
+        if (*cased->text) throw std::runtime_error("Delete does not clear");
+        typeText(U"Sgt.Bravo12345678901234567890");
+        if (std::string(cased->text) != "SgtBravo12345678") throw std::runtime_error("Typed past the limit: " + std::string(cased->text));
+        typeText({}, {226, Enter});  // Alt+Return is full screen
+        if (current()->Focus() != cased) throw std::runtime_error("Alt+Enter accepted the name");
+        // after an arrow key Return presses the chosen key, after a letter it is OK again
+        cased->col = 1, cased->row = 0;
+        typeText({}, {Right});
+        current()->ProcessMessage({1, kMsgRight});  // (the keyboard's pad 0)
+        cased->ProcessMessage({1, kMsgX});
+        typeText({}, {Enter});
+        if (std::string(cased->text) != "c") throw std::runtime_error("Arrow and Enter typed " + std::string(cased->text));
+        typeText(U" ");
+        if (std::string(cased->text) != "cc") return 1;
+        typeText(U"\b\bSilva", {Enter});
+        cased = dynamic_cast<CUITextEditControl*>(current()->Focus());
+        if (!cased || !cased->masked || ui::kbm::TypingField() == openField) throw std::runtime_error("Enter is not OK");
+        typeText(U"aB3");
+        typeText({}, {Tab});
+        if (!cased->reveal || std::string(cased->text) != "aB3") throw std::runtime_error("Tab does not show the password");
+        typeText({}, {Tab});
+        if (cased->reveal) return 1;
+        typeText({}, {Enter});
+        if (gotNick != "Silva" || gotPassword != "aB3" || current() != lobby || ui::kbm::TypingField())
+            throw std::runtime_error("Typed sign-in sent " + gotNick);
+        if (ui::kbm::LegendKeycap(2) != 29) throw std::runtime_error("Prompts outside a field");
+        ui::PromptAccount([&](std::string, std::string) { gotNick = "wrong"; });
+        typeText(U"x", {Escape});
+        if (current() != lobby || gotNick != "Silva") throw std::runtime_error("Escape does not leave the field");
+        {
+            // capitals only (room passwords, cheats) and any text (profile names)
+            char buffer[16] = "default";
+            CUITextEditControl plain(0);
+            plain.text = buffer;
+            for (char32_t c : U"ab-1") plain.Type(c);
+            if (std::string(buffer) != "AB1") return 1;
+            std::strcpy(buffer, "default");
+            plain.edited = false;
+            plain.anyText = true, plain.refused = "/";
+            for (char32_t c : std::u32string(U" J. o/hn\u00e9")) plain.Type(c);
+            if (std::string(buffer) != "J. ohn") return 1;
+            std::strcpy(buffer, "default");
+            plain.edited = false;
+            plain.Type(U'\b');
+            if (std::string(buffer) != "defaul") return 1;
+        }
+        std::cout << "Typing on a keyboard: case, limits, Backspace, Delete, Enter, Tab, Escape\n";
         // Touch (Android): every tap types exactly one key, overlapping taps of two thumbs and a lift and the next
         // landing in one VBlank included; a tap off the keys types nothing; the legend's Select finishes the entry.
         using fsw::touch::Phase;
@@ -456,13 +598,18 @@ int main(int argc, char** argv) try {
         touchFrame({});
         touchFrame({});
         float cw, ch;
-        tap(name->CellPoint(4, 6, &cw, &ch));  // inside the grid's frame, no key there
+        tap(name->CellPoint(5, 6, &cw, &ch));  // inside the grid's frame, no key there
         if (std::string(name->text) != "ABCDEE")
             throw std::runtime_error("Touch typing gave \"" + std::string(name->text) + "\"");
         tap(legendPoint(0));  // Select: finishes, types nothing
         auto* password = dynamic_cast<CUITextEditControl*>(current()->Focus());
         if (!password || !password->masked || password == name) throw std::runtime_error("Select did not finish the name");
-        for (char c : std::string("XY7")) tap(keyPoint(c));
+        if (ui::kbm::ScreenField().kind != fsw::keyboard::Kind::Password) throw std::runtime_error("The screen keyboard's password");
+        tap(keyPoint('X'));
+        float kw, kh;
+        tap(password->CellPoint(3, 6, &kw, &kh));  // the case key
+        tap(keyPoint('Y'));
+        tap(keyPoint('7'));
         // Show password (the legend's Y; a button on touch): shown in clear, then hidden again
         if (password->reveal || current()->legendText[3] != CalcStrID("menu.port.online.ShowPassword"))
             throw std::runtime_error("Password not hidden at first");
@@ -472,7 +619,7 @@ int main(int argc, char** argv) try {
         current()->ProcessMessage({1, kMsgY});  // the pad's / keyboard's Y
         if (password->reveal) throw std::runtime_error("Y did not hide the password");
         tap(legendPoint(0));
-        if (gotNick != "ABCDEE" || gotPassword != "XY7" || current() != lobby)
+        if (gotNick != "ABCDEE" || gotPassword != "Xy7" || current() != lobby)
             throw std::runtime_error("Touch sign-in sent " + gotNick + " / " + gotPassword);
         // the editor opens hidden again
         ui::PromptAccount([&](std::string n, std::string p) { gotNick = std::move(n), gotPassword = std::move(p); });
@@ -516,7 +663,7 @@ int main(int argc, char** argv) try {
     for (auto file : {"GSUserMenu.csv", "GSPWDMenu.csv", "GSVerifyMenu.csv"})
         ZeroFile::AddMemFiles({{CalcLowerCRC(file), reinterpret_cast<const uint8_t*>(grid), sizeof grid}}, grid);
     {
-        std::vector<ui::OnlineSession::Game> rooms(102);
+        std::vector<fsw::coop::OnlineSession::Game> rooms(102);
         for (size_t i = 0; i < rooms.size(); ++i) {
             rooms[i].name = "Host" + std::to_string(i);
             rooms[i].capacity = 2;
@@ -525,9 +672,9 @@ int main(int argc, char** argv) try {
         rooms[0].name = "Elsewhere";
         rooms[1].players = 2;
         auto local = rooms;
-        ui::OnlineSession::FilterRooms(rooms, "oST", false);
+        fsw::coop::OnlineSession::FilterRooms(rooms, "oST", false);
         if (rooms.size() != 99 || rooms.front().name != "Host2" || rooms.back().name != "Host100") return 1;
-        ui::OnlineSession::FilterRooms(local, "oST", true);
+        fsw::coop::OnlineSession::FilterRooms(local, "oST", true);
         if (local.size() != 100 || local.back().name != "Host101") return 1;
     }
     Peer other(argv[2]);
@@ -555,7 +702,7 @@ int main(int argc, char** argv) try {
     };
     if (list->matches.size() != 1 || list->matches.front().chapter != u"Unknown" ||
         list->matches.front().headset || list->matches.front().privateRoom ||
-        list->matches.front().connection != 0x26b45908 || summary() != u"Mission unavailable") return 1;
+        list->matches.front().connection != LocationGetString(0x26b45908) || summary() != u"Mission unavailable") return 1;
     if ((current()->legendOn & 1) || list->items.front() != "BRAVO") return 1;
     current()->ProcessMessage({1, kMsgA});
     current()->ProcessMessage({1, kMsgX});
@@ -792,9 +939,39 @@ int main(int argc, char** argv) try {
                     lines.push_back(line->wtext);
             return lines;
         };
+        // the chat's page takes a keyboard's text with every character the font has
+        press(u"Chat");
+        {
+            const auto keys = [](std::u32string text, std::initializer_list<int> held) {
+                fsw::input::InputFrame in;
+                ui::kbm::SetFrame(in, 640, 480, 640, 480, fsw::input::ControllerFamily::Keyboard);
+                ui::kbm::Update(current(), true);
+                ui::kbm::SetTyped(std::move(text));
+                for (int key : held) in.kbm.setKey(key, true);
+                ui::kbm::SetFrame(in, 640, 480, 640, 480, fsw::input::ControllerFamily::Keyboard);
+                ui::kbm::Update(current(), true);
+            };
+            if (!ui::kbm::TypingField()) throw std::runtime_error("The chat takes no typing");
+            keys(U"old", {76});  // Delete
+            const auto line = ui::kbm::ScreenField();
+            if (line.kind != fsw::keyboard::Kind::Text || line.w < 100 || line.h < 10 || line.y < 60 || line.y + line.h > 160)
+                throw std::runtime_error("The screen keyboard's field in the chat: " + std::to_string(line.y));
+            keys(U"Gr\u00fc\u00dfe, 5%!?\b", {});
+            auto* key = dynamic_cast<CUIButton*>(current()->Focus());
+            if (!key || key->caption != u"Del") throw std::runtime_error("The chat's key is not lit");
+            keys({}, {40});
+        }
+        waitFor([&] {
+            for (auto& message : other.poll()) if (message.text == "Gr\u00fc\u00dfe, 5%!") return true;
+            return false;
+        });
+        other.say("sch\u00f6n");
+        waitFor([&] {
+            return transcript() == std::vector<std::u16string>{u"You: HELLO", u"You: Gr\u00fc\u00dfe, 5%!", u"BRAVO: sch\u00f6n"};
+        });
         other.say("ONE");
         other.say("TWO");
-        waitFor([&] { return transcript() == std::vector<std::u16string>{u"You: HELLO", u"BRAVO: ONE", u"BRAVO: TWO"}; });
+        waitFor([&] { return transcript() == std::vector<std::u16string>{u"BRAVO: sch\u00f6n", u"BRAVO: ONE", u"BRAVO: TWO"}; });
         other.say("THREE");
         waitFor([&] { return transcript() == std::vector<std::u16string>{u"BRAVO: ONE", u"BRAVO: TWO", u"BRAVO: THREE"}; });
         checkChatLayout();
@@ -875,6 +1052,15 @@ int main(int argc, char** argv) try {
         auto openJoin = [&](const std::string& advertised) {
             other.hostGame(advertised);
             awaitFlags(fr::Joinable, fr::Joinable);
+            // the friend's state (chat) and the listing (the host's report) reach the server on two ways
+            waitFor([&] {
+                other.poll();
+                const auto listed = other.list();
+                return std::any_of(listed.begin(), listed.end(), [&](const auto& g) {
+                    // (without the private flag: `map` was a private room's)
+                    return g.map.size() == advertised.size() && g.map.ends_with(advertised.substr(advertised.size() - 6));
+                });
+            });
             action("menu.xlive.friends.JoinGame");
         };
         auto unavailable = [](const char* key) {
@@ -1077,16 +1263,125 @@ int main(int argc, char** argv) try {
     current()->ProcessMessage({1, kMsgDown});
     if (current()->Focus() != current()->FindControl(CalcStrCRC("SelectGameAcctButton"))) return 1;
     current()->ProcessMessage({1, kMsgA});
-    paste("charlie");  // lower case from a system keyboard: signs in as the capitals the account has
+    paste("charlie");  // small letters: signs in as the capitals the older account has
     if (auto* field = dynamic_cast<CUITextEditControl*>(current()->Focus()); !field || field->capacity != 17) return 1;
     paste("test");
     waitFor([] { return find(u"Join Game"); });
     if (find(u"Chat") || !find(u"Create Game")) return 1;
-    if (auto run = fsw::warriorspy::rememberedAccount(); !run || run->nick != "CHARLIE" || run->password != "TEST")
+    if (auto run = fsw::warriorspy::rememberedAccount(); !run || run->nick != "CHARLIE" || run->password != "test")
         return 1;
     signOut();
     if (fsw::warriorspy::rememberedAccount()) return 1;  // an explicit sign-out forgets it
     MenuManager()->CollectGarbage();
+    {
+        // The Accounts page: once this device knows an account, Select Account lists them.
+        auto need = [](bool ok, const char* what) {
+            if (!ok) throw std::runtime_error(std::string("Accounts page: ") + what);
+        };
+        fsw::menutext::Setup(kLanguageEnglish);
+        const auto folder = std::filesystem::temp_directory_path() / ("fsw-accounts-" + std::string(host));
+        std::filesystem::create_directories(folder);
+        auto& store = accountStore();
+        store.open(folder / accountsFile);
+        auto row = [](int i) {
+            CUIButton* found = nullptr;
+            for (auto& [id, control] : current()->controls)
+                if (auto* b = dynamic_cast<CUIButton*>(control.get()); b && !b->hidden && i-- == 0) found = b;
+            return found;
+        };
+        auto choose = [&](int i) {
+            current()->SetFocusControl(row(i));
+            current()->ProcessMessage({1, kMsgA});
+            current()->Update(20);
+        };
+        auto typed = [](const char* name) {
+            auto* field = dynamic_cast<CUITextEditControl*>(current()->Focus());
+            if (!field) throw std::runtime_error(std::string("No editor for ") + name);
+            paste(name);
+        };
+        ui::OpenWarriorSpy();
+        auto* account = current();
+        press(u"Login To WarriorSpy Account");
+        typed("charlie");
+        typed("test");
+        waitFor([] { return find(u"Join Game"); });
+        need(store.list(host).size() == 1 && store.list(host)[0].nick == "CHARLIE", "the account is remembered");
+        const bool keyed = !store.list(host)[0].key.empty();  // (a server from before the device keys: the name only)
+        need(find(u"Join Game")->menu == account && (account->legendOn & 4), "X in the lobby");
+        waitFor([] { return find(u"Join Game")->enabled; });
+        current()->SetFocusControl(find(u"Join Game"));
+        current()->ProcessMessage({1, kMsgX});
+        current()->Update(20);
+        need(current()->Crc() == CalcStrCRC("WarriorSpyAccounts"), "opened from the lobby");
+        need(row(0)->caption == u"CHARLIE   (signed in)" && row(1)->caption == u"Add an Account" &&
+             row(2)->caption == u"New Account" && row(3)->caption == u"Sign In Automatically: On" && !row(4), "rows");
+        need(current()->Focus() == row(0) && (current()->legendOn & 4), "the account in use has the focus");
+        choose(3);
+        need(!store.automatic() && row(3)->caption == u"Sign In Automatically: Off" && !(current()->legendOn & 4), "off");
+        choose(3);
+        need(store.automatic(), "on");
+        {
+            // The accounts' file can't be read for a while.
+            const auto file = folder / accountsFile, aside = folder / "aside";
+            const auto said = [](std::u16string_view text) {
+                for (auto& [id, control] : current()->controls)
+                    if (auto* line = dynamic_cast<CUIStaticControl*>(control.get()); line && line->wtext == text) return true;
+                return false;
+            };
+            const std::u16string_view answer = u"The accounts cannot be opened now. None is lost.";
+            need(!said(answer), "nothing to say");
+            std::filesystem::rename(file, aside);
+            std::filesystem::create_directory(file);
+            choose(3);
+            need(!store.automatic() && !store.reachable() && said(answer) && row(0)->caption == u"CHARLIE   (signed in)",
+                 "the file can't be read");
+            std::filesystem::remove(file);
+            std::filesystem::rename(aside, file);
+            choose(3);
+            need(store.automatic() && store.reachable() && !said(answer) && store.list(host).size() == 1, "again");
+        }
+        choose(0);
+        need(current() == account, "the account in use: back to its lobby");
+        current()->ProcessMessage({1, kMsgX});
+        current()->Update(20);
+        choose(1);
+        need(dynamic_cast<CUITextEditControl*>(current()->Focus()), "another account: its name");
+        typed("ALPHA");
+        typed("FSWALPHA12345678");
+        waitFor([&] { return store.list(host).size() == 2 && find(u"Join Game") && find(u"Join Game")->enabled; });
+        press(u"Logout");
+        UIMB_Button1Pressed();
+        waitFor([] { return find(u"Accounts"); });
+        press(u"Accounts");
+        need(row(0)->caption == (keyed ? u"ALPHA   (last used)" : u"ALPHA   (password needed)"), "the last one on top");
+        need(store.list(host)[0].signedOut, "signed out");
+        // X: off this device, after a question.
+        current()->SetFocusControl(row(0));
+        current()->ProcessMessage({1, kMsgX});
+        need(current()->Crc() == CalcStrCRC("MessageBoxMenu"), "the question");
+        auto* body = dynamic_cast<CUIStaticControl*>(current()->FindControl(CalcStrCRC("TheText")));
+        need(body && body->wtext.starts_with(u"Remove ALPHA from this device?"), "names the account");
+        UIMB_Button1Pressed();
+        current()->Update(20);
+        need(store.list(host).size() == 1 && row(0)->caption.starts_with(u"CHARLIE") && !row(4), "removed");
+        choose(0);
+        if (!keyed) typed("test");
+        waitFor([] { return find(u"Join Game"); });
+        need(current() == account && rememberedAccount() && rememberedAccount()->password.empty() == keyed,
+             "signed in again without the password");
+        // Leaving the page does not sign out.
+        MenuManager()->GoBackToOneOf(CalcStrCRC("MultiplayerMenu"), 0, 0, 0);
+        MenuManager()->CollectGarbage();
+        need(SignIn::get().view().phase == SignIn::Phase::Online, "still signed in");
+        ui::OpenWarriorSpy();
+        waitFor([] { return find(u"Join Game"); });
+        signOut();
+        MenuManager()->CollectGarbage();
+        store.close();
+        std::filesystem::remove_all(folder);
+        fsw::menutext::Clear();
+        std::cout << "Accounts page passed\n";
+    }
     ZeroFile::DelMemFiles(box);
     online.appearOnline = 1;
     std::cout << "Profile public chat opt-out passed\n";
@@ -1378,6 +1673,17 @@ int main(int argc, char** argv) try {
         if (!button() || button()->textCRC != 0xb7cdacbd) return 1;
         UpdatePartnerWait(false, 0);
         if (!coop::Active() || MenuManager()->IsBlocking()) return 1;
+        // The longer wait: numbers above ten first, then the same countdown.
+        UpdatePartnerWait(true, 1000, 26);
+        if (!button() || button()->textCRC != 0 || button()->caption != u"25") return 1;
+        UpdatePartnerWait(true, 15000, 26);
+        if (button()->textCRC != 0 || button()->caption != u"11") return 1;
+        UpdatePartnerWait(true, 16000, 26);
+        if (button()->textCRC != 0xd113435c) return 1;
+        UpdatePartnerWait(true, 26999, 26);
+        if (!coop::Active() || button()->textCRC != 0x13ddcd7d) return 1;
+        UpdatePartnerWait(false, 0);
+        if (!coop::Active() || MenuManager()->IsBlocking()) return 1;
         UpdatePartnerWait(true, 2000);
         for (auto ms : {11000u, 12999u}) {
             UpdatePartnerWait(true, ms);
@@ -1402,8 +1708,10 @@ int main(int argc, char** argv) try {
         auto* button = dynamic_cast<CUIButton*>(control("ReplayButton"));
         if (!mateText || mateText->wtext != partner || !button || button->enabled ||
             (button->textCRC != CalcStrCRC("menu.InGame.PauseMenu.CreateReplay") && button->caption != u"Create Replay") ||
-            control("OptionsButton")->enabled || control("RedeployButton")->enabled != host ||
+            !control("OptionsButton")->enabled || control("RedeployButton")->enabled != host ||
             current()->Focus() != control("ResumeButton")) return 1;
+        current()->ProcessMessage({1, kMsgDown});
+        if (current()->Focus() != control("OptionsButton")) return 1;
         current()->ProcessMessage({1, kMsgDown});
         if (current()->Focus() != control(host ? "RedeployButton" : "RetreatButton")) return 1;
         OnlinePartnerLeft();
@@ -1430,6 +1738,7 @@ int main(int argc, char** argv) try {
     std::cout << "Online pause, continuation, failure and victory exits passed\n";
     ZeroFile::DelMemFiles(box);
     std::cout << "Partner departure during intro and finale released the movie script once each\n";
+    SignIn::get().end();
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

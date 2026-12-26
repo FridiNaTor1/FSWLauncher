@@ -1,5 +1,6 @@
 #include "effects/marks.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <utility>
@@ -83,7 +84,7 @@ Mat4 Inverse4(const Mat4& a) {
     Mat4 r;
     if (std::fabs(det) < 1.1920929e-07f) return r;
     const float k = 1.0f / det;
-    for (int i = 0; i < 16; ++i) (&r.m[0][0])[i] = inv[i] * k;
+    for (int i = 0; i < 16; ++i) r.m[i >> 2][i & 3] = inv[i] * k;
     return r;
 }
 
@@ -153,49 +154,67 @@ void ShellCase::OnImpulse() {
     // that bit before it calls this, so it never plays)
 }
 
-bool ShellCase::Evolve(float dt, bool rayTick) {
-    if (!resting) {
-        const Vec3 old = pos;
-        pos = pos + vel * dt + impulse;
-        impulse = {};
-        vel.y = vel.y + dt * -2.0f;
-        if (pos.y < -10.0f) return false;
-        Vec3 hit = pos, n{0.0f, 1.0f, 0.0f};
-        if (game::CHavokUtils::CastRay(old, pos, nullptr, &hit, &n, nullptr, 3)) {
-            const Vec3 d = pos - old;
-            float k = n.x * d.x + n.y * d.y + n.z * d.z;
-            if (k <= 0.0f) {
-                k = -k;
-                const Vec3 target = pos + n * k;
-                const float vn = -(n.x * vel.x + n.y * vel.y + n.z * vel.z);
-                const Vec3 dv = n * vn;
-                vel = {vel.x + (dv.x + dv.x) * 0.6f, vel.y + (dv.y + dv.y) * 0.6f, vel.z + (dv.z + dv.z) * 0.6f};
-                airborne = false;
-                if (n.y <= 0.8f || 0.010000001f <= vel.x * vel.x + vel.y * vel.y + vel.z * vel.z) {
-                    pos = hit + n * 0.001f;
-                    impulse = target - pos;
-                    OnImpulse();
-                } else {
-                    resting = true;
-                }
-            }
-        }
+void ShellCase::Fly(float dt) {
+    pos = pos + vel * dt + impulse;
+    impulse = {};
+    vel.y = vel.y + dt * -2.0f;
+}
+
+// Evolve's second half: the last step went from `old` through a surface at `hit`
+void ShellCase::Bounce(const Vec3& old, const Vec3& hit, const Vec3& n) {
+    known = 0;
+    const Vec3 d = pos - old;
+    float k = n.x * d.x + n.y * d.y + n.z * d.z;
+    if (!(k <= 0.0f)) return;
+    k = -k;
+    const Vec3 target = pos + n * k;
+    const float vn = -(n.x * vel.x + n.y * vel.y + n.z * vel.z);
+    const Vec3 dv = n * vn;
+    vel = {vel.x + (dv.x + dv.x) * 0.6f, vel.y + (dv.y + dv.y) * 0.6f, vel.z + (dv.z + dv.z) * 0.6f};
+    airborne = false;
+    if (n.y <= 0.8f || 0.010000001f <= vel.x * vel.x + vel.y * vel.y + vel.z * vel.z) {
+        pos = hit + n * 0.001f;
+        impulse = target - pos;
+        OnImpulse();
     } else {
-        const uint8_t c = restCount++;
-        if (0xf < c) {
-            if (!rayTick) {
-                skipped += dt;
-                return true;
-            }
-            dt += std::exchange(skipped, 0.0f);
-            const Vec3 old = pos;
-            pos = pos + vel * dt + impulse;
-            impulse = {};
-            vel.y = vel.y + dt * -2.0f;
-            if (!game::CHavokUtils::CastRay(old, pos, nullptr, nullptr, nullptr, nullptr, 3)) return true;
-            resting = false;
-        }
+        resting = true;
     }
+}
+
+// One ray along the chord of the next updates' way, from which it bends by less than 2 cm
+void ShellCase::LookAhead(float dt) {
+    Vec3 to = pos + impulse, v = vel;
+    for (int i = 0; i < updatesPerRay; ++i) to = to + v * dt, v.y += dt * -2.0f;
+    known = float(updatesPerRay) * dt;
+    meets = game::CHavokUtils::CastRay(pos, to, nullptr, &surface, &normal, nullptr, 3);
+}
+
+bool ShellCase::Evolve(float dt, bool rayTick) {
+    const Vec3 old = pos;
+    if (resting) {
+        const uint8_t c = restCount++;
+        if (c <= 0xf) return true;
+        if (!rayTick) {
+            skipped += dt;
+            return true;
+        }
+        Fly(dt + std::exchange(skipped, 0.0f));
+        resting = !game::CHavokUtils::CastRay(old, pos, nullptr, nullptr, nullptr, nullptr, 3);
+        if (updatesPerRay > 1) restCount = 0;
+        return true;
+    }
+    const bool ahead = updatesPerRay > 1;
+    if (ahead && known < dt * 0.5f) LookAhead(dt);
+    Fly(dt);
+    if (pos.y < -10.0f) return false;
+    Vec3 hit = pos, n{0.0f, 1.0f, 0.0f};
+    if (!ahead) {
+        if (game::CHavokUtils::CastRay(old, pos, nullptr, &hit, &n, nullptr, 3)) Bounce(old, hit, n);
+        return true;
+    }
+    known -= dt;
+    const float before = scene::Dot(normal, old - surface), after = scene::Dot(normal, pos - surface);
+    if (meets && after <= 0) Bounce(old, before > after ? old + (pos - old) * std::max(0.0f, before / (before - after)) : old, normal);
     return true;
 }
 

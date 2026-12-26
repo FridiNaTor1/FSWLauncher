@@ -1,4 +1,5 @@
 #include "render/frame_layout.h"
+#include "render/stereo.h"
 
 #include <algorithm>
 #include <cmath>
@@ -30,10 +31,12 @@ FrameLayout ComputeFrameLayout(int outW, int outH) {
     l.outW = outW;
     l.outH = outH;
     if (outW <= 0 || outH <= 0) return l;
-    const double w = aspect && !g_stretched ? std::min(double(outW), double(outH) * aspect) : outW;
-    const double h = aspect && !g_stretched ? std::min(double(outH), outW / aspect) : outH;
+    // Asymmetric eye tangents already account for the physical aspect.
+    const bool full=g_stretched || stereo::current;
+    const double w = aspect && !full ? std::min(double(outW), double(outH) * aspect) : outW;
+    const double h = aspect && !full ? std::min(double(outH), outW / aspect) : outH;
     double rw, rh;
-    if (g_stretched) {
+    if (full) {
         rw = w;
         rh = h;
     } else if (w * 3.0 >= h * 4.0) {  // 4:3 or wider: full height

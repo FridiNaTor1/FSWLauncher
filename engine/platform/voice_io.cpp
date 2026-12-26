@@ -12,7 +12,7 @@
 namespace fsw::audio::voice {
 namespace {
 std::mutex lock;
-std::deque<float> captured, queued;
+std::deque<float> captured, queued[kSpeakers];
 SDL_AudioDeviceID device = 0;
 constexpr size_t kCaptureCap = kSampleRate;       // 1 s
 constexpr size_t kPlaybackCap = kSampleRate / 2;  // 0.5 s: older speech is dropped
@@ -68,7 +68,7 @@ void closeCapture() {
     }
     std::lock_guard guard(lock);
     captured.clear();
-    queued.clear();  // Voice Off also discards speech buffered without a microphone.
+    for (auto& queue : queued) queue.clear();  // Voice Off also discards speech buffered without a microphone.
 }
 
 size_t readCapture(float* out, size_t max) {
@@ -79,20 +79,26 @@ size_t readCapture(float* out, size_t max) {
     return n;
 }
 
-void play(const float* mono, size_t n) {
+void play(const float* mono, size_t n) { playFrom(0, mono, n); }
+
+void playFrom(int speaker, const float* mono, size_t n) {
+    if (speaker < 0 || speaker >= kSpeakers) return;
     std::lock_guard guard(lock);
-    queued.insert(queued.end(), mono, mono + n);
-    if (queued.size() > kPlaybackCap) queued.erase(queued.begin(), queued.end() - kPlaybackCap);
+    auto& queue = queued[speaker];
+    queue.insert(queue.end(), mono, mono + n);
+    if (queue.size() > kPlaybackCap) queue.erase(queue.begin(), queue.end() - kPlaybackCap);
 }
 
 void mix(float* stereo, int frames) {
     std::lock_guard guard(lock);
-    const size_t n = std::min(size_t(frames), queued.size());
-    for (size_t i = 0; i < n; ++i) {
-        stereo[2 * i] = std::clamp(stereo[2 * i] + queued[i], -1.f, 1.f);
-        stereo[2 * i + 1] = std::clamp(stereo[2 * i + 1] + queued[i], -1.f, 1.f);
+    for (auto& queue : queued) {
+        const size_t n = std::min(size_t(frames), queue.size());
+        for (size_t i = 0; i < n; ++i) {
+            stereo[2 * i] = std::clamp(stereo[2 * i] + queue[i], -1.f, 1.f);
+            stereo[2 * i + 1] = std::clamp(stereo[2 * i + 1] + queue[i], -1.f, 1.f);
+        }
+        queue.erase(queue.begin(), queue.begin() + std::ptrdiff_t(n));
     }
-    queued.erase(queued.begin(), queued.begin() + std::ptrdiff_t(n));
 }
 
 bool keyHeld(const char* keyName) {

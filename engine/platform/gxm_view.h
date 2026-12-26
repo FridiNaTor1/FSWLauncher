@@ -11,16 +11,21 @@ namespace fsw::gxm {
 // between a full 32-pixel tile and the picture. The half-size bloom
 // reaches four mask texels each way plus the final bilinear sample.
 // Never clip scene copies, split screens or other postprocessing.
-inline bool CoveredTiles(const render::DisplayList& list, int width, int height, size_t copyAt) {
-    return list.cinematicBorders && !list.split && width == 960 && height == 544 &&
-           copyAt == list.draws().size() && list.effects().size() == 1 &&
-           list.effects()[0].effect == render::FsEffect::Bloom && list.effects()[0].passes.size() == 10;
+inline size_t ClippedWorldEnd(const render::DisplayList& list, int width, int height, size_t copyAt,
+                              size_t firstEffect, bool halfBloom) {
+    if (!list.cinematicBorders || list.split || width != 960 || height != 544 || copyAt != list.draws().size()) return 0;
+    // Without postprocessing the bars themselves end the covered region.
+    if (list.effects().empty()) return *list.cinematicBorders;
+    if (halfBloom && list.effects().size() == 1 && list.effects()[0].effect == render::FsEffect::Bloom &&
+        list.effects()[0].passes.size() == 10 && firstEffect < *list.cinematicBorders)
+        return firstEffect;
+    return 0;
 }
 
 // Leave the initial sky fill in place under the bars. The world
-// between it and bloom shares one region for mesh and vertex draws.
-constexpr int WorldTileInset(size_t draw, size_t firstEffect, bool fullHeight) {
-    return fullHeight && draw > 0 && draw < firstEffect ? 32 : 0;
+// before bloom or the bars shares one region for mesh and vertex draws.
+constexpr int WorldTileInset(size_t draw, size_t end, bool fullHeight) {
+    return fullHeight && draw > 0 && draw < end ? 32 : 0;
 }
 
 // The last uncovered row (502) bilinearly samples up to row 251

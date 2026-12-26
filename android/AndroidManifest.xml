@@ -8,19 +8,33 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- co-op voice chat; asked only when the player turns voice on (Audio options) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- the launcher's own updates (phones and tablets); from the second one on Android asks no question -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <!-- appCategory game: Android 16 keeps the landscape lock on tablets / large screens only for games -->
-    <application android:label="FSW Launcher" android:appCategory="game" android:icon="@mipmap/ic_launcher" android:allowBackup="false" android:debuggable="true"
+    <application android:label="FSW Launcher" android:appCategory="game" android:icon="@mipmap/ic_launcher" android:allowBackup="false"
         android:enableOnBackInvokedCallback="false" android:extractNativeLibs="true" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
-        <activity android:name=".LauncherActivity" android:exported="true"
-            android:screenOrientation="sensorLandscape" android:launchMode="singleTask"
-            android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation">
+        <!-- <layout>: the size of the window where an app has one, on a headset or a desktop screen; a phone's screen is always filled -->
+        <!-- the icon: opens MainActivity, or shows the task as it is (android/java-phone) -->
+        <activity android:name=".LauncherActivity" android:exported="true" android:theme="@android:style/Theme.NoDisplay"
+            android:screenOrientation="sensorLandscape">
+            <layout android:defaultWidth="1280dp" android:defaultHeight="720dp" android:minWidth="640dp" android:minHeight="400dp" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".MainActivity" android:exported="false"
+            android:screenOrientation="sensorLandscape" android:launchMode="singleTop" android:windowSoftInputMode="adjustPan"
+            android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|density|fontScale|colorMode">
+            <layout android:defaultWidth="1280dp" android:defaultHeight="720dp" android:minWidth="640dp" android:minHeight="400dp" />
+        </activity>
         <activity android:name=".GameActivity" android:exported="false" android:process=":game"
-            android:screenOrientation="sensorLandscape"
-            android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation" />
+            android:screenOrientation="sensorLandscape" android:windowSoftInputMode="adjustPan"
+            android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation">
+            <layout android:defaultWidth="1280dp" android:defaultHeight="720dp" android:minWidth="640dp" android:minHeight="400dp" />
+        </activity>
+        <!-- Android's answer to an update -->
+        <receiver android:name=".SelfUpdate" android:exported="false" />
     </application>
 </manifest>

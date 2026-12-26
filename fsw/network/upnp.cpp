@@ -4,6 +4,7 @@
 #ifndef _WIN32
 #include <fcntl.h>
 #endif
+#include "dev_switch.h"
 
 namespace fsw::warriorspy {
 namespace upnp {
@@ -195,7 +196,7 @@ std::string mappingKey(uint16_t port) {
 // SSDP search target: the standard multicast group, or a unicast address in
 // FSW_UPNP_SSDP=ip:port (tests run a gateway double on a private network).
 sockaddr_in searchTarget() {
-    if (const char* text = std::getenv("FSW_UPNP_SSDP")) {
+    if (const char* text = fsw::DevSwitch("FSW_UPNP_SSDP")) {
         std::string_view value(text);
         const auto colon = value.rfind(':');
         if (colon != value.npos) {

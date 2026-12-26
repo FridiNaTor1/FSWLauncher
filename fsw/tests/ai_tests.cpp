@@ -48,6 +48,7 @@
 #include "interface/crc.h"
 #include "game/cinematic.h"
 #include "game/ai_fire.h"
+#include "game/vr_warning.h"
 #include "game/ai_voice.h"
 #include "game/ai_los.h"
 #include "game/rules_manager.h"
@@ -690,6 +691,81 @@ static void testIndividualCarryMove() {
     }
 }
 
+// The pathfinder keeps its graph until the cellmap changes: whatever moves, opens or closes in between, a search gives
+// the path of a graph built for it.
+static void testKeptPathGraph() {
+    CAICellmap& map = *CAICellmap::Get();
+    float& spacing = CAITuning::Get()->formationLineformationspacing;
+    const float savedSpacing = spacing;
+    spacing = 0.8f;
+    std::vector<TestCell> cells;
+    for (int z = 0; z < 5; ++z)
+        for (int x = 0; x < 5; ++x) {
+            const float a = float(x) * 4, b = float(z) * 4;
+            cells.push_back({{{a, b}, {a + 4, b}, {a + 4, b + 4}, {a, b + 4}}});
+        }
+    const auto floor = MakeCellFile(cells);
+    CHECK(map.Load(floor.data(), floor.size()) == 0);
+    CAIDynamicCellPrototype crate;
+    crate.edges = {{{-1, 0, -1}, {1, 0, -1}}, {{1, 0, -1}, {1, 0, 1}}, {{1, 0, 1}, {-1, 0, 1}}, {{-1, 0, 1}, {-1, 0, -1}}};
+    uint32_t seed = 3;
+    const auto draw = [&](uint32_t n) { return (seed = seed * 1664525u + 1013904223u) / 65536 % n; };
+    const auto at = [&](float x, float z) {
+        scene::Mat4 m;
+        m.m[3][0] = x, m.m[3][2] = z;
+        return m;
+    };
+    std::vector<CAIDynamicCell*> crates;
+    for (int i = 0; i < 5; ++i)
+        crates.push_back(map.CreateDynamicCell("crate", &crate, at(2.3f + 3.1f * float(i), 17.6f - 3.3f * float(i))));
+    map.Setup();
+    CAISoldier soldier;
+    CAITeam team;
+    soldier.team = &team;
+    unsigned found = 0, changed = 0, kept = 0;
+    std::vector<Vec3> last;
+    const Vec3 corner{0.7f, 0, 0.6f}, opposite{19.2f, 0, 19.4f};
+    for (int step = 0; step < 300; ++step) {
+        const uint32_t before = cellmapRevision;
+        CAIDynamicCell* moved = crates[draw(5)];
+        const float x = float(draw(200)) * 0.1f, z = float(draw(200)) * 0.1f;
+        switch (draw(6)) {
+        case 0: moved->SetActive(!moved->IsActive()); break;
+        case 1: moved->SetMatrix(at(x, z)); moved->CalcFootprint(); break;
+        case 2: moved->SetMatrixFast(at(x, z)); break;
+        case 3: map.BlockEdge({x, 0, z}, draw(2) != 0); break;
+        case 4: moved->ClearFootprint(); break;
+        default: ++kept; CHECK(cellmapRevision == before); break;
+        }
+        for (int i = 0; i < 4; ++i) {
+            const Vec3 from = i ? Vec3{float(draw(200)) * 0.1f, 0, float(draw(200)) * 0.1f} : corner;
+            const Vec3 to = i ? Vec3{float(draw(200)) * 0.1f, 0, float(draw(200)) * 0.1f} : opposite;
+            CAISoldier* who = i & 1 ? &soldier : nullptr;
+            std::vector<Vec3> path, fresh;
+            const bool ok = Pathfind(from, to, who, i != 2, &path);
+            ++cellmapRevision;
+            const bool again = Pathfind(from, to, who, i != 2, &fresh);
+            bool same = ok == again && path.size() == fresh.size();
+            for (size_t k = 0; same && k < path.size(); ++k)
+                same = path[k].x == fresh[k].x && path[k].y == fresh[k].y && path[k].z == fresh[k].z;
+            CHECK(same);
+            found += ok;
+            if (i) continue;
+            changed += path.size() != last.size() || !std::equal(path.begin(), path.end(), last.begin(), [](const Vec3& a, const Vec3& b) {
+                return a.x == b.x && a.z == b.z;
+            });
+            last = path;
+        }
+        // (the searches above built a new graph each time: leave the next step one that has been used)
+        std::vector<Vec3> path;
+        for (int i = 0; i < 3; ++i)
+            Pathfind({float(draw(200)) * 0.1f, 0, float(draw(200)) * 0.1f}, opposite, i & 1 ? &soldier : nullptr, false, &path);
+    }
+    CHECK(found > 600 && changed > 10 && kept > 20);
+    map.Reset();
+    spacing = savedSpacing;
+}
+
 static void testPathfinding() {
     CAICellmap& map = *CAICellmap::Get();
     float& spacing = CAITuning::Get()->formationLineformationspacing;
@@ -719,11 +795,34 @@ static void testPathfinding() {
     CAISoldier soldier;
     CAITeam team;
     soldier.team = &team;
-    map.Cells()[0]->edges[1]->typeBits |= 8;
-    CHECK(!Pathfind(start, goal, &soldier, true, &path));
-    CHECK(path.empty());
-    map.Cells()[0]->edges[1]->typeBits &= ~uint16_t(8);
+    // A script blocks a portal from one side (CActivateCellEdge). That keeps the player's teams out of the cell across
+    // it, and only them: NodeToNodeValid 0x28c560 asks for side 0 with a team. The straight line (CanShort 0x28bea8)
+    // knows the edge alone, and only from the blocked side: a team that stands inside can still leave.
+    CHECK(map.BlockEdge({2.9f, 0, 1.5f}, true));
+    CHECK(!map.Cells()[0]->IsBlocked() && map.Cells()[1]->IsBlocked() && !map.Cells()[2]->IsBlocked());
+    const Vec3 before{1, 0, 1.5f}, inside{4, 0, 1.5f}, beyond{4, 0, 5};
+    for (bool shortcut : {true, false}) {
+        CHECK(!Pathfind(start, goal, &soldier, shortcut, &path) && path.empty());
+        CHECK(!Pathfind(before, inside, &soldier, shortcut, &path));
+        CHECK(Pathfind(inside, before, &soldier, shortcut, &path) == shortcut);
+        CHECK(Pathfind(inside, beyond, &soldier, shortcut, &path) == shortcut);
+    }
+    for (int side : {1, 2}) {
+        for (CAITeam* own : {static_cast<CAITeam*>(nullptr), &team}) {
+            CAISoldier other;
+            other.side = side, other.team = own;
+            for (bool shortcut : {true, false}) {
+                CHECK(Pathfind(inside, before, &other, shortcut, &path));
+                CHECK(Pathfind(inside, beyond, &other, shortcut, &path));
+                CHECK(Pathfind(before, inside, &other, shortcut, &path));
+                CHECK(Pathfind(start, goal, &other, shortcut, &path) && path.size() > 2);
+            }
+        }
+    }
+    CHECK(Pathfind(start, goal, nullptr, true, &path));
+    CHECK(map.BlockEdge({2.9f, 0, 1.5f}, false));
     CHECK(Pathfind(start, goal, &soldier, true, &path));
+    CHECK(Pathfind(before, inside, &soldier, false, &path));
 
     const auto openFloor = MakeCellFile({{{{0, 0}, {6, 0}, {6, 6}, {0, 6}}}});
     CHECK(map.Load(openFloor.data(), openFloor.size()) == 0);
@@ -740,7 +839,7 @@ static void testPathfinding() {
     for (size_t i = 1; i < path.size(); ++i)
         CHECK(!map.LineCellCollides(map.GetCell(path[i - 1]), path[i - 1], path[i], nullptr, nullptr, nullptr,
                                     false, nullptr, nullptr, false, false));
-    obstacle->active = false;
+    obstacle->SetActive(false);
     CHECK(Pathfind(left, right, nullptr, true, &path));
     CHECK(path.size() == 2);
     // 0x28ce14. Without a shortcut the isolated floor has no graph
@@ -917,33 +1016,39 @@ static void testPathfinding() {
     CHECK(!Pathfind({2, 0, 2}, {20, 0, 2}, nullptr, true, &path));
     CHECK(path.empty());
 
-    const auto blockedCorridor = MakeCellFile({
+    const auto corridor = MakeCellFile({
         {{{0, 0}, {4, 0}, {4, 4}, {0, 4}}},
-        {{{4, 0}, {8, 0}, {8, 4}, {4, 4}}, 0, CAICell::kBlocked},
+        {{{4, 0}, {8, 0}, {8, 4}, {4, 4}}},
         {{{8, 0}, {12, 0}, {12, 4}, {8, 4}}},
         {{{0, 4}, {4, 4}, {4, 8}, {0, 8}}},
         {{{4, 4}, {8, 4}, {8, 8}, {4, 8}}},
         {{{8, 4}, {12, 4}, {12, 8}, {8, 8}}},
     });
-    CHECK(map.Load(blockedCorridor.data(), blockedCorridor.size()) == 0);
+    CHECK(map.Load(corridor.data(), corridor.size()) == 0);
     map.Setup();
+    // A room that scripts have closed from each side (an edge stops the straight line from its own side only): a team
+    // goes round it, everybody else walks straight through.
     const Vec3 corridorStart{2, 0, 2}, blocked{6, 0, 2}, corridorEnd{10, 0, 2};
+    const Vec3 outside[] = {{3.9f, 0, 2}, {6, 0, 4.1f}, {8.1f, 0, 2}};
+    for (const Vec3& p : outside) CHECK(map.BlockEdge(p, true));
+    CHECK(map.Cells()[1]->IsBlocked());
     for (bool tryShort : {false, true}) {
-        CHECK(!Pathfind(corridorStart, blocked, nullptr, tryShort, &path));
+        CHECK(!Pathfind(corridorStart, blocked, &soldier, tryShort, &path));
         CHECK(path.empty());
-        CHECK(!Pathfind(blocked, corridorEnd, nullptr, tryShort, &path));
-        CHECK(path.empty());
-        CHECK(Pathfind(corridorStart, corridorEnd, nullptr, tryShort, &path));
+        CHECK(Pathfind(corridorStart, corridorEnd, &soldier, tryShort, &path));
         CHECK(path.size() > 2);
         for (size_t i = 1; i < path.size(); ++i) {
             std::vector<CAICell*> traversed;
             CHECK(!map.LineCellCollides(map.GetCell(path[i - 1]), path[i - 1], path[i], nullptr, nullptr,
-                                        nullptr, false, &traversed, nullptr, false, false));
+                                        nullptr, false, &traversed, nullptr, true, false));
             CHECK(std::none_of(traversed.begin(), traversed.end(), [](const CAICell* cell) { return cell->IsBlocked(); }));
         }
+        CHECK(Pathfind(corridorStart, blocked, nullptr, tryShort, &path));
     }
-    map.Cells()[1]->flags &= ~CAICell::kBlocked;
     CHECK(Pathfind(corridorStart, corridorEnd, nullptr, true, &path));
+    CHECK(path.size() == 2);
+    for (const Vec3& p : outside) CHECK(map.BlockEdge(p, false));
+    CHECK(Pathfind(corridorStart, corridorEnd, &soldier, true, &path));
     CHECK(path.size() == 2);
 
     // GetCell picks the far cell on this shared edge. The trace ends at
@@ -956,6 +1061,7 @@ static void testPathfinding() {
     CHECK(path.size() == 2);
     map.Cells()[1]->edges[1]->typeBits |= 0x100;
     map.Cells()[2]->edges[3]->typeBits |= 0x100;
+    ++cellmapRevision;
     CHECK(Pathfind(corridorEnd, onPortal, nullptr, true, &path));
     CHECK(path.size() > 2);
 
@@ -2028,6 +2134,28 @@ static int ordersTest(const char* path) {
             CHECK(suppress.front[0] && suppress.front[1]);
             for (auto* child : suppress.front)
                 if (child) CHECK(child->suppressOrder && child->bullet == 0);
+            // 0x273540: the attacks are logged, and the men's bit 29 cleared, only with everybody at rest, ammunition left
+            // and the team in position
+            {
+                CAITeamFireAction log;
+                CHECK(log.Setup(*team, true, 0, aim, true));
+                log.flags |= CAIAction::kLateSetupDone;
+                log.cflags |= 2;  // (goes on without a child)
+                auto* man = team->soldiers.back()->human;
+                const auto queue = man->queue;
+                for (auto* member : team->soldiers)
+                    if (!member->human->IsIdle()) member->human->QueueAnim(HumanAnim::IDLE, IDLE_STD, 0, 0, {}, {}, 0, 1, 1);
+                const auto update = [&] { log.timer = 0, log.bits &= ~0x200u; CHECK(log.Update(0.02f)); return (log.bits & 0x200) != 0; };
+                CHECK(!update());  // not in position
+                log.bits |= 0x100000;
+                const auto mode = man->queue.front().mode;
+                man->queue.front().mode = HumanAnim::TRANSITION;
+                CHECK(!update());  // one still gets up
+                man->queue.front().mode = mode;
+                CHECK(update());
+                log.Finish(true);
+                man->queue = queue;
+            }
             suppress.Finish(true);
             CHECK(team->moveActionDepth == moveDepth);
             team->formationType = formationType;
@@ -3586,6 +3714,72 @@ static void testGetLOSLowWall() {
     rules = saved;
 }
 
+// The headset warning reads the occupied wall and the actual attacker list.
+static void testPinnedCover() {
+    auto& map = *CAICellmap::Get();
+    auto& reach = CRulesManager::Get()->coverProximitythreshold;
+    const float saved = reach;
+    reach = 1;
+    const auto cell = MakeCellFile({{{{0, 0}, {8, 0}, {8, 8}, {0, 8}}}}, {0x40}, {1.24f});
+    CHECK(map.Load(cell.data(), cell.size()) == 0);
+    map.Setup();
+    map.BuildCoverZones();
+    CSoldier body, shooter;
+    CAISoldier observer, enemy;
+    observer.body = &body;
+    body.curPos = {4, 0, .5f};
+    observer.flags98 |= 0x1000;
+    observer.hostileSides = 2;
+    enemy.side = 1;
+    enemy.human = &shooter;
+    CWeapon gun;
+    shooter.weapons[0] = &gun;
+    gun.clip = 20;
+    CHECK(!std::isfinite(warning::cover(observer)));
+    observer.threatTracker.Incoming(observer, enemy, 2);
+    CHECK(warning::cover(observer) == 1.24f);
+    body.curPos.z = 4;
+    CHECK(!std::isfinite(warning::cover(observer)));
+    reach = saved;
+    map.Reset();
+}
+
+// Behind whole cover an enemy is safe from the front, however many rounds come: a player's own pulls (rifle.cpp) are more than a squad's bursts,
+// and go through the same roll. From the side that the wall doesn't guard they hurt.
+static void testRoundsAtCover() {
+    auto& map = *CAICellmap::Get();
+    auto& rules = *CRulesManager::Get();
+    const auto saved = rules;
+    rules.coverProximitythreshold = 1;
+    rules.coverProtectionDepth = .5f;
+    rules.coverAnglethresholdDotUs = rules.coverAnglethresholdDotOpfor = .5f;
+    rules.coverProtectionFull = -100;  // (as the game's own rules have it)
+    const auto cell = MakeCellFile({{{{0, 0}, {80, 0}, {80, 80}, {0, 80}}}}, {0x40}, {1.24f});
+    CHECK(map.Load(cell.data(), cell.size()) == 0);
+    map.Setup();
+    map.BuildCoverZones();
+    CSoldier firer, recipient;
+    CAISoldier shooter, target;
+    shooter.human = &firer, shooter.body = &firer;
+    target.human = &recipient, target.body = &recipient;
+    target.SetSide(1);
+    recipient.curPos = recipient.lodPos = {40, 0, .5f};
+    recipient.requestedDir = 3.14159f;  // (he looks over the wall)
+    int hurt[2]{};
+    for (const int behind : {0, 1}) {
+        firer.curPos = firer.lodPos = {40, 0, behind ? 25.f : -25.f};
+        CRulesCache::Get()->Flush();
+        ZeroRandom random(1);
+        for (int i = 0; i < 20000; ++i)
+            hurt[behind] += rules.RollCharacterRound(shooter, target, {}, 1, random) == CRulesManager::CharacterRound::hit;
+    }
+    CHECK(hurt[0] == 0);
+    CHECK(hurt[1] > 1000);
+    rules = saved;
+    CRulesCache::Get()->Flush();
+    map.Reset();
+}
+
 // GetCoverage 0x19e1d8 -> GetOccupiedCover 0x19de28: the soldier's offset (+0xc4) moves the point the cover list is
 // gathered at, its radius (+0x104) widens the list's reach (and HaveCoverFrom's depth)
 static void testOccupiedCover() {
@@ -3629,6 +3823,21 @@ static void testOccupiedCover() {
     cache->Flush();
     CHECK(rules.GetCoverage({3.5f, 0, 6.0f}, enemy, &s, nullptr) == 1);
     cache->Flush();
+    // What the picture asks doesn't stay for the game: the partner's machine has another picture
+    s.coverOffset = {};
+    {
+        const CRulesCache::ForPicture picture;
+        CHECK(rules.GetCoverage(body.curPos, enemy, &s, nullptr) == 1 && CRulesCache::Get()->ValidEntries() == 1);
+    }
+    CHECK(cache->ValidEntries() == 0);
+    s.coverRadius = 1.0f;
+    CHECK(rules.GetCoverage(body.curPos, enemy, &s, nullptr) == 4);
+    {
+        const CRulesCache::ForPicture picture;
+        cache->Flush();
+        CHECK(CRulesCache::Get()->ValidEntries() == 0);  // the zones may be gone: both are emptied
+    }
+    CHECK(cache->ValidEntries() == 0);
     rules = saved;
 }
 
@@ -4193,6 +4402,22 @@ static void testSandbagOrder() {
             CHECK(gun.clip == (fixed ? 29 : 30));
             wall.Finish(true);
         }
+        // 0x25aab8: away from his wall he neither fires nor comes up; the state before the window resets his pace
+        {
+            CAISoldierCoverFireAction wall;
+            CHECK(wall.SetupStatic(observer, {12, 1, 0}, observer.GetFeetPos() + Vec3{5, 0, 0}, false, true));
+            wall.LateSetup();
+            shooter.timeScale = 0.5f;
+            wall.phase = CAISoldierCoverFireAction::StartWindow;
+            CHECK(wall.Update(0.02f) && wall.phase == CAISoldierCoverFireAction::Watch && Near(shooter.timeScale, 1));
+            const int clip = gun.clip;
+            rules.AdvanceRoundClock(rules.syncTime);
+            CHECK(wall.Update(0.02f) && gun.clip == clip);
+            wall.phase = CAISoldierCoverFireAction::Down;
+            wall.window = 0;
+            CHECK(wall.Update(0.02f) && wall.phase == CAISoldierCoverFireAction::Down);
+            wall.Finish(true);
+        }
         projectile->SetSeed(saved);
     }
     // A static hold still synchronizes and raises before ducking.
@@ -4277,6 +4502,9 @@ static void testSandbagOrder() {
     CAISoldierUseCoverAction corner;
     CHECK(corner.Setup(viewer, {6, 1.25f, -15}));
     CHECK(corner.Update(0.02f) && corner.Update(0.02f));
+    scene::Animation ready;
+    auto shifted = std::make_unique<SoldierTables>();
+    for (int idle : {IDLE_KNL_SIGHT_SHIFT_L, IDLE_STD_SIGHT_SHIFT_R}) shifted->shoot[idle].anim = &ready;
     using Corner = CAISoldierCornerFireAction;
     auto* action = corner.subs.empty() ? nullptr : dynamic_cast<Corner*>(corner.subs.front().get());
     for (int i = 0; i < 4; ++i) CHECK(corner.Update(0.02f));
@@ -4303,10 +4531,19 @@ static void testSandbagOrder() {
             body.queue.front().idle = IDLE_STD_SIGHT_PIN_R;
             CHECK(corner.Update(0.02f) && action->phase == Corner::Down);
             viewer.threatTracker.Clear(nullptr);
-            CHECK(corner.Update(3.05f) && action->phase == Corner::BeginRaise);
+            // Update 0x258e90: two seconds more in cover when the suppression ends, then out from the corner
+            CHECK(corner.Update(3.05f) && action->phase == Corner::Recover);
+            CHECK(corner.Update(0.02f) && action->phase == Corner::Duck && Near(action->window, 2.0f));
+            CHECK(corner.Update(1.01f) && body.GetIdlePosture() == IDLE_STD_SIGHT_OC_R);
+            body.queue.front().idle = IDLE_STD_SIGHT_OC_R;
+            CHECK(corner.Update(0.02f) && action->phase == Corner::Down);
+            CHECK(corner.Update(1.0f) && action->phase == Corner::Down);
+            CHECK(corner.Update(1.05f) && action->phase == Corner::BeginRaise);
             CHECK(corner.Update(0.02f) && action->phase == Corner::Raise);
             CHECK(corner.Update(0.51f) && body.GetIdlePosture() == IDLE_STD_SIGHT_SHIFT_R);
             body.queue.front().idle = IDLE_STD_SIGHT_SHIFT_R;
+            CHECK(corner.Update(0.02f) && action->phase == Corner::Raise);  // not ready to shoot yet
+            body.tables = shifted.get();
             CHECK(corner.Update(0.02f) && action->phase == Corner::BeginWatch);
             CHECK(corner.Update(0.02f) && action->phase == Corner::Watch);
             CHECK(corner.Update(0.55f) && action->phase == Corner::Watch);
@@ -4336,6 +4573,7 @@ static void testSandbagOrder() {
     CHECK(first.Update(0.02f) && first.phase == Corner::Watch);
     CHECK(first.Update(0.02f) && first.phase == Corner::Watch);
     first.Finish(true);
+    body.tables = nullptr;
     // A longer approach near v1 uses the other reload and a sideways rush.
     auto& limit = CAITuning::Get()->boundMaxcrabdistance;
     const float savedLimit = limit;
@@ -4382,6 +4620,37 @@ static void testSandbagOrder() {
     CHECK(body.queue.front().mode == HumanAnim::CUSTOM && body.queue.front().anim.anim == &clip);
     CHECK(aligned.Update(0.02f) && aligned.phase == Corner::Moving);
     aligned.Finish(true);
+    // The first member (radius 0.64, along the wall) stays kneeling with his own clip: the second one's carries him
+    // 1.2 m out of his slot, where the order ends without a shot (Lesson 2, the last man).
+    scene::Animation kneeling;
+    kneeling.duration = 1;
+    clips->cornerFire[0].anim = &kneeling;
+    clips->cornerFireIdle[0] = IDLE_KNL_SIGHT;
+    const int savedRole = viewer.role;
+    viewer.role = 4;
+    body.SkipIdles();
+    while (body.queue.size() > 1) body.RemoveAnim();
+    body.queue.front().mode = HumanAnim::IDLE;
+    body.curPos = body.lodPos = {7.6f, 0, 0.5f};
+    body.curAngle = 1.5707964f;
+    body.queue.front().idle = IDLE_KNL_SIGHT;
+    body.SetIdlePosture(IDLE_KNL_SIGHT);
+    viewer.UpdateCaches();
+    viewer.cacheEdge = aligned.cornerEdge;  // (this small room has another wall 0.4 m beside him)
+    viewer.cacheEdgeDist = 0.5f;
+    Corner kneeler;
+    CornerFormation ordered;
+    ordered.edge = aligned.cornerEdge;
+    ordered.left = aligned.left;
+    CHECK(kneeler.Setup(viewer, {8, 1.25f, -15}, &ordered));
+    kneeler.second = false;
+    for (int i = 0; i < 6; ++i) CHECK(kneeler.Update(1.01f));
+    CHECK(kneeler.subs.empty());
+    body.SkipIdles();
+    CHECK(body.queue.front().mode == HumanAnim::CUSTOM && body.queue.front().anim.anim == &kneeling);
+    CHECK(body.queue.front().idle == IDLE_KNL_SIGHT);
+    kneeler.Finish(true);
+    viewer.role = savedRole;
     body.tables = nullptr;
     limit = savedLimit;
     CAIVOManager::Get()->Reset();
@@ -4645,6 +4914,18 @@ static void testTakeCover() {
         a.stress = 0;
         CHECK(a.actions.empty());
         setup->LateSetup();
+        {
+            // In a bound his team is his half of it: its next fire order, not yet handed to the men, holds him too, or
+            // the reaction ends the run that the order starts (Lesson 4: a man stayed behind and the lesson with him)
+            CAITeam half;
+            CAIAction order;
+            CHECK(order.Setup({nullptr, &half}, 0, 0));
+            order.flags |= CAIAction::kWaitLateSetup;
+            a.buddy = &half;
+            a.Idle(0.02f);
+            CHECK(a.actions.empty());
+            a.buddy = nullptr;
+        }
         const auto bits = edges[2]->typeBits;
         edges[2]->typeBits = 8;
         a.Idle(0.02f);
@@ -4708,6 +4989,25 @@ static void testTakeCover() {
             CHECK(!(a.flags98 & 0x20000) && !(b.flags98 & 0x20000));
             team.threatPool.Resync(team);
         }
+        // A man's return fire that a scene ends leaves the lock the scene has set on the player's teams, as the team's
+        // own actions do: the leader's row in Chapter 4's C_ChapterFour_TankDestroyed must finish.
+        for (const bool scene : {true, false})
+            for (const uint32_t crc : {0x61404271u, 1u}) {
+                const uint32_t teamCrc = team.crc;
+                team.crc = crc;
+                CAISoldierPointFireAction point;
+                PointFireArgs args;
+                args.bit15 = true;
+                CHECK(point.Setup(a, {0, 1, 20}, 0, args));
+                point.LateSetup();
+                CCinematicManager::Get()->cineractive = scene;
+                a.flags98 |= 0x20000;
+                point.Finish(true);
+                CHECK(((a.flags98 & 0x20000) != 0) == (scene && crc != 1) && (a.flags98 & 0x10000));
+                CCinematicManager::Get()->cineractive = false;
+                a.flags98 &= ~uint64_t(0x20000);
+                team.crc = teamCrc;
+            }
         team.flags200 = savedFlags;
         CHECK(!a.HaveRoomForProne({0, 0, 1}));
         CHECK(a.HaveRoomForProne({0, 0, -1}));
@@ -5771,6 +6071,34 @@ static void testBoundGroups() {
     CHECK(!team.BoundsWithLeader(leader));
 }
 
+// SetupAction_ChooseTravelPosture 0x29b240: a team that carries somebody goes at the low rush wherever it would have run,
+// but a bound's rush and the indoor one come first
+static void testCarryingPace() {
+    CAITeam team;
+    CAISoldier leader, third;
+    CSoldier carrier, casualty;
+    leader.role = 4;
+    third.role = 2;
+    third.human = &carrier;
+    team.AddSoldier(leader, true);
+    team.AddSoldier(third, false);
+    CAIManager manager;
+    auto posture = [&](int code, int distance, uint32_t flags, int one = 0) {
+        CAIManager::ActionData order;
+        order.posCode = code, order.distClass = distance, order.flags = flags, order.one = one;
+        return manager.SetupAction_ChooseTravelPosture(&team, &order);
+    };
+    for (int code : {0, 1, 2, 3, 4}) {
+        carrier.carried = nullptr;
+        CHECK(posture(code, 2, 0) == MOVE_RUN);
+        carrier.carried = &casualty;
+        CHECK(posture(code, 2, 0) == MOVE_RSH_LOW);
+        CHECK(posture(code, 1, 1) == MOVE_RSH_LOW);
+        CHECK(posture(code, 2, 0, 1) == MOVE_RSH);
+        CHECK(posture(code, 2, 4) == MOVE_RSH_SLOW);
+    }
+}
+
 // A call that must return: the test fails (instead of hanging ctest) when it does not within 10 s
 class Watchdog {
 public:
@@ -5983,6 +6311,7 @@ int main(int argc, char** argv) {
     testSuppressionHalt();
     testBoundReadiness();
     testBoundGroups();
+    testCarryingPace();
     testBoundPosture();
     testBoundHandover(false, 3, true);
     testBoundHandover(true, 3, true);
@@ -5993,6 +6322,7 @@ int main(int argc, char** argv) {
     testCells();
     testMoveCellEdges();
     testIndividualCarryMove();
+    testKeptPathGraph();
     testPathfinding();
     testTransitionOrders();
     testFormationAroundWallEnd();
@@ -6035,6 +6365,8 @@ int main(int argc, char** argv) {
     testFiringRounds();
     testRulesCache();
     testDirtyCoverZones();
+    testPinnedCover();
+    testRoundsAtCover();
     testOccupiedCover();
     testGetLOSLowWall();
     testPathAfterDynamicCellChange();

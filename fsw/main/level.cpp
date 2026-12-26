@@ -1,9 +1,14 @@
 #include "import/pc/audio.h"
 #include "main/level.h"
+#ifndef __vita__
+#include "prepared/level.h"
+#endif
 #ifdef __vita__
 #include "main/fswfile.h"
 #include "platform/iso9660.h"
 #include "platform/vita_formats.h"
+#include "prepared/gxm_cache.h"
+#include "platform/gxm_resources.h"
 #include "import/pc/handheld.h"
 #include <array>
 #include <fstream>
@@ -20,6 +25,7 @@
 
 #include "import/ps2/gs_state.h"
 #include "interface/crc.h"
+#include "game/cinematic.h"
 #include "game/objects.h"
 #include "main/location.h"
 #include "main/sharp_fonts.h"
@@ -40,6 +46,9 @@ int CurrentLanguage = 0;
 namespace {
 LoadedLevel* gLevel = nullptr;
 #ifdef __vita__
+using fsw::prepared::GxmFormat;
+using fsw::prepared::gxmFormat;
+using fsw::prepared::GxmCache;
 uint64_t loadStart;
 void ReportLoad(const char* phase) {
     SceKernelFreeMemorySizeInfo memory{};
@@ -276,7 +285,7 @@ void TraceLevelInventory(const fsw::PakView& pak) {
         fsw::assettrace::Line("inv-surface", uint32_t(s), id, note);
     }
     for (const MemFileEntry& f : ZeroFile::MemoryFiles()) {
-        std::snprintf(note, sizeof note, "size=%zu", f.size);
+        std::snprintf(note, sizeof note, "size=%u", unsigned(f.size));
         fsw::assettrace::Line("inv-memfile", f.crc, 0, note);
     }
 }
@@ -307,9 +316,10 @@ bool LoadedLevel::LoadHandheldPak(const char* path, bool withTextures) {
     const size_t remaining = size_t(file.size() - split);
     if (!withTextures) return pak.LoadPcMain(head, remaining);
     // ReleasePcTextureBlock drops the textures after the animation sets.
-    std::vector<uint8_t> block(remaining);
-    return (block.empty() || file.read(split, block.data(), block.size())) &&
-           pak.LoadPcBorrowedHead(head, std::move(block));
+    fsw::FileBytes block(remaining);
+    if (!block.empty() && !file.read(split, block.data(), block.size())) return false;
+    if (gxmFormat == GxmFormat::Level) source = fsw::prepared::sourceKey(head, block);
+    return pak.LoadPcBorrowedHead(head, std::move(block));
 }
 #endif
 
@@ -331,7 +341,9 @@ bool LoadLevel(const char* pakPath, GameState& /*state*/) {
 #ifdef __vita__
         if (!L.LoadHandheldPak(pakPath, true) || !L.pak.Pc()) {
 #else
-        if (!L.pak.Load(fsw::pc::readFile(pakPath)) || !L.pak.Pc()) {
+        auto bytes = fsw::pc::readFile(pakPath);
+        fsw::prepared::attach(L, pakPath, true, bytes);
+        if (!L.pak.Load(std::move(bytes)) || !L.pak.Pc()) {
 #endif
             L.error = std::string(pakPath) + ": " + L.pak.Error();
             return false;
@@ -347,13 +359,20 @@ bool LoadLevel(const char* pakPath, GameState& /*state*/) {
         return true;
     }
     const std::string ptrPath = PtrPathForPak(pakPath);
-    const std::vector<uint8_t> ptr = fsw::ReadFSWFile(DirectStreamPath(ptrPath.c_str()).c_str());
+    const auto ptr = fsw::ReadFSWFile(DirectStreamPath(ptrPath.c_str()).c_str());
     if (ptr.empty()) {
         L.error = ptrPath + " not found";
         return false;
     }
     for (size_t i = 0; i + 4 <= ptr.size(); i += 4) L.relocations.push_back(rd32(ptr.data() + i));
-    if (!L.pak.Load(fsw::ReadFSWFile(DirectStreamPath(pakPath).c_str()))) {
+    const auto path = DirectStreamPath(pakPath);
+    auto bytes = fsw::ReadFSWFile(path.c_str());
+#ifndef __vita__
+    fsw::prepared::attach(L, path, false, bytes);
+#else
+    if (gxmFormat == GxmFormat::Level) L.source = fsw::prepared::sourceKey(bytes);
+#endif
+    if (!L.pak.Load(std::move(bytes))) {
         L.error = std::string(pakPath) + ": " + L.pak.Error();
         return false;
     }
@@ -408,30 +427,29 @@ namespace {
 #ifdef __vita__
 // Resolve the archive's original spelling (Shell, Train1, Chap1_1, ...).
 // The target filesystem can be case sensitive.
-static std::ifstream TextureFile(const LoadedLevel& level) {
+static bool TextureFile(const LoadedLevel& level, GxmCache& cache) {
     const int member = FindFSWFile(DirectStreamPath(level.path.c_str()).c_str());
-    if (!member) return {};
+    if (!member) return false;
     const auto* names = static_cast<const MMI::BOLTVarStrings*>(MMI::GetBOLTMember(MMI::FSW_Ptr, 0));
-    if (!names || member > names->count) return {};
+    if (!names || member > names->count) return false;
     auto file = std::filesystem::path(names->str[member - 1]).filename();
-    // The default stream buffer reads 1 KiB per memory card call.
-    static std::vector<char> buffer(64 * 1024);
-    std::ifstream stream;
-    stream.rdbuf()->pubsetbuf(buffer.data(), std::streamsize(buffer.size()));
-    stream.open(MMI::GetBOLTPath() / "vita/textures" / file.replace_extension(".gxm"), std::ios::binary);
-    return stream;
+    const auto path = MMI::GetBOLTPath() / "vita/textures" / file.replace_extension(extension(gxmFormat));
+    return cache.open(path, gxmFormat, level.source, level.pak, false);
 }
 
-fsw::render::TextureId Prepared(std::istream& cache, unsigned index, const MMI::TEXTURE& tex) {
+fsw::render::TextureId Prepared(GxmCache& cache, unsigned index, const MMI::TEXTURE& tex) {
     fsw::vita::Texture info;
     fsw::render::PreparedTexture data;
-    if (!fsw::vita::readTexture(cache, info, data.bytes) || info.index != index) return 0;
+    if (!cache.next(info, data.bytes, 0, fsw::gxm::swizzleTextures, false) ||
+        info.index != index || info.format != fsw::vita::Texture::Linear) return 0;
     // The launcher wrote the cache with the same data's texture overrides mounted (vita::prepare), and an override
     // may have its own size (see the decoded path below); without overrides a size change means a stale cache.
     if ((info.width != tex.width || info.height != tex.height || info.levels != std::max(1u, unsigned(tex.mips))) &&
         !fsw::assets::HasAssets(fsw::assets::kTextureOverride)) return 0;
     data.bits = info.bits;
     data.offset = info.paletteBytes();
+    data.swizzled = info.swizzled;
+    data.minAlpha = info.minAlpha;
     return Textures().createPrepared(info.width, info.height, info.levels, std::move(data));
 }
 #endif
@@ -459,7 +477,8 @@ void SetupDiscSurface(MMI::CreatedTexture& c, fsw::render::TextureId texture, XB
 bool InitDiscTextures(LoadedLevel& L, fsw::MapZoom* loading) {
 #ifdef __vita__
     const auto start = sceKernelGetProcessTimeWide();
-    auto cache = TextureFile(L);
+    GxmCache cache;
+    bool cached = TextureFile(L, cache);
     unsigned hits = 0;
 #endif
     // FUN_0016b078: CreatePS2Texture for every texture (the GS upload: decoded once into the texture store)
@@ -470,15 +489,17 @@ bool InitDiscTextures(LoadedLevel& L, fsw::MapZoom* loading) {
         created[size_t(i)] = MMI::CreatePS2Texture(L.pak.Texture(i), L.pak.TextureBlock(), L.pak.TextureBlockSize());
         if (!created[size_t(i)].error.empty()) continue;
 #ifdef __vita__
-        if (cache) {
+        if (cached) {
             auto id = Prepared(cache, i, created[size_t(i)].tex);
             if (id) {
                 L.textures[size_t(i)] = id;
                 ++hits;
                 continue;
             }
-            cache.setstate(std::ios::failbit);
+            cached = false;  // The original disc texels remain in the pak.
         }
+#else
+        if (L.prepared && L.prepared->texture(i, L.textures[i])) continue;
 #endif
         MMI::DecodedTexture d = MMI::DecodeTexture(created[size_t(i)].tex);
         if (!d.error.empty()) continue;
@@ -502,41 +523,36 @@ bool InitDiscTextures(LoadedLevel& L, fsw::MapZoom* loading) {
 }
 
 #ifdef __vita__
-// A PC / Xbox level's cache vita/pc/<pak stem>.gxm (launcher/core/vita_pc.cpp): records in texture order, none for
-// the volumes the pak keeps. The prepared pak has no texels of the cached textures, so there is no disc fallback.
+// Volumes stay in the pak. The other PC / Xbox texels only exist in
+// the chosen cache, so there is no source fallback for a missing record.
 bool LoadPcCache(LoadedLevel& L) {
     const auto start = sceKernelGetProcessTimeWide();
     const auto pak = fsw::pc::filePath(L.path);
-    static std::vector<char> buffer(64 * 1024);
-    std::ifstream cache;
-    cache.rdbuf()->pubsetbuf(buffer.data(), std::streamsize(buffer.size()));
     const bool converted = fsw::pc::handheld::enabled && L.pak.Pc()->count(fsw::pc::Pak::Descriptor);
     const auto dir = converted ? fsw::pc::handheld::folder : "vita/pc";
-    if (!pak.empty()) L.pcCache = MMI::GetBOLTPath() / dir / std::filesystem::path(pak.filename()).replace_extension(".gxm");
-    L.pcRecords.assign(L.textures.size(), ~uint64_t(0));
-    L.pcMipCounts.resize(L.textures.size());
-    if (!pak.empty()) cache.open(L.pcCache, std::ios::binary);
-    if (!cache) {
-        L.error = "no Vita texture cache for " + L.path + ": prepare the data again in the launcher";
+    auto fail = [&] {
+        L.error = "missing or damaged Vita texture cache for " + L.path + ": prepare the data again in the launcher";
         MMI::BootLog("InitPcTextures: %s", L.error.c_str());
         return false;
-    }
+    };
+    if (pak.empty()) return fail();
+    L.pcCache = MMI::GetBOLTPath() / dir / pak.filename().replace_extension(extension(gxmFormat));
+    auto cache = std::make_shared<GxmCache>();
+    if (!cache->open(L.pcCache, gxmFormat, L.source, L.pak, converted)) return fail();
+    L.pcRecords.resize(L.textures.size());
+    L.pcMipCounts.resize(L.textures.size());
     unsigned hits = 0, blocks = 0, uploaded = 0;
     size_t bytes = 0;
-    for (;;) {
+    while (cache->more()) {
         fsw::vita::Texture info;
         fsw::render::PreparedTexture data;
-        if (cache.peek() == EOF) break;
-        const uint64_t at = uint64_t(cache.tellg());
-        if (!fsw::vita::readTexture(cache, info, data.bytes, fsw::vita::pcTextureLimit) ||
-            info.index >= L.textures.size()) {
-            L.error = "damaged Vita texture cache for " + L.path + ": prepare the data again in the launcher";
-            MMI::BootLog("InitPcTextures: %s", L.error.c_str());
-            return false;
-        }
+        fsw::prepared::ImageRef at;
+        if (!cache->next(info, data.bytes, fsw::vita::pcTextureLimit, fsw::gxm::swizzleTextures,
+                         fsw::vita::pcParticleMips, &at) || info.index >= L.textures.size()) return fail();
         data.bits = info.bits;
         data.offset = info.paletteBytes();
         data.format = info.format;
+        data.swizzled = info.swizzled;
         data.minAlpha = info.minAlpha;
         bytes += data.bytes.size();
         blocks += info.format != fsw::vita::Texture::Linear;
@@ -549,6 +565,8 @@ bool LoadPcCache(LoadedLevel& L) {
         // the sharp fonts and the sky, reads the record again: CachedPcTexels)
         uploaded += Textures().uploadNow(id);
     }
+    if (converted && gxmFormat == GxmFormat::Level) L.geometry = std::move(cache);
+    else if (!cache->complete()) return fail();
     MMI::BootLog("Vita PC textures %u/%zu cached (%u UBC), %zu KiB, %u in GPU memory, in %u us", hits, L.textures.size(),
                  blocks, bytes >> 10, uploaded, unsigned(sceKernelGetProcessTimeWide() - start));
     return true;
@@ -564,6 +582,7 @@ bool InitPcTextures(LoadedLevel& L, const fsw::pc::Pak& pak, fsw::MapZoom* loadi
     for (size_t i = 0; i < L.textures.size(); ++i) {
         if (loading && !loading->Poll()) return false;
         fsw::render::TextureImage image;
+        if (L.prepared && L.prepared->texture(unsigned(i), L.textures[i])) continue;
         if (pak.decodeTexture(i, image))
             L.textures[i] = Textures().create(image.width, image.height, std::move(image.levels));
     }
@@ -617,11 +636,8 @@ bool InitLevel(fsw::MapZoom* loading) {
     if (auto* pc = L.pak.Pc()) {
         CSoundEngine::Get()->UseImportedBanks(false);
         auto& audio = fsw::pc::levelAudio();
-#ifdef __vita__
-        const auto source = fsw::pc::filePath(L.path);  // its wave banks play from the pak file, not a copy
-#else
-        const std::filesystem::path source;
-#endif
+        // on the Vita its wave banks play from the pak file, not a copy (and in a host trace with its reader thread)
+        const auto source = MMI::ReadsSoundsLate() ? fsw::pc::filePath(L.path) : std::filesystem::path{};
         if (!audio.load(*pc, source)) {
             MMI::BootLog("InitLevel: invalid PC wave or sound bank");
             audio = {};
@@ -647,17 +663,27 @@ bool InitLevel(fsw::MapZoom* loading) {
     // LoadLipData(+0x1cc): "<Language>.lip" (a level memory file; Train1: English.lip, 5661 records), when found, into
     // the head animation's lip tables (CAnimHead::s_HeadAnimCount / s_HeadAnimations / s_Keyframes)
     {
-        char name[64];
-        const char* lang = LocationGetLanguageName(LocationCurrLanguage());
-        std::snprintf(name, sizeof name, "%s.lip", lang ? lang : "");
-        ZeroFile lip(name, "rb");
-        if (lip.IsOpen()) fsw::game::LoadLipData(lip.Data(), lip.Size());
+        // QoL: a language the release has no records for takes the loaded table's, else the ones the level has
+        // (every release has English speech; the PS2 Japan / Korea discs have only their own language's records)
+        for (int language : {LocationCurrLanguage(), LocationTableLanguage(), int(kLanguageEnglish),
+                             int(kLanguageJapanese), int(kLanguageKorean)}) {
+            char name[64];
+            std::snprintf(name, sizeof name, "%s.lip", LocationGetLanguageName(language));
+            ZeroFile lip(name, "rb");
+            if (!lip.IsOpen()) continue;
+            fsw::game::LoadLipData(lip.Data(), lip.Size(), language, L.pak.Pc());
+            break;
+        }
     }
     // (the "<Language>.lng" override (+0x1d0): the shell has none; chapter levels: level task)
     return true;
 }
 
 void LoadedLevel::ReleaseImportData() {
+#ifndef __vita__
+    if (prepared) prepared->report(path);
+    prepared.reset();
+#endif
     pak.KeepSurfaceNames();
     std::vector<uint32_t>().swap(relocations);
     MMI::ReleaseTextureScratch();
@@ -726,6 +752,12 @@ void FreeLevel() {
         if (t) Textures().destroy(t);
     delete gLevel;
     gLevel = nullptr;
+    // What the level filled elsewhere. The next level replaces it too, but only after its own files are in memory.
+    fsw::pc::levelAudio().release();
+    fsw::game::LoadLipData(nullptr, 0);
+    fsw::game::CCinematicManager::Get()->FreeCinFiles();
+    MMI::ReleaseTextureScratch();
+    fsw::render::GetDisplay().trim();
 }
 
 const XBSurfaceRef* XBVideoUseSurface(uint32_t id) {
@@ -763,11 +795,12 @@ bool CachedPcTexels(fsw::render::TextureId id, fsw::render::TextureImage& out) {
     const auto* L = CurrentLevel();
     if (!L || !id || L->pcCache.empty()) return false;
     for (size_t i = 0; i < L->textures.size(); ++i) {
-        if (L->textures[i] != id || L->pcRecords[i] == ~uint64_t(0)) continue;
+        if (L->textures[i] != id) continue;
         std::ifstream cache(L->pcCache, std::ios::binary);
         fsw::vita::Texture info;
         std::vector<uint8_t> bytes;
-        if (!cache.seekg(std::streamoff(L->pcRecords[i])) || !fsw::vita::readTexture(cache, info, bytes, fsw::vita::pcTextureLimit)) return false;
+        if (!GxmCache::reread(cache, gxmFormat, L->pcRecords[i], uint32_t(i), info, bytes,
+                              fsw::vita::pcTextureLimit, fsw::vita::pcParticleMips)) return false;
         return fsw::pc::decodePrepared({info.format, info.bits, unsigned(info.paletteBytes()), info.width, info.height,
                                         info.levels, bytes}, out);
     }

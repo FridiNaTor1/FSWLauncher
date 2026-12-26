@@ -25,7 +25,7 @@ bool Inverse(const Mat4& a, Mat4* out) {
     *out = Mat4();
     if (det == 0.0f) return false;
     const float q = 1.0f / det;  // DIV Q, 1, det, then every cofactor * Q
-    for (int i = 0; i < 16; ++i) (&out->m[0][0])[i] = inv[i] * q;
+    for (int i = 0; i < 16; ++i) out->m[i >> 2][i & 3] = inv[i] * q;
     return true;
 }
 

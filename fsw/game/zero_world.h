@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "scene/scene.h"
+#include "game/finger_skin.h"
 
 namespace fsw::game {
 
@@ -33,6 +34,7 @@ public:
     // Empties the scene and the name tree. The level loader (fsw/main/mission_load.cpp) then fills Scene() with the
     // level's template nodes (nothing added as a scene object) and the name tree with AddTemplateName.
     void Reset();
+    FingerSkins fingers;
 
     scene::Scene& Scene() { return m_scene; }
     const scene::Scene& Scene() const { return m_scene; }

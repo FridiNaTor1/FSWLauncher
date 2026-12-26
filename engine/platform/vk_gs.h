@@ -16,6 +16,7 @@
 //     scissor mapped the same way; the optional 16-bit dithered display remap in remap.frag.
 // Stats of the last frame for the debug overlay and the tests.
 #include <cstdint>
+#include <chrono>
 #include <filesystem>
 
 namespace fsw::vkgs {
@@ -50,6 +51,11 @@ struct Stats {
     uint32_t lanes = 1;
     uint32_t draws = 0, vertices = 0, pipelines = 0, textures = 0, inexactBlends = 0, alphaTestPasses2 = 0, effects = 0, textureSets = 0;
     uint32_t discardDraws = 0;  // draw passes whose pipeline can discard (an alpha test that can fail)
+    uint32_t objects = 0;  // the meshes in the draws, or the parts of them that can be seen
+    uint32_t hidden = 0;   // a headset's: the level's meshes left out because walls hide them (render/behind_walls.h)
+    uint32_t finer = 0;    // of one eye's: those that nothing but the finer rows at the horizon hides
+    float hiddenMs = 0;    // the time to find them
+    uint32_t volumes = 0, volumesBehind = 0;  // shadow volumes, and those whose faces behind what is seen are counted
 };
 Stats lastFrameStats();
 // Tools (model-view --frame32 / --depth24): Remap16 frames reach the output as the 32-bit frame itself (1), without
@@ -58,8 +64,15 @@ Stats lastFrameStats();
 void setRemapBypass(int mode);
 // Before init(): the file that keeps the driver's compiled pipelines and the pipeline keys between runs (empty: none)
 void setPipelineCache(const std::filesystem::path& file);
-// Writes the pipeline cache file now when pipelines were made since it was last written (it is otherwise written at
-// shutdown, which an Android app killed in the background never reaches). True when it wrote.
+// After init() and the first configure(), before the game's first picture: the pipelines that the game will want
+// (vk_pipeline_list.h) are made on several threads. True when all are there, false after `most`: ask again, and show a page
+// meanwhile (pipelinesDone: 0..1 for its bar). From the cache file they are there in some milliseconds.
+bool pipelinesReady(std::chrono::milliseconds most);
+float pipelinesDone();
+// Those that a picture had to wait for since then: none, when the list is complete
+int latePipelines();
+// Writes the pipeline cache file now when pipelines were made since it was last written (else a thread does so within ten
+// seconds, which an Android app killed in the background may not reach). True when it wrote.
 bool flushPipelineCache();
 
 }  // namespace fsw::vkgs

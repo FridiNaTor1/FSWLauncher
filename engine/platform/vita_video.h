@@ -42,6 +42,9 @@ constexpr bool finishingWorld(WorldStage stage) {
 inline void (*joinWorld)() = nullptr;
 inline std::atomic<WorldStage> worldStage{WorldStage::Building};
 inline std::atomic<unsigned> scanoutIntervals[4]{};  // 1, 2, 3, 4+ VBlanks
+// How many VBlanks each picture stood, in their order: a digit or letter each ("0" to "z"), the last 1,024
+inline char scanoutLog[1024];
+inline std::atomic<unsigned> scanoutLogged{};
 // [vita] freeze_ahead: a 30 Hz view freezes and queues without joining the
 // world builder (vita_submission.h); off = join, then freeze.
 inline bool aheadWorld = true;

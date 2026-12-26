@@ -1,4 +1,5 @@
 #include "game/hud_cmd.h"
+#include "dev_switch.h"
 #include "scene/det_math.h"
 
 #include "network/session.h"
@@ -7,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <string>
 
 #include "effects/fog_of_war.h"
@@ -26,6 +28,7 @@
 #include "game/hud_gps.h"
 #include "game/hud_widgets.h"
 #include "game/movement_cursor.h"
+#include "game/point.h"
 #include "game/objective_manager.h"
 #include "game/objects.h"
 #include "game/scene_manager.h"
@@ -34,6 +37,7 @@
 #include "game/weapon.h"
 #include "interface/crc.h"
 #include "main/location.h"
+#include "main/settings.h"
 #include "script/script.h"
 #include "script/script_manager.h"
 #include "sound/sound_engine.h"
@@ -118,8 +122,11 @@ void CHUDCmd::SetupFinalize(ZeroWorld& w) {
 void CHUDCmd::Update(float dt) {
     if (!state) return;
     kbm::HudTick(dt);  // QoL: the PC version's mouse-pointer edge scroll (FUN_10304620; game/kbm_input.h)
-    if (kbm::UsingPointer() && kbm::Player().movementCursorReleased)
-        state->HandleButton(*this, 1, kMovementCursorCommand);
+    if (kbm::UsingPointer() && kbm::Player().movementCursorReleased) {
+        // (on the GPS it asks for the recon as the pad's Square does: the scripts lock that and wait for it)
+        if (state != &CHUDGPSState::s_Instance || !script::CScriptManager::Get()->GetDigitalIsLocked(11, 1))
+            state->HandleButton(*this, 1, kMovementCursorCommand);
+    }
     // the PC's TAKE_COVER (down) and grenade / indirect commands (up), which have no PS2 button
     if (kbm::UsingPointer()) {
         for (int id = 18; id <= 22; ++id) {
@@ -170,6 +177,9 @@ void CHUDCmd::Update(float dt) {
 void CHUDCmd::PcCommand(int event, int id) {
     // These shortcuts bypass CHUDInactiveState::HandleButton (0x1f84f0).
     if (flags & 0x1000) return;
+    // The scripts' locks and what their steps wait for: the pad's buttons for the same (take cover: Circle held, the
+    // special items: Square held, an item: its arm of the D-pad)
+    auto* sm = script::CScriptManager::Get();
     static constexpr int kItemButton[5] = {0, 3, 2, 4, 1};  // 19..22 -> the PS2 grenade state's D-pad
     const auto deny = [&] { PlayUIDenyVO(*this, 0x7903df66u); };
     if (state == &CHUDGPSState::s_Instance) {
@@ -180,6 +190,7 @@ void CHUDCmd::PcCommand(int event, int id) {
     }
     if (state == &CHUDGrenadeState::s_Instance) {
         if (event == 1 && id >= 19) {
+            if (sm->GetDigitalIsLocked(kItemButton[id - 18], 1)) return;
             g_pcItem = true;
             state->HandleButton(*this, 1, kItemButton[id - 18]);
             g_pcItem = false;
@@ -189,12 +200,13 @@ void CHUDCmd::PcCommand(int event, int id) {
     if (state->GetSuperstate() != 1) return;
     if (id == 18) {
         const uint32_t f = teamFlags[GetCurrTeam() & 3];
+        if (sm->GetDigitalIsLocked(10, 2)) return;
         if ((f & 4) || IsCurrTeamIncapacitated()) return;
         SendTeamTakeCover();
         ChangeState(CHUDTeamState::GetInitialState());
         return;
     }
-    if (event != 1) return;
+    if (event != 1 || sm->GetDigitalIsLocked(11, 2)) return;
     bool ok = CanOpenGrenadeCursor(*this);
     if (id == 20) ok = ok && GetAISoldier(2);
     // CHUDTeamState::DefaultHandleButton 0x10307720: INDIRECT only with the HUD hack flag 0x8000 (the support
@@ -205,7 +217,8 @@ void CHUDCmd::PcCommand(int event, int id) {
         return;
     }
     ChangeState(&CHUDGrenadeState::s_Instance);
-    if (state == &CHUDGrenadeState::s_Instance) PcCommand(1, id);
+    // (a lesson that only teaches the menu keeps the items locked: the key has opened it, no refusal)
+    if (state == &CHUDGrenadeState::s_Instance && !(sm->locksOn && sm->IsLocked(kItemButton[id - 18]))) PcCommand(1, id);
 }
 
 // 0x1f5be0: per team (1..3) the atomic busy bit 2
@@ -377,6 +390,7 @@ void ApplySoldierOrder(CAISoldier& actor, coop::SoldierOrder type, scene::Vec3 d
 // CNetCommands::SendTeamReorient 0x224eb0 -> ProcessTeamReorient 0x226d70 -> MTurnInPlaceOrder to CAIManager::HandleMsg
 // (single player: at once); the team's bit 0 cleared, bit 1 set
 void CHUDCmd::SendTeamReorientOrder() {
+    if (fsw::DevSwitch("FSW_DEV_XR_LOG")) MMI::BootLog("reorient team %d", GetCurrTeam());
     const auto dir = CameraHeading();
     if (coop::QueuedOrders()) coop::Queue(coop::Encode(GetCurrTeam(), dir));
     else CAIManager::Get()->HandleTurnInPlaceOrder(currTeam ? currTeam : GetDefaultTeam(), dir);
@@ -687,12 +701,17 @@ bool CHUDCmd::CurrTeamCanOrder() const {
     return !((f >> 2) & 1) && !IsCurrTeamIncapacitated() && !(f & 1);
 }
 
+// R3 (8) is the team's facing in team view, as on the PC; the PS2's input never sends it, so everywhere else it stays
+// without effect (soldier view's handler would fire).
+bool CHUDCmd::IgnoresButton(int b) const { return b == 8 && state != &CHUDInactiveState::s_Instance; }
+
 // 0x1f40a8 (CScriptManager::GetDigitalIsLocked with event 0: never locked, it only counts ups and repeats)
 int CHUDCmd::OnButtonDown(const MButtonMsg& m) {
     if (!state) return 3;
     if (!(flags & 1)) return 2;
     if (m.button == 0x13d && ((flags >> 7) & 1)) return 4;
     const int b = RemapButton(m.button);
+    if (IgnoresButton(b)) return 3;
     if (script::CScriptManager::Get()->GetDigitalIsLocked(b, 0)) return 4;
     if (b) state->HandleButton(*this, 0, b);
     return 3;
@@ -710,6 +729,7 @@ int CHUDCmd::OnButtonUp(const MButtonMsg& m) {
     if (!(flags & 1)) return 2;
     if (m.button == 0x145 && ((flags >> 7) & 1)) return 4;
     const int b = RemapButton(m.button);
+    if (IgnoresButton(b)) return 3;
     const int event = m.count ? 3 : 1;
     if (script::CScriptManager::Get()->GetDigitalIsLocked(b, event)) return RefuseLockedButton(b);
     if (b) state->HandleButton(*this, event, b);
@@ -722,6 +742,7 @@ int CHUDCmd::OnButtonRepeat(const MButtonMsg& m) {
     if (!(flags & 1)) return 2;
     if (m.count != 1) return 3;
     const int b = RemapButton(m.button);
+    if (IgnoresButton(b)) return 3;
     if (script::CScriptManager::Get()->GetDigitalIsLocked(b, 2)) return RefuseLockedButton(b);
     if (b) state->HandleButton(*this, 2, b);
     return 3;
@@ -737,7 +758,10 @@ int CHUDCmd::OnAxisMove(const MAxisMove& m) {
     bool outside = false;
     if (a == 1) outside = std::fabs(leftX) > 0.55f || std::fabs(leftY) > 0.55f;
     else if (a == 2) outside = std::fabs(rightX) > 0.55f || std::fabs(rightY) > 0.55f;
-    if (script::CScriptManager::Get()->GetAnalogIsLocked(a, outside)) return 4;
+    // QoL, in the lessons only: who lets go of R1 leaves the view of one man, also while the lesson keeps that button locked. Every step of a lesson waits for the
+    // end of that view, and the original takes no release then: whoever was in it when the lock came stood there for ever.
+    const bool leaves = a == 3 && m.value < 0.45f && state->GetSuperstate() == 2 && CSettings::Get()->levelCRC == CSettings::s_TrainingCRC;
+    if (script::CScriptManager::Get()->GetAnalogIsLocked(a, outside) && !leaves) return 4;
     if (a == 3) {  // R1: hysteresis 0.55 up / 0.45 down into flag 0x20 (0x40 = the previous value)
         flags = (flags >> 5) & 1 ? flags | 0x40 : flags & ~0x40u;
         flags = m.value <= ((flags >> 6) & 1 ? 0.45f : 0.55f) ? flags & ~0x20u : flags | 0x20;
@@ -775,7 +799,9 @@ void CHUDCmdStateBase::BaseHandleButton(CHUDCmd& h, int event, int button) {
 void CHUDCmdStateBase::BaseHandleAxes(CHUDCmd&, int axes, float x, float y, float dt) {
     CMainCamera* cam = CCameraManager::Get()->Main();
     if (axes == 2) {
-        if (kbm::MouseLooks()) return;  // QoL: the mouse has the camera (kbm::HudTick)
+        if (kbm::SendingAxes()) return cam->HandlePcAxes(x, y);  // QoL: the mouse has the camera (kbm::CameraTick)
+        // the pad's resting stick would put the inclination back to its default
+        if (kbm::MouseLooks() || kbm::MouseCamera()) return;
         float sx = x;
         SquareUpInput(x, y, &sx);
         // CCameraManagerImp::HandleAxes 0x498228: the input camera's HandleAxes (in a mission: the main camera)
@@ -783,16 +809,20 @@ void CHUDCmdStateBase::BaseHandleAxes(CHUDCmd&, int axes, float x, float y, floa
     } else if (axes == 4) {
         // the zoom: camera 1's flag 8 with hysteresis; the designators, the D-pad guide and the compass hide (back on:
         // the compass not in superstate 2), the target cursor zooms. The zoom flag also hides friendly shields.
+        auto setZoom = [cam](bool on) {
+            if (kbm::MouseCamera()) cam->SetPcZoom(on);
+            else cam->flags = on ? cam->flags | 8u : cam->flags & ~8u;
+        };
         if (!((cam->flags >> 3) & 1)) {
             if (0.55f < x) {
-                cam->flags |= 8;
+                setZoom(true);
                 CHUDDesignatorManager::Get()->zoom = true;
                 CHUDDPad::Get()->hidden = true;
                 CUICompass::Get()->enabled = false;
                 CTargetCursor::Get()->SetZoom(true);
             }
         } else if (x < 0.45f) {
-            cam->flags &= ~8u;
+            setZoom(false);
             CHUDDesignatorManager::Get()->zoom = false;
             CHUDDPad::Get()->hidden = false;
             if (GetSuperstate() != 2) CUICompass::Get()->enabled = true;
@@ -1163,7 +1193,9 @@ void CHUDGrenadeState::Enter(CHUDCmd& h) {
 
 // 0x1f7998
 void CHUDGrenadeState::Update(CHUDCmd& h, float dt) {
-    if (h.viewed && CameraInput().grenadeCursorActive) h.grenade.Update(*h.viewed, dt);
+    if (!h.viewed || !CameraInput().grenadeCursorActive) return;
+    if (const auto place = point::place()) h.grenade.PointAt(*h.viewed, *place);
+    h.grenade.Update(*h.viewed, dt);
 }
 
 // 0x1f8130
@@ -1493,6 +1525,7 @@ bool CHUDCmd::RequestReport() {
 // 0x1f3830: CNetCommands::SendRequestRecon(the viewed soldier, his position) -> (single player, at once)
 // ProcessRequestRecon -> HandleMsg(MRequestReconPass)
 bool CHUDCmd::RequestRecon() {
+    if (fsw::DevSwitch("FSW_DEV_XR_LOG")) MMI::BootLog("request recon team %d", GetCurrTeam());
     if (viewed && coop::QueuedOrders()) coop::Queue(coop::Encode(coop::SoldierOrder::Recon, viewed->name, viewed->GetWorldPos()));
     else if (viewed) HandleRequestReconPass(viewed);
     return true;

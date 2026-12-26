@@ -27,6 +27,7 @@
 // to turn and adjust the throw. In the
 // movement cursor (and the indirect-fire target) it is the pointer, held in the window, with the PC's edge scroll
 // (above) on the port's CMainCamera. CHAT: bound and shown, online only (not mapped).
+#include <array>
 #include <cstdint>
 #include <optional>
 
@@ -64,6 +65,8 @@ struct PlayerInput {
     // Escape already down when the HUD took the input (the press that closed the pause menu as its Back): no Start
     // until it is let go, so one press does not close the menu and open it again
     bool escapeFromMenu = false;
+    bool actionFromMenu = false;     // the same for ACTION, whose key or button had answered a question in the mission
+    bool cursorFromMenu = false;     // and for MOVEMENT_CURSOR: the right click that was the pause menu's Back
 };
 
 // Is the key down in this frame's state (mouse buttons and the wheel included: a wheel notch is down for one tick).
@@ -77,6 +80,10 @@ void MapToPad(PlayerInput& p, const Bindings& b, const input::KbmState& now, int
 
 // World-space unit direction through the pointer, empty outside the scene viewport.
 std::optional<scene::Vec3> PointerDirection(const PlayerInput& p, const ZeroCamera& camera,
+                                            const render::FrameLayout& layout);
+
+// The other way round: the output pixel a place in the world is drawn at (it can lie outside), empty behind the camera.
+std::optional<std::array<float, 2>> PointAt(const scene::Vec3& world, const ZeroCamera& camera,
                                             const render::FrameLayout& layout);
 
 // FUN_10304620 on the port's main camera (a HUD tick of `dt` seconds): the arrow keys' pointer step, then the edge
@@ -117,6 +124,23 @@ void TouchPointer(bool held, float x, float y, int viewW, int viewH, bool releas
 bool PointerState();
 // Centre the pointer (FUN_10454db0) when the pointer state opens.
 void CentrePointer();
+// The PC version's mission camera is in use: the keyboard and mouse are the device used last (player 1, not the touch
+// screen, a headset or a replay). Its camera stands where the mouse puts it, without the pad camera's springs and pulls
+// (CMainCamera::Direct).
+bool MouseCamera();
+// The input half of a frame (after CInput::Update, before the cameras' SimUpdate, as CInputMapManager::Update
+// 0x1032f1f0 on the PC): the captured mouse and the arrow keys as the HUD's camera axes (axes 2). dt 0: paused.
+void CameraTick(float dt);
+// The last game tick's mouse look, for the pictures before the next one (game/late_camera.h)
+struct LookStep {
+    bool open = false;         // the mouse turned the camera (or would have): later counts will too
+    float turn = 0, tilt = 0;  // what it added to the azimuth and the inclination (0 where an arrow key was held)
+};
+const LookStep& Look();
+// What the counts no tick has used yet will turn the camera by: those of the last input poll and `countsX` / `countsY`
+void PendingLook(int countsX, int countsY, float* turn, float* tilt);
+// The camera axes of this moment come from CameraTick, not from the pad (CHUDCmdStateBase::BaseHandleAxes)
+bool SendingAxes();
 // CHUDCmd::Update's hook (the HUD tick): the edge scroll of player 1 while the keyboard / mouse is in use.
 void HudTick(float dt);
 // The captured mouse (and the arrow keys) drive the camera this tick: the pointer is not shown and the HUD is not in

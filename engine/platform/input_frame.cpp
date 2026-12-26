@@ -82,8 +82,9 @@ bool DeserializeFrame(const uint8_t* data, size_t size, InputFrame* f) {
     return true;
 }
 
-bool Recorder::open(const std::filesystem::path& file, int vblankRate) {
+bool Recorder::open(const std::filesystem::path& file, int vblankRate, bool headset) {
     close();
+    m_headset = headset;
     if (!validTickRate(vblankRate)) return false;
 #ifdef _WIN32
     m_file = _wfopen(file.c_str(), L"wb");
@@ -92,9 +93,9 @@ bool Recorder::open(const std::filesystem::path& file, int vblankRate) {
 #endif
     if (!m_file) return false;
     std::vector<uint8_t> head(kMagic, kMagic + 8);
-    put32(head, vblankRate == 50 ? 1 : 2);
-    put32(head, uint32_t(SerializedFrameSize()));
-    if (vblankRate != 50) put32(head, uint32_t(vblankRate));
+    put32(head, headset ? 4 : vblankRate == 50 ? 1 : 2);
+    put32(head, uint32_t(SerializedFrameSize()) + (headset ? 12 : 0));
+    if (headset || vblankRate != 50) put32(head, uint32_t(vblankRate));
     std::fwrite(head.data(), 1, head.size(), m_file);
     m_any = false;
     return true;
@@ -103,6 +104,11 @@ bool Recorder::open(const std::filesystem::path& file, int vblankRate) {
 void Recorder::add(uint32_t frame, const InputFrame& input) {
     if (!m_file) return;
     std::vector<uint8_t> bytes = SerializeFrame(input);
+    if (m_headset) {
+        put32(bytes, input.rifle);
+        put32(bytes, uint32_t(input.point));
+        put32(bytes, uint32_t(input.point >> 32));
+    }
     if (m_any && bytes == m_last) return;
     std::vector<uint8_t> rec;
     put32(rec, frame);
@@ -139,9 +145,10 @@ bool Replay::open(const std::filesystem::path& file) {
     if (data.size() < 16 || std::memcmp(data.data(), kMagic, 8) != 0) return false;
     const uint8_t* p = data.data() + 8;
     const uint32_t version = get32(p), frameSize = get32(p);
-    if ((version != 1 && version != 2) || frameSize != SerializedFrameSize()) return false;
+    const uint32_t extra = version == 3 ? 4 : version == 4 ? 12 : 0;
+    if (version < 1 || version > 4 || frameSize != SerializedFrameSize() + extra) return false;
     size_t at = 16;
-    if (version == 2) {
+    if (version >= 2) {
         if (data.size() < 20) return false;
         const uint32_t rate = get32(p);
         if (!validTickRate(rate)) return false;
@@ -153,6 +160,14 @@ bool Replay::open(const std::filesystem::path& file) {
         const uint32_t frame = get32(q);
         InputFrame in;
         DeserializeFrame(q, frameSize, &in);
+        if (extra) {
+            q += frameSize - extra;
+            in.rifle = get32(q);
+        }
+        if (version == 4) {
+            in.point = get32(q);
+            in.point |= uint64_t(get32(q)) << 32;
+        }
         if (!m_records.empty() && frame < m_records.back().first) return false;
         m_records.emplace_back(frame, in);
         at += 4 + frameSize;

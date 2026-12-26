@@ -113,6 +113,7 @@ const char* kApi = R"({"tag_name": "v0.3.0", "body": "## 0.3.0\n- Faster", "html
   {"name": "FSWLauncher-Linux-x86_64.AppImage", "browser_download_url": "https://example/a"},
   {"name": "FSWLauncher-Windows-x64-Portable.zip", "browser_download_url": "https://example/w"},
   {"name": "FSWLauncher-macOS-arm64.zip", "browser_download_url": "https://example/mac"},
+  {"name": "FSWLauncher-Android.apk", "browser_download_url": "https://example/apk"},
   {"name": "FSWPORT01.vpk", "browser_download_url": "https://example/v"}]})";
 
 std::string manifest(const std::string& version, const std::string& sha) {
@@ -121,8 +122,10 @@ std::string manifest(const std::string& version, const std::string& sha) {
         "linux-appimage": {"file": "FSWLauncher-Linux-x86_64.AppImage", "size": 123, "sha256": ")" + sha + R"("},
         "windows-portable": {"file": "FSWLauncher-Windows-x64-Portable.zip", "size": 456, "sha256": ")" + sha + R"("},
         "macos-arm64": {"file": "FSWLauncher-macOS-arm64.zip", "size": 321, "sha256": ")" + sha + R"("},
+        "android-apk": {"file": "FSWLauncher-Android.apk", "size": 654, "sha256": ")" + sha + R"("},
         "vita-vpk": {"file": "FSWPORT01.vpk", "size": 789, "sha256": ")" + sha + R"("}},
-      "updater": {"macos-arm64": "macos-arm64", "linux-appimage": "linux-appimage", "windows-portable": "windows-portable"}})";
+      "updater": {"macos-arm64": "macos-arm64", "linux-appimage": "linux-appimage", "windows-portable": "windows-portable",
+        "android-package": "android-apk", "of-a-later-version": "vita-vpk"}})";  // (an unknown kind is no matter)
 }
 
 int releaseTests() {
@@ -131,7 +134,7 @@ int releaseTests() {
     const Release r = parseRelease(kApi, manifest("0.3.0", sha));
     CHECK(r.version == "0.3.0" && r.tag == "v0.3.0" && r.commit == "abcdef12" && r.date == "2026-12-20T09:00:00Z");
     CHECK(r.notes.find("Faster") != std::string::npos);
-    CHECK(r.packages.size() == 4 && r.packages.at("linux-appimage").url == "https://example/a");
+    CHECK(r.packages.size() == 5 && r.packages.at("linux-appimage").url == "https://example/a");
     CHECK(r.packages.at("linux-appimage").size == 123 && r.packages.at("linux-appimage").sha256 == std::string(64, 'a'));
     Install in;
     in.kind = Kind::AppImage;
@@ -140,6 +143,8 @@ int releaseTests() {
     CHECK(packageFor(r, in) && packageFor(r, in)->url == "https://example/w");
     in.kind = kindFromKey("macos-arm64");
     CHECK(in.kind == Kind::MacBundle && packageFor(r, in) && packageFor(r, in)->url == "https://example/mac");
+    in.kind = kindFromKey("android-package");
+    CHECK(in.kind == Kind::AndroidPackage && packageFor(r, in) && packageFor(r, in)->url == "https://example/apk");
     in.kind = Kind::Unsupported;
     CHECK(!packageFor(r, in));
     // a manifest whose version is not the tag's, a broken one, a short hash, a name with a path in it

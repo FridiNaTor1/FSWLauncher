@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstring>
 #include <limits>
+#include <utility>
 
 #include "game/physics.h"
 #include "interface/crc.h"
@@ -135,13 +136,15 @@ void CSceneManager::ReleaseClone(ZeroWorld& w, int model, int node) {
     m_dynamic.clear();
     w.NodeAt(node).flags |= 2;
     m_freeClones[model].push_back(node);
+    w.Scene().Forget(node);
     SyncScene(w);
 }
 
-void CSceneManager::ReturnClone(ZeroWorld& w, int model, int node) {
+void CSceneManager::ReturnClone(ZeroWorld& w, int model, int node, bool goesOn) {
     w.Detach(node);
     w.NodeAt(node).flags |= 2;
     m_freeClones[model].push_back(node);
+    if (!goesOn) w.Scene().Forget(node);
 }
 
 bool CSceneManager::InitBlock(ZeroWorld& w, const char* name, float f) {
@@ -377,10 +380,25 @@ void CSceneManager::UpdateLighting(ZeroWorld& w, float dt) {
     UpdateLights(w, dt);
 }
 
+void CSceneManager::AgeLights(ZeroWorld& w, float dt) {
+    m_world = &w;
+    m_sunRest *= 1.0f - dt * 0.8f;
+    for (size_t i = 0; i < m_lights.size();) {
+        CSceneLight* l = m_lights[i];
+        if (l->Update(&w, dt)) {
+            ++i;
+            continue;
+        }
+        m_lights.erase(m_lights.begin() + std::ptrdiff_t(i));
+        Release(l);
+    }
+}
+
 void CSceneManager::UpdateObjects(ZeroWorld& w, float dt) {
     scene::Scene& sc = w.Scene();
     m_dynamic.clear();
     if (sc.objects.size() != m_list.size()) return;
+    const float rest = std::exchange(m_sunRest, 1.0f);
     for (size_t i = 0; i < m_list.size(); ++i) {
         LitObject& o = m_list[i];
         const scene::SceneObject& so = sc.objects[i];
@@ -418,7 +436,8 @@ void CSceneManager::UpdateObjects(ZeroWorld& w, float dt) {
             o.sun = target;
             set = shadow ? 0 : 1;
         } else {
-            const float k = dt * 0.8f, j = 1.0f - k;
+            float k = dt * 0.8f, j = 1.0f - k;
+            if (rest != 1.0f) j *= rest, k = 1.0f - j;
             o.sun = o.sun * j + target * k;
             if (shadow) {
                 if (o.sun.x - 0.001f < ambient.x && o.sun.y - 0.001f < ambient.y && o.sun.z - 0.001f < ambient.z) {

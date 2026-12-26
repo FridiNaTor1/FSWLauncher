@@ -1,4 +1,5 @@
 #include "ui/ui_core.h"
+#include "dev_switch.h"
 #include "ui/multiplayer.h"
 #include "ui/our_art.h"
 
@@ -16,6 +17,7 @@
 #include "main/settings.h"
 #include "render/frame_layout.h"
 #include "scene/viewport.h"
+#include "ui/map_pictures.h"
 #include "ui/ui_kbm.h"
 #include "ui/ui_menu.h"
 
@@ -218,6 +220,11 @@ static void DrawTextT(const FontRef& font, float xs, float ys, float outline, fl
     auto pass = [&](float px, float py, uint32_t c) {
         for (size_t i = 0; i < n; ++i) {
             const Font::Glyph& g = f.glyphW(unsigned(text[i]));  // past 0xff: the outline fonts' cache or the low byte
+            if (g.x1 <= g.x0 || g.y1 <= g.y0) {
+                // a space: its half pixel margins alone would show a neighbour's edge in the atlas once scaled up
+                px += xs * float(g.advance);
+                continue;
+            }
             const float l = px + xs * (float(g.x0) - 0.5f), r = px + xs * (float(g.x1) + 0.5f);
             const float t = py + ys * (float(g.y0) - 0.5f), b = py + ys * (float(g.y1) + 0.5f);
             const float u0 = g.u0 - hu, u1 = g.u1 + hu, v0 = g.v0 - hv, v1 = g.v1 + hv;
@@ -340,7 +347,7 @@ bool CUIIcon::Load(const char* n) {
         if (art != ui::OurArt::Count) m_remade = ui::RemadeSurface(art, m_surface);
         // dev (the remake survey, notes/UI_REMAKE.md): FSW_DEV_UISURF=1 logs each menu picture's name once, its size
         // on this install and whether it is remade
-        static const bool trace = std::getenv("FSW_DEV_UISURF") != nullptr;
+        static const bool trace = fsw::DevSwitch("FSW_DEV_UISURF") != nullptr;
         static std::set<std::string> seen;
         if (trace && seen.insert(n).second)
             std::fprintf(stderr, "uisurf: %s %dx%d%s\n", n, m_surface ? m_surface->width : 0, m_surface ? m_surface->height : 0,
@@ -439,7 +446,18 @@ void CUIIcon3D::Submit(bool bg, bool bgFirst, bool isCurrent) {
         return;
     }
     Material2D material = surface->material;
-    if (fillOutput) {
+    float extent = 1;
+    if (const XBSurfaceRef* picture = fillOutput ? ui::WidePicture(surface, name.c_str(), &extent) : nullptr) {
+        // the port's wide picture: more to see at the sides, nothing stretched; wider than it is (32:9), enlarged evenly
+        material = picture->material;
+        const float fill = std::max(1.0f, fsw::maps::OutputExtent() / extent);
+        const float l = ui::ProjectUi(left, top).x, r = ui::ProjectUi(right, top).x;
+        const float t = ui::ProjectUi(left, top).y, b = ui::ProjectUi(left, bottom).y;
+        const float mx = (l + r) * 0.5f, my = (t + b) * 0.5f, hx = (r - l) * 0.5f * extent * fill, hy = (b - t) * 0.5f * fill;
+        left = ui::UnprojectUi(mx - hx, 0).x, right = ui::UnprojectUi(mx + hx, 0).x;
+        top = ui::UnprojectUi(0, my - hy).y, bottom = ui::UnprojectUi(0, my + hy).y;
+        material.wide = true;
+    } else if (fillOutput) {
         // the output's width in 4:3 frames (the display options' aspect included): stretched, nothing cropped
         int ow = 0, oh = 0;
         ui::kbm::OutputSize(&ow, &oh);

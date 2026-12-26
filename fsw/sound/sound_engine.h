@@ -31,7 +31,7 @@
 #include "mmi/audio.h"
 #include "sound/xact.h"
 #include "scene/scene_math.h"
-#include "sound/mma.h"
+#include "import/ps2/mma.h"
 
 namespace MMI {
 extern BOLTLib* fswaudio_Ptr;  // 0x531130
@@ -105,6 +105,7 @@ public:
     float dist0 = 0, dist1 = 0, value = 0;  // +0x264 / +0x268 / +0x26c
     float volume = 0;                 // +0x28c
     float baseVolume = 0;             // +0x290
+    float bankScale = 1;              // from `volume` to what a PC or Xbox bank's sound is played at
     uint32_t crc = 0;                 // +0x294
     float startDelay[kTracks] = {};   // +0x29c
     float played[kTracks] = {};       // +0x2b4

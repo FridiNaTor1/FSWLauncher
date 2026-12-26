@@ -5,8 +5,10 @@
 #include <cmath>
 #include <random>
 #include <string_view>
+#include <utility>
 
 #include "bolt/bolt.h"
+#include "game/pc_options.h"
 #include "main/level.h"
 #include "main/cycle.h"
 #include "import/pc/audio.h"
@@ -15,41 +17,80 @@
 #include "mmi/system.h"
 #include "render/draw2d.h"
 #include "sound/sound_engine.h"
+#include "ui/our_art.h"
 #include "ui/ui_core.h"
 
 namespace fsw {
 namespace {
 using namespace render;
 
-void Rect(float x, float y, float w, float h, uint32_t colour) {
-    DrawQuad2D(GetDisplay().list(), {}, x, y, x + w, y + h, 0, 0, 1, 1, colour);
+void Rect(float x, float y, float w, float h, uint32_t colour, bool wide = false) {
+    Material2D m;
+    m.wide = wide;
+    DrawQuad2D(GetDisplay().list(), m, x, y, x + w, y + h, 0, 0, 1, 1, colour);
 }
 
-void Image(TextureId id, float x, float y, float r, float opacity) {
-    const auto* image = Textures().get(id);
+// `width`: in widths of the original picture. A picture narrower than a wide screen fades out at its sides into the
+// one below it (`soft`). `hole`: leaves out what such a picture of this half width covers in the middle of the screen. Without a texture:
+// flat `rgb`.
+void Image(TextureId id, float x, float y, float r, float opacity, float width = 1, bool soft = false, float hole = 0,
+           uint32_t rgb = 0xffffff) {
+    const auto* image = id ? Textures().get(id) : nullptr;
     Material2D m;
-    m.texture = id;
-    m.texWidth = image->width;
-    m.texHeight = image->height;
-    DrawQuad2D(GetDisplay().list(), m, x-r, y-r, x+r, y+r, 0, 0, 1, 1,
-               0xffffff | (uint32_t(opacity * 255) << 24));
+    if (image) {
+        m.texture = id;
+        m.texWidth = image->width;
+        m.texHeight = image->height;
+    }
+    m.wide = width > 1 || soft;
+    if (image && image->levels.size() > 1) {
+        m.sampler.mipmap = m.sampler.mipLinear = true;
+        m.lod.mipmap = m.lod.gradients = true;
+        m.lod.nearestLevel = false;
+        m.lod.maxLevel = float(image->levels.size() - 1);
+    }
+    auto colour = [=](float part) { return rgb | (uint32_t(opacity * part * 255) << 24); };
+    if (!soft && !hole) {
+        DrawQuad2D(GetDisplay().list(), m, x-r*width, y-r, x+r*width, y+r, 0, 0, 1, 1, colour(1));
+        return;
+    }
+    constexpr float inner = .68f;  // of the half width: full opacity up to here
+    auto cover = [](float distance, float half) { return std::clamp((half - distance) / (half * (1 - inner)), 0.f, 1.f); };
+    const float w = r * width;
+    std::array<float, 8> xs{x-w, x-w*inner, x+w*inner, x+w, 320-hole, 320-hole*inner, 320+hole*inner, 320+hole};
+    for (auto& v : xs) v = std::clamp(v, x-w, x+w);
+    std::sort(xs.begin(), xs.end());
+    std::vector<Font::Vertex> v;
+    auto at = [&](float px, float side) {
+        const float part = (soft ? cover(std::abs(px - x), w) : 1) * (hole ? 1 - cover(std::abs(px - 320), hole) : 1);
+        return Font::Vertex{px, y + side * r, colour(part), (px - x) / (2 * w) + .5f, side * .5f + .5f};
+    };
+    for (size_t i = 0; i + 1 < xs.size(); ++i) {
+        if (xs[i+1] <= xs[i]) continue;
+        const auto a = at(xs[i], -1), b = at(xs[i+1], -1), c = at(xs[i+1], 1), d = at(xs[i], 1);
+        v.insert(v.end(), {a, b, c, a, c, d});
+    }
+    DrawTriangles2D(GetDisplay().list(), m, v.data(), v.size());
 }
 
 // 0x170bc0. The guide closes from the viewport edges, then opens
-// around the selected point as the next photograph grows.
-void Guide(float close, float zoom, float dx, float dy) {
+// around the selected point as the next photograph grows. Port: `wide`, the screen's width in 4:3 frames; the guide
+// marks what fills the screen next, so it has the screen's shape.
+void Guide(float close, float zoom, float dx, float dy, float wide) {
     const float scale = 1 - 0.75f * zoom;
     const float x = 320 + dx * zoom * close, y = 240 + dy * zoom * close;
-    const float w = 320 * (1 + (scale - 1) * close), h = 240 * (1 + (scale - 1) * close);
+    const float w = 320 * wide * (1 + (scale - 1) * close), h = 240 * (1 + (scale - 1) * close);
     const float t = 3 + int((1 - zoom) * 5.8f);
     const uint32_t shade = uint32_t(70 * close) << 24;
-    Rect(0, 0, x-w, 480, shade);
-    Rect(x+w, 0, 640-x-w, 480, shade);
-    Rect(x-w, 0, w*2, y-h, shade);
-    Rect(x-w, y+h, w*2, 480-y-h, shade);
+    const float l = 320 - 320 * wide, r = 320 + 320 * wide;
+    const bool full = wide > 1;
+    Rect(l, 0, x-w-l, 480, shade, full);
+    Rect(x+w, 0, r-x-w, 480, shade, full);
+    Rect(x-w, 0, w*2, y-h, shade, full);
+    Rect(x-w, y+h, w*2, 480-y-h, shade, full);
     for (float side : {-1.f, 1.f}) {
-        Rect(x + side*w - (side < 0 ? t : 0), 0, t, 480, 0xffe2a032);
-        Rect(0, y + side*h - (side < 0 ? t : 0), 640, t, 0xffe2a032);
+        Rect(x + side*w - (side < 0 ? t : 0), 0, t, 480, 0xffe2a032, full);
+        Rect(l, y + side*h - (side < 0 ? t : 0), r-l, t, 0xffe2a032, full);
     }
 }
 
@@ -111,13 +152,20 @@ void Loading(float intensity, float clock, float opacity, float offset = 0) {
     }
 }
 
+// The three AudioSample members of the video archive's group 2 follow its pictures: 0x20003..5, one later on the
+// Japanese disc (its publisher's logo is the third picture).
+uint32_t SampleMember(unsigned index) {
+    const auto* first = MMI::SetupMemberInfo(MMI::mmivideo_Ptr, 0x20003);
+    return (first && first->entry.type != MMI::BOLT_AudioSample ? 0x20004u : 0x20003u) + index;
+}
+
 }  // namespace
 
 // 0x16ef40. Keep these presentation sounds outside the mission cue
 // selector. The loose releases supply the samples in the mapZoom bank.
 void MapZoom::Play(unsigned index) {
     if (!samples) return;
-    auto* sample = static_cast<MMI::AudioSample*>(MMI::GetBOLTMember(MMI::mmivideo_Ptr, 0x20003 + index));
+    auto* sample = static_cast<MMI::AudioSample*>(MMI::GetBOLTMember(MMI::mmivideo_Ptr, SampleMember(index)));
     if (!sample || !sample->sound) return;
     const float gain = gfMMIAVolumeEffects * (index == 2 ? 1.f : .8f);
     if (sound[index] >= 0) MMI::StopSample(sound[index]);
@@ -139,7 +187,7 @@ std::unique_ptr<xact::Playback> MapCue(const char* name) {
 // PC MapZoom::Init 0x101bf670. The shared sound bank becomes available
 // after texture loading, which can already have advanced the display.
 void MapZoom::StartBankAudio() {
-    if (quick != Quick::No || !textures.front() || DoneZooming()) return;
+    if (quick != Quick::No || !Showing() || DoneZooming()) return;
     sequence = MapCue("mapZoom::zoomin_sequence");
     interference = MapCue("mapZoom::staticLoop");
     UpdateBankAudio(0);
@@ -169,7 +217,14 @@ void MapZoom::UpdateBankAudio(float seconds) {
     staticIntensity = .5f * (staticIntensity + std::min(1.f, noiseLevel * noiseLevel));
 }
 
+MapZoom* MapZoom::shown = nullptr;
+
+void MapZoom::Silence() {
+    if (shown && shown->stage <= 20) shown->StopSound();
+}
+
 MapZoom::~MapZoom() {
+    if (shown == this) shown = nullptr;
     ReleaseMap();
     RemoveNoiseTextures();
 }
@@ -185,6 +240,8 @@ void MapZoom::RemoveNoiseTextures() {
 void MapZoom::ReleaseMap() {
     for (auto id : textures) if (id) render::Textures().destroy(id);
     textures = {};
+    extent = {};
+    for (auto& job : jobs) job = {};
     StopSound();
 }
 
@@ -199,9 +256,10 @@ void MapZoom::StopSound() {
     interference.reset();
     motor.reset();
     if (samples) {
-        for (int i = 2; i >= 0; --i) MMI::FreeBOLTMember(MMI::mmivideo_Ptr, 0x20003 + i);
+        for (int i = 2; i >= 0; --i) MMI::FreeBOLTMember(MMI::mmivideo_Ptr, SampleMember(unsigned(i)));
     }
     samples = false;
+    MMI::IssueStops();  // the mission's load follows on this thread
 }
 
 // CUIFunctionHelper::Reboot (0x1d2aa8), ExitMissionCallback (0x1cb428)
@@ -218,24 +276,46 @@ bool MapZoom::Init(const PakView& pak) {
     if (quick != Quick::No) return true;
     MapZoomData data;
     if (!DecodeMapZoom(pak.MapZoomBlock(), data)) return false;
+    shown = this;
     targets = data.targets;
+    ui::ReleaseWidePictures();
+    if (maps::HavePack() && !ui::OriginalMenuArt()) {
+        const float width = maps::OutputExtent();
+        const int lines = maps::OutputLines();
+        for (int i = 0; i < int(jobs.size()); ++i) {
+            const int picture = maps::Find(i, data.images[size_t(i)]);
+            if (picture < 0) continue;
+            // (the Vita reads its ready ones when they are due)
+            jobs[size_t(i)] = std::async(maps::Threads() ? std::launch::async : std::launch::deferred, [=, light = maps::Light(picture, data.images[size_t(i)]), own = ui::InstallMapPicture(maps::Name(picture))] {
+                auto built = maps::FromFile(own, width, false);
+                return built.image.levels.empty() ? maps::Build(picture, width, lines, light) : built;
+            });
+        }
+    }
     for (size_t i = 0; i < textures.size(); ++i) {
         auto& image = data.images[i];
+        uint64_t sum[3]{};
+        const auto& pixels = image.levels.front();
+        for (uint32_t p : pixels) for (int c = 0; c < 3; ++c) sum[c] += p >> (8 * c) & 255;
+        for (auto& v : sum) v /= std::max<size_t>(1, pixels.size());
+        tone[i] = uint32_t(sum[0] << 16 | sum[1] << 8 | sum[2]);
         textures[i] = render::Textures().create(image.width, image.height, std::move(image.levels));
     }
+    Adopt(0);
     // CScreenNoise 0x2c2dd8. Keep visual randomness out of the simulation.
     uint32_t grey[256];
     for (auto& v : grey) v = 0x80000000 | (rng() % 255)*0x10101;
     std::vector<uint32_t> pixels(256*256);
     for (auto& v : pixels) v = grey[rng() % 255];
     noise = render::Textures().create(256,256,{std::move(pixels)});
-    std::vector<uint32_t> stripes(8);
-    for (int y = 0; y < 8; ++y) stripes[y] = y < 4 ? 0x80202020 : 0x80606060;
-    lines = render::Textures().create(1, 8, {stripes});
+    // Port: eight texels wide instead of one, which the Vita drew in red, green and blue
+    std::vector<uint32_t> stripes(64);
+    for (int i = 0; i < 64; ++i) stripes[size_t(i)] = i < 32 ? 0x80202020 : 0x80606060;
+    lines = render::Textures().create(8, 8, {stripes});
     samples = !pak.Pc() && MMI::mmivideo_Ptr;
     if (samples) {
         // 0x16ef40 loads the servo together with the two opening samples.
-        for (int i = 0; i < 3; ++i) MMI::GetBOLTMember(MMI::mmivideo_Ptr, 0x20003 + i);
+        for (int i = 0; i < 3; ++i) MMI::GetBOLTMember(MMI::mmivideo_Ptr, SampleMember(unsigned(i)));
         Play(0);
         Play(1);
     }
@@ -247,6 +327,7 @@ bool MapZoom::Init(const PakView& pak) {
 void MapZoom::Advance(float seconds) {
     if (stage >= 22) {
         if (noise || lines) RemoveNoiseTextures();
+        if (textures.back()) ReleaseMap();
         return;
     }
     if (seconds <= 0) return;
@@ -293,47 +374,98 @@ void MapZoom::Advance(float seconds) {
     if (fraction > 1) {
         fraction = 0;
         ++stage;
+        if (stage < 20 && stage % 4 == 3) Adopt((stage - 1) / 4 + 1);
+        // a picture the zoom has left behind (the last wide one lies under the mission's maps)
+        if (const int left = (stage - 1) / 4 - 1; stage < 20 && left >= 0 && left < 3 && extent[size_t(left + 1)] > 0) {
+            render::Textures().destroy(std::exchange(textures[size_t(left)], 0));
+        }
         if (shortened && stage == 16) stage = 20;
-        if (stage == 21) ReleaseMap();
+        // Port: a wide screen's sides fade from the last map into the mission (DrawFade)
+        if (stage == 21) {
+            if (Wide() && !shortened) StopSound();
+            else ReleaseMap();
+        }
     }
+}
+
+// The wide picture takes the install's place just before it is seen; the threads have had the pictures before it to
+// finish.
+void MapZoom::Adopt(int i) {
+    if (i < 0 || i >= int(jobs.size()) || !jobs[size_t(i)].valid() || !textures[size_t(i)]) return;
+    auto built = jobs[size_t(i)].get();
+    if (built.image.levels.empty()) return;
+    const float wide = built.extent;
+    const auto made = maps::Create(std::move(built));
+    if (!made) return;
+    render::Textures().destroy(textures[size_t(i)]);
+    textures[size_t(i)] = made;
+    extent[size_t(i)] = wide;
+}
+
+bool MapZoom::Wide() const { return maps::OutputExtent() > 1 && extent[0] > 0; }
+
+// A picture that is only the 4:3 frame wide (the game's own maps of the mission) lies on the one before it, enlarged
+// to where its square is, so that a wide screen has no empty sides.
+void MapZoom::Picture(int i, float x, float y, float r, float opacity, float hole) const {
+    const float screen = maps::OutputExtent(), own = std::max(1.f, extent[size_t(i)]);
+    const bool narrow = Wide() && own < std::min(screen, 8.f / 3) - .01f;
+    if (narrow) Below(i, x, y, r, opacity, hole);
+    Image(textures[size_t(i)], x, y, r, opacity, own, narrow, hole);
+}
+
+// The enlarged picture under map `i`; the closer, the more it takes on that map's tone, so that the map stands out.
+void MapZoom::Below(int i, float x, float y, float r, float opacity, float hole) const {
+    if (i <= 0 || !textures[size_t(i-1)]) return;
+    const float dx = (targets[size_t(i-1)].x-.5f)*640, dy = (targets[size_t(i-1)].y-.5f)*640;
+    Picture(i-1, x-dx*r/80, y-dy*r/80, r*4, opacity, hole);
+    const float screen = maps::OutputExtent(), fill = std::max(1.f, screen * 3 / 8);
+    const float near = std::clamp((r / fill - 80) / 240, 0.f, 1.f);
+    if (near > 0) Image(0, 320, 240, 320, .5f * near * opacity, screen, false, hole, tone[size_t(i)]);
 }
 
 void MapZoom::Display(bool hideLoading) const {
     using namespace render;
     auto& d = GetDisplay();
     d.BeginFrame();
-    ui::DrawSideBars(d.list());  // Port: the 4:3 picture's side bars in dark gray
+    const float screen = maps::OutputExtent();
+    // Port: the side bars in dark gray beside the install's own 4:3 pictures
+    if (quick == Quick::No && !Wide()) ui::DrawSideBars(d.list());
     if (quick != Quick::No) {
         // 0x17203c. The shell fills the screen, while a mission uses
         // the cleared display and raises both elements by 42 pixels.
-        if (quick == Quick::Shell) Rect(0, 0, 640, 480, 0xff282100);
+        if (quick == Quick::Shell) Rect(320 - 320 * screen, 0, 640 * screen, 480, 0xff282100, screen > 1);
         Loading(1, indicatorSeconds, std::min(1.f, float(feedbackSeconds * 2)),
                 quick == Quick::Mission ? -42.f : 0.f);
         d.EndFrame();
         return;
     }
     const float fade = stage ? 1 : fraction;
+    // wider than 32:9 the pictures are enlarged evenly to fill the screen
+    const float wide = Wide() ? screen : 1.f, fill = std::max(1.f, wide * 3 / 8);
+    auto image = [&](int i, float x, float y, float r, float opacity) {
+        Picture(i, 320 + x * fill, 240 + y * fill, r * fill, opacity);
+    };
     if (!stage) {
-        Image(textures[0],320,240,320,fade);
+        image(0,0,0,320,fade);
     } else if (DoneZooming()) {
-        Image(textures[shortened ? 4 : 5],320,240,320,1);
+        image(shortened ? 4 : 5,0,0,320,1);
     } else {
         const int i = (stage - 1) / 4, phase = (stage - 1) % 4;
         const float dx = (targets[i].x-.5f)*640, dy = (targets[i].y-.5f)*640;
         if (phase < 2) {
-            Image(textures[i],320,240,320,1);
-            Guide(phase ? 1 : fraction,1,dx,dy);
+            image(i,0,0,320,1);
+            Guide(phase ? 1 : fraction,1,dx*fill,dy*fill,wide);
         } else if (phase == 2) {
             const float t = fraction;
-            Image(textures[i],320-4*dx*t,240-4*dy*t,320*(1+3*t),1);
-            Image(textures[i+1],320+dx*(1-t),240+dy*(1-t),320*(.25f+.75f*t),1);
-            Guide(1,1-t,dx,dy);
+            image(i,-4*dx*t,-4*dy*t,320*(1+3*t),1);
+            image(i+1,dx*(1-t),dy*(1-t),320*(.25f+.75f*t),1);
+            Guide(1,1-t,dx*fill,dy*fill,wide);
         } else {
-            Image(textures[i+1],320,240,320,1);
+            image(i+1,0,0,320,1);
         }
     }
     if (!hideLoading) Loading(stage ? .75f : 1.f, indicatorSeconds, fade);
-    DrawNoise(fade);
+    DrawNoise(fade, wide);
     d.EndFrame();
 }
 
@@ -348,25 +480,27 @@ std::array<float,2> MapZoom::NoiseLevels(float fade) const {
     return {lineAlpha, noiseAlpha};
 }
 
-void MapZoom::DrawNoise(float fade) const {
+void MapZoom::DrawNoise(float fade, float wide) const {
     using namespace render;
     auto& d = GetDisplay();
     Material2D grain;
     grain.sampler.wrapU = grain.sampler.wrapV = Wrap::Repeat;
     grain.texture = lines;
-    grain.texWidth = 1;
-    grain.texHeight = 8;
+    grain.texWidth = grain.texHeight = 8;
     const auto [lineAlpha, noiseAlpha] = NoiseLevels(fade);
-    DrawQuad2D(d.list(), grain, 0, 0, 640, 480, 0, scroll, 1, scroll + frequency,
+    // Port: across a wide screen, the grain as large as in the 4:3 middle
+    const float l = 320 - 320 * wide, r = 320 + 320 * wide, more = 1.25f * (wide - 1);
+    grain.wide = wide > 1;
+    DrawQuad2D(d.list(), grain, l, 0, r, 480, 0, scroll, 1, scroll + frequency,
                0xffffff | (uint32_t(lineAlpha * 255) << 24));
     grain.texture = noise;
     grain.texWidth = grain.texHeight = 256;
-    DrawQuad2D(d.list(), grain, 0, 0, 640, 480, shift, 0, shift + 2.5f, 1.875f,
+    DrawQuad2D(d.list(), grain, l, 0, r, 480, shift - more, 0, shift + 2.5f + more, 1.875f,
                0xffffff | (uint32_t(noiseAlpha * 255) << 24));
 }
 
 bool MapZoom::ProgressUpdate(bool hideLoading) {
-    if (quick == Quick::No && !textures.front()) return true;
+    if (quick == Quick::No && !Showing()) return true;
     if (MMI::WillPresent()) Display(hideLoading);
     if (!MMI::WaitVSync()) return false;
     // one VBlank of elapsed time: 20 ms PAL, 16 / 17 ms NTSC
@@ -380,11 +514,11 @@ bool MapZoom::Poll() {
     // The developer sweep compares absolute VBlanks across hosts. Keep
     // the explicit loading frames and omit wall-clock refreshes during I/O.
     if (cycle::shell) return true;
-    return (quick == Quick::No && !textures.front()) || std::chrono::steady_clock::now() < nextUpdate || ProgressUpdate();
+    return (quick == Quick::No && !Showing()) || std::chrono::steady_clock::now() < nextUpdate || ProgressUpdate();
 }
 
 bool MapZoom::Finish(bool waitForPeer) {
-    if (quick == Quick::No && !textures.front()) return true;
+    if (quick == Quick::No && !Showing()) return true;
     // FUN_0016cb80 / FUN_0016ccd0. No additional hold after a zoom.
     while (!DoneZooming() || WaitingForFeedback())
         if (!ProgressUpdate()) return false;
@@ -403,8 +537,13 @@ bool MapZoom::Finish(bool waitForPeer) {
 void MapZoom::DrawFade() const {
     if (stage != 21) return;
     const float fade = 1 - fraction;
+    // Port: the last picture is the mission's first view, 4:3 wide. The map beside it goes in the first third.
+    if (const float sides = 1 - 3 * fraction; sides > 0 && textures[4] && Wide()) {
+        const float half = 320 * std::max(1.f, maps::OutputExtent() * 3 / 8);
+        Below(5, 320, 240, half, sides, half);
+    }
     Loading(.75f * fade, indicatorSeconds, fade);
-    DrawNoise(fade);
+    DrawNoise(fade, maps::OutputExtent());
 }
 
 }  // namespace fsw

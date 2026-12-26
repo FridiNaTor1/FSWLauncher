@@ -31,8 +31,16 @@ menu.warnings.FormatFailedB	Повторить сброс? «Да» — повт
 menu.Globals.DontTurnOffConsole	Не выходите из игры.
 menu.ingame.loseoption2	Миссия провалена! Нажмите {OK}, чтобы начать заново.
 menu.ingame.loseoption3	Миссия провалена! Нажмите {OK}, чтобы загрузить последнее сохранение.
+menu.ingame.loseoption@touch	Миссия провалена! Коснитесь экрана, чтобы начать заново.
+menu.ingame.loseoption2@touch	Миссия провалена! Коснитесь экрана, чтобы начать заново.
+menu.ingame.loseoption3@touch	Миссия провалена! Коснитесь экрана, чтобы загрузить последнее сохранение.
+menu.ingame.loseoption@hands	Миссия провалена! Сведите большой и указательный пальцы, чтобы начать заново.
+menu.ingame.loseoption2@hands	Миссия провалена! Сведите большой и указательный пальцы, чтобы начать заново.
+menu.ingame.loseoption3@hands	Миссия провалена! Сведите большой и указательный пальцы, чтобы загрузить последнее сохранение.
 menu.Intro.StartMenu.PressStartBegin	Нажмите {START}, чтобы начать
 menu.Intro.StartMenu.PressStartBegin@touch	Коснитесь экрана, чтобы начать
+menu.Intro.StartMenu.PressStartBegin@vr	Нажмите курок, чтобы начать
+menu.Intro.StartMenu.PressStartBegin@hands	Сведите большой и указательный пальцы, чтобы начать
 menu.Profile.NoMore	Для сохранения нужно %1 КБ. Пока места не хватает, новый профиль заменит текущий.
 menu.Shell.Memcard.Checking	Проверка сохранений.
 menu.warnings.Autosave	В игре есть автосохранение. Не выходите из игры, пока виден значок сохранения.
@@ -80,6 +88,30 @@ port.key.enter	Enter
 port.key.escape	Esc
 menu.port.adhoc.Unavailable	Не удалось запустить прямое соединение. Включите Wi-Fi, отключите режим полёта и повторите попытку.
 menu.port.friends.SignIn	Чтобы пользоваться списком друзей, войдите в WarriorSpy со своей учётной записью.
+menu.port.friends.NewInvite	%1 приглашает вас в игру.
+menu.port.friends.NewRequest	%1 хочет добавить вас в друзья.
+menu.port.friends.WhereMenu	Сетевая игра, Онлайн, Список друзей
+menu.port.friends.WherePause	{START}: Список друзей
+menu.port.friends.WherePause@touch	Меню паузы: Список друзей
+menu.port.accounts.Title	Учётные записи
+menu.port.accounts.Header	УЧЁТНЫЕ ЗАПИСИ
+menu.port.accounts.Add	Добавить учётную запись
+menu.port.accounts.New	Новая учётная запись
+menu.port.accounts.AutomaticOn	Входить автоматически: да
+menu.port.accounts.AutomaticOff	Входить автоматически: нет
+menu.port.accounts.Remove	Убрать
+menu.port.accounts.ConfirmRemove	Убрать %1 с этого устройства? Сама учётная запись останется.
+menu.port.accounts.SignedIn	вход выполнен
+menu.port.accounts.LastUsed	последняя
+menu.port.accounts.NeedsPassword	нужен пароль
+menu.port.accounts.As	Вход выполнен: %1
+menu.port.accounts.SigningIn	Вход: %1...
+menu.port.accounts.NoServer	WarriorSpy недоступен. Повторная попытка...
+menu.port.accounts.Password	Введите пароль %1 ещё раз.
+menu.port.accounts.InUse	%1 используется на другом устройстве.
+menu.port.accounts.Elsewhere	%1: вход на этом устройстве выполнен заново.
+menu.port.accounts.Update	Обновите игру, чтобы играть по сети.
+menu.port.accounts.Unreachable	Учётные записи недоступны, но не потеряны.
 menu.port.adhoc.Lost	Прямое соединение потеряно.
 menu.port.adhoc.NoAnswer	Ведущий не отвечает. Сблизьте устройства и повторите попытку.
 menu.port.adhoc.Full	Все места заняты.
@@ -128,14 +160,15 @@ port.key.rmouse	ПКМ
 port.key.wheelup	колесо вверх
 port.key.wheeldown	колесо вниз
 port.key.space	Пробел
-script.training1_0.L1_OBJ_FaceEast	Поверните камеру на восток ({RS}) и нажмите {A}, чтобы развернуть «Альфу».
-script.training1_0.L1_OBJ_Short_FaceEast	Смотрите на восток и нажмите {A}.
-script.training1_0.L1_OBJ_FaceNorth	Поверните камеру на север ({RS}) и нажмите {A}, чтобы развернуть «Альфу».
-script.training1_0.L1_OBJ_Short_FaceNorth	Смотрите на север и нажмите {A}.
-script.training1_0.L1_OBJ_FaceWest	Поверните камеру на запад ({RS}) и нажмите {A}, чтобы развернуть «Альфу».
-script.training1_0.L1_OBJ_Short_FaceWest	Смотрите на запад и нажмите {A}.
-script.training1_0.L1_OBJ_FaceSouth	Поверните камеру на юг ({RS}) и нажмите {A}, чтобы развернуть «Альфу».
-script.training1_0.L1_OBJ_Short_FaceSouth	Смотрите на юг и нажмите {A}.
+script.training1_0.L1_OBJ_FaceEast	Поверните камеру на восток ({RS}) и нажмите {FACE}, чтобы развернуть «Альфу».
+script.training1_0.L1_OBJ_Short_FaceEast	Смотрите на восток и нажмите {FACE}.
+script.training1_0.L1_OBJ_FaceNorth	Поверните камеру на север ({RS}) и нажмите {FACE}, чтобы развернуть «Альфу».
+script.training1_0.L1_OBJ_Short_FaceNorth	Смотрите на север и нажмите {FACE}.
+script.training1_0.L1_OBJ_FaceWest	Поверните камеру на запад ({RS}) и нажмите {FACE}, чтобы развернуть «Альфу».
+script.training1_0.L1_OBJ_Short_FaceWest	Смотрите на запад и нажмите {FACE}.
+script.training1_0.L1_OBJ_FaceSouth	Поверните камеру на юг ({RS}) и нажмите {FACE}, чтобы развернуть «Альфу».
+script.training1_0.L1_OBJ_Short_FaceSouth	Смотрите на юг и нажмите {FACE}.
+script.training1_0.L1_OBJ_WP@kbm	Направьте «Альфу» к цели: на открытой местности группа построится клином. Нажмите {FACING} и двигайте мышь, чтобы выбрать, куда она будет смотреть.
 script.training1_0.L1_OBJ_MoveCancel	Направьте «Альфу» к цели. До прибытия нажмите {B}, чтобы отменить приказ.
 script.training1_0.L1_OBJ_Short_MoveCancel	Выдвиньте «Альфу» и отмените приказ ({B}).
 script.training1_1.L2_OBJ_FireSector	Нажмите {X}, наведите курсор на противника ({LS}) и подтвердите приказ ({A}).
@@ -179,6 +212,7 @@ menu.port.cloud.Downloaded	Профиль %1 загружен с WarriorSpy.
 menu.port.cloud.Empty	Для этой учётной записи на WarriorSpy нет сохранённого профиля.
 menu.port.cloud.Denied	Неверное имя пользователя или пароль.
 menu.port.online.PasswordLength	Пароль слишком короткий. Пароль должен содержать от 8 до 16 символов.
+menu.port.online.NameRule	Новое имя: от 3 до 16 латинских букв и цифр, первая — буква.
 menu.port.online.ShowPassword	Показать пароль
 menu.port.online.HidePassword	Скрыть пароль
 menu.port.cloud.Limited	Слишком много запросов. Подождите и попробуйте снова.
@@ -189,5 +223,193 @@ menu.port.cloud.Failed	Не удалось передать профиль. Пр
 menu.port.cloud.Damaged	Профиль на WarriorSpy повреждён и не был установлен.
 menu.port.cloud.NoRoom	Нет места для нового профиля. Удалите профиль и попробуйте снова.
 menu.port.replay.Full	В этом профиле нет места для нового повтора. Удалите повтор или сохраните поверх повтора с тем же именем.
+menu.port.NoMemory	Для этого уровня не хватило свободной памяти, поэтому игра вернулась в меню. Ваши сохранения на месте.
 # the Online menu's Discord screen (ui/discord_menu.h): Open Link failed
 port.discord.openFailed	Не удалось открыть ссылку.
+# Options > Controls: the two mapping tables (ui/bind_menu.h), and the names of the keys there
+menu.port.bind.titlekeys	КЛАВИАТУРА И МЫШЬ
+menu.port.bind.titlepad	ГЕЙМПАД
+menu.port.bind.command	Команда
+menu.port.bind.key	Клавиша %1
+menu.port.bind.group.mouse	Мышь
+menu.port.bind.group.team	Группа
+menu.port.bind.group.weapons	Оружие
+menu.port.bind.group.radio	Карта и связь
+menu.port.bind.group.menus	Меню
+menu.port.bind.cameraspeed	Скорость камеры
+menu.port.bind.cursorspeed	Скорость курсора
+menu.port.bind.invert	Инверсия мыши Y
+menu.port.bind.useprofile	Как в профиле
+menu.port.bind.ar	Пулемётчик
+menu.port.bind.viewup	Взгляд вверх
+menu.port.bind.viewdown	Взгляд вниз
+menu.port.bind.viewleft	Взгляд влево
+menu.port.bind.viewright	Взгляд вправо
+menu.port.bind.zoomin	Приблизить
+menu.port.bind.zoomout	Отдалить
+menu.port.bind.target	Прицел
+menu.port.bind.formation	Поворот строя
+menu.port.bind.select	Select
+menu.port.bind.clear	Очистить
+menu.port.bind.defaults	По умолчанию
+menu.port.bind.waiting	Нажмите...
+menu.port.bind.presskey	%1: нажмите клавишу или кнопку мыши.
+menu.port.bind.pressbutton	%1: нажмите кнопку геймпада.
+menu.port.bind.timeout	Отмена через %1 с
+menu.port.bind.hintkeys	Выберите ячейку, чтобы сменить клавишу.
+menu.port.bind.hintpad	Выберите ячейку, чтобы сменить кнопку.
+menu.port.bind.hintvalue	Влево и вправо меняют значение.
+menu.port.bind.taken	%1: раньше было «%2».
+menu.port.bind.now	%1: теперь %2.
+menu.port.bind.nokey	%1: клавиша не назначена.
+menu.port.bind.shared	%1: назначено также «%2».
+menu.port.bind.cleared	%1: клавиша убрана.
+menu.port.bind.restored	Восстановлено по умолчанию.
+menu.port.bind.resetkeys	Вернуть клавиши и настройки мыши по умолчанию?
+menu.port.bind.resetpad1	Вернуть кнопки игрока 1 по умолчанию?
+menu.port.bind.resetpad2	Вернуть кнопки игрока 2 по умолчанию?
+menu.port.key.LMOUSE	Левая кнопка мыши
+menu.port.key.MMOUSE	Средняя кнопка мыши
+menu.port.key.RMOUSE	Правая кнопка мыши
+menu.port.key.mouse	Кнопка мыши %1
+menu.port.key.WHEELUP	Колесо вверх
+menu.port.key.WHEELDOWN	Колесо вниз
+menu.port.key.short.left	Левая
+menu.port.key.short.middle	Средняя
+menu.port.key.short.right	Правая
+menu.port.key.short.up	Вверх
+menu.port.key.short.down	Вниз
+menu.port.key.SPACE	Пробел
+menu.port.key.ENTER	Enter
+menu.port.key.LSHIFT	Левый Shift
+menu.port.key.RSHIFT	Правый Shift
+menu.port.key.LCTRL	Левый Ctrl
+menu.port.key.RCTRL	Правый Ctrl
+menu.port.key.LALT	Левый Alt
+menu.port.key.RALT	Правый Alt
+menu.port.key.INSERT	Insert
+menu.port.key.DEL	Delete
+menu.port.key.HOME	Home
+menu.port.key.END	End
+menu.port.key.PAGEUP	Page Up
+menu.port.key.PAGEDOWN	Page Down
+menu.port.key.CAPSLOCK	Caps Lock
+menu.port.key.UP	Стрелка вверх
+menu.port.key.DOWN	Стрелка вниз
+menu.port.key.LEFT	Стрелка влево
+menu.port.key.RIGHT	Стрелка вправо
+menu.port.key.num	Num %1
+# The touch screen's hints in the lessons (ui/touch_hints.h). [NAME]: the picture of a button without letters
+touch.hint.move	Нажмите MOVE, чтобы отправить группу.
+touch.hint.place	Поставьте палец на отметку.
+touch.hint.edge	Ведите палец к краю экрана, чтобы повернуть обзор.
+touch.hint.drag	Проведите пальцем отсюда к отметке.
+touch.hint.way	На пути преграда: сначала проведите пальцем сюда.
+touch.hint.go	Нажмите GO, чтобы отдать приказ.
+touch.hint.bound	Удерживайте GO/BOUND, чтобы идти парами.
+touch.hint.aim	Нажмите AIM, чтобы задать сектор огня.
+touch.hint.sight	Проведите пальцем, чтобы навести прицел на цель.
+touch.hint.fire	Нажмите [FIRE], чтобы отдать приказ.
+touch.hint.suppress	Удерживайте [FIRE] для огня на подавление.
+touch.hint.face	Нажмите [FACE], чтобы повернуть группу сюда.
+touch.hint.facingoff	Снова нажмите [FACING], чтобы двигать курсор.
+touch.hint.look	Проведите пальцем, чтобы посмотреть туда.
+touch.hint.zoom	Нажмите [ZOOM], чтобы приблизить.
+touch.hint.zoomoff	Снова нажмите [ZOOM], чтобы вернуть обычный вид.
+touch.hint.soldier	Нажмите [SOLDIER], чтобы смотреть глазами солдата.
+touch.hint.soldieroff	Снова нажмите [SOLDIER], чтобы вернуться к группе.
+touch.hint.gps	Нажмите GPS.
+touch.hint.gpsoff	Нажмите [BACK], чтобы убрать GPS.
+touch.hint.page	Нажмите OBJ, чтобы увидеть цели.
+touch.hint.report	Нажмите [REPORT], чтобы доложить.
+touch.hint.team	Нажмите [TEAM], чтобы выбрать другую группу.
+touch.hint.third	Удерживайте [TEAM], чтобы выбрать третью группу.
+touch.hint.stop	Нажмите [STOP], чтобы отменить приказ.
+touch.hint.cover	Удерживайте [STOP], пока группа не уйдёт в укрытие.
+touch.hint.specials	Нажмите SPECIALS.
+touch.hint.man	Нажмите здесь, чтобы выбрать этого солдата.
+touch.hint.frag	Нажмите здесь, чтобы выбрать осколочную гранату.
+touch.hint.smoke	Нажмите здесь, чтобы выбрать дымовую гранату.
+touch.hint.launcher	Нажмите здесь, чтобы выбрать гранатомёт.
+touch.hint.support	Нажмите здесь, чтобы вызвать поддержку.
+touch.hint.aimitem	Проведите пальцем, чтобы прицелиться.
+touch.hint.throw	Нажмите [THROW], чтобы бросить.
+touch.hint.launch	Нажмите FIRE, чтобы выстрелить гранатой.
+touch.hint.call	Нажмите FIRE, чтобы вызвать удар.
+touch.hint.back	Сначала нажмите [BACK].
+# Lesson text on the touch screen: the buttons' own names
+script.training1_0.L1_OBJ_FaceEast@touch	Проведите пальцем, чтобы повернуть камеру на восток, затем разверните туда группу «Альфа».
+script.training1_0.L1_OBJ_Short_FaceEast@touch	Разверните «Альфу» на восток.
+script.training1_0.L1_OBJ_FaceNorth@touch	Проведите пальцем, чтобы повернуть камеру на север, затем разверните туда группу «Альфа».
+script.training1_0.L1_OBJ_Short_FaceNorth@touch	Разверните «Альфу» на север.
+script.training1_0.L1_OBJ_FaceWest@touch	Проведите пальцем, чтобы повернуть камеру на запад, затем разверните туда группу «Альфа».
+script.training1_0.L1_OBJ_Short_FaceWest@touch	Разверните «Альфу» на запад.
+script.training1_0.L1_OBJ_FaceSouth@touch	Проведите пальцем, чтобы повернуть камеру на юг, затем разверните туда группу «Альфа».
+script.training1_0.L1_OBJ_Short_FaceSouth@touch	Разверните «Альфу» на юг.
+script.training1_0.L1_OBJ_MoveCancel@touch	Отправьте «Альфу» к цели. Отмените приказ до прибытия.
+script.training1_0.L1_OBJ_Short_MoveCancel@touch	Отправьте «Альфу» и отмените приказ.
+script.training1_1.L2_OBJ_FireSector@touch	Нажмите AIM, наведите курсор на OPFOR движением пальца и нажмите кнопку огня, чтобы подтвердить приказ.
+script.training1_3.L4_OBJ_BoundWall@touch	Отправьте группу «Браво» к цели перебежками. Поставьте палец на место, затем удерживайте GO/BOUND. Задайте сектор огня на юг и нажмите кнопку огня.
+script.training1_3.L4_OBJ_BoundCorner@touch	Отправьте группу «Альфа» к цели перебежками. Поставьте палец на место, затем удерживайте GO/BOUND. Задайте сектор огня на запад и нажмите кнопку огня.
+script.training1_3.L4_OBJ_FireSectorEast@touch	Задайте сектор огня на восток: нажмите AIM, сдвиньте сектор движением пальца и нажмите кнопку огня, чтобы подтвердить.
+script.training1_3.L4_OBJ_FireSector@touch	Задайте сектор огня на север: нажмите AIM, сдвиньте сектор движением пальца и нажмите кнопку огня, чтобы подтвердить.
+script.training1_3.L4_OBJ_Suppress@touch	Подавите OPFOR: наведите на него сектор огня и удерживайте кнопку огня.
+script.training1_4.L5_OBJ_Mortar@touch	Вызовите миномётный удар по бронетехнике. Нажмите SPECIALS и верх креста, поставьте палец на бронетехнику и нажмите FIRE.
+script.trainingAll.OBJ_ZoomHere@touch	Приблизьте место у отметки цели.
+0x75f92a91@touch	Поставьте палец на цель для «Браво», удерживайте GO/BOUND, наведите сектор огня на цель и удерживайте кнопку огня.
+0x80b1b352@touch	Нажмите AIM, чтобы показать курсор сектора огня.
+0xb2a18a2f@touch	Отправьте группу с раненым к CASEVAC. Убедитесь, что внизу справа виден крест, и нажмите GO.
+0xfafee1cc@touch	Наведите на размытую область движением пальца и нажмите большую кнопку.
+0xbb26e6b2@touch	Сначала перейдите к виду солдата.
+0x1e65f063@touch	Проведите пальцем, чтобы заглянуть за угол\nи найти врагов.
+0xafebfa3e@touch	Проведите пальцем, чтобы \nзаглянуть за угол.
+0x204e90c4@touch	Нажмите GPS, чтобы открыть мини-карту.\nOBJ переключает карту и задачи.
+0xfd2ec9bc@touch	Когда на рации мигает красный огонёк, нажмите\nна рацию, чтобы доложить и получить новые приказы.
+0x77345530@touch	Затем нажмите на позицию солдата на кресте.
+code.info.pressAndHoldA@touch	Не забывайте удерживать палец на кнопке.
+code.info.pressAndHoldB@touch	Не забывайте удерживать палец на кнопке.
+code.info.pressAndHoldY@touch	Не забывайте удерживать палец на кнопке.
+code.info.pressAndHoldX@touch	Не забудьте нажать SPECIALS.
+# Lesson text for bare hands in the headset: the signs
+script.training1_0.L1_OBJ_FaceEast@hands	Посмотрите на восток и вытяните туда руку, ладонь прямая. Держите, пока «Альфа» не повернётся.
+script.training1_0.L1_OBJ_Short_FaceEast@hands	Посмотрите на восток, вытяните туда руку.
+script.training1_0.L1_OBJ_FaceNorth@hands	Посмотрите на север и вытяните туда руку, ладонь прямая. Держите, пока «Альфа» не повернётся.
+script.training1_0.L1_OBJ_Short_FaceNorth@hands	Посмотрите на север, вытяните туда руку.
+script.training1_0.L1_OBJ_FaceWest@hands	Посмотрите на запад и вытяните туда руку, ладонь прямая. Держите, пока «Альфа» не повернётся.
+script.training1_0.L1_OBJ_Short_FaceWest@hands	Посмотрите на запад, вытяните туда руку.
+script.training1_0.L1_OBJ_FaceSouth@hands	Посмотрите на юг и вытяните туда руку, ладонь прямая. Держите, пока «Альфа» не повернётся.
+script.training1_0.L1_OBJ_Short_FaceSouth@hands	Посмотрите на юг, вытяните туда руку.
+script.training1_0.L1_OBJ_MoveCancel@hands	Отправьте «Альфу» к цели. Поднимите открытую ладонь, чтобы остановить её до прибытия.
+script.training1_0.L1_OBJ_Short_MoveCancel@hands	Отправьте «Альфу» и остановите её открытой ладонью.
+script.training1_1.L2_OBJ_FireSector@hands	Укажите на OPFOR и сожмите пальцы, затем вытяните руку ровно и водите ею из стороны в сторону, чтобы открыть огонь.
+script.training1_0.L1_OBJ_ZoomSniper@hands	Следуйте отметке цели, чтобы найти снайпера, затем поднимите бинокль от груди к глазам и посмотрите на него. Подсказка: он может быть на крыше!
+script.training1_0.L1_OBJ_Short_ZoomSniper@hands	Найдите снайпера и поднимите бинокль.
+script.training1_0.L1_OBJ_WPCorner@hands	Отправьте «Альфу» к цели на углу. Точно совместите круги построения и найдите значок угла над этим местом.
+script.training1_0.L1_OBJ_CornerIcon@hands	Укажите на угол и найдите значок угла над этим местом.
+script.training1_0.L1_OBJ_Short_CornerIcon@hands	Укажите на угол и найдите значок угла над этим местом.
+script.trainingAll.OBJ_ZoomHere@hands	Поднимите бинокль от груди к глазам и посмотрите на отметку цели.
+script.trainingAll.OBJ_Short_ZoomHere@hands	Посмотрите на отметку цели в бинокль.
+0x80b1b352@hands	Укажите на OPFOR и сожмите пальцы.
+0xbb26e6b2@hands	Сначала нажмите ONE на запястье.
+0x1e65f063@hands	Поверните голову, чтобы заглянуть за угол\nи найти врагов.
+0xafebfa3e@hands	Поверните голову, чтобы \nзаглянуть за угол.
+0x204e90c4@hands	Возьмите GPS у левого бедра и поднимите.\nPAGE переключает карту и задачи.
+0xfd2ec9bc@hands	Когда на рации мигает красный огонёк, поднесите левый\nкулак к уху, чтобы доложить и получить новые приказы.
+0x77345530@hands	Затем нажмите на запястье клавишу солдата.
+code.info.pressAndHoldB@hands	Не забывайте: руку вверх в сторону, затем вниз.
+# Controls > View Controls on the touch screen
+menu.port.touchhints	Подсказки касаний
+touch.page.look	Проведение: обзор
+touch.page.move	Движение, затем палец
+touch.page.go	Вперёд (удерж.: перебежки)
+touch.page.aim	Сектор огня
+touch.page.fire	Огонь (удерж.: подавление)
+touch.page.specials	Гранаты, поддержка
+touch.page.stop	Стой (удерж.: укрытие)
+touch.page.team	Другая группа (удерж.: 3-я)
+touch.page.face	Повернуть группу
+touch.page.soldier	Вид солдата вкл. / выкл.
+touch.page.zoom	Приближение вкл. / выкл.
+touch.page.gps	Карта GPS
+touch.page.report	Доложить
+page.shaders	Подготовка шейдеров

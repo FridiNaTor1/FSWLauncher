@@ -41,6 +41,7 @@ public:
     static std::shared_ptr<LaserAimLink> Create(game::CWeapon* weapon, game::ZeroWorld* world, int laser);
     bool Update(float dt) override;  // 0x2bbe88
     void PrepareRender() override;   // Render 0x2bc238's casts and vertices
+    bool PreparesPicture() const override { return true; }
     void Render(scene::Scene& scene, render::DisplayList& list, scene::RenderStats* st) const override;
     const std::vector<scene::ImmediateVertex>& Strip() const { return m_strip; }
     LaserAimLink& Link() const { return *m_link; }
@@ -48,6 +49,7 @@ public:
 private:
     std::shared_ptr<LaserAimLink> m_link;
     std::vector<scene::ImmediateVertex> m_strip;  // the descriptor's 4 x N vertices (type 5)
+    render::Thing m_which;                        // (the port: DisplayList::recordMoving)
 };
 
 }  // namespace fsw::effects

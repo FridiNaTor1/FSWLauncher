@@ -1,12 +1,13 @@
 // Developer-only mission lifetime probe. Share the deployment sequence
 // and shell callbacks across backends. Each backend tracks its own allocations.
+#include "dev_switch.h"
 #include "mmi/controller.h"
-#include <malloc.h>
 #include <vector>
 #include <string>
 #include <cstdio>
 #include <algorithm>
 #ifdef __vita__
+#include <malloc.h>
 #include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/threadmgr.h>
 #include "zero/input.h"
@@ -96,6 +97,8 @@ int __wrap_sceKernelFreeMemBlock(SceUID id) {
 #include <filesystem>
 #include <fstream>
 #include <map>
+#ifdef FSW_CYCLER_COUNTS  // Linux; elsewhere it only plays with other machines
+#include <malloc.h>
 #include <vulkan/vulkan.h>
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -113,8 +116,9 @@ void track(VkImage image, const VkImageCreateInfo& info) {
         ? Target : Texture;
 }
 void track(VkBuffer buffer, const VkBufferCreateInfo& info) {
-    bufferUse[buffer] = info.usage & VK_BUFFER_USAGE_TRANSFER_SRC_BIT ? Upload :
-        info.usage & VK_BUFFER_USAGE_TRANSFER_DST_BIT ? Mesh : Other;
+    // (the shared mesh buffers are copied from as well, when they grow)
+    bufferUse[buffer] = info.usage & VK_BUFFER_USAGE_TRANSFER_DST_BIT ? Mesh :
+        info.usage & VK_BUFFER_USAGE_TRANSFER_SRC_BIT ? Upload : Other;
 }
 void track(VkDescriptorPool, const VkDescriptorPoolCreateInfo&) {}
 void forget(VkImage image) { imageUse.erase(image); }
@@ -188,6 +192,7 @@ void __wrap_avcodec_free_context(AVCodecContext** p) {
     __real_avcodec_free_context(p);
 }
 }
+#endif
 
 #endif
 
@@ -228,6 +233,11 @@ bool sample(int pass, const char* action) {
                  unsigned(index), pass, CSettings::Get()->pakPath, action, unsigned(MMI::BOLTVBlankCount),
                  unsigned(heap.uordblks), unsigned(heap.arena), status, memory.size_user, memory.size_cdram, __malloc_max_sbrked_mem);
     return true;
+}
+#elif !defined(FSW_CYCLER_COUNTS)
+bool sample(int pass, const char* action) {
+    out << pass << ',' << CSettings::Get()->pakPath << ',' << action << std::endl;
+    return out.good();
 }
 #else
 bool sample(int pass, const char* action) {
@@ -360,8 +370,8 @@ bool connect(uint32_t crc) try {
     // real account instead of a temporary guest; FSW_DEV_ACCOUNT_REMOVE=1 deletes the file once read (the Vita's
     // uploaded copy). Only the nick is logged.
     std::string nick, password;
-    if (const char* file = std::getenv("FSW_DEV_ACCOUNT"); file && *file) {
-        const char* pick = std::getenv("FSW_DEV_ACCOUNT_LINE");
+    if (const char* file = fsw::DevSwitch("FSW_DEV_ACCOUNT"); file && *file) {
+        const char* pick = fsw::DevSwitch("FSW_DEV_ACCOUNT_LINE");
         int wanted = pick ? std::atoi(pick) : 1;
         if (std::FILE* in = std::fopen(file, "rb")) {
             char line[256];
@@ -376,7 +386,7 @@ bool connect(uint32_t crc) try {
             std::fclose(in);
             std::memset(line, 0, sizeof line);
         }
-        if (const char* remove = std::getenv("FSW_DEV_ACCOUNT_REMOVE"); remove && *remove == '1') std::remove(file);
+        if (const char* remove = fsw::DevSwitch("FSW_DEV_ACCOUNT_REMOVE"); remove && *remove == '1') std::remove(file);
         if (nick.empty() || password.empty()) {
             std::fprintf(stderr, "cycle session: no account in FSW_DEV_ACCOUNT\n");
             return false;
@@ -432,7 +442,18 @@ bool connect(uint32_t crc) try {
 }
 
 
+#ifndef __vita__
+void uiSteps(int tick);
+#endif
 bool menu() {
+#ifndef __vita__
+    if (mode=="menus") {
+        static int tick=0;
+        scriptedMenus=true;
+        uiSteps(++tick);
+        return true;
+    }
+#endif
 #ifdef __vita__
     if (MenuWarmup()) {
         static int ticks;
@@ -486,7 +507,7 @@ Checkpoint ChapterCheckpoint() {
 #ifndef __vita__
 std::vector<int> listed(const char* name) {
     std::vector<int> r;
-    if (const char* v = std::getenv(name))
+    if (const char* v = fsw::DevSwitch(name))
         for (const char* p = v; *p;) {
             r.push_back(std::atoi(p));
             while (*p && *p != ',') ++p;
@@ -498,8 +519,8 @@ std::vector<int> listed(const char* name) {
 // FSW_DEV_WATCH=<unit>,...: every FSW_DEV_WATCH_EVERY ticks (50) the units' state (behaviour, weapons and clips,
 // inventory, idle, hostile mask, +0x98 bit 17, down state, position)
 void watch(int tick) {
-    const char* names = std::getenv("FSW_DEV_WATCH");
-    const char* every = std::getenv("FSW_DEV_WATCH_EVERY");
+    const char* names = fsw::DevSwitch("FSW_DEV_WATCH");
+    const char* every = fsw::DevSwitch("FSW_DEV_WATCH_EVERY");
     const int period = every ? std::max(1, std::atoi(every)) : 50;
     if (!names || tick % period) return;
     for (auto* actor : game::CAIManager::Get()->AllSoldiers()) {
@@ -529,7 +550,7 @@ void watch(int tick) {
 // (the replay list's A), A:<control> (its A) or STEP:<selector> (right).
 void uiSteps(int tick) {
     static int done = -1;
-    const char* steps = std::getenv("FSW_DEV_UI");
+    const char* steps = fsw::DevSwitch("FSW_DEV_UI");
     if (!steps || done == tick) return;
     done = tick;
     for (const char* p = steps; *p;) {
@@ -568,13 +589,13 @@ void probe(int tick) {
     // FSW_DEV_DESYNC=<tick>: one extra AI random draw on this instance only, so
     // the co-op game hash (CRandomManager::HashState) differs from its peer's.
     static int desynced = -1;
-    if (const char* at = std::getenv("FSW_DEV_DESYNC"); at && online && tick == std::atoi(at) && desynced != tick) {
+    if (const char* at = fsw::DevSwitch("FSW_DEV_DESYNC"); at && online && tick == std::atoi(at) && desynced != tick) {
         desynced = tick;
         CRandomManager::Get()->GetAIRand()->GetRand();
         std::fprintf(stderr, "cycle desync at tick %d\n", tick);
     }
     if (online) {
-        const char* dir = std::getenv("FSW_DEV_CYCLE_SHOTS");
+        const char* dir = fsw::DevSwitch("FSW_DEV_CYCLE_SHOTS");
         for (const int at : listed("FSW_DEV_CYCLE_SHOT_TICKS"))
             if (dir && at == tick) vk::screenshot(std::filesystem::path(dir) / ("t" + std::to_string(tick) + ".png"));
     }
@@ -590,9 +611,9 @@ void probe(int tick) {
         std::fprintf(stderr, "cycle resume %zu bytes: %d\n", saved.size(),
                      int(script::DevRestoreCheckpoint(point, saved)));
     }
-    const char* start = std::getenv("FSW_DEV_BEHAVIOR_TICK");
+    const char* start = fsw::DevSwitch("FSW_DEV_BEHAVIOR_TICK");
     // (levelsave: the behaviours only before the save, the loaded run continues them)
-    if (const char* names = std::getenv("FSW_DEV_BEHAVIORS"); names && start && tick == std::atoi(start) && !index) {
+    if (const char* names = fsw::DevSwitch("FSW_DEV_BEHAVIORS"); names && start && tick == std::atoi(start) && !index) {
         std::string list = names;
         for (size_t at = 0; at <= list.size();) {
             const auto end = std::min(list.find(',', at), list.size());
@@ -603,18 +624,21 @@ void probe(int tick) {
             at = end + 1;
         }
     }
-    const char* dir = std::getenv("FSW_DEV_CYCLE_SHOTS");
+    const char* dir = fsw::DevSwitch("FSW_DEV_CYCLE_SHOTS");
     for (const int at : listed("FSW_DEV_CYCLE_SHOT_TICKS"))
         if (dir && at == tick) vk::screenshot(std::filesystem::path(dir) / ("t" + std::to_string(tick) + ".png"));
 }
 #endif
 
-// Online crossplay check: every 100 ticks both instances log the game hash and a digest of every soldier's
-// position bits (name CRC + x, y, z), so a Linux log and a Vita log of one session can be compared line by line.
+// Online crossplay check: every 100 ticks, and at each of the last 100 before the retreat, both instances log the game
+// hash and a digest of every soldier's position bits (name CRC + x, y, z), so a Linux log and a Vita log of one session
+// can be compared line by line. The lines end where the partner has left: from there the game goes its own way.
 void syncProbe(int tick) {
     static int last = -1;
-    if (tick % 100 || tick == last) return;
+    const int end = onlineTick - previousAttemptTicks;
+    if ((tick % 100 && (tick <= end - 100 || tick > end)) || tick == last) return;
     last = tick;
+    if (!coop::Active()) return;
     uint32_t digest = 2166136261u;
     auto mix = [&](uint32_t v) {
         for (int shift = 0; shift < 32; shift += 8) digest = (digest ^ uint8_t(v >> shift)) * 16777619u;
@@ -718,7 +742,7 @@ void play(int tick) {
 #else
     std::fprintf(stderr, "cycle %u %d %s %s %u\n", unsigned(index), step.pass,
                  CSettings::Get()->pakPath, names[step.action], unsigned(MMI::BOLTVBlankCount));
-    if (const char* dir = std::getenv("FSW_DEV_CYCLE_SHOTS"); dir && step.pass == 1) {
+    if (const char* dir = fsw::DevSwitch("FSW_DEV_CYCLE_SHOTS"); dir && step.pass == 1) {
         if (!vk::screenshot(std::filesystem::path(dir) / (std::to_string(index) + ".png")))
             return MissionHandler::Shutdown();
     }
@@ -778,9 +802,11 @@ bool Start(std::string_view sequence) {
 bool Complete() { tracking = false; return complete; }
 #else
 bool Start() {
-    const auto* path = std::getenv("FSW_DEV_CYCLE_CSV");
-    passes = std::atoi(std::getenv("FSW_DEV_CYCLE"));
-    mode = std::getenv("FSW_DEV_CYCLE_MODE") ? std::getenv("FSW_DEV_CYCLE_MODE") : "all";
+    // the Vita's [vita] long_falls: a session with a Vita, or a replay recorded on one
+    if (fsw::DevSwitch("FSW_DEV_LONG_FALLS")) fsw::game::CRagdoll::longFalls = true;
+    const auto* path = fsw::DevSwitch("FSW_DEV_CYCLE_CSV");
+    passes = std::atoi(fsw::DevSwitch("FSW_DEV_CYCLE"));
+    mode = fsw::DevSwitch("FSW_DEV_CYCLE_MODE") ? fsw::DevSwitch("FSW_DEV_CYCLE_MODE") : "all";
     split = mode == "split";
     online = mode == "host" || mode == "guest" || mode == "adhoc-host" || mode == "adhoc-guest" ||
              mode == "lan-host" || mode == "lan-guest";
@@ -791,31 +817,38 @@ bool Start() {
     // "reload": FSW_DEV_CYCLE retries via Cross, then the same number via Pause / Redeploy
     const bool singleLevel = mode == "level" || mode == "levelsave" || mode == "reload";
     if (singleLevel) {
-        const char* level = std::getenv("FSW_DEV_CYCLE_LEVEL");
+        const char* level = fsw::DevSwitch("FSW_DEV_CYCLE_LEVEL");
         if (!level) return false;
         if (mode != "levelsave") steps = {{1, std::atoi(level), Retreat}};
         else steps = {{1, std::atoi(level), Save}, {1, std::atoi(level), Continue}};
-    } else if (const char* level = std::getenv("FSW_DEV_CYCLE_LEVEL"); level && online) {
+    } else if (const char* level = fsw::DevSwitch("FSW_DEV_CYCLE_LEVEL"); level && online) {
         steps = {{1, std::atoi(level), Retreat}};  // host / guest: one chapter
     }
     if (!path || passes < 1 ||
-        (mode != "all" && mode != "short" && mode != "repeat" && !singleLevel && !split && !online))
+        (mode != "all" && mode != "short" && mode != "repeat" && mode != "menus" && !singleLevel && !split && !online))
         return false;
-    if (const char* tick = std::getenv("FSW_DEV_CYCLE_TICK")) {
+    if (const char* tick = fsw::DevSwitch("FSW_DEV_CYCLE_TICK")) {
         sampleTick = onlineTick = std::atoi(tick);
         if (sampleTick < 1) return false;
     }
     out.open(path);
+#ifndef FSW_CYCLER_COUNTS
+    out << "pass,level,action\n";
+#else
     out << "pass,level,action,rss_kib,pss_kib,heap_bytes,arena_bytes,vk_bytes,allocations,buffers,images,pools,"
            "pipelines,fds,threads,voices,streams,decoders,bodies,actors,entities,"
            "cpu_texture,cpu_mesh,adpcm,pak_main,pak_texture,vk_texture,vk_target,vk_mesh,vk_upload,vk_other,"
            "arena_free,malloc_mapped,program_kib,library_kib,driver_kib\n";
+#endif
     shell = menu;
     mission = play;
     return out.good();
 }
 bool Complete() {
-    return complete && out.good() && allocations.empty() && !buffers && !images && !pools && !pipelines && !decoders;
+#ifdef FSW_CYCLER_COUNTS
+    if (!allocations.empty() || buffers || images || pools || pipelines || decoders) return false;
+#endif
+    return complete && out.good();
 }
 #endif
 }

@@ -1,4 +1,5 @@
 // File read counters for boot.log's perf2 line (linked with --wrap, see fsw/CMakeLists.txt).
+#ifndef FSW_LEVEL_CYCLER  // (vita_benchmark.cpp counts the reads itself)
 #include "platform/vita_perfstats.h"
 #include <psp2/io/fcntl.h>
 
@@ -26,3 +27,4 @@ int __wrap_sceIoPread(SceUID fd, void* data, SceSize size, SceOff offset) {
     return n;
 }
 }
+#endif

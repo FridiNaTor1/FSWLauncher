@@ -4,16 +4,17 @@
 #include "mmi/system.h"
 
 namespace {
-constexpr uint32_t kVersion = 20;
+constexpr uint32_t kVersion = 20, kVersionLongFalls = 21;
 constexpr size_t kEndTimeBit = 33;  // version, multiplayer bit
 }  // namespace
 
 // StartRecording 0x196e10, MarkStartOffset 0x197018.
-void CReplayManager::StartRecording(const CRandomManager& random, bool onlineHost) {
+void CReplayManager::StartRecording(const CRandomManager& random, bool onlineHost, bool longFalls) {
     *this = {};
     m_mode = Mode::Recording;
+    m_longFalls = longFalls;
     m_stream = CBitStream(kCapacity);
-    m_stream.WriteBits(kVersion, 32);
+    m_stream.WriteBits(longFalls ? kVersionLongFalls : kVersion, 32);
     m_hostStream = m_multiplayer = onlineHost;
     m_stream.WriteBit(onlineHost);
     if (onlineHost) m_stream.WriteBit(true); // GetLocalFireTeam == Alpha
@@ -51,7 +52,8 @@ bool CReplayManager::StartPlayback(const std::vector<uint8_t>& bytes, CRandomMan
     if (bytes.size() > kCapacity) return false;
     CBitStream bits(0);
     bits.Data() = bytes;
-    if (bits.Read32Bits() != kVersion) return false;
+    const auto version = bits.Read32Bits();
+    if (version != kVersion && version != kVersionLongFalls) return false;
     const bool multiplayer = bits.ReadBit();
     // Only Alpha writes checkpoints. Do not treat a Bravo stream as Alpha.
     if (multiplayer && !bits.ReadBit()) return false;
@@ -59,6 +61,7 @@ bool CReplayManager::StartPlayback(const std::vector<uint8_t>& bytes, CRandomMan
     if (bits.Remaining() < 8 * 32 + 6 || !random.Read(bits)) return false;
     *this = {};
     m_mode = Mode::Playback;
+    m_longFalls = version == kVersionLongFalls;
     m_hostStream = m_multiplayer = multiplayer;
     m_stream = std::move(bits);
     m_endTime = endTime;

@@ -5,6 +5,7 @@
 // configured fullscreen mode and a window at run time; the size can change at any time (the display follows).
 #include <SDL.h>
 
+#include <span>
 #include <string>
 
 namespace fsw::window {
@@ -18,6 +19,7 @@ struct Options {
     int monitor = 0;            // SDL display index (out of range: 0)
     bool hidden = false;        // created hidden (scripted runs)
     std::string title = "Full Spectrum Warrior";
+    std::span<const unsigned char> icon;  // a PNG; empty: the first game's
 };
 
 bool open(const Options& options);  // SDL video + a Vulkan-capable window; false with the reason logged

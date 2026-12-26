@@ -47,7 +47,7 @@ if [[ ! -f $prefix/lib/libSDL2-2.0.so.0 ]]; then
     sdl=$(fetch https://codeload.github.com/libsdl-org/SDL/tar.gz/refs/tags/release-2.32.10 \
         03f9d7c191a837525c9cda6406af2f2e48be02b5e7eb03d949cc9f1e9ca41c8b SDL-release-2.32.10.tar.gz)
     tar -xzf "$sdl" -C "$prefix/src"
-    cmake -S "$prefix/src/SDL-release-2.32.10" -B "$prefix/src/sdl-build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    CFLAGS="${CFLAGS:-} -fmacro-prefix-map=$prefix/src/=" cmake -S "$prefix/src/SDL-release-2.32.10" -B "$prefix/src/sdl-build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TEST=OFF \
         -DSDL_ALSA=ON -DSDL_PULSEAUDIO=ON -DSDL_PIPEWIRE=ON -DSDL_HIDAPI=ON -DSDL_X11=ON -DSDL_WAYLAND=ON
     cmake --build "$prefix/src/sdl-build" -j"$jobs" --target install
@@ -71,6 +71,7 @@ if [[ ! -f $prefix/lib/libavcodec.so ]]; then
             --disable-avfilter --disable-postproc --enable-pic \
             --enable-decoder=mpeg2video,bink,binkaudio_dct,binkaudio_rdft,wmv2,pcm_s16le --enable-parser=mpegvideo \
             --enable-demuxer=bink,xmv --enable-protocol=file
+        sed -i.bak -E '/_(CONFIGURATION|DATADIR) /s#(["= ])/[^" ]*/#\1#g' config.h  # no folders of the build machine in the library
         make -j"$jobs" install
     )
 fi

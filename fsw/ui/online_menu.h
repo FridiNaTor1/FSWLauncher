@@ -1,4 +1,5 @@
 #pragma once
+#include "network/way.h"
 
 #include <functional>
 #include <memory>
@@ -13,9 +14,11 @@ namespace ui {
 std::shared_ptr<CUIMenu> OnlinePauseLayout();
 // adhoc: two nearby handhelds (network/adhoc.h) instead of a WarriorSpy account.
 // lan: the local network without a server (network/lan.h, the original's system link).
-void OpenOnlineAccount(const CUIFunctionalButton& style, std::string key, bool adhoc = false, bool lan = false);
+void OpenOnlineAccount(const CUIFunctionalButton& style, bool adhoc = false, bool lan = false);
+// The connection of the whole run (network/sign_in.h): once a frame, in the menus and in the missions.
+void TickOnline();
 // The OptiMatch confirmation follows the password and compatibility checks.
-void ConfirmJoinGame(int pingMs, bool passwordRequired, std::function<void()> join);
+void ConfirmJoinGame(fsw::warriorspy::Quality quality, bool passwordRequired, std::function<void()> join);
 void LeaveRoom();
 void ResumeLobby();
 void CancelOnline();

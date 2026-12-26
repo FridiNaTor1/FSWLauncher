@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstdlib>
 
+#include "dev_switch.h"
 #include "game/cinematic.h"
 #include "game/dev_protection.h"
 #include "game/ai.h"
@@ -57,7 +58,7 @@ constexpr float k2Pi = 6.2831855f;
 // h<soldier index in creation order>"
 void DevDraw(const CAISoldier* s, const char* site) {
     static const bool on = [] {
-        const char* e = std::getenv("FSW_DEV_AIDRAWS");
+        const char* e = fsw::DevSwitch("FSW_DEV_AIDRAWS");
         return e && *e == '1';
     }();
     if (!on) return;
@@ -386,13 +387,15 @@ void CAISoldier::QueueTrainingDamageState(int damageState) {
     if (CSettings::Get()->missionIndex >= 0) QueueDamageState(damageState);
 }
 
-void CAISoldier::QueueDamageState(int damageState, CAISoldier* source, int cause) {
-    if (!human || human->invincible || ProtectedByDeveloper(this) || human->bodyState == damageState ||
+void CAISoldier::QueueDamageState(int damageState, CAISoldier* source, int cause, bool scripted) {
+    if (scripted ? !body : !human || human->invincible || ProtectedByDeveloper(this)) return;
+    if (body->bodyState == damageState ||
         pendingDamageTime > 0 || damageState < 1 || damageState > 6 || damageState == 5)
         return;
     if (damageState >= 4) {
         pendingSource = source;
         pendingCause = cause;
+        pendingScripted = scripted;
         pendingDamageState = damageState;
         pendingDamageTime = 0.00001f;
     } else {
@@ -467,7 +470,7 @@ void CAIManager::DetectProjectiles(CAISoldier& s) {
 // CAISoldier::SelfPreservation 0x249538, teamed branch.
 static bool CanReactFromCover(const CAISoldier& soldier, const CAIThreat* contact) {
     const auto* rules = CRulesManager::Get();
-    if ((soldier.team->flags200 & 0x10) &&
+    if ((soldier.ActiveTeam()->flags200 & 0x10) &&
         rules->GetTotalCoverage(soldier, nullptr, CAIManager::Get()->AllSoldiers()) != 1) return false;
     CCoverZone* zone = nullptr;
     if (!contact || rules->GetCoverage(soldier, *contact->target, &zone) <= 2 || !zone) return true;
@@ -475,15 +478,12 @@ static bool CanReactFromCover(const CAISoldier& soldier, const CAIThreat* contac
     return edge && edge->IsLowWall();
 }
 
-// CAIActor::LateSetupDone 0x28f8f0, team action list.
+// CAIActor::LateSetupDone 0x28f8f0. The list holds everything the team is the actor of, a bound's fire orders to its halves
+// too: between such an order and the men's own actions they are not free to react.
 static bool TeamSetupDone(const CAITeam& team) {
-    for (const auto& action : CAIManager::Get()->Actions()) {
-        if (action->actor.team != &team) continue;
-        constexpr auto mask = CAIAction::kBackground | CAIAction::kWaitLateSetup |
-                              CAIAction::kFinished | CAIAction::kLateSetupDone;
-        if ((action->flags & mask) == CAIAction::kWaitLateSetup) return false;
-    }
-    return true;
+    constexpr auto mask = CAIAction::kBackground | CAIAction::kWaitLateSetup | CAIAction::kFinished | CAIAction::kLateSetupDone;
+    return std::none_of(team.actions.begin(), team.actions.end(),
+                        [](const CAIAction* a) { return (a->flags & mask) == CAIAction::kWaitLateSetup; });
 }
 
 // 0x24d3f0. Panic is enabled in all five PAL lesson states.
@@ -524,8 +524,9 @@ void CAISoldier::Idle(float dt) {
     if (pendingDamageTime > 0 && (pendingDamageTime -= dt) <= 0) {
         const int damageState = pendingDamageState;
         pendingDamageState = 0;
-        human->ApplyDamageState(damageState);
-        if (human->bodyState == damageState && damageState >= 4) {
+        if (human) human->ApplyDamageState(damageState, pendingScripted);
+        else if (auto* civilian = dynamic_cast<CCivilian*>(body)) civilian->Down();
+        if (body && body->bodyState == damageState && damageState >= 4) {
             outTime = 0;
             // SetDamageState 0x2462b8 calls slot 14 (false, null, true)
             // before CAIOrator::Die. Release the current action so the
@@ -612,6 +613,17 @@ void CAISoldier::IdleAttackers() {
     if (threatTracker.ChooseThreat() || !body || !body->IsMoving()) threatTracker.PruneAttackers(*this);
 }
 
+// CAITeamFireAction::Finish 0x272cd0 and CAITeamBoundAction::Finish 0x26b1e8 leave the lock to a scene that runs
+// (CCinematicManager +0x50). The single man's actions don't ask in the original (CAISoldierPointFireAction::Finish
+// 0x263438, CAITeamPickupAction::Finish 0x276a00, CAITeamCASEVACAction::Update 0x26c878): his return fire, ended by the
+// scene, opened the lock the scene had just set, he fired back once more, and a row that waits for him never came to
+// its end (Chapter 4, the tank at the gate; Chapter 7, the end). The original hangs there as well, 2 of 7 times in
+// PCSX2: a difference on purpose. Only for the teams whose lock the scene's end opens again; the others
+// would keep it.
+void CAISoldier::UnlockReactions() {
+    if (!CCinematicManager::Get()->HoldsReactions(team)) flags98 &= ~uint64_t(0x20000);
+}
+
 // CAISoldier::SelfPreservation 0x249538: +0x98 bit 5 (LogBullet's) is read and cleared; an opponent within
 // RANGE_SHORT (the full 3D distance, CAIRSPManager::IsAnyEnemyWithinRadius) makes the tracker look (Update(0, true,
 // false)); then, with self preservation allowed, a US soldier not on an indoor edge, not locked out (+0x98 bit 17)
@@ -629,7 +641,8 @@ void CAISoldier::SelfPreservation() {
     if (!manager->allowSelfPreservation || side != 0 || !human) return;
     if (cacheEdge && cacheEdge->IsIndoor()) return;
     if (flags98 & 0x20000) return;
-    if (team && !TeamSetupDone(*team)) return;
+    // (GetTeam 0x49a968 is the half of the team during a bound: CAITeam::AddSoldier 0x24fb90 sets it)
+    if (ActiveTeam() && !TeamSetupDone(*ActiveTeam())) return;
     if (!IsBusy()) flags98 |= 0x10000;
     if (!(flags98 & 0x10000)) return;
     // (Port guard, kept from the Lesson 2 GPS fix 85cd4dd9: the leader holding the GPS (IDLE_KNL_GPS requested)

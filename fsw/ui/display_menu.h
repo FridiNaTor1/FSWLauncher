@@ -8,13 +8,8 @@ class CUIMenu;
 
 namespace ui {
 struct DisplaySettings {
-#ifdef __ANDROID__
-    static constexpr int defaultCap = 60;
-    static constexpr int defaultHeight(int native) { return native > 900 ? 900 : 0; }
-#else
-    static constexpr int defaultCap = 0;
-    static constexpr int defaultHeight(int) { return 0; }
-#endif
+    static constexpr int defaultCap = fsw::display::defaultCap;
+    static constexpr int defaultHeight(int native) { return fsw::display::defaultHeight(native); }
     int width = 0, height = 0, mode = 1, fps = defaultCap;
     bool vsync = true;
     // QoL "Smooth motion" (fsw.ini [display] smooth_motion): above a 60 frame cap or unlocked on a faster display,
@@ -43,11 +38,5 @@ inline int ToneFromSettings(const std::string* colours, const std::string* ps2Co
 }
 void AddVideoEntry(CUIMenu& menu);
 void OpenDisplayMenu();
-// QoL: Options > Controls' rebinding pages (keyboard and mouse, controller). While a row waits for its key or button
-// (RebindWaiting: 1 a key, 2 a controller button) the runtime feeds it the next one: FinishRebind(key / PadBit), or
-// cancel (Esc). The menus take no other input meanwhile.
-void OpenKeyboardMenu();
-void OpenControllerMenu();
-int RebindWaiting();
-void FinishRebind(int value, bool cancel = false);
+void OpenVrReference(bool controllers);
 }  // namespace ui

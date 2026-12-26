@@ -1,0 +1,103 @@
+# How a lesson's spoken line names the touch screen's buttons or the bound keys (main/menu_text.h, Spoken).
+# <a word of the line it is for, several with ;, * every line> TAB <what is written>|<on touch>|<on the keyboard>, "-": not
+# there; one text after the | is for both. @xbox: only for the lines of the Xbox and PC releases, whose pad has other names; the rows after it know one pad.
+@xbox	botón X|botón Cuadrado
+@xbox	resiona X|resiona el botón Cuadrado
+@xbox	resionando X|resionando el botón Cuadrado
+@xbox	resionado X|resionado el botón Cuadrado
+@xbox	botón "A"|botón X
+@xbox	botón A|botón X
+@xbox	resiona A|resiona el botón X
+@xbox	resione A|resione el botón X
+@xbox	resionando A|resionando el botón X
+@xbox	resionado A|resionado el botón X
+@xbox	resionar A|resionar el botón X
+@xbox	botón B|botón Círculo
+@xbox	resiona B|resiona el botón Círculo
+@xbox	resione B|resione el botón Círculo
+@xbox	botón Y|botón Triángulo
+@xbox	resionar Y|resionar el botón Triángulo
+@xbox	botón negro|botón R2
+@xbox	botón blanco|botón L2
+@xbox	disparador izquierdo|botón L1
+@xbox	disparador derecho|botón R1
+@xbox	Mientras aprietes el disparador apropiado|Mientras pulses el botón R1
+@xbox	Suelte el disparador|Suelte el botón R1
+@xbox	stick|joystick
+@xbox	el joystick derecho|el joystick analógico derecho
+@xbox	el joystick a derecha|este joystick a derecha
+@xbox	el joystick analógico también|el joystick analógico izquierdo también
+@xbox	resionad|ulsad
+@xbox	resionando|ulsando
+@xbox	resionar|ulsar
+@xbox	resiona |ulsa 
+@xbox	resione |ulse 
+@xbox	selecciones del mando de dirección|selecciones de los botones de dirección
+@xbox	Pulsa dicho mando en la dirección indicada|Pulsa los botones de dirección en las direcciones indicadas
+@xbox	Pulsa dicho mando de dirección en la dirección indicada|Pulse los botones de dirección en las direcciones indicadas
+@xbox	ulsando el mando de dirección a la izquierda|ulsando el botón de dirección hacia la izquierda
+@xbox	ulsando el mando de dirección a la derecha|ulsando el botón de dirección hacia la derecha
+@xbox	direcciones del mando de dirección|direcciones de los botones de dirección
+@xbox	Ahora, pulsa el mando de dirección|Ahora, pulsa el botón de dirección hacia abajo
+@xbox	pulsa hacia abajo el mando de dirección|pulsa el botón de dirección hacia abajo
+@xbox	Pulsa a la derecha el mando de dirección|Pulsa el botón de dirección a la derecha
+@xbox	Pulse hacia arriba el mando de dirección|Pulse el botón de dirección hacia arriba
+@xbox	pulse a la derecha en el mando de dirección|pulse el botón de dirección derecho
+@xbox	en el mando de dirección de la pantalla HUD|en los botones de dirección de la pantalla HUD
+@xbox	en el mando de dirección|en los botones de dirección
+el avance de;secuencia de	mantener pulsando el botón X|mantener pulsando el botón GO|-
+una maniobra	sector de fuego y mantén pulsado el botón X|sector de fuego y mantén pulsado el botón de fuego|-
+el avance de;secuencia de	pulsado el botón X|pulsado el botón GO|-
+*	moviendo el joystick analógico izquierdo en cualquier dirección|tocando MOVE|pulsando {MOVEMENT_CURSOR}
+*	este joystick|el dedo|el ratón
+*	el joystick analógico izquierdo|el dedo|el ratón
+*	el joystick analógico derecho|el dedo|el ratón
+*	Mantén pulsado el botón Cuadrado|Toca SPECIALS|Pulsa {FRAG_GRENADE}
+*	Mantenga pulsado el botón Cuadrado|Toque SPECIALS|Pulse {FRAG_GRENADE}
+el cursor de	Pulsa el botón Cuadrado|Toca SPECIALS|-
+para que sus	Mantenga pulsado el botón Círculo|Toque SPECIALS|Pulse {FRAG_GRENADE}
+*	mantén pulsado el botón L1|toca el botón de zoom|-
+*	mantenga pulsado el botón L1|toque el botón de zoom|-
+*	Si sueltas el botón L1|Si vuelves a tocar el botón de zoom|-
+*	Si suelta el botón L1|Si vuelve a tocar el botón de zoom|-
+*	Mientras pulses el botón R1|Mientras mires con los ojos de un soldado|-
+*	Ahora mantén pulsado el botón R1|Ahora quédate en esta vista|-
+*	Mantén pulsado el botón R1|Toca el botón del soldado|-
+*	Mantenga pulsado el botón R1|Toque el botón del soldado|-
+*	Suelte el botón R1|Vuelva a tocar el botón del soldado|-
+que consulte	Pulse el botón L2|Pulse el botón GPS|Pulse {GPS}
+*	pulse el botón L2|toque la radio|-
+*	Pulse el botón L2|Toque la radio|-
+*	presione el botón L2|toque la radio|-
+*	pulsando el botón L2|tocando la radio|-
+*	las selecciones de los botones de dirección|las selecciones de la cruz de abajo a la izquierda|las teclas {SELECT_TL}/{SELECT_AR}/{SELECT_G}/{SELECT_R}
+una posición	Pulsa los botones de dirección en las direcciones indicadas|Toca el brazo de la cruz indicado|Pulsa la tecla indicada
+¡Equipo Alfa	Pulse los botones de dirección en las direcciones indicadas|Toque el brazo de la cruz indicado|Pulse la tecla indicada
+*	las direcciones de los botones de dirección|los brazos de la cruz|las teclas {FRAG_GRENADE}, {M4203_GRENADE}, {SMOKE_GRENADE}, {INDIRECT_FIRE}
+que hostigue	el botón de dirección hacia la izquierda|el brazo izquierdo de la cruz|{SELECT_AR}
+un sector de	el botón de dirección hacia la derecha|el brazo derecho de la cruz|{SELECT_R}
+*	el botón de dirección hacia abajo|el brazo inferior de la cruz|{M4203_GRENADE}
+*	el botón de dirección a la derecha|el brazo derecho de la cruz|{SMOKE_GRENADE}
+*	el botón de dirección derecho|el brazo derecho de la cruz|{SMOKE_GRENADE}
+*	el botón de dirección hacia arriba|el brazo superior de la cruz|{INDIRECT_FIRE}
+*	los botones de dirección de la pantalla HUD|el selector de soldados
+*	los botones de dirección|el selector de soldados
+oeste	el botón X|el botón de giro|{FACING}
+objetivos	el botón X|el botón OBJ|{ACTION_BUTTON}
+para lanzarla	el botón X|el botón de lanzar|{ACTION_BUTTON}
+sobre el;disparar;ordenar fuego;del sector de	el botón X|el botón de fuego|{ACTION_BUTTON}
+el avance de;secuencia de	el botón X|el botón de fuego|{ACTION_BUTTON}
+*	el botón X|el botón GO|{ACTION_BUTTON}
+Parece que	el botón Círculo|el botón de volver|{CANCEL}
+para ordenar	el botón Círculo|el botón de alto|{TAKE_COVER}
+para que sus	el botón Círculo|SPECIALS|{FRAG_GRENADE}
+*	el botón Círculo|el botón de alto|{CANCEL}
+cursor de la	el botón Cuadrado|SPECIALS|{FRAG_GRENADE}
+solicitar un	el botón Cuadrado|el botón RECON|{MOVEMENT_CURSOR}
+*	el botón Cuadrado|el botón AIM|{ACTION_BUTTON}
+*	el botón Triángulo|el botón de equipo|{SWITCH_TEAMS}
+que consulte	el botón L2|el botón GPS|{GPS}
+*	el botón L1|el botón de zoom|{ZOOM}
+*	el botón R1|el botón del soldado|{SOLDIER_VIEW}
+*	el botón L2|la radio|{REPORTING}
+*	el botón R2|el botón GPS|{GPS}

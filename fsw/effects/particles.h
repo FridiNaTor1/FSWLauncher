@@ -57,6 +57,10 @@ struct Particle {
     scene::Vec3 accel;       // +0x58 the current state's acceleration
     float sizeDelta = 0;     // +0x64 per second
     float colourDelta[4] = {0, 0, 0, 0};  // +0x68 per second
+#ifndef __vita__
+    uint32_t which = 0;      // (the port: DisplayList::recordParticle. The running number begins again with each emitter, and
+                             // a flash that lasts one tick leaves its place in the pool to the next gun's.)
+#endif
 };
 
 // The CParticle pool of AllocateParticle: 0xc00 particles made on first use, a free list, the particles in use

@@ -1,5 +1,6 @@
 // FSW's sound engine. See sound_engine.h.
 #include "sound/sound_engine.h"
+#include "dev_switch.h"
 #include "sound/timing.h"
 
 #include <algorithm>
@@ -374,7 +375,7 @@ bool CSoundEngine::mmiaPlay(CSoundController* c, CSoundSource* s, CBOLTSoundSour
                             bool flag) {
     const bool played = mmiaPlay2(c, s, b, cue, param, flag);
     // dev only: FSW_DEV_SOUNDS=1 logs every play request (VBlank, cue, bank, played, positioned)
-    static const bool trace = [] { const char* e = std::getenv("FSW_DEV_SOUNDS"); return e && *e == '1'; }();
+    static const bool trace = [] { const char* e = fsw::DevSwitch("FSW_DEV_SOUNDS"); return e && *e == '1'; }();
     if (trace) {
         const auto* timing = fsw::sound::Timing(cue);
         MMI::BootLog("sound: v=%u cue=%08x %s played=%u 3d=%u", unsigned(MMI::BOLTVBlankCount), cue,
@@ -385,6 +386,27 @@ bool CSoundEngine::mmiaPlay(CSoundController* c, CSoundSource* s, CBOLTSoundSour
     if (s && s->notify) s->finished = true;
     return false;
 }
+
+namespace {
+// What a PC or Xbox bank's sound is worth besides the bank's own volumes: only its slider (the PC's 0x102e4fa0 gives the
+// category's volume to the voice, 0x102f6450 multiplies).
+float CategorySlider(uint32_t cue, uint32_t f) {
+    if (cue == 0x1710618b) return gfMMIAVolumeSpeech;  // (as in mmiaModifyVolumes)
+    if (f & 8) return gfMMIAVolumeEffects;
+    if (f & 0x10) return gfMMIAVolumeMusic;
+    if (f & 0x20) return gfMMIAVolumeSpeech;
+    return f & 0x40 ? gfMMIAVolumeUI : gfMMIAVolumeEffects;
+}
+// All of them together are so much quieter that a mission is as loud as it was with the PS2's mixture on top (-2.2 dB, measured
+// over Chapter 3: notes/RE.md, "Loudness with the PC's and the Xbox's banks").
+constexpr float kBankLevel = 0.776f;
+
+// The game goes on with the PAL's volume, whatever the data: how long a loop fades after its stop, and so when it may start
+// again, comes from it. Only what is heard is brought to the bank's level.
+float BankScale(uint32_t cue, uint32_t f, float volume) {
+    return volume > 0 ? kBankLevel * CategorySlider(cue, f) / volume : 0;
+}
+}  // namespace
 
 // 0x1627d0
 bool CSoundEngine::mmiaPlay2(CSoundController* ctrl, CSoundSource* src, CBOLTSoundSource* bss, uint32_t cue,
@@ -512,6 +534,8 @@ bool CSoundEngine::mmiaPlay2(CSoundController* ctrl, CSoundSource* src, CBOLTSou
     b->value = recording ? float(recording->value) / 4096 : 0;
     b->playback.reset();
     if (program && index < program->sounds.size()) {
+        // The mixture of mmiaModifyVolumes (EffectsLevel and the record's attenuation) is the PS2's: a PC or Xbox bank brings its own.
+        b->bankScale = BankScale(cue, cueFlags, mod);
         b->playback = std::make_unique<fsw::xact::Playback>();
         b->playback->start(program->sounds[index], std::span(choices).first(used));
     }
@@ -783,6 +807,7 @@ void CSoundEngine::SetCategoryVolume(Category cat, float v) {
         if (!hit) continue;
         vol = std::clamp(vol, 0.0f, 1.0f);
         b->volume = vol;
+        if (b->playback) b->bankScale = BankScale(b->crc, f, vol);
         if (b->source) b->source->volume = vol;
         for (int k = 0; k < b->count; ++k)
             if (b->handle[k] >= 0) b->UpdateTrackVolume(k);
@@ -986,6 +1011,8 @@ bool CBOLTSoundSource::mmiaUpdateBOLTSoundSource(float dt) {
         std::array<float,2> gains{volume,volume};
         if (is3D && controller && controller->position)
             gains = StereoGains(*controller->position,engine->m_listener);
+        // The PS2's mixture left room for the nearer side to be louder; a bank's sound is at its full volume already.
+        for (float& gain : gains) gain = std::min(gain,volume) * bankScale;
         for (auto& layer : playback->tracks)
             layer.update(unsigned(std::lround(dt*1000)),gains);
     }

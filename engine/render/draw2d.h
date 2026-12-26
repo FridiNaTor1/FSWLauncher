@@ -54,8 +54,9 @@ struct Material2D {
 
 // Triangles in 2D (640 x 480) space (frame pixels with Space2D::Frame) with ZeroColor colours, as
 // PS2VertexRecord::Render with g_OrthoFlag. Projected quads can supply one reciprocal depth per vertex.
+// `height`: each vertex's place before the plane, for a list that spatial::mount puts into a headset's level.
 void DrawTriangles2D(DisplayList& list, const Material2D& m, const Font::Vertex* v, size_t n,
-                     const float* reciprocalDepth = nullptr);
+                     const float* reciprocalDepth = nullptr, const float* height = nullptr);
 // Lines (vertex pairs) in the same space: PS2VertexRecord's line lists (GetLineZDisableMaterial)
 void DrawLines2D(DisplayList& list, const Material2D& m, const Font::Vertex* v, size_t n);
 // A textured rectangle (two triangles, Font::Draw's vertex order).

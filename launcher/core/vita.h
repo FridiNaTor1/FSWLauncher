@@ -1,18 +1,28 @@
 #pragma once
 #include "install.h"
+#include "vita_scene.h"
 #include "platform/vita_pack.h"
 #include <string>
 #include <vector>
-namespace fsw::render { struct TextureImage; }
 namespace fsw { struct VideoEntry; }
-namespace fsw::pc { class Pak; }
+namespace fsw::effects { struct ParticleLibrary; }
 #include <span>
 
 namespace fsw::vita {
-install::Result vpk(const std::filesystem::path& output, const std::filesystem::path& local, const std::string& url,
-                    std::string expected, const install::ProgressFn& report = {});
+// The two games are applications of their own, each with its package and its data folder (ux0:data/<folder>).
+struct Application {
+    const char *id, *package, *folder;  // title id, the package's name in the output folder, data/<folder>
+};
+inline constexpr Application kFsw{"FSWPORT01", "FSW.vpk", "FSW"}, kTh{"FSWPORT02", "FSWTH.vpk", "FSWTH"};
+// A game's package into the output folder, downloaded or from a local file; another game's is refused.
+install::Result vpk(const Application& game, const std::filesystem::path& output, const std::filesystem::path& local,
+                    const std::string& url, std::string expected, const install::ProgressFn& report = {});
+// An install of either game: <output>/data/FSW or, by prepareTh, <output>/data/FSWTH
 install::Result prepare(const std::filesystem::path& source, const std::filesystem::path& output,
                         const install::ProgressFn& report = {});
+// Ten Hammers (vita_th.cpp): <output>/data/FSWTH
+install::Result prepareTh(const std::filesystem::path& source, const std::filesystem::path& output,
+                          const install::ProgressFn& report = {});
 
 // The owner's edits and mods (notes/ASSETS.md section 3): `install`'s asset overrides (assets/overrides.fswi and its
 // override-*.fswp) re-written into `root`/assets with stored chunks only (the Vita runtime has no zlib). True with
@@ -26,12 +36,10 @@ bool overrides(const std::filesystem::path& install, const std::filesystem::path
 // the desktop does, by the language's language.ini). Plain installs get release descriptors and the project's Russian package.
 bool languages(const std::filesystem::path& install, const std::filesystem::path& root, std::string* error = nullptr,
                std::vector<std::string>* movies = nullptr);
-// Project the baked RGB of a PC lightmap onto its level's sun colour.
-bool sunMask(render::TextureImage& image, const float* sun);
 bool writeHandheldScene(const pc::Pak& pak, std::ostream& geometry, std::ostream& textures,
                         const std::function<bool()>& progress = {});
 bool writeTexture(std::ostream& output, unsigned index, const render::TextureImage& image);
-// A PC / Xbox level pak on the Vita (vita_pc.cpp): which textures its cache vita/pc/<pak stem>.gxm holds and how,
+// A PC / Xbox level pak on the Vita (vita_pc.cpp): which textures its stream vita/pc/<pak stem>.fswl holds and how,
 // within `budget` bytes of texture memory per pak (planPcTextures drops top levels of the largest block textures
 // only when the pak is over it).
 struct PcTexturePlan {
@@ -39,7 +47,7 @@ struct PcTexturePlan {
     struct Entry {
         Kind kind = None;
         uint32_t packed = 0, dropped = 0;
-        bool topOnly = false;
+        bool topOnly = false, particleMip = false;
         uint64_t bytes = 0;
     };
     std::vector<Entry> entries;  // by texture index
@@ -49,14 +57,18 @@ struct PcTexturePlan {
 // The texture budget of one level pak (notes/VITA.md "PC and Xbox levels").
 inline constexpr uint64_t kPcTextureBudget = 48ull << 20;
 PcTexturePlan planPcTextures(const pc::Pak& pak, uint64_t budget = kPcTextureBudget);
+// After selecting the scene's materials, mark the authored mip
+// for short-lived bursts. The full chain remains on the card.
+void planParticleMips(const pc::Pak& pak, const effects::ParticleLibrary& lib, PcTexturePlan& plan);
 bool writePcTextures(const pc::Pak& pak, const PcTexturePlan& plan, std::ostream& out,
                      const std::function<bool()>& progress = {});
+// True only for a complete duplicate effect graph unreachable
+// from the first descriptor of any name in the PC level.
+bool hasRepeatedParticleGraph(const pc::Pak& pak);
 // The pak without the texels the cache holds (texture records of cached textures get offset ~0, vertex buffers and
-// volumes move down); empty when something else in the texture block lies in those texels.
+// volumes move down). Expose just the first of two identical particle graphs.
+// Empty when something else in the texture block lies in those texels.
 std::vector<uint8_t> stripPcPak(std::span<const uint8_t> file, const pc::Pak& pak, const PcTexturePlan& plan);
-// Every level pak's GXM cache in the prepared folder `root` (vita/textures for disc paks, vita/pc + the stripped pak
-// for PC / Xbox ones).
-bool textures(const std::filesystem::path& root, const std::function<bool(std::string)>& progress);
 bool panels(const std::filesystem::path& root, const std::filesystem::path& archive,
             const std::function<bool()>& progress);
 bool movie(const std::filesystem::path& path, bool pss, const std::function<bool()>& progress);

@@ -1,17 +1,12 @@
 #include "platform/debug_overlay.h"
 
 #include "imgui.h"
-#include "embedded_AtkinsonHyperlegible_Regular.h"
-#include "embedded_BlackOpsOne_Regular.h"
 #include "platform/vk_display.h"
 
 namespace fsw::overlay {
 namespace {
 bool sVisible = false;
-bool sPage = false;  // a game page (the options page) uses the layer
 bool sInited = false;
-ImFont* sMenuFont = nullptr;
-ImFont* sMenuTitleFont = nullptr;
 
 ImGuiKey keyOf(SDL_Keycode k) {
     switch (k) {
@@ -42,12 +37,6 @@ void init() {
     ImFontConfig cfg;
     cfg.SizePixels = 15.0f;
     io.Fonts->AddFontDefault(&cfg);
-    ImFontConfig menuCfg;
-    menuCfg.FontDataOwnedByAtlas = false;
-    sMenuFont = io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char*>(fsw_AtkinsonHyperlegible_Regular),
-                                              sizeof fsw_AtkinsonHyperlegible_Regular, 27.0f, &menuCfg);
-    sMenuTitleFont = io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char*>(fsw_BlackOpsOne_Regular),
-                                                   sizeof fsw_BlackOpsOne_Regular, 52.0f, &menuCfg);
     unsigned char* pixels = nullptr;
     int w = 0, h = 0;
     io.Fonts->GetTexDataAsRGBA32(&pixels, &w, &h);
@@ -57,17 +46,13 @@ void init() {
     sInited = true;
 }
 
-ImFont* menuFont() { return sMenuFont ? sMenuFont : ImGui::GetFont(); }
-ImFont* menuTitleFont() { return sMenuTitleFont ? sMenuTitleFont : menuFont(); }
-
 void shutdown() {
     if (sInited) ImGui::DestroyContext();
     sInited = false;
-    sMenuFont = sMenuTitleFont = nullptr;
 }
 
 void handleEvent(const SDL_Event& e, float scale) {
-    if (!sInited || !(sVisible || sPage)) return;  // (ImGui queues events until the next frame)
+    if (!sInited || !sVisible) return;  // (ImGui queues events until the next frame)
     ImGuiIO& io = ImGui::GetIO();
     switch (e.type) {
     case SDL_MOUSEMOTION: io.AddMousePosEvent(float(e.motion.x) * scale, float(e.motion.y) * scale); break;
@@ -88,11 +73,9 @@ void handleEvent(const SDL_Event& e, float scale) {
 
 bool visible() { return sVisible; }
 void setVisible(bool on) { sVisible = on; }
-bool pageActive() { return sPage; }
-void setPageActive(bool on) { sPage = on; }
 
 ImDrawData* build(float dt, int targetW, int targetH, void (*content)(void*), void* user) {
-    if (!sInited || !(sVisible || sPage)) return nullptr;
+    if (!sInited || !sVisible) return nullptr;
     ImGuiIO& io = ImGui::GetIO();
     io.DisplaySize = ImVec2(float(targetW), float(targetH));
     io.DisplayFramebufferScale = ImVec2(1, 1);

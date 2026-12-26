@@ -1,5 +1,8 @@
 #include "vita.h"
+#include "vita_stage.h"
+#include "data/finger_patch.h"
 #include "vita_encoder.h"
+#include "prepare_gxm.h"
 #include "assets/languages.h"
 #include "platform/sha256.h"
 #include "platform/fs_util.h"
@@ -8,6 +11,7 @@
 #include <fstream>
 #include <map>
 #include "platform/vita_pack.h"
+#include "platform/vita_formats.h"
 #include "assets.h"
 #include "languages.h"
 #include "epilogue3.h"
@@ -149,40 +153,40 @@ bool languages(const fs::path& install, const fs::path& root, std::string* error
     return assets::Write(root / assets::kFolder, assets::kIndexName, "", sources, options, nullptr, error);
 }
 
+// The game's file of signed-in accounts (fsw/network/account_store.h), beside its fsw.ini.
+static constexpr char accountsFile[] = "warriorspy-accounts.txt";
+
 // Only rotate a recognised older export. Keep the entire original until
 // after conversion, including files outside the launcher's inventory.
 static bool olderPack(const fs::path& dir) {
     if (fs::is_symlink(dir) || fs::is_symlink(dir / inventory)) return false;
     std::ifstream input(dir / inventory, std::ios::binary);
     std::string header;
-    if (!std::getline(input, header) || !header.starts_with("FSW-VITA-") ||
-        header.size() != sizeof(version) + 64 || header[9] < '1' || header[9] >= version[9] ||
-        header[10] != '-' || header[sizeof(version) - 1] != ' ') return false;
-    const std::string_view patch(header.data() + 11, sizeof(version) - 12);
-    if (patch.find_first_not_of("0123456789abcdef") != std::string_view::npos) return false;
+    constexpr std::string_view prefix = "FSW-VITA-";
+    constexpr auto current = std::string_view(version).substr(prefix.size());
+    constexpr auto revision = current.substr(0, current.find('-'));
+    if (!std::getline(input, header) || !header.starts_with(prefix)) return false;
+    const auto rest = std::string_view(header).substr(prefix.size());
+    const auto number = rest.substr(0, rest.find('-'));
+    if (number.empty() || number.front() == '0' || number.find_first_not_of("0123456789") != number.npos ||
+        number.size() > revision.size() || (number.size() == revision.size() && number >= revision) ||
+        rest.size() != number.size() + 1 + 64 + 1 + 64) return false;
+    const auto patch = rest.substr(number.size() + 1, 64);
+    if (patch.find_first_not_of("0123456789abcdef") != patch.npos || rest[rest.size() - 65] != ' ') return false;
     bool install = false;
-    return verifyRecords(input, header.substr(sizeof(version)), [&](const std::string& path, const std::string&) {
+    return verifyRecords(input, header.substr(header.size() - 64), [&](const std::string& path, const std::string&) {
         if (path == "fsw_install.ini") install = true;
         return true;
     }) && install;
 }
 
 Result prepare(const fs::path& source, const fs::path& output, const ProgressFn& report) try {
+    if (holdsTh(source)) return prepareTh(source, output, report);
     const auto& manifest = installedManifest(source);
     if (quickCheckAll(source).kind != VerifyReport::Kind::Ok)
         return {Status::BadData, "Verify or repair the selected installation first."};
-    if (output.empty() || !fs::is_directory(output))
-        return {Status::IoError, "Choose an existing output folder."};
-    auto root = output / "data";
-    const auto dest = root / "FSW", backup = root / "FSW.previous";
-    if (fs::is_symlink(root) || fs::is_symlink(dest))
-        return {Status::Busy, "Choose an output folder without links to another installation."};
-    const bool upgrade = fs::exists(dest);
-    if (upgrade && (!olderPack(dest) || fs::equivalent(source, dest)))
-        return {Status::Busy, "Choose another folder or move the existing data/FSW first."};
-    if (upgrade && (fs::exists(backup) || fs::is_symlink(backup)))
-        return {Status::Busy, "Move the previous backup data/FSW.previous before preparing again."};
-    fs::create_directories(root);
+    Stage folder;
+    if (auto r = folder.open(output, "FSW", source, olderPack); r.status != Status::Ok) return r;
     // An upgraded install (upgrade.h): the PS2 levels it was upgraded with (<install>/PS2, epilogue3.h) go along.
     const auto imported = epilogue3Files(source);
     uint64_t importBytes = 0;
@@ -190,9 +194,10 @@ Result prepare(const fs::path& source, const fs::path& output, const ProgressFn&
     Progress p{Progress::Phase::Copying, 0, totalBytes(manifest) + importBytes, 0, manifest.files.size() + imported.size(), {}};
     // Raw data, texture cache and converted movie tracks. Check actual
     // writes as well, as encoded size depends on the source material.
-    const auto videoArchive = std::any_of(manifest.files.begin(), manifest.files.end(), [](const auto& file) {
-        return std::string_view(file.path) == "BOLT/MMIVIDUS.BLT";
-    }) ? "BOLT/MMIVIDUS.BLT" : "BOLT/MMIVIDEF.BLT";
+    // BOLT/MMIVIDEF.BLT, or the region's own name (US, JP, KR); a release without one has separate movies.
+    std::string videoArchive = "BOLT/MMIVIDEF.BLT";
+    for (const auto& file : manifest.files)
+        if (std::string_view(file.path).starts_with("BOLT/MMIVID")) videoArchive = file.path;
     uint64_t reserve = 64ull << 20;
     for (const auto& file : manifest.files) {
         std::string_view path = file.path;
@@ -201,15 +206,10 @@ Result prepare(const fs::path& source, const fs::path& output, const ProgressFn&
         if (isMovie(path)) reserve += file.size * 2;
         if (path == "FSW.BLT" || path.ends_with(".PAK") || path.ends_with(".pak")) reserve += file.size;
     }
-    if (fs::space(root).available < p.bytesTotal + reserve)
-        return {Status::NoSpace, "Insufficient space. Allow " + std::to_string((p.bytesTotal + reserve + 1048575) >> 20) + " MiB for data and conversion."};
-    const auto stage = root / "FSW.partial";
-    if (!fs::create_directory(stage))
-        return {Status::Busy, "A preparation folder already exists. Check data/FSW.partial."};
-    struct Cleanup {
-        fs::path dir;
-        ~Cleanup() { std::error_code ec; if (!dir.empty()) fs::remove_all(dir, ec); }
-    } cleanup{stage};
+    if (auto r = folder.reserve(p.bytesTotal + reserve); r.status != Status::Ok) return r;
+    if (auto r = folder.create(); r.status != Status::Ok) return r;
+    const auto& stage = folder.dir;
+    auto& hashes = folder.hashes;
 #ifndef FSW_VITA_MOVIES
     // Keep the GUI and the rest of the launcher available on decoder-only builds.
     if (!report || report(p))
@@ -221,8 +221,6 @@ Result prepare(const fs::path& source, const fs::path& output, const ProgressFn&
         return {Status::IoError, "Vita movie encoder missing. Restore the bundled ffmpeg next to the launcher."};
     }
 #endif
-    std::vector<char> buffer(1 << 20);
-    std::map<std::string, std::string> hashes;
     // A packed install (notes/ASSETS.md) gives its files back from the packages; the Vita keeps plain files.
     std::shared_ptr<assets::Library> library;
     if (packed(source)) {
@@ -241,7 +239,6 @@ Result prepare(const fs::path& source, const fs::path& output, const ProgressFn&
             ++p.fileIndex;
             continue;
         }
-        fs::create_directories((stage / file.path).parent_path());
         std::unique_ptr<assets::File> logical;
         std::string expected = file.sha256;
         uint64_t size = file.size;
@@ -256,47 +253,32 @@ Result prepare(const fs::path& source, const fs::path& output, const ProgressFn&
         }
         std::ifstream in;
         if (!logical) in.open(source / file.path, std::ios::binary);
-        std::ofstream out(stage / file.path, std::ios::binary);
-        Sha256 hash;
-        for (uint64_t at = 0; at < size;) {
-            if (report && !report(p)) return {Status::Cancelled, "Preparation cancelled."};
-            auto n = std::min<uint64_t>(size - at, buffer.size());
-            if (!(logical ? logical->read(at, buffer.data(), n) : bool(in.read(buffer.data(), n))) || !out.write(buffer.data(), n))
-                return {Status::IoError, "Cannot copy " + p.file};
-            hash.update(buffer.data(), n);
-            at += n;
-            p.bytesDone += std::min(n, file.size - std::min(file.size, at - n));
-        }
-        out.close();
-        if (!out) return {Status::IoError, "Cannot finish " + p.file};
-        if (hash.hex() != expected) return {Status::BadData, "Repair the source file " + p.file};
-        hashes[file.path] = expected;
+        uint64_t left = file.size;  // (a derived file may have another size)
+        auto r = folder.copy(file.path, size, expected, [&](uint64_t at, char* to, size_t n) {
+            return logical ? logical->read(at, to, n) : bool(in.read(to, std::streamsize(n)));
+        }, [&](uint64_t n) {
+            const auto counted = std::min(n, left);
+            left -= counted, p.bytesDone += counted;
+            return n || !report || report(p);
+        });
+        if (r.status != Status::Ok) return r;
         ++p.fileIndex;
     }
     // the PS2 import's files, checked against its marker (derived files: their own SHA-256 there), then the marker
     for (const auto& f : imported) {
         p.file = f.path;
-        fs::create_directories((stage / f.path).parent_path());
         std::unique_ptr<assets::File> logical;
         if (auto index = library ? library->find(f.path) : std::nullopt) logical = library->open(*index);
         std::ifstream in;
         if (!logical) in.open(source / f.path, std::ios::binary);
         if (!logical && !in) return {Status::BadData, "Repair the source file " + p.file};
-        std::ofstream out(stage / f.path, std::ios::binary);
-        Sha256 hash;
-        for (uint64_t at = 0; at < f.size;) {
-            if (report && !report(p)) return {Status::Cancelled, "Preparation cancelled."};
-            const auto n = std::min<uint64_t>(f.size - at, buffer.size());
-            if (!(logical ? logical->read(at, buffer.data(), n) : bool(in.read(buffer.data(), n))) || !out.write(buffer.data(), n))
-                return {Status::IoError, "Cannot copy " + p.file};
-            hash.update(buffer.data(), n);
-            at += n;
+        auto r = folder.copy(f.path, f.size, f.sha256, [&](uint64_t at, char* to, size_t n) {
+            return logical ? logical->read(at, to, n) : bool(in.read(to, std::streamsize(n)));
+        }, [&](uint64_t n) {
             p.bytesDone += n;
-        }
-        out.close();
-        if (!out) return {Status::IoError, "Cannot finish " + p.file};
-        if (hash.hex() != f.sha256) return {Status::BadData, "Repair the source file " + p.file};
-        hashes[f.path] = f.sha256;
+            return n || !report || report(p);
+        });
+        if (r.status != Status::Ok) return r;
         ++p.fileIndex;
     }
     if (!imported.empty())
@@ -329,6 +311,8 @@ Result prepare(const fs::path& source, const fs::path& output, const ProgressFn&
         return bool(file);
     };
     if (!writePatch("soldier.fsm", MotionPatch())) return failed();
+    const auto glove=finger::package();
+    if (!writePatch("fingers.fsh",{reinterpret_cast<const char*>(glove.data()),glove.size()})) return failed();
     static constexpr const char* levels[] = {
 #include "vita_levels.inc"
     };
@@ -340,19 +324,14 @@ Result prepare(const fs::path& source, const fs::path& output, const ProgressFn&
         if (cancelled) return failed();
         return {Status::IoError, "Cannot write the languages for the Vita: " + error};
     }
-    // the owner's edits and mods: on the Vita too, and in its texture cache (textures() mounts them)
+    // the owner's edits and mods: on the Vita too, and in its level streams (stageGxm mounts them)
     if (std::string error; !progress("assets/overrides.fswi") || !overrides(source, stage, &error, &languageMovies)) {
         if (cancelled) return failed();
         return {Status::IoError, "Cannot write the mods for the Vita: " + error};
     }
-    if (!textures(stage, progress)) return failed();
-    // textures() rewrote the PC / Xbox level paks without the texels their vita/pc cache holds: hashed again below
-    for (auto it = hashes.begin(); it != hashes.end();) {
-        const fs::path path(it->first);
-        const bool rewritten = it->first.starts_with("Chapters/") &&
-                               fs::is_regular_file(stage / "vita/pc" / path.filename().replace_extension(".gxm"));
-        it = rewritten ? hashes.erase(it) : std::next(it);
-    }
+    // One checked graphics stream per level and look. The PC / Xbox level
+    // paks lose the texels their streams hold and are hashed again below.
+    if (!stageGxm(stage, hashes, progress)) return failed();
     p.bytesDone = sourceSize + sourceSize * ++p.fileIndex / p.fileCount;
 #ifdef FSW_VITA_MOVIES
     if (hasPanels) {
@@ -405,39 +384,7 @@ Result prepare(const fs::path& source, const fs::path& output, const ProgressFn&
         fs::remove(path);  // the language descriptor resolves to the three prepared tracks
     }
 #endif
-    for (auto& entry : fs::recursive_directory_iterator(stage)) {
-        if (!entry.is_regular_file()) continue;
-        auto name = entry.path().lexically_relative(stage).generic_string();
-        if (hashes.contains(name)) continue;
-        auto digest = hashFile(entry.path(), [&](uint64_t) { return progress(name); });
-        if (digest.empty()) return failed();
-        hashes.emplace(name, digest);
-    }
-    std::string rows;
-    for (const auto& [path, digest] : hashes) rows += digest + " " + path + "\n";
-    std::ofstream index(stage / inventory, std::ios::binary);
-    index << vita::manifest(rows);
-    index.close();
-    if (!index) return {Status::IoError, "Cannot write the Vita manifest."};
-    if (report && !report(p)) return {Status::Cancelled, "Preparation cancelled."};
-    if (upgrade) {
-        // A mounted card can also hold profiles and settings. Leave the
-        // backup intact and carry them into the replacement off to the side.
-        for (const char* item : {"fsw.ini", "fsw.ini.fsw-prev", "saves"}) {
-            if (fs::exists(dest / item))
-                fs::copy(dest / item, stage / item, fs::copy_options::recursive | fs::copy_options::skip_symlinks);
-        }
-        fs::rename(dest, backup);
-    }
-    std::error_code ec;
-    fs::rename(stage, dest, ec);
-    if (ec) {
-        if (upgrade) fs::rename(backup, dest);
-        return {Status::IoError, "Cannot publish the prepared folder: " + ec.message()};
-    }
-    cleanup.dir.clear();
-    if (upgrade) return {Status::Ok, "Prepared data/FSW. The previous folder is in data/FSW.previous."};
-    return {Status::Ok, "Prepared data/FSW. Copy the data folder to ux0:."};
+    return folder.publish(version, progress, {"fsw.ini", "fsw.ini.fsw-prev", "saves", accountsFile}, accountsFile);
 } catch (const std::exception& e) {
     return {Status::IoError, e.what()};
 }

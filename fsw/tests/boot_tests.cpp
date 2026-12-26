@@ -473,7 +473,7 @@ static void testReadControllers() {
     CHECK(!buttons[Input::kButtonBase + Input::kFace9]);  // released by the swap
 
     // sticks: (v * 31) * 0x380, L1 / R1 as 0x7fff axes
-    pad.buttons = kL1 | kStart;
+    pad.buttons = kL1 | kStart | kR3;
     pad.rx = 0x00;
     attachPad(0, pad);
     vblank();
@@ -484,7 +484,7 @@ static void testReadControllers() {
     CHECK(axes[5] == 0x7fff);
     CHECK(axes[6] == 0);
 
-    CHECK(buttons[Input::kButtonBase + Input::kStart]);
+    CHECK(buttons[Input::kButtonBase + Input::kStart] && buttons[Input::kButtonBase + Input::kR3]);
     // Detaching also clears cached stick and button values in the next query.
     MMI::sPs2pads[0].ready = false;
     vblank();

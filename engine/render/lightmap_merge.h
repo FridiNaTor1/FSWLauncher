@@ -28,7 +28,7 @@ inline int LightmapPassesWhy(const Draw* d, size_t available, const Uniform* uni
         if (x.kind != DrawKind::Mesh) return 2;
         const auto& r = x.mesh, &r0 = d[0].mesh;
         if (r.geometry != r0.geometry || r.colours != r0.colours || r.firstIndex != r0.firstIndex ||
-            r.indexCount != r0.indexCount || r.objects != r0.objects || !r.objects)
+            r.indexCount != r0.indexCount || r.objects != r0.objects || r.parts != r0.parts || !r.objects)
             return 3;
         if (r.uniform + uint64_t(r.objects) > uniformCount) return 4;
         for (uint32_t j = 0; j < r.objects; ++j) {

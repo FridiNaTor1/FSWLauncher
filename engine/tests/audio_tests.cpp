@@ -1,5 +1,5 @@
 // Tests for the sound path: the native mixer (engine/audio/mixer: resampling, envelope, volumes, ends, the status
-// checks, streams, the PCM input), compared sample for sample with the SPU2 reference model (tools/spu2-ref)
+// checks, streams, the PCM input), compared sample for sample with the SPU2 reference model (tests/reference/spu2.h)
 // programmed the way the original driver programs it; the PS2 sound importer (engine/import/ps2/sound: ADPCM
 // channels with their loop / end flags, streams with the MIB end); the MMI voice layer (allocation, priorities,
 // stealing, playing an effect end to end); the WAV writer. Synthetic data only.
@@ -7,6 +7,7 @@
 #include "platform/vita_audio.h"
 #include <thread>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -290,6 +291,17 @@ void testAudioQueue() {
         worker.join();
         CHECK(produced >= n && produced <= n + 2);
     }
+    // The port starts with the whole reserve ready, and the mixer never gets further ahead than that.
+    AudioQueue queue;
+    std::atomic<int> produced{0};
+    std::thread worker([&] { queue.produce([&](int16_t*, unsigned) { ++produced; }); });
+    CHECK(queue.ready());
+    queue.next();
+    CHECK(produced >= 2 && produced <= 3);
+    queue.next();
+    CHECK(produced >= 2 && produced <= 4);
+    queue.close();
+    worker.join();
 }
 
 void testMixerStreams() {
@@ -414,6 +426,202 @@ void testMixerStreams() {
         }
         mix.Report(st, ready);
         CHECK(st[0] == 1 && Rms(out) > 100 && raw->rewinds > 10);
+    }
+}
+
+// A sound that arrives when the test lets it.
+struct TestLoader : fsw::audio::SoundLoader {
+    std::shared_ptr<const fsw::audio::SoundData> sound;
+    std::atomic<bool> go{false};
+    std::atomic<std::thread::id> thread{};
+    explicit TestLoader(std::shared_ptr<const fsw::audio::SoundData> s, bool now = false) : sound(std::move(s)), go(now) {}
+    std::shared_ptr<const fsw::audio::SoundData> Load() override {
+        thread = std::this_thread::get_id();
+        while (!go) std::this_thread::yield();
+        return sound;
+    }
+};
+// Until the reader thread has settled a voice (every step is one tick's Feed).
+void Arrive(Mixer& mix, int voice) {
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (mix.VoiceStatus(voice) == Mixer::Starting && std::chrono::steady_clock::now() < end) {
+        mix.Feed();
+        std::this_thread::yield();
+    }
+}
+
+// With a reader thread: the same samples and status checks as without; the caller never waits for a sound; a status
+// check from before a queued start is not taken for the new sound's.
+void testMixerReader() {
+    uint8_t st[Mixer::kVoices], ready[Mixer::kVoices], st2[Mixer::kVoices], ready2[Mixer::kVoices];
+    bool known[Mixer::kVoices];
+    {
+        Mixer direct, queued;
+        queued.StartReader();
+        CHECK(queued.HasReader() && !direct.HasReader());
+        const std::shared_ptr<const fsw::audio::SoundData> sounds[] = {
+            Sound(Wave(40, Square, 5, 3), 48000), Sound(Wave(200, Ramp, 6, 3), 22050), Sound(Wave(9, Dc, 3, 1), 12000)};
+        std::vector<int16_t> a(512 * 2), b(a.size());
+        uint32_t seed = 7, seenA = 0, seenB = 0;
+        auto draw = [&](uint32_t n) { return (seed = seed * 1664525u + 1013904223u) / 65536 % n; };
+        bool same = true, checks = true;
+        for (int step = 0; step < 400; ++step) {
+            for (uint32_t n = draw(6); n; --n) {
+                const int voice = int(draw(8)), kind = int(draw(6));
+                const auto params = Vp(int16_t(draw(0x4000)), int16_t(draw(0x4000)), uint16_t(0x400 + draw(0x3000)));
+                const bool loop = draw(3) == 0;
+                const auto& sound = sounds[draw(3)];
+                for (Mixer* mix : {&direct, &queued}) {
+                    if (kind < 3) mix->PlaySound(voice, sound, 0, params, loop);
+                    else if (kind == 3) mix->SetVolume(voice, params.volL, params.volR);
+                    else if (kind == 4) mix->SetPitch(voice, params.pitch);
+                    else mix->Stop(voice);
+                }
+            }
+            direct.Feed();
+            queued.Feed();
+            direct.Render(a.data(), 512);
+            queued.Render(b.data(), 512);
+            same &= a == b;
+            const bool newA = direct.NewReport(seenA, st, ready, known), newB = queued.NewReport(seenB, st2, ready2, known);
+            checks &= newA == newB && (!newA || !std::memcmp(st, st2, sizeof st));
+        }
+        CHECK(same && checks && Rms(a) > 0);
+    }
+    {
+        // both channels of a stereo sound start together when it arrives, from their first sample
+        auto stereo = std::make_shared<fsw::audio::SoundData>(*Sound(Wave(300, Square, 5, 3), 48000));
+        stereo->channels.push_back(Sound(Wave(300, Ramp, 6, 3), 48000)->channels[0]);
+        auto loader = std::make_shared<TestLoader>(stereo);
+        Mixer direct, queued;
+        queued.StartReader();
+        std::vector<int16_t> a(800 * 2), b(a.size());
+        for (int ch : {0, 1}) queued.PlaySound(5 + ch, loader, ch, Vp(0x3fff, 0x1000, 0x1000), false);
+        queued.SetVolume(6, 0.25f, 0.5f);
+        queued.Feed();
+        queued.Render(b.data(), 800);
+        uint32_t seen = 0;
+        CHECK(Rms(b) == 0 && queued.NewReport(seen, st, ready, known) && known[5] && st[5] == 2 && st[6] == 2);
+        loader->go = true;
+        Arrive(queued, 5);
+        CHECK(queued.VoiceStatus(5) == Mixer::Keyed && queued.VoiceStatus(6) == Mixer::Keyed);
+        CHECK(loader->thread.load() != std::this_thread::get_id());
+        for (int ch : {0, 1}) direct.PlaySound(5 + ch, stereo, ch, Vp(0x3fff, 0x1000, 0x1000), false);
+        direct.SetVolume(6, 0.25f, 0.5f);
+        for (int i = 0; i < 14; ++i) {
+            direct.Render(a.data(), 800);
+            queued.Render(b.data(), 800);
+            direct.Report(st, ready);
+            queued.Report(st2, ready2);
+            CHECK(a == b && !std::memcmp(st, st2, sizeof st));
+        }
+        CHECK(st[5] == 0 && st[6] == 0);
+    }
+    {
+        // stopped or replaced before it arrives; one that does not read
+        auto late = std::make_shared<TestLoader>(Sound(Wave(100, Square, 5, 3), 48000));
+        auto missing = std::make_shared<TestLoader>(nullptr);
+        auto other = Sound(Wave(100, Ramp, 5, 3), 48000);
+        Mixer mix;
+        mix.StartReader();
+        std::vector<int16_t> out(800 * 2);
+        for (int voice : {1, 2}) mix.PlaySound(voice, late, 0, Vp(0x3fff, 0x3fff, 0x1000), true);
+        mix.PlaySound(3, missing, 0, Vp(0x3fff, 0x3fff, 0x1000), true);
+        mix.Feed();
+        mix.Stop(1);
+        mix.PlaySound(2, other, 0, Vp(0x3fff, 0x3fff, 0x1000), true);
+        CHECK(mix.VoiceStatus(1) == Mixer::Free && mix.VoiceStatus(2) == Mixer::Keyed && mix.VoiceStatus(3) == Mixer::Starting);
+        late->go = missing->go = true;
+        Arrive(mix, 3);
+        CHECK(mix.VoiceStatus(3) == Mixer::Free && mix.VoiceStatus(1) == Mixer::Free);
+        Mixer alone;
+        std::vector<int16_t> expected(out.size());
+        alone.PlaySound(2, other, 0, Vp(0x3fff, 0x3fff, 0x1000), true);
+        alone.Render(expected.data(), 800);
+        mix.Render(out.data(), 800);
+        CHECK(out == expected && Rms(out) > 100);
+    }
+    {
+        // a check from before the queued start
+        Mixer mix;
+        mix.StartReader();
+        std::vector<int16_t> out(800 * 2);
+        mix.Render(out.data(), 800);
+        mix.PlaySound(4, Sound(Wave(100, Square, 5, 3), 48000), 0, Vp(0x3fff, 0x3fff, 0x1000), true);
+        uint32_t seen = 0;
+        CHECK(mix.NewReport(seen, st, ready, known) && !known[4] && known[5] && !mix.NewReport(seen, st, ready, known));
+        mix.Render(out.data(), 800);
+        CHECK(mix.NewReport(seen, st, ready, known) && known[4] && st[4] == 1);
+    }
+    {
+        // streams: read on the other thread, the samples of a mixer that reads them itself
+        const Mixer::StreamBuffering buf{fsw::import::ps2::AdpcmFrames(0x8000 + 0x2000),
+                                         fsw::import::ps2::AdpcmFrames(0x2000), true};
+        Mixer direct, queued;
+        queued.StartReader();
+        std::vector<int16_t> a(800 * 2), b(a.size());
+        for (Mixer* mix : {&direct, &queued})
+            mix->PlayStream(0, 1, std::make_unique<TestSource>(2, 60000), Vp(0x3fff, 0, 0x1000), Vp(0, 0x3fff, 0x1000), false,
+                            true, buf);
+        // (a sound asked for behind the streams: once it is there, they have been fed)
+        const auto fence = [&] {
+            queued.PlaySound(40, std::make_shared<TestLoader>(nullptr, true), 0, {}, false);
+            Arrive(queued, 40);
+        };
+        bool same = true;
+        int loud = 0;
+        for (int i = 0; i < 90; ++i) {
+            direct.Feed();
+            fence();
+            if (i == 2)
+                for (Mixer* mix : {&direct, &queued}) mix->ReleaseStreamStart(0);
+            direct.Render(a.data(), 800);
+            queued.Render(b.data(), 800);
+            direct.Report(st, ready);
+            queued.Report(st2, ready2);
+            same &= a == b && st[0] == st2[0] && ready[0] == ready2[0];
+            loud += Rms(b) > 100;
+        }
+        CHECK(same && loud >= 74 && loud <= 76 && st[0] == 0);
+        queued.PlayStream(0, 1, std::make_unique<TestSource>(2, 60000), {}, {}, true, false, buf);
+        fence();
+        queued.StopStream(1);
+        CHECK(queued.VoiceStatus(0) == Mixer::Free && queued.VoiceStatus(1) == Mixer::Free);
+        // (and one is still being read when the mixer goes)
+        queued.PlaySound(7, std::make_shared<TestLoader>(Sound(Wave(10, Dc, 4, 1), 48000), true), 0, {}, false);
+        queued.Feed();
+    }
+    // a voice lets go of a sound that has ended or was stopped, and of no other
+    for (const bool reader : {false, true}) {
+        Mixer mix;
+        if (reader) mix.StartReader();
+        std::vector<int16_t> out(800 * 2);
+        const auto once = Sound(Wave(100, Square, 5, 3), 48000), looping = Sound(Wave(100, Ramp, 5, 3), 48000);
+        const auto released = [&](const auto& sound) {
+            const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+            for (int i = 0; i < 8; ++i) mix.Render(out.data(), 800);
+            while (sound.use_count() > 1 && std::chrono::steady_clock::now() < end) {
+                mix.Feed();
+                std::this_thread::yield();
+            }
+            return sound.use_count() == 1;
+        };
+        mix.PlaySound(1, once, 0, Vp(0x3fff, 0x3fff, 0x1000), false);
+        mix.PlaySound(2, looping, 0, Vp(0x3fff, 0x3fff, 0x1000), true);
+        mix.Render(out.data(), 800);
+        mix.Feed();
+        CHECK(Rms(out) > 0 && once.use_count() == 2 && looping.use_count() == 2);
+        CHECK(released(once) && looping.use_count() == 2 && mix.VoiceSounding(2));
+        mix.Stop(2);
+        CHECK(released(looping) && !mix.VoiceSounding(2));
+        // and at once when all is stopped for the next level
+        for (int voice : {3, 4}) mix.PlaySound(voice, looping, 0, Vp(0x3fff, 0x3fff, 0x1000), true);
+        mix.Render(out.data(), 800);
+        mix.Stop(3);
+        mix.DropStopped();
+        CHECK(looping.use_count() == 2 && !mix.VoiceSounding(3) && mix.VoiceSounding(4));
+        mix.Render(out.data(), 800);
+        CHECK(mix.VoiceStatus(3) == Mixer::Free && mix.VoiceStatus(4) == Mixer::Playing && Rms(out) > 0);
     }
 }
 
@@ -645,6 +853,53 @@ void testMmiVoices() {
         d->Render(out.data(), 960);
     }
     CHECK(vblanks == 8);
+    {
+        // IssueStops: a loop ends without another housekeeping, a voice not stopped plays on
+        const int loop = MMI::PlaySampleWithFlagsVolumeRatePriChain(&s, 8, 0, 1.0f, 1.0f, 1, nullptr);
+        const int other = MMI::PlaySampleWithFlagsVolumeRatePriChain(&s, 8, 0, 1.0f, 1.0f, 1, nullptr);
+        MMI::AudioHousekeeping();
+        std::vector<int16_t> block(1600);
+        d->Render(block.data(), 800);
+        const int a = MMI::VoiceAt(MMI::GetHandleVoice(loop)).ch[0], b = MMI::VoiceAt(MMI::GetHandleVoice(other)).ch[0];
+        CHECK(d->VoiceSounding(a) && d->VoiceSounding(b));
+        MMI::StopSample(loop);
+        d->Render(block.data(), 800);
+        CHECK(d->VoiceSounding(a));
+        MMI::IssueStops();
+        d->Render(block.data(), 800);
+        CHECK(!d->VoiceSounding(a) && d->VoiceSounding(b));
+        MMI::StopAllSamples();
+        MMI::DrainStoppedSamples();
+    }
+    {
+        // SetSampleBoost: twice as loud as the volume says, from the start on, and only that one voice; the sum is limited
+        const auto play = [&](float volume, float boost, bool after) {
+            const int voice = MMI::PlaySampleWithFlagsVolumeRatePriChain(&s, 8, 0, volume, volume, 1, nullptr);
+            CHECK(after || MMI::SetSampleBoost(voice, boost));
+            MMI::AudioHousekeeping();
+            std::vector<int16_t> block(1600);
+            d->Render(block.data(), 800);
+            if (after) {
+                CHECK(MMI::SetSampleBoost(voice, boost) && MMI::SetSampleAtten(voice, volume, volume));
+                MMI::AudioHousekeeping();
+                d->Render(block.data(), 800);
+            }
+            d->Render(block.data(), 800);
+            CHECK(MMI::StopSample(voice));
+            CHECK(!MMI::SetSampleBoost(voice, boost));
+            MMI::DrainStoppedSamples();
+            return Rms(block.data(), 1600);
+        };
+        const double quarter = play(.25f, 1, false), full = play(1, 1, false);
+        CHECK(std::abs(play(.25f, 2, false) / quarter - 2) < .01);
+        CHECK(std::abs(play(.25f, 2, true) / quarter - 2) < .01);
+        CHECK(std::abs(play(.25f, 1, false) / quarter - 1) < .001);  // the next sound is not boosted
+        CHECK(play(1, 2, false) > full * 1.05);
+        const int voice = MMI::PlaySample(&s);
+        CHECK(!MMI::SetSampleBoost(voice, 2.1f) && !MMI::SetSampleBoost(voice, .9f) && !MMI::SetSampleBoost(voice, nan));
+        MMI::StopAllSamples();
+        MMI::DrainStoppedSamples();
+    }
     MMI::ShutdownAudio();
     CHECK(MMI::AudioMixer() == nullptr);
 }
@@ -749,6 +1004,7 @@ int main() {
     testMixerStatus();
     testAudioQueue();
     testMixerStreams();
+    testMixerReader();
     testMixerBlocks();
     testMixerPcm();
     testImporter();

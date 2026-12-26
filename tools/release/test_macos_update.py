@@ -39,7 +39,7 @@ def test(root, program):
     env.update(FSW_UPDATE_URL=f'http://127.0.0.1:{server.server_address[1]}/releases/latest',
                FSW_UPDATE_TEST_VERSION='0.0.1', NO_PROXY='127.0.0.1', no_proxy='127.0.0.1')
     try:
-        programs = ('fsw-launcher', 'fsw', 'ffmpeg')
+        programs = ('fsw-launcher', 'fsw', 'fswth', 'ffmpeg')
         if not real:
             synthetic(programs[:-1])
             result = run(command, env)

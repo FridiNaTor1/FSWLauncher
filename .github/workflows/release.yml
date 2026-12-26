@@ -1,22 +1,21 @@
 name: Release
 
-# The release (RELEASING.md): on a version tag v<CMake project version> it builds every package, checks them and
+# The release: on a version tag v<CMake project version> it builds every package, checks them and
 # publishes them as that tag's GitHub release, with CHANGELOG.md's section for the version as the text:
 #   FSWLauncher-Linux-x86_64.AppImage      Ubuntu 22.04 (glibc baseline), tools/release/build_linux.sh
 #   FSWLauncher-Windows-x64-Portable.zip   cross-built with LLVM/MinGW, tools/windows/package.py --release
 #   FSWLauncher-macOS-arm64.zip           Apple Silicon, macos.yml
-#   FSWPORT01.vpk                          the Vita package (vita.yml)
+#   FSWPORT01.vpk, FSWPORT02.vpk           the Vita packages, Full Spectrum Warrior and Ten Hammers (vita.yml)
 #   FSWLauncher-Android.apk                android/build.py, signed with the release key (repository secrets)
-#   warriorspy-server-<version>.tar.gz (+ .sha256, .sig)  the signed WarriorSpy server (server-release.yml)
+#   FSWLauncher-Quest.apk                  the VR version, android/build.py --quest, same key
 #   FSWLauncher-update.json, SHA256SUMS, <file>.sha256    tools/release/release_manifest.py
 # The launcher's update check (launcher/core/update.h) reads FSWLauncher-update.json of the latest release; the
-# desktop packages update themselves, the Vita and Android packages are plain downloads.
+# desktop and Android packages update themselves, the Vita and Quest packages are plain downloads.
 # A push to main publishes too when CMakeLists.txt's version has no tag yet (the release creates the tag on that
 # commit); a push whose version is already released only builds and checks. Run by hand (workflow_dispatch) it builds and checks everything and keeps the packages as workflow artifacts; it
 # publishes nothing.
 #
-# Repository secrets (RELEASING.md "Owner setup"):
-#   WARRIORSPY_SIGNING_KEY        the server archive's Ed25519 key; without it the server job fails
+# Repository secrets:
 #   FSW_ANDROID_KEYSTORE_BASE64, FSW_ANDROID_KEYSTORE_PASSWORD, FSW_ANDROID_KEY_ALIAS, FSW_ANDROID_KEY_PASSWORD
 #                                 the APK's release key; without them a tag release stops at the Android job (an APK
 #                                 signed with a throwaway key could never be updated by the next one), a manual run
@@ -108,6 +107,8 @@ jobs:
           out=$(APPIMAGE_EXTRACT_AND_RUN=1 dist/FSWLauncher-Linux-x86_64.AppImage --version)
           echo "$out"
           case "$out" in "fsw-launcher ${{ needs.version.outputs.version }} (${{ needs.version.outputs.commit }})") ;; *) exit 1 ;; esac
+      - name: Everything in the package belongs there
+        run: python3 tools/release/check_contents.py dist/FSWLauncher-Linux-x86_64.AppImage
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: linux
@@ -166,6 +167,8 @@ jobs:
             command -v ffprobe || sudo apt-get install -y --no-install-recommends ffmpeg
           fi
           python3 tools/release/check_encoder.py dist/FSWLauncher-Windows-x64-Portable.zip build/windows-cross/bin/vita_encoder_test.exe
+      - name: Everything in the package belongs there
+        run: python3 tools/release/check_contents.py dist/FSWLauncher-Windows-x64-Portable.zip
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows
@@ -184,20 +187,16 @@ jobs:
     with:
       release: true
 
-  server:
-    needs: version
-    permissions:
-      contents: read
-    uses: ./.github/workflows/server-release.yml
-    with:
-      upload: false
-    secrets:
-      WARRIORSPY_SIGNING_KEY: ${{ secrets.WARRIORSPY_SIGNING_KEY }}
-
   android:
     needs: version
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {package: android, options: "", made: dist/android, file: FSWLauncher-Android.apk}
+          - {package: quest, options: "--quest", made: dist/quest, file: FSWLauncher-Quest.apk}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -235,19 +234,20 @@ jobs:
           FSW_RELEASE_BUILD: "ON"
         run: |
           set -euo pipefail
-          python3 android/build.py
-          mkdir -p dist
-          apk=$(ls dist/android/FSWLauncher-*.apk | head -n 1)
-          cp "$apk" dist/FSWLauncher-Android.apk
+          python3 android/build.py ${{ matrix.options }}
+          apk=$(ls ${{ matrix.made }}/FSWLauncher-*.apk | head -n 1)
+          cp "$apk" dist/${{ matrix.file }}
           rm -f "$RUNNER_TEMP/release.keystore"
+      - name: Everything in the package belongs there
+        run: python3 tools/release/check_contents.py dist/${{ matrix.file }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: android
-          path: dist/FSWLauncher-Android.apk
+          name: ${{ matrix.package }}
+          path: dist/${{ matrix.file }}
           if-no-files-found: error
 
   release:
-    needs: [version, linux, windows, macos, vita, android, server]
+    needs: [version, linux, windows, macos, vita, android]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -264,20 +264,22 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
           COMMIT: ${{ needs.version.outputs.commit }}
           DATE: ${{ needs.version.outputs.date }}
+          PUBLISH: ${{ needs.version.outputs.publish }}
         run: |
           set -euo pipefail
           mkdir release
           cp work/linux/FSWLauncher-Linux-x86_64.AppImage work/windows/FSWLauncher-Windows-x64-Portable.zip \
-             work/macos/FSWLauncher-macOS-arm64.zip work/FSWPORT01/FSWPORT01.vpk work/android/FSWLauncher-Android.apk release/
-          # the server archive with its own .sha256 and Ed25519 .sig (tools/warriorspy/release.py)
-          cp work/warriorspy-server/warriorspy-server-"$VERSION".tar.gz* release/
-          test -f release/warriorspy-server-"$VERSION".tar.gz.sig
-          # (the Vita build's own .sha256 must agree with the file that is published)
-          (cd work/FSWPORT01 && sha256sum -c FSWPORT01.vpk.sha256)
+             work/macos/FSWLauncher-macOS-arm64.zip work/vita/FSWPORT01.vpk work/vita/FSWPORT02.vpk work/android/FSWLauncher-Android.apk work/quest/FSWLauncher-Quest.apk release/
+          # (the Vita build's own .sha256 must agree with the files that are published)
+          (cd work/vita && sha256sum -c FSWPORT01.vpk.sha256 FSWPORT02.vpk.sha256)
+          # (once more, as they are published; the Vita's and the Mac's come from their own workflows)
+          published=()
+          [ "$PUBLISH" = true ] && published=(--published)
+          python3 tools/release/check_contents.py "${published[@]}" release/FSWLauncher-* release/*.vpk
           python3 tools/release/release_info.py notes --changes-only --version "$VERSION" > CHANGES.md
           python3 tools/release/release_info.py notes --version "$VERSION" --commit "$COMMIT" --date "$DATE" > NOTES.md
           python3 tools/release/release_manifest.py release --version "$VERSION" --commit "$COMMIT" --notes-file CHANGES.md \
-            --require linux-appimage --require windows-portable --require macos-arm64 --require vita-vpk --require android-apk
+            --require linux-appimage --require windows-portable --require macos-arm64 --require vita-vpk --require vita-th-vpk --require android-apk --require quest-apk
           ls -l release
           cat release/SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

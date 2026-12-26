@@ -1,0 +1,38 @@
+#pragma once
+// The Korean disc (SLKA-25264, SYSTEM.CNF VER 1.01, executable dated 2005-08-18). Paths, sizes and SHA-256 only.
+// Speech and cinematics are the other PS2 releases' files; the text table and the font are Korean only.
+#include "manifest_types.h"
+
+namespace fsw::install {
+inline constexpr DiscIdentity kPs2KoreaDisc = { "SLKA_252.64", "SLKA-25264", "PS2 Korea", "5d8d64a7354469a2e1fcaf9e1c2fc4817a85f67a5a9521d8ab884f78f41f651f", 1391360u };
+inline constexpr ManifestFile kPs2KoreaFiles[] = {
+    { "BOLT/FSWAUDIO.BLT", 509085696ull, "2ac053f6546e2b62641ab93feb0ec6718d3a32ba92a5455fc83c50c84bb806c9" },
+    { "BOLT/MMIVIDKR.BLT", 884180992ull, "6d4c6567d4dd6baeac951e9ee6e5ab03de411a6ddc844d8ac795b8756a11c0f9" },
+    { "CINEMATI/CHAP1_1.CIN", 215040ull, "04f79fd2abb8db979c8a9841de104a51f81324d082cafd03f3f4ec656e0e7f42" },
+    { "CINEMATI/CHAP1_2.CIN", 391168ull, "de5ca181db492c60639eeb83a82e248e831cb92cf00afdc9e96e7c4583b43b5a" },
+    { "CINEMATI/CHAP2_1.CIN", 317440ull, "9624eba6a848d1ad081dc8cb0b331ad370cc0423571265c0ade88466e04ab10d" },
+    { "CINEMATI/CHAP2_2.CIN", 378880ull, "8133cbd93b7b6df2ea5a15a84563e1c2c2feac3ceeb69f33b8bdccbe044be420" },
+    { "CINEMATI/CHAP3_1.CIN", 505856ull, "1d307e9d25bc05ade23cfc333d9258143005ded860b19f744254efd678a505a5" },
+    { "CINEMATI/CHAP3_2.CIN", 389120ull, "42b5ca2500bc299cd6640bcecdf590e3e68c602b36f3bc544ae406487365e15a" },
+    { "CINEMATI/CHAP4_1.CIN", 522240ull, "f4783a419a4f0e53f25e5c0465a94258131c7fdcde53f451f3f19fdb5629195b" },
+    { "CINEMATI/CHAP4_2.CIN", 354304ull, "a26bcc5fb0607664aaa4b2a8fa18bdfeb368f9afa6f6ed50b05967758a8b50e3" },
+    { "CINEMATI/CHAP5_1.CIN", 165888ull, "3bff9b02c39fb3949a6b76b666979c4925e5be88ac279f29f7ff0e1524a26236" },
+    { "CINEMATI/CHAP6_1.CIN", 471040ull, "b7d4dd2f9183aaadc61d98ec9334f991b432d4afe74bccc2d12de184f7a72a7a" },
+    { "CINEMATI/CHAP6_2.CIN", 145408ull, "1b77a27f30b4606219a0bd12b6cf2c4a1b2a74840a1b90b87b41d6ac00503b3b" },
+    { "CINEMATI/COMMON.CIN", 305152ull, "01cfa9004f37d014adaf6e3d84f76cc3b5c665cb44d6c68f4cdcd85ee0dbcb32" },
+    { "CINEMATI/DL1.CIN", 225280ull, "768734d55c6566b1c841ff76b9bc299889987a54d43ee072eb8a5ac672f36158" },
+    { "CINEMATI/DL2.CIN", 315392ull, "8828dd0a74c2160e9eb7597f2e73ac0c391a42cbe3840c18716b6efea3ad4a5b" },
+    { "CINEMATI/DL3.CIN", 204800ull, "44ce68692137b807552369d1f53c0f86dcd26d4fb0f7e35fa4938a2476578cd3" },
+    { "CINEMATI/TRAIN1.CIN", 118784ull, "67ecfd4a55dee0426457ecc972f369f16d39141893d1143dec9b3b4215b445f7" },
+    { "FSW.BLT", 148027392ull, "2abb3bf6f5735d2270a85afaba6fe4bf8d0acefeee7bab32c89c3b1a82ba23f8" },
+    { "LANGUAGE/KOREAN.FON", 140958ull, "802dc0be47ee0a4a96c08dfc22395281fc3adee6db92cff6c0b2b2a26b63f640" },
+    { "LANGUAGE/TEXT_KOR.LNG", 80760ull, "01e4293bfa3af13a0a8ce5bc83b557f2aaa18c16da54282cff4c69e837e33dab" },
+    { "MODULES.BLT", 294912ull, "ada24088006669c2ad1670f614d2aee493bb4f0ea3cf0b1aa0f997cfac76239b" },
+    { "SLKA_252.64", 6448648ull, "2bbb6714f96839ad6d4228457b3ccdd96cd1603ea648a01453bfbbe25575bd58" },
+    { "SYSTEM.CNF", 57ull, "5d8d64a7354469a2e1fcaf9e1c2fc4817a85f67a5a9521d8ab884f78f41f651f" },
+    { "VIDEO/ATTRACT1.PSS", 28622852ull, "00edb23e222ac6e8ffc45722c981daf3b8b3630dbf408b09eac0572b0e0780dd" },
+    { "VIDEO/MMI_N.PSS", 8192004ull, "764d6b7e46000f1098104261d8a4187137fe5a2aaeb2a02f7c8f68011344b059" },
+    { "VIDEO/PANDEMIC.PSS", 10780676ull, "278fef609ce51a45f52ba68ad02df3234e5e05be3a81ca875c2b2abe7e6d5003" },
+    { "VIDEO/THQ.PSS", 5570564ull, "ae9a05238cc5573396c478bc323e39bf612f0f70591f71b592b293d5873b581e" },
+};
+}  // namespace fsw::install

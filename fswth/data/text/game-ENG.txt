@@ -1,0 +1,1134 @@
+code.carrying.explosive	has explosive
+code.carrying.flag	has flag
+code.inventory.explosive	has explosive
+code.misc.fast_forward	Fast Forward
+code.misc.play_pause	Play/Pause
+code.misc.subtitle_format	[%1: %2]
+code.mp.connectionproblems	Connection problems...
+code.mp.explode	%1 blown up by %2
+code.mp.joinedgame	%1 joined game
+code.mp.killed	%1 killed by %2
+code.mp.leftgame	%1 left game
+code.mp.sniped	%1 sniped by %2
+code.mp.tank_dest	%1 tank destroyed by %2
+code.mp.tanked	Tank shot!  %1 killed by %2
+code.picktargeting.radial.frag	Frag Grenade
+code.picktargeting.radial.smoke	Smoke Grenade
+code.picktargeting.radial.targetsector	Target Sector
+code.radial.buddyteam.a1	A1
+code.radial.buddyteam.a2	A2
+code.radial.buddyteam.b1	B1
+code.radial.buddyteam.b2	B2
+code.radial.fireorder.bothbuddies	ALL FIRE
+code.radial.fireorder.team	COVER FIRE
+code.radial.fireteam.alpha	ALPHA
+code.radial.fireteam.bravo	BRAVO
+code.radial.fireteam.charlie	CHARLIE
+code.radial.fireteam.delta	DELTA
+code.radial.grenade.frag	FRAG
+code.radial.grenade.smoke	SMOKE
+code.radial.move.breachhot	BREACH
+code.radial.move.breachtight	TIGHT
+code.radial.move.casevac	CASEVAC
+code.radial.move.casevachere	CASEVAC HERE
+code.radial.move.drag	DRAG
+code.radial.move.hot	HOT
+code.radial.move.pickup	PICK UP SOLDIER
+code.radial.move.pickupother	PICK UP WOUNDED MAN
+code.radial.move.regroup	REGROUP
+code.radial.move.reload	RELOAD
+code.radial.move.resupply	RESUPPLY
+code.radial.move.scout	SCOUT
+code.radial.move.tight	TIGHT
+code.radial.nomove.face	TURN TO FACE
+code.radial.nomove.reload	RELOAD 
+code.radial.opforteam.opfora	A
+code.radial.opforteam.opforb	B
+code.radial.opforteam.opforc	C
+code.radial.opforteam.opford	D
+code.radial.pickcover.cancel	CANCEL
+code.radial.pickcover.cover	COVER
+code.radial.pickcover.fallback	FALLBACK
+code.radial.pickcover.setpos	SET POS
+code.radial.targeting.frag	FRAG
+code.radial.targeting.smoke	SMOKE
+code.radial.targeting.targetsector	SECTOR
+code.radial.teamselect.alpha	ALPHA
+code.radial.teamselect.bravo	BRAVO
+code.radial.teamselect.charlie	CHARLIE
+code.radial.teamselect.delta	DELTA
+code.radial.vehicle.sector	SECTOR
+code.radial.vehicle.smoke	SMOKE
+code.role.autorifleman.long	Auto-Rifleman
+code.role.autorifleman.short	AR
+code.role.grenadier.long	Grenadier
+code.role.grenadier.short	G
+code.role.rifleman.long	Rifleman
+code.role.rifleman.short	R
+code.role.squad_leader.long	Squad Leader
+code.role.squad_leader.short	SL
+code.role.team_leader.long	Team Leader
+code.role.team_leader.short	TL
+code.saving	Saving...
+code.spectator.permanent	SPECTATOR - RADAR MAP AVAILABLE
+code.spectator.temporary	SPECTATOR
+code.teamdeath.eliminated	Faction Inactive.  Please wait.
+code.teamdeath.reinforcements	Reinforcement Available.  Press and Hold {Y} to access radar.
+code.teamdeath.select	Team Destroyed.  Press and Hold {Y} to select another team.
+code.teamdeath.spectating	No units currently available.  Press and Hold {Y} to watch teammates.
+code.teammoveselect.radial.drag	Drag
+code.teammoveselect.radial.movebuddyteam	Move Buddy Team
+code.teammoveselect.radial.movehot	Move Hot
+code.teammoveselect.radial.movetight	Move Tight
+code.teammoveselect.radial.scout	Scout
+code.unknownfaction	Local
+code.unknownplayer	Computer
+code.vehicles.bmp	BMP-3
+radar.cancel	Cancel
+radar.pick.noteam	No Team Selected 
+radar.pick.return	Return to 
+radar.pick.select	Switch to 
+radar.pickmap	Switch teams 
+radar.radarmap	Team Select
+radar.reinfocementstexts.reinforcementsicon	REINFORCEMENTS
+radar.reinforcements	Reinforcements Remaining: 
+radar.spawn.blocked	UNABLE TO SPAWN HERE
+radar.spawn.icon_cancel	{B} CANCEL
+radar.spawn.noroom	NO TEAMS AVAILABLE
+radar.spawn.notickets	NO REINFORCEMENTS AVAILABLE
+radar.spawn.select	CALL IN %1
+radar.spawn.switchteams	SWITCH TEAMS
+radar.spawnmap	Switch to Reinforcements
+radar.unlimited	Unlimited
+radar.viewfaction	{<} View %1
+ui.battledrills.description1	Learn more about how a Fire Sector works, and the difference between Cover Fire and All Fire orders.
+ui.battledrills.description10	Armored units can also lay down a smokescreen.  Learn how in this drill.
+ui.battledrills.description11	Insurgent forces can reinforce from local safe-houses.  Learn how to identify and destroy these reinforcement points.
+ui.battledrills.description12	Limited air support is available.  Learn how to call in a helicopter to devastate enemy positions.
+ui.battledrills.description13	Insurgents work exclusively in one-man teams.  Learn about how to control them.
+ui.battledrills.description14	Insurgent forces can call reinforcements from safe-houses they control.
+ui.battledrills.description15	Insurgents can recruit civilians and soldiers to their cause.  Learn how to gain and control these independent recruits.
+ui.battledrills.description16	In multiplayer missions, the Coalition is assisted by Field Medics.  Learn how to call a Field Medic for your casualties in this drill.
+ui.battledrills.description17	In multiplayer missions, Insurgents and the Coalition can capture safe-houses to use as bases for reinforcements or Field Medics.
+ui.battledrills.description18	Even the best squad leader may take casualties at some point.  Learn how to get your men back to a CASEVAC (casualty evacuation site).
+ui.battledrills.description19	Learn the roles of the four members of a basic fireteam so that you can use all their specialties to overcome the enemy.  
+ui.battledrills.description2	There are several ways to order your squad to take cover when they come under fire unexpectedly.  Learn about the Take Cover order as well as setting and using a Fallback Position.
+ui.battledrills.description20	Objective Markers will show you where you need to go and what you need to do.  Learn about them in this drill.
+ui.battledrills.description21	Knowing how and why to use a corner is critical to being able to safely look around and fight in an urban environment.
+ui.battledrills.description22	There is nothing more important than keeping your squad in cover against enemies.  Learn about this basic skill here.
+ui.battledrills.description23	Precision fire is a powerful tool to overcome enemies in cover, but it is extremely risky.  Learn how to gauge the exposure of a soldier doing precision fire.
+ui.battledrills.description24	The Fire Sector is your most basic way of fighting enemies.  Learn the importance of setting Fire Sectors here.
+ui.battledrills.description25	The easiest way to defeat enemies is to reduce their mobility with fire while another squad makes a flanking maneuver.  Learn this fundamental tactic in this drill.
+ui.battledrills.description3	Knowing the right way to move your squad in different situations is key to their survival.  Learn about the Hot Move formation as well as Breaching into occupied buildings.
+ui.battledrills.description4	Applying more firepower to the enemy is important to turn the flow of battle to your advantage.  Learn about the effects of putting additional guns on the target. 
+ui.battledrills.description5	A good squad leader needs to know how to Scout ahead, and Drag wounded men out while under fire.
+ui.battledrills.description6	There are many special situations in the field.  Learn how to Interact with the world in this drill.
+ui.battledrills.description7	A four-man fireteam can be broken down into two-man buddy teams.  Learn how and why to use buddy teams.
+ui.battledrills.description8	You can give orders to your other teams without switching to them.  Learn this technique to increase your command skill on the battlefield.
+ui.battledrills.description9	Smoke grenades can protect your squad from heavy fire by blocking the enemy's sight.
+ui.battledrills.drill1	FIRE SECTOR OPTIONS
+ui.battledrills.drill10	MECHANIZED CONCEALMENT
+ui.battledrills.drill11	SAFE-HOUSES
+ui.battledrills.drill12	AIR-STRIKES
+ui.battledrills.drill13	INSURGENTS: BASIC CONTROLS
+ui.battledrills.drill14	INSURGENTS: REINFORCEMENTS
+ui.battledrills.drill15	INSURGENTS: RECRUITS
+ui.battledrills.drill16	FIELD MEDICS
+ui.battledrills.drill17	CAPTURING SAFE-HOUSES
+ui.battledrills.drill18	CASEVAC (CASUALTY EVACUATION)
+ui.battledrills.drill19	TEAM ROLES
+ui.battledrills.drill2	TAKE COVER OPTIONS
+ui.battledrills.drill20	MOVING TO OBJECTIVES
+ui.battledrills.drill21	TAKING CORNERS
+ui.battledrills.drill22	STAYING IN COVER
+ui.battledrills.drill23	COVER AND PRECISION FIRE
+ui.battledrills.drill24	FIRE SECTOR BASICS
+ui.battledrills.drill25	FLANKING
+ui.battledrills.drill3	MOVEMENT OPTIONS
+ui.battledrills.drill4	FIREPOWER
+ui.battledrills.drill5	SCOUTING AND DRAGGING
+ui.battledrills.drill6	INTERACTING
+ui.battledrills.drill7	BUDDY TEAM CONTROLS
+ui.battledrills.drill8	OTHER TEAM ORDERS
+ui.battledrills.drill9	INFANTRY CONCEALMENT
+ui.bkgd.0_0	Spit up.
+ui.bkgd.0_1	Take cover!
+ui.bkgd.0_2	They're too green.
+ui.bkgd.0_3	Take the building!
+ui.bkgd.0_4	Flank 'em.
+ui.bkgd.0_5	Get him to a medic!
+ui.bkgd.0_6	Better learn fast.
+ui.bkgd.0_7	Suppression fire!
+ui.bkgd.0_8	Where's the Bradley?
+ui.bkgd.0_9	Go around.
+ui.bkgd.10_0	What the hell?
+ui.bkgd.10_1	He's shook up.
+ui.bkgd.10_2	Move the bus up!
+ui.bkgd.10_3	Muj!
+ui.bkgd.10_4	Al-Ra'id!
+ui.bkgd.10_5	Check the balconies!
+ui.bkgd.10_6	What's this place?
+ui.bkgd.10_7	Fix the damn bus!
+ui.bkgd.10_8	Find the spotter!
+ui.bkgd.10_9	Watch for IEDs.
+ui.bkgd.11_0	Fan formation!
+ui.bkgd.11_1	No approach.
+ui.bkgd.11_2	We're gonna make it!
+ui.bkgd.11_3	We'll go down shootin'.
+ui.bkgd.11_4	Secure the LZ.
+ui.bkgd.11_5	Keep moving, boys.
+ui.bkgd.11_6	It's no good.
+ui.bkgd.11_7	We're in the open!
+ui.bkgd.11_8	Come in!
+ui.bkgd.11_9	Shut up and reload.
+ui.bkgd.12_0	Sons of Zekistan!
+ui.bkgd.12_1	Destroy the munitions.
+ui.bkgd.12_2	They're fighting each other.
+ui.bkgd.12_3	They respect your officer.
+ui.bkgd.12_4	Americans!
+ui.bkgd.12_5	Wolfpack one-five!
+ui.bkgd.12_6	Let 'er rip!
+ui.bkgd.12_7	Where's our Bradley?
+ui.bkgd.12_8	Don't piss 'em off.
+ui.bkgd.12_9	Run for it!
+ui.bkgd.13_0	Al-Ra'id's last stand.
+ui.bkgd.13_1	There's that bin Fassi bastard!
+ui.bkgd.13_2	Make a stand.
+ui.bkgd.13_3	Followers of Ra'id!
+ui.bkgd.13_4	Put a rifle in my hands.
+ui.bkgd.13_5	Better off dead.
+ui.bkgd.13_6	Fight 'em off.
+ui.bkgd.13_7	Overwhelming forces.
+ui.bkgd.13_8	Revenge!
+ui.bkgd.13_9	Target Zeki spotted!
+ui.bkgd.14_0	Defend the Marketplace!
+ui.bkgd.14_1	The Embassy!
+ui.bkgd.14_2	At seven o'clock.
+ui.bkgd.14_3	We're almost out of time!
+ui.bkgd.14_4	Thirty seconds.
+ui.bkgd.14_5	Perimeter breached.
+ui.bkgd.14_6	They're inside!
+ui.bkgd.14_7	Nightfall.
+ui.bkgd.14_8	Moments from now.
+ui.bkgd.14_9	Explosives.
+ui.bkgd.15_0	Two prisoners.
+ui.bkgd.15_1	American snipers!
+ui.bkgd.15_2	Rescue them.
+ui.bkgd.15_3	On the balcony.
+ui.bkgd.15_4	Bargaining chips.
+ui.bkgd.15_5	They are cowards.
+ui.bkgd.15_6	Gonna blow it up.
+ui.bkgd.15_7	You will be rewarded.
+ui.bkgd.15_8	Up there!
+ui.bkgd.15_9	Keep down!
+ui.bkgd.16_0	This is our land!
+ui.bkgd.16_1	We have breached the walls!
+ui.bkgd.16_2	Death to Ra'id!
+ui.bkgd.16_3	Mujahideen!
+ui.bkgd.16_4	Destroy the stronghold.
+ui.bkgd.16_5	Open the gates!
+ui.bkgd.16_6	Take the Monastery!
+ui.bkgd.16_7	Kill the swine!
+ui.bkgd.16_8	Victory is ours!
+ui.bkgd.16_9	I will defend with my life.
+ui.bkgd.17_0	It's propaganda.
+ui.bkgd.17_1	Set the explosives!
+ui.bkgd.17_2	Bloody hell.
+ui.bkgd.17_3	Where are the reinforcements?
+ui.bkgd.17_4	Defend the tower.
+ui.bkgd.17_5	That'll shut 'em up.
+ui.bkgd.17_6	We can reach the people.
+ui.bkgd.17_7	Send them running.
+ui.bkgd.17_8	Rock 'em.
+ui.bkgd.17_9	No end of trouble.
+ui.bkgd.18_0	I'll cut out your lying tongue.
+ui.bkgd.18_1	Find the bloody treasure.
+ui.bkgd.18_2	Return with the treasure.
+ui.bkgd.18_3	It belongs to the people.
+ui.bkgd.18_4	I'll drown myself in beer.
+ui.bkgd.18_5	Treacherous.
+ui.bkgd.18_6	I've found it!
+ui.bkgd.18_7	Where'd they all come from?
+ui.bkgd.18_8	Eliminate them.
+ui.bkgd.18_9	Greedy mercenaries.
+ui.bkgd.19_0	Hold fast.
+ui.bkgd.19_1	Downed chopper!
+ui.bkgd.19_2	Saddle up and move out.
+ui.bkgd.19_3	Serious business.
+ui.bkgd.19_4	Fellow Mujahideen.
+ui.bkgd.19_5	Secure the perimeter.
+ui.bkgd.19_6	Muj!
+ui.bkgd.19_7	Can't get a clear shot!
+ui.bkgd.19_8	Fools!
+ui.bkgd.19_9	No back-up.
+ui.bkgd.1_0	Sniper!
+ui.bkgd.1_1	He's in the market.
+ui.bkgd.1_2	Cut off the exits.
+ui.bkgd.1_3	On the ground! Now!
+ui.bkgd.1_4	This looks a little tougher.
+ui.bkgd.1_5	Stay focused.
+ui.bkgd.1_6	What a rush!
+ui.bkgd.1_7	Look out for your buddies.
+ui.bkgd.1_8	Can Bravo handle it?
+ui.bkgd.1_9	It's fate, man.
+ui.bkgd.2_0	He's coming in broken.
+ui.bkgd.2_1	Dangerous territory.
+ui.bkgd.2_2	What the hell.
+ui.bkgd.2_3	Can't take the heat?
+ui.bkgd.2_4	He's gotta be out there.
+ui.bkgd.2_5	Is he alive?
+ui.bkgd.2_6	Use high cover.
+ui.bkgd.2_7	The staircase is covered.
+ui.bkgd.2_8	Got it, baby!
+ui.bkgd.2_9	He was a good man.
+ui.bkgd.3_0	Bloody hell.
+ui.bkgd.3_1	Not that way!
+ui.bkgd.3_2	Come in, Everyman.
+ui.bkgd.3_3	We cannot disengage.
+ui.bkgd.3_4	Man down!
+ui.bkgd.3_5	Fish in a barrel.
+ui.bkgd.3_6	Bloody Yanks.
+ui.bkgd.3_7	Too cautious.
+ui.bkgd.3_8	We're knackered.
+ui.bkgd.3_9	It's a kill.
+ui.bkgd.4_0	Shut yer gob.
+ui.bkgd.4_1	Caution above all.
+ui.bkgd.4_2	Maintain the initiative.
+ui.bkgd.4_3	I'd kill for a cigarette.
+ui.bkgd.4_4	For art?!
+ui.bkgd.4_5	Underway!
+ui.bkgd.4_6	Ambush!
+ui.bkgd.4_7	Cover our flank!
+ui.bkgd.4_8	Return fire.
+ui.bkgd.4_9	Technical to the north.
+ui.bkgd.5_0	We can't go on.
+ui.bkgd.5_1	Take the bloody bridge.
+ui.bkgd.5_2	Off to the rescue.
+ui.bkgd.5_3	Make your move!
+ui.bkgd.5_4	Mines!
+ui.bkgd.5_5	This is madness.
+ui.bkgd.5_6	Where's the Bradley.
+ui.bkgd.5_7	Enemy behind us!
+ui.bkgd.5_8	Stay sharp.
+ui.bkgd.5_9	Brilliant.
+ui.bkgd.6_0	Achmed can help.
+ui.bkgd.6_1	Keep quiet.
+ui.bkgd.6_2	Survival of the fittest.
+ui.bkgd.6_3	I don't trust him.
+ui.bkgd.6_4	Patience.
+ui.bkgd.6_5	Get a civilian medic.
+ui.bkgd.6_6	Seems dangerous.
+ui.bkgd.6_7	Got ammo?
+ui.bkgd.6_8	We're screwed!
+ui.bkgd.6_9	Blow 'em up.
+ui.bkgd.7_0	Oh, man.
+ui.bkgd.7_1	Armor plating.
+ui.bkgd.7_2	The Militia's on our side.
+ui.bkgd.7_3	Injun territory.
+ui.bkgd.7_4	It's quiet.
+ui.bkgd.7_5	Razor at my throat.
+ui.bkgd.7_6	They're shooting at us!
+ui.bkgd.7_7	Watch your back!
+ui.bkgd.7_8	Anser al-Ra'id!
+ui.bkgd.7_9	We're cut off.
+ui.bkgd.8_0	Spike the guns!
+ui.bkgd.8_1	Loop-de-loop.
+ui.bkgd.8_2	He's hit!
+ui.bkgd.8_3	Go! Go! Go!
+ui.bkgd.8_4	Tons of 'em!
+ui.bkgd.8_5	Gotta go up.
+ui.bkgd.8_6	Incoming!
+ui.bkgd.8_7	Set the charges.
+ui.bkgd.8_8	They won't wait.
+ui.bkgd.8_9	Up there!
+ui.bkgd.9_0	How many survivors?
+ui.bkgd.9_1	It's a risky plan.
+ui.bkgd.9_2	It's no picnic.
+ui.bkgd.9_3	Commandeer the bus.
+ui.bkgd.9_4	You hear that?
+ui.bkgd.9_5	Suck it up.
+ui.bkgd.9_6	They need help!
+ui.bkgd.9_7	Made it!
+ui.bkgd.9_8	Watch for BMP!
+ui.bkgd.9_9	Looks bad.
+ui.bkgd.empty	
+ui.bkgd.notsignedin	Not Signed in.
+ui.bkgd.notsignedinpwd	Not signed in: Pass code needed
+ui.bkgd.signinfailed	Sign-in failed.
+ui.bkgd.signinsuccessful	Signed in to Xbox Live as %1
+ui.bkgd.text1	Keep 'em pinned! 
+ui.bkgd.text2	Bravo team, move out.
+ui.bkgd.text3	Take the damn bridge.
+ui.bkgd.text4	We're flanked!
+ui.bkgd.text5	Heads up!
+ui.bkgd.text6	What the hell was that?
+ui.bkgd.text7	Over there!
+ui.bkgd.text8	He's on the roof.
+ui.bonusmaterials.movie1	CHAPTER ONE
+ui.bonusmaterials.movie2	CHAPTER TWO
+ui.bonusmaterials.movie3	CHAPTER THREE
+ui.bonusmaterials.movie4	CHAPTER FOUR
+ui.bonusmaterials.movie5	FINALE
+ui.bonusmaterials.movie6	SQUAD BIOGRAPHY 1
+ui.bonusmaterials.movie7	SQUAD BIOGRAPHY 2
+ui.bonusmaterials.movie8	SQUAD BIOGRAPHY 3
+ui.bonusmaterials.movie9	SQUAD BIOGRAPHY 4
+ui.bonusmaterials.moviedescription1	Introduction to Ten Hammers: Chapter One.
+ui.bonusmaterials.moviedescription2	Introduction to Ten Hammers: Chapter Two.
+ui.bonusmaterials.moviedescription3	Introduction to Ten Hammers: Chapter Three.
+ui.bonusmaterials.moviedescription4	Introduction to Ten Hammers: Chapter Four.
+ui.bonusmaterials.moviedescription5	Conclusion of Full Spectrum Warrior: Ten Hammers.
+ui.bonusmaterials.moviedescription6	Background on the squad you control in Chapter One.
+ui.bonusmaterials.moviedescription7	Background on the squad you control in Chapter Two.
+ui.bonusmaterials.moviedescription8	Background on the squad you control in Chapter Three.
+ui.bonusmaterials.moviedescription9	Background on the squad you control in Chapter Four.
+ui.debug.client	CLIENT 
+ui.debug.host	HOST 
+ui.general.controllerlost.heading2	Please reconnect the controller to controller port %1 and press START to continue.
+ui.general.networkcablelost.heading1	Network connection was lost. Press {A} to go to troubleshooter, Press {B} to cancel.
+ui.general.options.audio	AUDIO
+ui.general.options.audiooptions.confirmchanges	CONFIRM CHANGES
+ui.general.options.audiooptions.disablesounds	DISABLE SOUNDS
+ui.general.options.audiooptions.enableeax	ENABLE EAX
+ui.general.options.audiooptions.heading	AUDIO OPTIONS
+ui.general.options.audiooptions.movies	MOVIES
+ui.general.options.audiooptions.music	MUSIC
+ui.general.options.audiooptions.profanity	PROFANITY
+ui.general.options.audiooptions.restoredefaults	RESTORE DEFAULTS
+ui.general.options.audiooptions.soundfx	SOUND FX
+ui.general.options.audiooptions.voice	VOICE
+ui.general.options.battledrills.heading	BATTLE DRILLS
+ui.general.options.controller	CONTROLS
+ui.general.options.controlleroptions.ahelp	Order Team
+ui.general.options.controlleroptions.backhelp	Reports
+ui.general.options.controlleroptions.bhelp	Cancel
+ui.general.options.controlleroptions.blackhelp	Action 2
+ui.general.options.controlleroptions.cts	COALITION TEAM SWITCHING
+ui.general.options.controlleroptions.dpadhelp	Select Soldier
+ui.general.options.controlleroptions.heading	CONTROLLER OPTIONS
+ui.general.options.controlleroptions.lanaloghelp	Activate and Move Cursors
+ui.general.options.controlleroptions.lhelp	Zoom
+ui.general.options.controlleroptions.ranaloghelp	Control Camera
+ui.general.options.controlleroptions.rhelp	Precision Fire
+ui.general.options.controlleroptions.selectcentered	SELECT CENTERED UNIT
+ui.general.options.controlleroptions.setup	CONTROLLER LAYOUT
+ui.general.options.controlleroptions.starthelp	Pause / Resume
+ui.general.options.controlleroptions.toggleab	TOGGLE ALPHA/BRAVO
+ui.general.options.controlleroptions.vibrate	VIBRATION
+ui.general.options.controlleroptions.whitehelp	Action 3
+ui.general.options.controlleroptions.xhelp	Fire Sector
+ui.general.options.controlleroptions.yhelp	Switch Teams
+ui.general.options.options	OPTIONS
+ui.general.options.video	VIDEO
+ui.general.options.videooptions.advanced	ADVANCED
+ui.general.options.videooptions.advancedvideooptions	ADVANCED VIDEO OPTIONS
+ui.general.options.videooptions.blooming	BLOOMING
+ui.general.options.videooptions.brightness	BRIGHTNESS
+ui.general.options.videooptions.characterdetail	CHARACTER DETAIL
+ui.general.options.videooptions.dynamiclights	DYNAMIC LIGHTS
+ui.general.options.videooptions.gore	GORE
+ui.general.options.videooptions.heading	VIDEO OPTIONS
+ui.general.options.videooptions.particaldetail	PARTICLE DETAIL
+ui.general.options.videooptions.quality	QUALITY
+ui.general.options.videooptions.reflection	REFLECTION
+ui.general.options.videooptions.resolution	RESOLUTION
+ui.general.options.videooptions.shadows	SHADOWS
+ui.general.options.videooptions.subtitles	SUBTITLES
+ui.general.options.videooptions.texturedetail	TEXTURE DETAIL
+ui.general.xboxduplicatesignin.heading1	You were signed out of Xbox Live because another person signed on using your account. Press {A} to continue. 
+ui.general.xboxpasscodeentry.heading	Please enter the pass code associated with the account.
+ui.general.xboxpasscodeentry.signon	Sign In
+ui.general.xboxpasscodeinvalid.heading	Incorrect pass code. Press {A} to retry or press {B} to select another Xbox Live account.
+ui.globals.chars.0	0
+ui.globals.chars.1	1
+ui.globals.chars.2	2
+ui.globals.chars.3	3
+ui.globals.chars.4	4
+ui.globals.chars.5	5
+ui.globals.chars.6	6
+ui.globals.chars.7	7
+ui.globals.chars.8	8
+ui.globals.chars.9	9
+ui.globals.chars.a	A
+ui.globals.chars.acc	ACCEPT
+ui.globals.chars.b	B
+ui.globals.chars.c	C
+ui.globals.chars.d	D
+ui.globals.chars.del	DELETE
+ui.globals.chars.e	E
+ui.globals.chars.f	F
+ui.globals.chars.g	G
+ui.globals.chars.h	H
+ui.globals.chars.i	I
+ui.globals.chars.j	J
+ui.globals.chars.k	K
+ui.globals.chars.l	L
+ui.globals.chars.m	M
+ui.globals.chars.n	N
+ui.globals.chars.o	O
+ui.globals.chars.p	P
+ui.globals.chars.q	Q
+ui.globals.chars.r	R
+ui.globals.chars.s	S
+ui.globals.chars.spc	SPACE
+ui.globals.chars.t	T
+ui.globals.chars.u	U
+ui.globals.chars.v	V
+ui.globals.chars.w	W
+ui.globals.chars.x	X
+ui.globals.chars.y	Y
+ui.globals.chars.z	Z
+ui.globals.commands.apply	APPLY
+ui.globals.commands.begin	BEGIN
+ui.globals.commands.cancel	CANCEL
+ui.globals.commands.no	NO
+ui.globals.commands.ok	OK
+ui.globals.commands.ready	READY
+ui.globals.commands.retry	RETRY
+ui.globals.commands.yes	YES
+ui.globals.legends.accept	Accept
+ui.globals.legends.back	Back
+ui.globals.legends.cancel	Cancel
+ui.globals.legends.friends	Friends
+ui.globals.multiplayer.ready	READY
+ui.globals.multiplayer.waiting	WAITING
+ui.globals.options.1024by768	1024 x 768
+ui.globals.options.1152by864	1152 by 864
+ui.globals.options.1280by1024	1280 x 1024
+ui.globals.options.1280by720	1280 x 720
+ui.globals.options.1280by800	1280 x 800
+ui.globals.options.1280by960	1280 x 960
+ui.globals.options.1360by768	1360 x 768
+ui.globals.options.1600by1024	1600 x 1024
+ui.globals.options.1600by1200	1600 x 1200
+ui.globals.options.1600by900	1600 x 900
+ui.globals.options.1792by1344	1792 x 1344
+ui.globals.options.1920by1080	1920 x 1080
+ui.globals.options.1920by1200	1920 x 1200
+ui.globals.options.1920by1440	1920 x 1440
+ui.globals.options.2048by1536	2048 x 1536
+ui.globals.options.640by480	640 x 480
+ui.globals.options.800by600	800 x 600
+ui.globals.options.960by600	960 x 600
+ui.globals.options.high	HIGH
+ui.globals.options.low	LOW
+ui.globals.options.medium	MEDIUM
+ui.ingameshell.gamefailedmsgui.battledrills	BATTLE DRILL
+ui.ingameshell.gamefailedmsgui.heading	MISSION FAILURE
+ui.ingameshell.gamefailedmsgui.loadlastsave	RETRY
+ui.ingameshell.mpmedals1.heading	Medals
+ui.ingameshell.mpperformance.cat1	Rating
+ui.ingameshell.mpperformance.cat2	Kills
+ui.ingameshell.mpperformance.cat3	Ffire
+ui.ingameshell.mpperformance.cat4	Deaths
+ui.ingameshell.mpperformance.heading	Performance
+ui.ingameshell.mpquitconfirmationmenu.heading	Are you sure you want to quit? All unsaved progress will be lost.
+ui.ingameshell.mpscoresummary.heading	 victory!
+ui.ingameshell.objectivesmenu.heading	OBJECTIVES
+ui.ingameshell.objectivesmenu.noobjectives	No objectives.
+ui.ingameshell.pausemenu.heading	PAUSE MENU
+ui.ingameshell.pausemenu.quit	QUIT
+ui.ingameshell.pausemenu.resume	RESUME
+ui.ingameshell.pausemenu.save	SAVE
+ui.ingameshell.pausemenu.savereplay	SAVE REPLAY
+ui.ingameshell.pausemenu.score	SCORE
+ui.ingameshell.quitconfirmationmenu.heading1	Are you sure you want to quit? All current progress will be lost.
+ui.ingameshell.replay.maxreached.heading	Unable to save more replay.
+ui.ingameshell.replay.maxreached.heading2	Please delete some before trying to save a new one.
+ui.ingameshell.replay.overwrite.heading	Are you sure you want to overwrite the existing replay? Press {A} to overwrite replay or press {B} to go back. All progress associated with this replay will be lost.
+ui.ingameshell.replay.overwrite.heading0	
+ui.ingameshell.replay.replayname.heading	REPLAY NAME
+ui.ingameshell.replay.replayname.heading1	ENTER A NAME FOR THE REPLAY
+ui.ingameshell.replay.saved.heading	Your replay has been saved successfully.
+ui.ingameshell.replay.saving.heading	
+ui.ingameshell.replay.savingfailed.heading	Unable to save the replay.
+ui.ingameshell.replayquitconfirm.heading	Are you sure you want to quit the replay?
+ui.ingameshell.reportingmenu.heading	REPORTING MENU
+ui.ingameshell.reportingmenu.noreporting	No reports available now.
+ui.ingameshell.save.saved.heading	Game has been saved successfully.
+ui.ingameshell.save.saving.heading	Saving... Please don't turn off your Xbox console.
+ui.ingameshell.save.saving.heading2	
+ui.ingameshell.save.savingfailed.heading	Sorry, unable to save game.
+ui.ingameshell.score.performance	Mission Performance : 
+ui.legends.accept	{A} ACCEPT
+ui.legends.akey	{,}
+ui.legends.back	{B} BACK
+ui.legends.backspacekey	'Backspace'
+ui.legends.backtofaction	{<} FACTIONS
+ui.legends.delete	{X} DELETE
+ui.legends.deletekey	'Delete'
+ui.legends.dkey	{.}
+ui.legends.enterkey	'Enter'
+ui.legends.filter	{X} FILTER
+ui.legends.friends	{Y} FRIENDS
+ui.legends.info	{A} INFO
+ui.legends.movemap	{>} MOVE MAP
+ui.legends.objectives	{X} OBJECTIVES
+ui.legends.pcback	{W} BACK
+ui.legends.pcselect	{V} SELECT
+ui.legends.playerinfo	{X} PLAYER INFO
+ui.legends.priorities	{X} PRIORITIES
+ui.legends.proceed	{A} PROCEED
+ui.legends.recentplayers	{L} RECENT PLAYERS
+ui.legends.record	{X} RECORD
+ui.legends.refresh	{Y} REFRESH
+ui.legends.reporting	{X} REPORTING
+ui.legends.restoredefaults	{X} RESTORE DEFAULTS
+ui.legends.rfriends	{R} FRIENDS
+ui.legends.select	{A} SELECT
+ui.legends.selectfaction	{A} SELECT FACTION
+ui.legends.selectslot	{A} SELECT SLOT
+ui.legends.selectslots	{6} SELECT SLOTS
+ui.legends.selectspawn	{<} SELECT SPAWN POINT
+ui.legends.selectspawncharacter	{>} SELECT CHARACTER
+ui.legends.selectteam	{<} SELECT TEAM
+ui.legends.voicemsg	{X} MESSAGE
+ui.legends.zoom	{L} ZOOM
+ui.messages.continue	Press A to continue.
+ui.messages.continuecancel	Press 'A' to continue, press 'B' to cancel.
+ui.mplobby.available	Available
+ui.mplobby.briefing	BRIEFING
+ui.mplobby.briefingheading	LOBBY : %1
+ui.mplobby.empty	
+ui.mplobby.factionheading	LOBBY: FACTIONS
+ui.mplobby.factions	FACTIONS
+ui.mplobby.hostoptions	HOST OPTIONS
+ui.mplobby.key1	
+ui.mplobby.kickplayer	KICK PLAYER
+ui.mplobby.kickplayerconfirmation	Are you sure you want to remove the selected player from the current game session ?
+ui.mplobby.lbriefing	{L} BRIEFING
+ui.mplobby.lfactions	{L} FACTIONS
+ui.mplobby.lplayers	{L} PLAYERS
+ui.mplobby.lsettings	{L} SETTINGS
+ui.mplobby.nobriefing	Please select a faction to view briefing.
+ui.mplobby.optionalslots	* = Optional Slots
+ui.mplobby.players	PLAYERS
+ui.mplobby.playersheading	LOBBY: PLAYERS
+ui.mplobby.priority	PRIORITY
+ui.mplobby.rbriefing	BRIEFING {R}
+ui.mplobby.rfactions	 FACTIONS {R}
+ui.mplobby.rplayers	PLAYERS {R}
+ui.mplobby.rsettings	SETTINGS {R}
+ui.mplobby.settings	SETTINGS
+ui.mplobby.settingsheading	LOBBY: SETTING
+ui.mplobby.slots	SLOTS
+ui.mplobby.status	STATUS
+ui.mplobby.taken	Taken
+ui.nwerrors.default	NETWORK ERROR.
+ui.nwerrors.no_network_connection	The system link cable might be disconnected. Please check the cable and try again.
+ui.nwerrors.no_network_connection_service	Your connection to Xbox Live was lost. Press {A} to continue.
+ui.nwerrors.service_connection_lost	Network connection was lost. Press {A} to go to troubleshooter, Press {B} to cancel. 
+ui.nwerrors.xonline_e_logon_cannot_access_service	Your Xbox console cannot connect to Xbox Live. Press {A}to start the troubleshooter or {B} to cancel
+ui.nwerrors.xonline_e_logon_connection_lost	Network connection was lost. Press {A} to start the troubleshooter or {B} to cancel. 
+ui.nwerrors.xonline_e_logon_invalid_user	This account is not current. Press {A} to update the account in Account Recovery or {B} to cancel.
+ui.nwerrors.xonline_e_logon_kicked_by_duplicate_logon	You were signed out of Xbox Live because another person signed on using your account. Press {A} to continue.
+ui.nwerrors.xonline_e_logon_no_network_connection	Your Xbox console cannot connect to Xbox Live. Press {A} to start the troubleshooter or {B} to cancel.
+ui.nwerrors.xonline_e_logon_servers_too_busy	The Xbox Live service is very busy. Please try again later.
+ui.nwerrors.xonline_e_logon_update_required	A required update is available for the Xbox Live service. Press {A} to update or {B} to cancel. You cannot connect to Xbox Live until the update is installed.
+ui.nwerrors.xonline_e_logon_user_account_requires_management	You have an important message from Xbox Live. Press {A} to read the message, Press {B} to cancel. 
+ui.nwerrors.xonline_s_logon_user_has_message	You have a new Xbox Live message. Press {A} to read it now, or {B} to read later. 
+ui.replay.entergame	{)} ENTER GAME
+ui.replay.fullscreen	{X} FULLSCREEN
+ui.replay.jumptime	{R} JUMP TIME
+ui.replay.nextteam	{Y} CHANGE TEAMS
+ui.replay.pause	{A} PAUSE
+ui.replay.play	{A} PLAY
+ui.replay.quit	{B} QUIT
+ui.replay.restart	{(} RESTART
+ui.replay.showcontrols	{X} SHOW CONTROLS
+ui.replay.title	REPLAY
+ui.replay.zoom	{L} ZOOM
+ui.score.gameabort.hostended	The host has ended the game
+ui.score.gameabort.noplayers	The game has ended as there are not enough players in the game.
+ui.score.general.campaignperformance	CAMPAIGN PERFORMANCE
+ui.score.general.decorations	DECORATIONS
+ui.score.general.decorationsleft	{L} DECORATIONS
+ui.score.general.decorationsright	DECORATIONS {R}
+ui.score.general.missionperformance	MISSION PERFORMANCE
+ui.score.general.overview	OVERVIEW
+ui.score.general.overviewleft	{L} OVERVIEW
+ui.score.general.overviewright	OVERVIEW {R}
+ui.score.general.overviewtab.defeat	%1 : DEFEAT!
+ui.score.general.overviewtab.demo	TIME EXPIRED
+ui.score.general.overviewtab.demofootnote	Thank you for playing the Full Spectrum Warrior: Ten Hammers Demo
+ui.score.general.overviewtab.medals	MEDALS
+ui.score.general.overviewtab.perf	PERF.
+ui.score.general.overviewtab.player	PLAYER
+ui.score.general.overviewtab.reprimands	REPRIMANDS
+ui.score.general.overviewtab.ribbons	RIBBONS
+ui.score.general.overviewtab.victory	%1 : VICTORY!
+ui.score.general.performance	PERFORMANCE
+ui.score.general.performanceleft	{L} PERFORMANCE
+ui.score.general.performanceright	PERFORMANCE {R}
+ui.score.general.performancetab.collateraldamage	COLLATERAL DAMAGE
+ui.score.general.performancetab.command	COMMAND
+ui.score.general.performancetab.coveruse	COVER USE
+ui.score.general.performancetab.kills	KILL PERFORMANCE
+ui.score.general.performancetab.precfire	PREC.  FIRE
+ui.score.general.performancetab.tact	TACTICAL EFFICIENCY
+ui.shell.audiooptions.heading	AUDIO OPTIONS
+ui.shell.battledrills.heading	BATTLE DRILLS
+ui.shell.bonus.battledrills	BATTLE DRILLS
+ui.shell.bonus.cheats	CHEATS
+ui.shell.bonus.conceptart	CONCEPT ART
+ui.shell.bonus.credits	CREDITS
+ui.shell.bonus.downloadablecontent	DOWNLOADABLE CONTENT
+ui.shell.bonus.heading	BONUS MATERIAL
+ui.shell.bonus.movies	MOVIES
+ui.shell.bonus.nobonuses	No movies have been unlocked.
+ui.shell.campaignmissingmsg.heading	The campaign for this replay is no longer available.
+ui.shell.campaignselection.heading	SELECT A CAMPAIGN
+ui.shell.cheats.badcheat	That is not a recognized cheat code.
+ui.shell.cheats.goodcheat	Cheat code accepted.
+ui.shell.cheats.heading	CHEATS
+ui.shell.cheats.heading2	Enter a cheat code and select Accept
+ui.shell.conceptart.heading	CONCEPT ART
+ui.shell.controlleroptions.heading	CONTROLLER OPTIONS
+ui.shell.cooptype.heading	Select type of multiplayer.
+ui.shell.cooptype.lan	LAN
+ui.shell.cooptype.xbox	XBOX
+ui.shell.credits.chapterfour	Chapter Four
+ui.shell.credits.chapterone	Chapter One
+ui.shell.credits.chapterthree	Chapter Three
+ui.shell.credits.chaptertwo	Chapter Two
+ui.shell.credits.heading	CREDITS
+ui.shell.credits.specialthanks	Special Thanks
+ui.shell.credits.titles.additionaldialogediting	Additional Dialogue Editing
+ui.shell.credits.titles.additionaldialogue	Additional Dialogue
+ui.shell.credits.titles.additionalprogramming	Additional Programming
+ui.shell.credits.titles.additionaltesting	Additional Testing 
+ui.shell.credits.titles.animator	Animators
+ui.shell.credits.titles.arabictranslation	Arabic Translation
+ui.shell.credits.titles.arabicvoice	Arabic Voices
+ui.shell.credits.titles.arabicvoices	Arabic Voices
+ui.shell.credits.titles.artdirector	Art Director 
+ui.shell.credits.titles.assistanttoschyman	Assistant to Garry Schyman
+ui.shell.credits.titles.characterartist	Character Artists
+ui.shell.credits.titles.conceptartist	2D & Concept Artists
+ui.shell.credits.titles.contentdesigner	Content Designer
+ui.shell.credits.titles.contractwriter	Contract Writer
+ui.shell.credits.titles.creat.additionalmodelingtextures	Additional Modeling and Textures
+ui.shell.credits.titles.creat.animationspecialeffects	3D Animation and Special Effects
+ui.shell.credits.titles.creat.charactersetuptechnicalsupport	Character Set-Up and Technical Support
+ui.shell.credits.titles.creat.composing	Composing
+ui.shell.credits.titles.creat.director	Director
+ui.shell.credits.titles.creat.executiveproducers	Executive Producers
+ui.shell.credits.titles.creat.lightingrendering	Lighting and Rendering
+ui.shell.credits.titles.creat.motioncaptureservices	Motion Capture Services
+ui.shell.credits.titles.creat.projectleader	Project Leader
+ui.shell.credits.titles.designer	Designers
+ui.shell.credits.titles.director	Director
+ui.shell.credits.titles.environmentartist	Artists
+ui.shell.credits.titles.leadanimator	Lead Animator
+ui.shell.credits.titles.leaddesigner	Lead Designer
+ui.shell.credits.titles.leadgameplayprogrammer	Lead Gameplay Programmer
+ui.shell.credits.titles.leadleveldesigner	Lead Level Designer
+ui.shell.credits.titles.leadprogrammer	Lead Programmer
+ui.shell.credits.titles.livemusicians	Live Musicians
+ui.shell.credits.titles.musiccomposer	Music Composer, Conductor
+ui.shell.credits.titles.musicengineering	Music Engineering and Mixing
+ui.shell.credits.titles.musicliveengineering	Live Musicians Session Engineering
+ui.shell.credits.titles.musicpreparation	Music Preparation
+ui.shell.credits.titles.orchestracontractor	Orchestra Contractor
+ui.shell.credits.titles.pandemic.ceo	CEO
+ui.shell.credits.titles.pandemic.executiveartdirector	Executive Art Director
+ui.shell.credits.titles.pandemic.executiveproducer	Executive Producer
+ui.shell.credits.titles.pandemic.president	President
+ui.shell.credits.titles.producer	Senior Producer
+ui.shell.credits.titles.productioncoordinator	Production Coordinator
+ui.shell.credits.titles.programmer	Programmers
+ui.shell.credits.titles.seniorprogrammer	Senior Programmers
+ui.shell.credits.titles.sounddesign	Assistant Sound Editors
+ui.shell.credits.titles.sounddirector	Sound
+ui.shell.credits.titles.thq.advertisingcreative	Advertising Creative
+ui.shell.credits.titles.thq.brandmanager	Brand  Manager
+ui.shell.credits.titles.thq.creativemanager	Creative Manager
+ui.shell.credits.titles.thq.databaseapplicationsengineers	Database Applications Engineers
+ui.shell.credits.titles.thq.directorofcreativeservices	Director of Creative Services
+ui.shell.credits.titles.thq.directorproductdevelopment	Director, Product Development
+ui.shell.credits.titles.thq.directorqualityassurance	Director, Quality Assurance
+ui.shell.credits.titles.thq.firstpartyspecialists	First Party Specialists
+ui.shell.credits.titles.thq.firstpartysupervisor	First Party Supervisor
+ui.shell.credits.titles.thq.gameevaluationteam	Game Evaluation Team
+ui.shell.credits.titles.thq.globallocalizationmanager	Global Localization Manager
+ui.shell.credits.titles.thq.globalmediarelationsmanager	Global Media Relations Manager
+ui.shell.credits.titles.thq.managercreativeservices	Manager, Creative Services
+ui.shell.credits.titles.thq.marketingcoordinator	Marketing Coordinator
+ui.shell.credits.titles.thq.masteringlabtechnicians	Mastering Lab Technicians
+ui.shell.credits.titles.thq.mediarelationscoordinator	Media Relations Coordinator
+ui.shell.credits.titles.thq.packagingdesign	Packaging Design
+ui.shell.credits.titles.thq.productionresourcesmanager	Production Resources Manager
+ui.shell.credits.titles.thq.projectmanager	Project Manager
+ui.shell.credits.titles.thq.qamanagers	QA Managers
+ui.shell.credits.titles.thq.qatechnicians	QA Technicians
+ui.shell.credits.titles.thq.seniorglobalbrandmanager	Senior Global Brand Manager
+ui.shell.credits.titles.thq.seniorprojectmanager	Senior Project Manager
+ui.shell.credits.titles.thq.seniorvpproductdevelopment	Senior Vice President, Product Development
+ui.shell.credits.titles.thq.seniorvpworldwidepublishing	Senior Vice President, Worldwide Publishing
+ui.shell.credits.titles.thq.specialthanks	Special Thanks
+ui.shell.credits.titles.thq.technicaldirector	Technical Director
+ui.shell.credits.titles.thq.testers	Testers
+ui.shell.credits.titles.thq.testleads	Test Leads 
+ui.shell.credits.titles.thq.testsupervisor	Test Supervisor
+ui.shell.credits.titles.thq.videoproductioncoordinator	Video Production Coordinator
+ui.shell.credits.titles.thq.videoproductionmanager	Video Production Manager
+ui.shell.credits.titles.thq.vpcorporatecommunications	Vice President, Corporate Communications
+ui.shell.credits.titles.vocastingproduction	Voice-Over Casting/Production
+ui.shell.credits.titles.voiceactor	Voice Actors
+ui.shell.credits.titles.voiceworks.administration	Administration
+ui.shell.credits.titles.voiceworks.castingdirector	Casting Directors
+ui.shell.crossinvitediskinsertmsg.heading	Please insert the Xbox game disc for %1.
+ui.shell.crossinvitediskwarning.heading	Are you sure you want to play %1 ?
+ui.shell.crossinvitediskwarning.heading2	Are you sure you want to accept the invite to play %1 ?  All unsaved game progress will be lost.
+ui.shell.crossinvitediskwarning.headingclient	Are you sure you want to play %1 ?
+ui.shell.crossinvitediskwarning.headinghost	Are you sure you want to play %1 ? Leaving the game now will end this session for all other players.
+ui.shell.crossinvitediskwarning.headingingame	Are you sure you want to play %1 ? All unsaved game progress will be lost.
+ui.shell.difficultyselection.easy	SERGEANT
+ui.shell.difficultyselection.hard	AUTHENTIC
+ui.shell.difficultyselection.heading	SELECT A DIFFICULTY
+ui.shell.difficultyselection.medium	SERGEANT MAJOR
+ui.shell.diskspacewarning.heading	Your Xbox doesn't have enough free blocks to create a new profile. You need to free %1 more blocks. Press {A} to continue with existing profile or {B} to free more blocks.
+ui.shell.diskspacewarning.heading1	Your Xbox doesn't have enough free blocks to create a new profile. You need to free %1 more blocks. Press {A} to continue with existing profile or {B} to free more blocks.
+ui.shell.diskspacewarning.profilewarning	Your Xbox doesn't have enough free blocks to create a new profile. Press {A}  to continue.
+ui.shell.diskspacewarning.replaywarning	Your Xbox doesn't have enough free blocks to save a new replay. Press {A}  to continue.
+ui.shell.diskspacewarning.savewarning	Your Xbox doesn't have enough free blocks to save. Press {A} to continue.
+ui.shell.diskspacewarning.startupspacewarning	Your Xbox doesn't have enough free blocks. You need to free %1 more blocks. Press {A} to free more blocks.
+ui.shell.downloadablecontent.heading	Downloadable Content
+ui.shell.downloadablemenus.levelcorrupt	This level appears to be damaged and cannot be used. Press {A} to continue
+ui.shell.downloadablemenus.levelmissing	You do not have the required map for this game session. Press {A} to continue
+ui.shell.downloadablemenus.levelverification	Verifying downloaded level...
+ui.shell.friendblockconfirmation.heading	Do you really want to block all requests from %1 ?
+ui.shell.friendremoveconfirmation.heading	Do you really want to remove %1 from your friends list ?
+ui.shell.friendsaction.acceptgameinvite	ACCEPT GAME INVITE
+ui.shell.friendsaction.acceptrequest	ACCEPT FRIEND REQUEST
+ui.shell.friendsaction.blockrequest	BLOCK
+ui.shell.friendsaction.declinegameinvite	DECLINE GAME INVITE
+ui.shell.friendsaction.declinerequest	DECLINE FRIEND REQUEST
+ui.shell.friendsaction.hasmessage	MESSAGE
+ui.shell.friendsaction.heading	FRIENDS ACTION
+ui.shell.friendsaction.join	JOIN
+ui.shell.friendsaction.messagefeedback	MESSAGE FEEDBACK
+ui.shell.friendsaction.offensive	OFFENSIVE
+ui.shell.friendsaction.remove	REMOVE FRIEND
+ui.shell.friendsaction.sendgameinvite	INVITE TO GAME
+ui.shell.friendsaction.withdrawgameinvite	WITHDRAW GAME INVITE
+ui.shell.friendsaction.withdrawrequest	WITHDRAW FRIEND REQUEST
+ui.shell.friendslist.heading	FRIENDS
+ui.shell.friendslist.isoffline	%1 IS OFFLINE
+ui.shell.friendslist.isonline	%1 IS ONLINE
+ui.shell.friendslist.isonlinein	%1 IS ONLINE IN %2
+ui.shell.friendslist.isplaying	%1 IS PLAYING %2
+ui.shell.friendsnotfound.heading	There are no Friends in your Friends List.
+ui.shell.frpattachmsgui.heading	Would you like to attach a voice message ?
+ui.shell.frpvoicemsgrecordui.replay	REPLAY
+ui.shell.frpvoicemsgrecordui.restart	RESTART
+ui.shell.frpvoicemsgrecordui.send	SEND
+ui.shell.frpvoicemsgrecordui.start	START
+ui.shell.frpvoicemsgrecordui.stop	STOP
+ui.shell.frpvoicemsgreplayerui.erase	ERASE
+ui.shell.frpvoicemsgreplayerui.heading	MESSAGE
+ui.shell.frpvoicemsgreplayerui.pause	PAUSE
+ui.shell.frpvoicemsgreplayerui.play	PLAY
+ui.shell.gameoptions.coop	Cooperative
+ui.shell.gameoptions.gametype	Game Type 
+ui.shell.gameoptions.heading	GAME OPTIONS
+ui.shell.gamespy.accountcreate	CREATE A NEW ACCOUNT
+ui.shell.gamespy.accountcreatefailed	Unable to create account. Want to retry?
+ui.shell.gamespy.add	ADD
+ui.shell.gamespy.alreadyexists	The nick requested is already in use. Want to retry ?
+ui.shell.gamespy.cdkey	CD KEY
+ui.shell.gamespy.connecting	Please wait while you are connected to gamespy server.
+ui.shell.gamespy.deleteconfirm	Are you sure you want to delete ?
+ui.shell.gamespy.email	EMAIL
+ui.shell.gamespy.heading	GAME SPY
+ui.shell.gamespy.login	LOGIN
+ui.shell.gamespy.maxreached	Maximum nicks per account has been reached, please delete before trying to create new nicks.
+ui.shell.gamespy.nick	NICK
+ui.shell.gamespy.password	PASSWORD
+ui.shell.gamespy.passwordinvalid	Invalid Password. Want to retry?
+ui.shell.gamespy.register	REGISTER
+ui.shell.gamespy.registerretry	Unable to regiter. Would you like to retry ?
+ui.shell.lancreateserver.heading	NEW SERVER
+ui.shell.lancreateserver.heading1	ENTER SERVER NAME AND SELECT ACCEPT
+ui.shell.langames.heading	SYSTEM LINK
+ui.shell.langames.hostgame	HOST GAME
+ui.shell.langames.refreshtext	Press  {Y} to refresh.
+ui.shell.lanoptions.heading	LAN OPTIONS
+ui.shell.leaderboards.accessinglb	Please wait while the leaderboard is being accessed.
+ui.shell.leaderboards.bottom	BOTTOM
+ui.shell.leaderboards.demerits	DEMERITS
+ui.shell.leaderboards.empty	The selected leaderboard is empty
+ui.shell.leaderboards.filters	LEADER BOARD FILTERS
+ui.shell.leaderboards.friends	FRIENDS
+ui.shell.leaderboards.heading	LEADERBOARDS
+ui.shell.leaderboards.heading2	LEADERBOARD
+ui.shell.leaderboards.nearest	NEAREST
+ui.shell.leaderboards.order	ORDER
+ui.shell.leaderboards.playerdoesnotexist	This player is not currently ranked on the leaderboards.
+ui.shell.leaderboards.ranks	RANK
+ui.shell.leaderboards.top	TOP
+ui.shell.leaderboards.views	VIEWS
+ui.shell.levelselection.heading	SELECT A LEVEL
+ui.shell.levelselection.leveldifficulty	DIFFICULTY : %1
+ui.shell.levelselection.levelscore	SCORE : %1
+ui.shell.levelselection.leveltime	DATE : %1
+ui.shell.loadingscreen.heading1	Loading...
+ui.shell.loadingscreen.heading2	
+ui.shell.mainmenu.battledrills	BATTLE DRILLS
+ui.shell.mainmenu.bonusmaterial	BONUS MATERIAL
+ui.shell.mainmenu.heading	MAIN MENU
+ui.shell.mainmenu.lan	LAN
+ui.shell.mainmenu.multiplayer	MULTIPLAYER
+ui.shell.mainmenu.options	OPTIONS
+ui.shell.mainmenu.profiles	PROFILES
+ui.shell.mainmenu.singleplayercampaign	SINGLE PLAYER CAMPAIGN
+ui.shell.mainmenu.xboxlive	XBOX LIVE
+ui.shell.movies.movies	MOVIES
+ui.shell.mpcampaignselection.heading	SELECT A CAMPAIGN
+ui.shell.mpcreatematchsettings.gamename	GameName
+ui.shell.mpcreatematchsettings.heading	MATCH SETTINGS
+ui.shell.mpcreatematchsettings.levelselection	Level
+ui.shell.mpcreatematchsettings.private	PRIVATE
+ui.shell.mpcreatematchsettings.recycle	AUTOMATICALLY RECYCLE GAMES
+ui.shell.mpcreatematchsettings.slotselection	ALLOW MANUAL SLOT SELECTION
+ui.shell.mpcreatematchsettings.spectators	ALLOW SPECTATORS
+ui.shell.mpcreatingmatch.heading1	Please wait... Match is being created.
+ui.shell.mpcreatingmatchfailed.heading	Sorry, unable to create match
+ui.shell.mpfactionselection.heading	SELECT A FACTION 
+ui.shell.mpfactionselection.spectator	SPECTATOR
+ui.shell.mpgameend.noplayers	All players have left the game. The game session will be ended.
+ui.shell.mpgamelobby.begin	BEGIN
+ui.shell.mpgamelobby.heading	GAME LOBBY
+ui.shell.mpgamelobby.heading1	GAME LOBBY
+ui.shell.mpgamelobby.slotnotfilledmsg	Some of the required slots still have to be selected.
+ui.shell.mpgamelobby.waitforclientmsg	Waiting for players to join.
+ui.shell.mpgamelobby.waitforhostmsg	Please wait for the host to begin the game.
+ui.shell.mpgamenamecreate.heading	GameName Create
+ui.shell.mpjoindeniedui.heading	Sorry, unable to join the selected game.
+ui.shell.mplevelselection.coop	COOP CAMPAIGN
+ui.shell.mplevelselection.heading	Select a Level
+ui.shell.mplevelselection.versus	VERSUS CAMPAIGN
+ui.shell.mplobby.needtogoback	Press {B} to return to faction selection.
+ui.shell.mplobby.waitingforplayerstorejoin	Waiting for players to return to gamelobby.
+ui.shell.mplosthost.heading	The connection to the host was lost.
+ui.shell.mplosthost.kickedbyhost	The host has kicked you from this game session.
+ui.shell.mpmatchexitconfirmation.heading1	Are you sure that you want to quit this game session? All unsaved progress will be lost.
+ui.shell.mpmatchexitconfirmation.headinghost	Are you sure that you want to quit this game session? All unsaved progress will be lost and session will end for all players. 
+ui.shell.mpmatchjoining.heading	Please wait.. while you are connected to host.
+ui.shell.mpmatchjoiningfailed.heading	Sorry, unable to connect to host.
+ui.shell.mpoptimatchsettings.heading	OPTIMATCH SETTINGS
+ui.shell.mpoptimatchsettings.levelselection	LEVEL:
+ui.shell.mpplayerslist.heading	PLAYERS
+ui.shell.mpslotselection.heading	SELECT SLOTS
+ui.shell.mpslotselection.ready	READY
+ui.shell.multiplayer.gamespy	GAMESPY
+ui.shell.multiplayer.heading	MULTIPLAYER
+ui.shell.multiplayer.lan	LAN
+ui.shell.multiplayer.systemlink	SYSTEM LINK
+ui.shell.multiplayer.xboxlive	XBOX LIVE
+ui.shell.noui	NOUI
+ui.shell.options.accept	ACCEPT 
+ui.shell.options.audio	AUDIO
+ui.shell.options.battledrills	BATTLE DRILLS
+ui.shell.options.bloom	Bloom 
+ui.shell.options.characterdetail	CharacterDetail
+ui.shell.options.controloptions.axis.axis1	Axis #1
+ui.shell.options.controloptions.axis.axis2	Axis #2
+ui.shell.options.controloptions.axis.axis3	Axis #3
+ui.shell.options.controloptions.axis.axis4	Axis #4
+ui.shell.options.controloptions.axis.axis5	Axis #5 
+ui.shell.options.controloptions.axis.axis6	Axis #6 
+ui.shell.options.controloptions.axis.empty	
+ui.shell.options.controloptions.axis.joy1leftright	JOYSTICK 1 LEFT/RIGHT
+ui.shell.options.controloptions.axis.joy1updown	JOYSTICK 1 UP/DOWN
+ui.shell.options.controloptions.axis.joy2leftright	JOYSTICK 2 LEFT/RIGHT
+ui.shell.options.controloptions.axis.joy2updown	JOYSTICK 2 UP/DOWN
+ui.shell.options.controloptions.axis.notset	???
+ui.shell.options.controloptions.axis.pressleft	Press LEFT on the joystick to set the axis
+ui.shell.options.controloptions.axis.pressup	Press UP on the joystick to set the axis
+ui.shell.options.controloptions.controllersetup	CONTROLLER SETUP
+ui.shell.options.controloptions.defaultkeymap	DEFAULT KEYMAP
+ui.shell.options.controloptions.down	DOWN
+ui.shell.options.controloptions.inputsetup	INPUT SETUP
+ui.shell.options.controloptions.invertmouse	INVERT MOUSE
+ui.shell.options.controloptions.key1	
+ui.shell.options.controloptions.keyboardmousesetup	KEYBOARD/MOUSE SETUP
+ui.shell.options.controloptions.keymapping	KEY MAPPING
+ui.shell.options.controloptions.keymaps.advancedmenu	ADVANCED
+ui.shell.options.controloptions.keymaps.arselect	AUTO RIFLEMAN SELECT
+ui.shell.options.controloptions.keymaps.basicmenu	BASIC
+ui.shell.options.controloptions.keymaps.buddy1	ACTION 2
+ui.shell.options.controloptions.keymaps.buddy2	ACTION 3
+ui.shell.options.controloptions.keymaps.button	BUTTON
+ui.shell.options.controloptions.keymaps.cancel	CANCEL
+ui.shell.options.controloptions.keymaps.fallback	FALLBACK
+ui.shell.options.controloptions.keymaps.firecursor	ACTION / FIRE CURSOR
+ui.shell.options.controloptions.keymaps.fraggrenade	FRAG GRENADE
+ui.shell.options.controloptions.keymaps.gselect	GRENADIER SELECT
+ui.shell.options.controloptions.keymaps.hotmove	HOT MOVE
+ui.shell.options.controloptions.keymaps.interact	INTERACT
+ui.shell.options.controloptions.keymaps.key	KEY
+ui.shell.options.controloptions.keymaps.movecursor	MOVE CURSOR
+ui.shell.options.controloptions.keymaps.ordersmenu	ORDERS
+ui.shell.options.controloptions.keymaps.pause	PAUSE
+ui.shell.options.controloptions.keymaps.precisionfire	PRECISION FIRE
+ui.shell.options.controloptions.keymaps.reloadmenu	RELOAD MENU
+ui.shell.options.controloptions.keymaps.reports	REPORTS
+ui.shell.options.controloptions.keymaps.rselect	RIFLEMAN SELECT
+ui.shell.options.controloptions.keymaps.setfallback	SET FALLBACK
+ui.shell.options.controloptions.keymaps.smokegrenade	SMOKE GRENADE
+ui.shell.options.controloptions.keymaps.switchteams	SWITCH TEAMS
+ui.shell.options.controloptions.keymaps.takecover	TAKE COVER
+ui.shell.options.controloptions.keymaps.teamselect	TEAM SELECT
+ui.shell.options.controloptions.keymaps.tlselect	TEAM LEADER SELECT
+ui.shell.options.controloptions.keymaps.zoom	ZOOM
+ui.shell.options.controloptions.left	LEFT
+ui.shell.options.controloptions.lefthanded	LEFT HANDED DEFAULTS
+ui.shell.options.controloptions.mousesensitivity	MOUSE SENSITIVITY
+ui.shell.options.controloptions.right	RIGHT
+ui.shell.options.controloptions.selectcontroller	SELECT CONTROLLER
+ui.shell.options.controloptions.up	UP
+ui.shell.options.controls	CONTROLS
+ui.shell.options.dynamiclights	Dynamic Lights
+ui.shell.options.dynamicshadows	Dynamic Shadows
+ui.shell.options.environmentdetail	Environment Detail
+ui.shell.options.heading	OPTIONS
+ui.shell.options.high	High 
+ui.shell.options.lan	LAN
+ui.shell.options.low	Low
+ui.shell.options.medium	Medium
+ui.shell.options.screenresolution	Screen Resolution
+ui.shell.options.texturedetail	Texture Detail
+ui.shell.options.video	VIDEO
+ui.shell.options.viewscores	VIEW SCORES
+ui.shell.playmenu.heading	PLAY MENU
+ui.shell.playmenu.joincoop	JOIN COOP
+ui.shell.playmenu.options	OPTIONS
+ui.shell.playmenu.replays	REPLAYS
+ui.shell.playmenu.restart	RESTART
+ui.shell.playmenu.resume	RESUME
+ui.shell.playmenu.start	PLAY
+ui.shell.playmenu.startcoop	START COOP
+ui.shell.profilealreadyexists.heading1	Sorry, A profile with the selected name already exists. Please try another name.
+ui.shell.profilechangewarningui.heading	Are you sure you want to change your profile ? Changing profiles may change settings. Press {A} to continue or press {B} to cancel.
+ui.shell.profilecorrupt.globalsettingscorrupt	The game settings appear to be damaged and can not be used. Press {A} to create new game settings.
+ui.shell.profilecorrupt.profilesettingscorrupt	This Profile appears to be damaged and can not be used. Press {A} to select another profile.
+ui.shell.profilecorrupt.savecorrupt	Save Corrupt.
+ui.shell.profilecreate.heading1	NEW PROFILE
+ui.shell.profilecreate.heading2	ENTER A NEW PROFILE AND SELECT ACCEPT
+ui.shell.profiledelete.heading	Are you sure you want to delete the profile? All saved games and replays associated with this profile will be lost.
+ui.shell.profiledelete.heading1	Are you sure you want to reset the default profile? All saved games and replays associated with this profile will be lost. 
+ui.shell.profileexcessui.heading	More than 16 profiles are saved on the Xbox. Full Spectrum Warrior: Ten Hammers will only display the first 16 profiles.
+ui.shell.profilemaxreached.heading1	Sorry, you have created the maximum number of profiles allowed. Please delete some profiles before trying to add a new one.
+ui.shell.profilemaxreached.heading2	
+ui.shell.profileselection.default	DEFAULT
+ui.shell.profileselection.heading	SELECT A PROFILE
+ui.shell.profileselection.newprofile	NEW PROFILE
+ui.shell.quitconfirm.areyousure	Are you sure you want to quit Full Spectrum Warrior: Ten Hammers?
+ui.shell.recentplayerfeedback.badname	BAD NAME
+ui.shell.recentplayerfeedback.cheating	CHEATING
+ui.shell.recentplayerfeedback.cursing	CURSING or LEWDNESS
+ui.shell.recentplayerfeedback.goodattitude	GOOD ATTITUDE
+ui.shell.recentplayerfeedback.greatsession	GREAT SESSION
+ui.shell.recentplayerfeedback.harassment	THREATS or HARASSMENT
+ui.shell.recentplayerfeedback.heading	RECENT PLAYER FEEDBACK
+ui.shell.recentplayerfeedback.screaming	SCREAMING
+ui.shell.recentplayerfeedbackconfirmation.heading	Are you sure you want to send the feedback ?
+ui.shell.recentplayersaction.addasfriend	ADD FRIEND
+ui.shell.recentplayersaction.feedback	FEEDBACK
+ui.shell.recentplayersaction.heading	RECENT PLAYERS ACTION
+ui.shell.recentplayersaction.voicemute	MUTE
+ui.shell.recentplayersaction.voiceunmute	UN-MUTE
+ui.shell.recentplayerslist.heading	RECENT PLAYERS
+ui.shell.recentplayersnotfound.heading	Unable to find any recent players.
+ui.shell.replay.downloadchallenges	DOWNLOAD CHALLENGES
+ui.shell.replay.heading	REPLAY MENU
+ui.shell.replay.loadreplay	LOAD REPLAY
+ui.shell.replay.replaychallenges	REPLAY CHALLENGE
+ui.shell.replay.viewscores	VIEW SCORES
+ui.shell.replaychallenge.heading	REPLAY CHALLENGE
+ui.shell.replaycorrupt.heading	Sorry. Unable to load the damaged replay.
+ui.shell.replaydelete.heading	Are you sure you want to delete this replay? All progress associated with this replay will be lost.
+ui.shell.replaydownload.heading	DOWNLOAD REPLAYS
+ui.shell.replaymaxreachedui.heading1	You have reached the maximum number of saved replays for this profile. Press {A} to choose to overwrite an existing replay or press {B}  to cancel.
+ui.shell.replaymaxreachedui.heading2	You do not have enough space to save a replay.
+ui.shell.replaynotfound.heading	Sorry, no replays were found.
+ui.shell.replayoverwritewarning.heading1	A replay with the selected name already exists.
+ui.shell.replayscores.heading	REPLAY SCORES
+ui.shell.replayselection.heading	SELECT A REPLAY
+ui.shell.restartoverwrite.heading	Restarting the level will overwrite your save for this campaign. All progress associated with this save will be lost.
+ui.shell.savecorrupt.heading	Sorry, unable to load the saved game.
+ui.shell.savespacewarning.heading	Your Xbox doesn't have enough free blocks to save games. You need to free %1  more blocks. Press {A} to continue without saving or {B} to free more blocks. 
+ui.shell.startmenu.cacheloading	Loading%1
+ui.shell.startmenu.pressstart	PRESS START
+ui.shell.videooptions.heading	VIDEO OPTIONS
+ui.shell.viewscoreoptions.heading	VIEW SCORE OPTIONS
+ui.shell.xbdownloadermsg.camcorrupted	The following downloadable contents are damaged and cannot be used:
+ui.shell.xbdownloadermsg.heading	Are you sure you want to go to downloader ?
+ui.shell.xboptions.appearoffline	APPEAR OFFLINE
+ui.shell.xboptions.heading	XBOX OPTIONS
+ui.shell.xboptions.usespeakers	VOICE THROUGH SPEAKERS
+ui.shell.xbox.chooseaccounts.heading	CHOOSE AN XBOX LIVE ACCOUNT
+ui.shell.xbox.chooseaccounts.newaccount	NEW ACCOUNT
+ui.shell.xbox.createaccountconfirm.heading	Are you sure want to enter the Xbox Dashboard? Press {A} to enter the Xbox Dashboard or press {B} to return to the previous menu
+ui.shell.xbox.crossgameinvitewarning.heading	You accepted a cross game invite. Would you like to join that game session.
+ui.shell.xbox.crossgameinvitewarning.heading1	%1 accepted a cross game invite from %2. Would you like to join that game session?
+ui.shell.xbox.loggingin.heading	Signing in to Xbox Live.
+ui.shell.xbox.logginginfailed.heading	Unable to sign in to Xbox Live at this time.
+ui.shell.xbox.mainmenu.cquickmatch	COOP QUICK MATCH
+ui.shell.xbox.mainmenu.creatematch	CREATE MATCH
+ui.shell.xbox.mainmenu.downloadablecontent	DOWNLOADABLE CONTENT
+ui.shell.xbox.mainmenu.friends	FRIENDS
+ui.shell.xbox.mainmenu.heading	XBOX LIVE
+ui.shell.xbox.mainmenu.heading1	MUTIPLAYER MAIN MENU
+ui.shell.xbox.mainmenu.optimatch	OPTIMATCH 
+ui.shell.xbox.mainmenu.options	OPTIONS
+ui.shell.xbox.mainmenu.recentplayers	RECENT PLAYERS
+ui.shell.xbox.mainmenu.signout	SIGN OUT
+ui.shell.xbox.mainmenu.vquickmatch	VERSUS QUICK MATCH
+ui.shell.xbox.optimatchnotfound.heading	Sorry, no matches were found.
+ui.shell.xbox.optimatchnotfound.heading1	Would you like to create a match instead ?
+ui.shell.xbox.optimatchsearching.heading	Please wait... searching for available game sessions.
+ui.shell.xbox.optimatchselection.gamename	GAME NAME
+ui.shell.xbox.optimatchselection.heading	OPTIMATCH
+ui.shell.xbox.optimatchselection.hostgame	Press {X} to host a game.
+ui.shell.xbox.optimatchselection.levelname	LEVEL
+ui.shell.xbox.optimatchselection.noplayers	#
+ui.shell.xbox.optimatchselection.openslots	OPEN SLOTS
+ui.shell.xbox.optimatchselection.players	/
+ui.shell.xbox.optimatchselection.quality	QUALITY
+ui.shell.xbox.optimatchselection.refreshtext	Press {Y} to refresh matches.
+ui.shell.xbox.optimatchsettings.any	ANY
+ui.shell.xbox.optimatchsettings.connectionquality	CONNECTION QUALITY
+ui.shell.xbox.optimatchsettings.custom	CUSTOM
+ui.shell.xbox.optimatchsettings.default	DEFAULT
+ui.shell.xbox.optimatchsettings.fair	FAIR
+ui.shell.xbox.optimatchsettings.forming	FORMING
+ui.shell.xbox.optimatchsettings.gametype	GAME TYPE
+ui.shell.xbox.optimatchsettings.good	GOOD
+ui.shell.xbox.optimatchsettings.great	GREAT
+ui.shell.xbox.optimatchsettings.inprogress	IN PROGRESS
+ui.shell.xbox.optimatchsettings.level	LEVEL
+ui.shell.xbox.optimatchsettings.manualslotselection	MANUAL SLOT SELECTION
+ui.shell.xbox.optimatchsettings.no	NO
+ui.shell.xbox.optimatchsettings.playerrankings	PLAYER RANKINGS
+ui.shell.xbox.optimatchsettings.poor	POOR
+ui.shell.xbox.optimatchsettings.ranking	
+ui.shell.xbox.optimatchsettings.rankingclose	CLOSE
+ui.shell.xbox.optimatchsettings.rankingveryclose	VERY CLOSE
+ui.shell.xbox.optimatchsettings.rankingwide	WIDE
+ui.shell.xbox.optimatchsettings.recyle	AUTOMATICALLY RECYCLE GAMES
+ui.shell.xbox.optimatchsettings.search	SEARCH
+ui.shell.xbox.optimatchsettings.spectatorslots	SPECTATOR SLOTS
+ui.shell.xbox.optimatchsettings.status	STATUS
+ui.shell.xbox.optimatchsettings.yes	YES
+ui.shell.xbox.quickmatchsearchfailed.heading	No available game sessions were found. Press {A} to create a match or {B} to cancel.
+ui.shell.xbox.quickmatchsearching.heading	Please wait.. searching for match.
+ui.shell.xbox.signoutconfirm.heading	Are you sure you want to sign out of Xbox Live?
+ui.shell.xbox.silentlogin.heading	Signing in to Xbox Live.
+ui.shell.xboxmessageinbox.heading	MESSAGES
+ui.shell.xboxmessagereceivefailed.heading	Sorry, unable to retrieve message.
+ui.shell.xboxmessagereceiving.heading	Please wait while retrieving message.
+ui.shell.xboxmessagerecordvoiceui.heading	RECORD VOICE
+ui.shell.xboxmessagesendfailed.heading	Sorry, Unable to send the message. Please try again.
+ui.shell.xboxmessagesending.heading	Please wait while your message is being sent.

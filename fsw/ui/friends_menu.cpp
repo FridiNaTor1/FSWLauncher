@@ -1,4 +1,5 @@
 #include "ui/friends_menu.h"
+#include "dev_switch.h"
 #include "ui/ui_menu.h"
 #include "ui/ui_core.h"
 #include "ui/shell.h"
@@ -6,6 +7,8 @@
 #include "main/level.h"
 #include "main/location.h"
 #include "mmi/system.h"
+#include "main/menu_text.h"
+#include "main/settings.h"
 #include "network/session.h"
 
 #include <algorithm>
@@ -69,6 +72,11 @@ struct Manager {
     // The indicator's inputs: requests / invites already seen, a new one since the last check.
     std::set<int> seen;
     bool newMessage = false, known = false;
+    int newId = 0;             // who the newest message is from
+    bool newInvite = false;    // and whether it is an invite to a game
+    std::u16string newName;
+    unsigned revision = 0;     // the list these were read from (Backend::revision)
+    bool pending = false, invite = false;
 };
 Manager m;
 
@@ -86,7 +94,7 @@ std::optional<Entry> Fresh(int id) {
         if (e.id == id) return e;
     return std::nullopt;
 }
-bool InShell() { return !fsw::coop::Active(); }  // CSettings +0x1019
+bool InShell() { return CSettings::Get()->inShell && !fsw::coop::Active(); }  // CSettings +0x1019
 
 void Send(const std::string& line) {
     if (gBackend && !line.empty()) gBackend->command(line);
@@ -334,18 +342,46 @@ void Poll() {
 
 // New requests and invites light the message indicator (DoIHaveAMessage).
 void Watch() {
-    if (gBackend && gBackend->availability() == Backend::Availability::Ready) {
-        std::set<int> pending;
-        for (const auto& e : gBackend->list())
-            if (e.flags & (ReceivedRequest | ReceivedInvite)) pending.insert(e.id * 2 + ((e.flags & ReceivedInvite) != 0));
-        for (int key : pending)
-            if (m.known && !m.seen.contains(key)) m.newMessage = true;
-        m.seen = std::move(pending);
-        m.known = true;
-    } else {
+    if (!gBackend || gBackend->availability() != Backend::Availability::Ready) {
         m.seen.clear();
-        m.known = false;
+        m.known = m.pending = m.invite = false;
+        m.revision = 0;
+        return;
     }
+    const unsigned revision = gBackend->revision();
+    if (revision && m.known && revision == m.revision) return;
+    m.revision = revision;
+    m.pending = m.invite = false;
+    std::set<int> waiting;
+    for (const auto& e : gBackend->list()) {
+        m.pending |= (e.flags & ReceivedRequest) != 0;  // (a game invite has its own icon: FriendInvite)
+        m.invite |= (e.flags & ReceivedInvite) && (e.flags & Joinable);
+        if (!(e.flags & (ReceivedRequest | ReceivedInvite))) continue;
+        const bool invite = (e.flags & ReceivedInvite) != 0;
+        const int key = e.id * 2 + invite;
+        waiting.insert(key);
+        if (!m.known || m.seen.contains(key)) continue;
+        m.newMessage = true;
+        m.newId = e.id;
+        m.newInvite = invite;
+        m.newName = Wide(e.name);
+    }
+    m.seen = std::move(waiting);
+    m.known = true;
+}
+
+std::u16string NewMessageText() {
+    if (!m.newId || !m.seen.contains(m.newId * 2 + m.newInvite)) return {};  // answered or taken back since
+    const auto text = Text(m.newInvite ? "menu.port.friends.NewInvite" : "menu.port.friends.NewRequest");
+    char16_t out[200] = {};
+    const char16_t* args[] = {m.newName.c_str()};
+    if (text.empty() || !LocationFormatStringArray(out, 200, text.c_str(), args, 1)) return {};
+    return out;
+}
+
+std::u16string NewMessageHint() {
+    if (CSettings::Get()->inShell) return Text("menu.port.friends.WhereMenu");
+    return MenuManager()->IsActive() ? std::u16string() : Text("menu.port.friends.WherePause");
 }
 
 namespace {
@@ -520,7 +556,7 @@ struct SampleBackend final : Backend {
     bool muted(const std::string&) const override { return false; }
 };
 void DevSample() {
-    static const char* mode = std::getenv("FSW_DEV_FRIENDS_SAMPLE");
+    static const char* mode = fsw::DevSwitch("FSW_DEV_FRIENDS_SAMPLE");
     static int frames = 0;
     if (!mode || frames < 0 || !(CurrentIs("LoadProfileMenu") || CurrentIs("MainMenu")) || ++frames < 30) return;
     frames = -1;
@@ -647,15 +683,11 @@ int RecentIcon(const std::string& name) {
 
 bool TakeNewMessage() { return std::exchange(m.newMessage, false); }
 bool PendingMessage() {
-    if (!gBackend || gBackend->availability() != Backend::Availability::Ready) return false;
-    for (const auto& e : gBackend->list())
-        if (e.flags & ReceivedRequest) return true;  // (a game invite has its own icon: FriendInvite)
-    return false;
+    Watch();
+    return m.pending;
 }
 bool FriendInvite() {
-    if (!gBackend || gBackend->availability() != Backend::Availability::Ready) return false;
-    for (const auto& e : gBackend->list())
-        if ((e.flags & ReceivedInvite) && (e.flags & Joinable)) return true;
-    return false;
+    Watch();
+    return m.invite;
 }
 }

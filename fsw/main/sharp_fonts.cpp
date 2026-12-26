@@ -1,5 +1,8 @@
 #include "main/sharp_fonts.h"
 #include "import/pc/pak.h"
+#ifdef __vita__
+#include "platform/gxm_texture.h"
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -14,50 +17,33 @@
 #include <unordered_set>
 #include <vector>
 
+#include "interface/asian_font.h"
 #include "interface/font.h"
+#include "interface/outline_font.h"
 #include "main/level.h"
 #include "main/location.h"
 #include "mmi/system.h"
+#include "render/compact_texture.h"
 #include "render/display_list.h"
 #include "render/draw2d.h"
 
 // the bundled outline fonts (fsw/data/fonts/)
 #include "font_ocra.h"
 #include "font_console.h"
+#ifndef __vita__
+#include "font_caps.h"
+#endif
 #include "font_cjk_jp.h"
 #include "font_cjk_kr.h"
-
-// stb_truetype (public domain / MIT, third_party/imgui's copy), private to this file
-#define STBTT_STATIC
-#define STB_TRUETYPE_IMPLEMENTATION
-#if defined(__GNUC__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wunused-function"
-#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
-#pragma GCC diagnostic ignored "-Wsign-compare"
-#pragma GCC diagnostic ignored "-Wcast-qual"
-#endif
-#include "../../third_party/imgui/imstb_truetype.h"
-#if defined(__GNUC__)
-#pragma GCC diagnostic pop
-#endif
 
 namespace fsw::sharpfonts {
 namespace {
 
+using namespace fsw::outline;
 using fsw::render::Textures;
 using fsw::render::TextureId;
 
-struct Face {
-    stbtt_fontinfo info{};
-    bool ok = false;
-    void load(const unsigned char* data) {
-        ok = stbtt_InitFont(&info, data, stbtt_GetFontOffsetForIndex(data, 0)) != 0;
-    }
-    int glyph(uint32_t cp) const { return ok && cp ? stbtt_FindGlyphIndex(&info, int(cp)) : 0; }
-};
-
-Face gOcr, gConsole, gJp, gKr;
+Face gOcr, gConsole, gCaps, gJp, gKr;
 bool gLoaded = false;
 
 void LoadFaces() {
@@ -65,9 +51,12 @@ void LoadFaces() {
     gLoaded = true;
     gOcr.load(font_ocra);
     gConsole.load(font_console);
+#ifndef __vita__  // (two more atlases, about 0.6 MB there: the Vita keeps the PC version's bitmaps)
+    gCaps.load(font_caps);
+#endif
     gJp.load(font_cjk_jp);
     gKr.load(font_cjk_kr);
-    MMI::BootLog("sharp fonts: OCR-A %d, Console %d, CJK jp %d kr %d", gOcr.ok, gConsole.ok, gJp.ok, gKr.ok);
+    MMI::BootLog("sharp fonts: OCR-A %d, Console %d, small caps %d, CJK jp %d kr %d", gOcr.ok, gConsole.ok, gCaps.ok, gJp.ok, gKr.ok);
 }
 
 // The slots' characters: Windows-1252 (the fonts hold its 0x80..0x9f letters: Euro, OE, S / Z caron, trade mark...)
@@ -109,146 +98,15 @@ const uint16_t* MarkCodepoints(char mark) {
     }
 }
 
-// a coverage picture (0..1)
-struct Plane {
-    int w = 0, h = 0;
-    std::vector<float> a;
-    Plane() = default;
-    Plane(int w_, int h_) : w(w_), h(h_), a(size_t(std::max(0, w_ * h_)), 0.0f) {}
-    float at(int x, int y) const { return x < 0 || y < 0 || x >= w || y >= h ? 0.0f : a[size_t(y * w + x)]; }
-};
-
-// Draws glyph `glyph` of `face` scaled (sx, sy) (pixels per unit) with its origin at (ox, oy) (y down, the baseline)
-// into `p`, inside the rectangle [cx0, cx1) x [cy0, cy1) (coverage summed, capped at 1)
-void Rasterise(const Face& face, int glyph, float sx, float sy, float ox, float oy, Plane& p, int cx0, int cy0, int cx1,
-               int cy1) {
-    if (!glyph || sx <= 0 || sy <= 0) return;
-    const float fx = std::floor(ox), fy = std::floor(oy);
-    int x0, y0, x1, y1;
-    stbtt_GetGlyphBitmapBoxSubpixel(&face.info, glyph, sx, sy, ox - fx, oy - fy, &x0, &y0, &x1, &y1);
-    const int w = x1 - x0, h = y1 - y0;
-    if (w <= 0 || h <= 0) return;
-    std::vector<unsigned char> bits(size_t(w) * size_t(h));
-    stbtt_MakeGlyphBitmapSubpixel(&face.info, bits.data(), w, h, w, sx, sy, ox - fx, oy - fy, glyph);
-    for (int y = 0; y < h; ++y) {
-        const int py = int(fy) + y0 + y;
-        if (py < cy0 || py >= cy1 || py < 0 || py >= p.h) continue;
-        for (int x = 0; x < w; ++x) {
-            const int px = int(fx) + x0 + x;
-            if (px < cx0 || px >= cx1 || px < 0 || px >= p.w) continue;
-            float& d = p.a[size_t(py * p.w + px)];
-            d = std::min(1.0f, d + float(bits[size_t(y) * size_t(w) + size_t(x)]) / 255.0f);
-        }
-    }
-}
-
-struct Box { float x0 = 0, y0 = 0, x1 = 0, y1 = 0; };  // units, y up
-
-bool GlyphBox(const Face& f, int glyph, Box& b) {
-    int x0, y0, x1, y1;
-    if (!glyph || !stbtt_GetGlyphBox(&f.info, glyph, &x0, &y0, &x1, &y1) || x1 <= x0 || y1 <= y0) return false;
-    b = {float(x0), float(y0), float(x1), float(y1)};
-    return true;
-}
-
 // the original's slot as coverage (GS alpha 0x80 = 1)
 // A slot's texels: its texture window holds the centres of the box's first and last texels (Draw3D widens it by half
 // a texel each side), so the cell is one texel wider and taller than the box; (offX, offY) is the box's corner in it.
 struct Cell { int x = 0, y = 0, w = 0, h = 0; float offX = 0, offY = 0; };
-struct Ink { int x0 = 0, y0 = 0, x1 = 0, y1 = 0; bool any = false; };
-
-Ink InkOf(const Plane& p, int rx0, int ry0, int rx1, int ry1) {
-    Ink k{rx1, ry1, rx0, ry0, false};
-    for (int y = ry0; y < ry1; ++y)
-        for (int x = rx0; x < rx1; ++x)
-            if (p.at(x, y) >= 0.25f) {
-                k.any = true;
-                k.x0 = std::min(k.x0, x), k.y0 = std::min(k.y0, y);
-                k.x1 = std::max(k.x1, x + 1), k.y1 = std::max(k.y1, y + 1);
-            }
-    return k;
-}
-
-// A placement of a glyph into a part of a cell (font pixels, cell-relative)
-struct Placed {
-    const Face* face = nullptr;
-    int glyph = 0;
-    float sx = 0, sy = 0, ox = 0, oy = 0;  // font pixels per unit, origin (y down)
-    float clipTop = -1e6f;                 // rows above are not drawn (font pixels)
-};
-
-// The glyph at the font's scale, its baseline at `baseline`, centred on `centre`, squeezed into [left, right) x
-// [top, bottom)
-Placed PlaceText(const Face& f, int glyph, float scale, float baseline, float centre, float left, float right, float top,
-                 float bottom) {
-    Placed r;
-    Box b;
-    if (!GlyphBox(f, glyph, b)) return r;
-    float sx = scale, sy = scale;
-    const float w = right - left;
-    if ((b.x1 - b.x0) * sx > w) sx = w / (b.x1 - b.x0);
-    float oy = baseline;
-    const float height = bottom - top;
-    if ((b.y1 - b.y0) * sy > height) {
-        sy = height / (b.y1 - b.y0);
-        oy = top + b.y1 * sy;
-    } else {
-        if (oy - b.y1 * sy < top) oy = top + b.y1 * sy;
-        if (oy - b.y0 * sy > bottom) oy = bottom + b.y0 * sy;
-    }
-    float ox = centre - (b.x0 + b.x1) * 0.5f * sx;
-    ox = std::clamp(ox, left - b.x0 * sx, right - b.x1 * sx);
-    r.face = &f, r.glyph = glyph, r.sx = sx, r.sy = sy, r.ox = ox, r.oy = oy;
-    return r;
-}
-
-// The glyph fitted (aspect kept) into the box, centred
-Placed PlaceFit(const Face& f, int glyph, float bx0, float by0, float bx1, float by1) {
-    Placed r;
-    Box b;
-    if (!GlyphBox(f, glyph, b)) return r;
-    const float s = std::min((bx1 - bx0) / (b.x1 - b.x0), (by1 - by0) / (b.y1 - b.y0));
-    r.face = &f, r.glyph = glyph, r.sx = s, r.sy = s;
-    r.ox = (bx0 + bx1) * 0.5f - (b.x0 + b.x1) * 0.5f * s;
-    r.oy = (by0 + by1) * 0.5f + (b.y0 + b.y1) * 0.5f * s;
-    return r;
-}
-
-void Draw(const Placed& g, float scale, float offX, float offY, Plane& p, int cx0, int cy0, int cx1, int cy1) {
-    if (g.face)
-        Rasterise(*g.face, g.glyph, g.sx * scale, g.sy * scale, offX + g.ox * scale, offY + g.oy * scale, p, cx0,
-                  std::max(cy0, int(std::floor(offY + g.clipTop * scale))), cx1, cy1);
-}
-
-// how alike two coverages are: the correlation of their 3 x 3 blurred pictures (1: the same shape; a pixel off still
-// scores high, another letter low)
-float Similarity(const Plane& a, const Plane& b) {
-    auto blur = [](const Plane& p, int x, int y) {
-        float s = 0;
-        for (int dy = -1; dy <= 1; ++dy)
-            for (int dx = -1; dx <= 1; ++dx) s += p.at(x + dx, y + dy);
-        return s / 9.0f;
-    };
-    const int w = a.w + 2, h = a.h + 2;
-    std::vector<float> u(size_t(w * h)), v(size_t(w * h));
-    double mu = 0, mv = 0;
-    for (int y = 0; y < h; ++y)
-        for (int x = 0; x < w; ++x) {
-            u[size_t(y * w + x)] = blur(a, x - 1, y - 1), v[size_t(y * w + x)] = blur(b, x - 1, y - 1);
-            mu += u[size_t(y * w + x)], mv += v[size_t(y * w + x)];
-        }
-    mu /= double(u.size()), mv /= double(v.size());
-    double suv = 0, suu = 0, svv = 0;
-    for (size_t i = 0; i < u.size(); ++i) {
-        const double du = u[i] - mu, dv = v[i] - mv;
-        suv += du * dv, suu += du * du, svv += dv * dv;
-    }
-    return suu > 0 && svv > 0 ? float(suv / std::sqrt(suu * svv)) : 0.0f;
-}
 
 // below: the slot holds another picture than the character (a blurred overlap of about 0.5 or more is the same
 // letter in the two designs; thin strokes and punctuation score lower)
 constexpr float kMinSimilarity = 0.1f;
+constexpr float kInkEdge = 0.2f;  // font pixels a letter keeps from the first edges of its cell
 constexpr float kMinFontSimilarity = 0.6f;  // the median of A-Z, a-z: the font's table and texture agree
 // The glyph cache's first size, in cells: a full Japanese / Korean menu page or briefing shows fewer different
 // characters; the least recently used cells are reused, and the cache doubles only when one frame needs more.
@@ -286,8 +144,15 @@ bool ReadAlpha(const fsw::render::TextureImage& img, std::vector<uint8_t>& out) 
         for (size_t i = 0; i < W * H; ++i) out[i] = uint8_t(std::min<uint32_t>(img.levels[0][i] >> 24, 0xff));
         return true;
     }
+#ifndef __vita__
+    if (img.compact) {
+        const auto top = fsw::render::ExpandCompact(*img.compact, img.width, img.height, 1);
+        if (top.size() != W * H) return false;
+        for (size_t i = 0; i < W * H; ++i) out[i] = uint8_t(top[i] >> 24);
+        return true;
+    }
+#endif
 #ifdef __vita__
-    // the Vita pack's linear layout (gxm_texture.h): rows of a multiple of 8 texels, palette first
     if (const auto* p = img.prepared.get(); p && p->format) {  // a PC / Xbox level's UBC blocks
         fsw::render::TextureImage decoded;
         if (!fsw::pc::decodePrepared({p->format, p->bits, p->offset, unsigned(W), unsigned(H), unsigned(img.levels.size()),
@@ -295,31 +160,8 @@ bool ReadAlpha(const fsw::render::TextureImage& img, std::vector<uint8_t>& out) 
         for (size_t i = 0; i < W * H; ++i) out[i] = uint8_t(std::min<uint32_t>(decoded.levels[0][i] >> 24, 0xff));
         return true;
     }
-    if (const auto* p = img.prepared.get()) {
-        const unsigned bits = p->bits;
-        const size_t row = ((W + 7) & ~size_t(7)) * bits / 8;
-        if (bits == 0 || p->bytes.size() < p->offset + row * H) return false;
-        const uint8_t* base = p->bytes.data() + p->offset;
-        auto palette = [&](unsigned i) {
-            uint32_t c;
-            std::memcpy(&c, p->bytes.data() + i * 4, 4);
-            return c;
-        };
-        for (size_t y = 0; y < H; ++y)
-            for (size_t x = 0; x < W; ++x) {
-                const uint8_t* r = base + y * row;
-                uint32_t a = 0;
-                if (bits == 32) {
-                    uint32_t c;
-                    std::memcpy(&c, r + x * 4, 4);
-                    a = c >> 24;
-                } else if (bits == 16) a = (r[x * 2 + 1] & 0x80) ? 0x80 : 0;
-                else if (bits == 8) a = palette(r[x]) >> 24;
-                else a = palette((r[x / 2] >> ((x & 1) * 4)) & 15) >> 24;
-                out[y * W + x] = uint8_t(std::min<uint32_t>(a, 0xff));
-            }
-        return true;
-    }
+    if (const auto* p = img.prepared.get())
+        return fsw::gxm::TextureCoverage(*p, unsigned(W), unsigned(H), out);
 #endif
     return false;
 }
@@ -367,7 +209,7 @@ public:
     const Font::Glyph* Find(uint32_t ch) override;
     void Analyse();
     void Restore();
-    void Apply(float scale, bool sharp, const Face* cjk);
+    void Apply(float scale, bool sharp, bool wideGlyphs);
     void Grow(int cells);
     void ApplyV();
 };
@@ -378,20 +220,55 @@ std::vector<Retired> gRetired;
 bool gSharp = true;
 int gOutputHeight = 480;
 float gScale = 0;                  // the atlases' scale (0: none built)
-const Face* gCjkApplied = nullptr;  // the CJK face the atlases were built for
+// The faces for the characters past the slots: the menu language's, then the loaded table's when that is another one
+// (Japanese lessons under English menus on the Japanese disc).
+struct WideFaces {
+    const Face *menu = nullptr, *table = nullptr;
+    explicit operator bool() const { return menu || table; }
+    bool operator==(const WideFaces&) const = default;
+};
+WideFaces gCjkApplied;             // the faces the atlases were built for
 uint32_t gFrame = 0;
 
 void Retire(TextureId id) {
     if (id) gRetired.push_back({id, fsw::render::GetDisplay().shownSerial()});
 }
 
-const Face* CjkFace() {
+const Face* FaceOf(int language) {
     LoadFaces();
-    const int l = LocationCurrLanguage();
-    if (l == kLanguageJapanese && gJp.ok) return &gJp;
-    if (l == kLanguageRussian && gConsole.ok) return &gConsole;
-    if (l == kLanguageKorean && gKr.ok) return &gKr;
-    return nullptr;
+    const Face* f = language == kLanguageJapanese ? &gJp : language == kLanguageKorean ? &gKr :
+                    language == kLanguageRussian ? &gConsole : nullptr;
+    return f && f->ok ? f : nullptr;
+}
+
+WideFaces CjkFaces() {
+    WideFaces r{FaceOf(LocationCurrLanguage()), FaceOf(LocationTableLanguage())};
+    if (r.menu == r.table) r.table = nullptr;
+    return r;
+}
+
+// The install's own font of a language (interface/asian_font.h), read when first needed; null when it has none.
+struct DiscFont {
+    AsianFont font;
+    int baseline = 0;  // below the last row of 'H'
+};
+const DiscFont* DiscFontOf(int language) {
+    static std::map<int, std::unique_ptr<DiscFont>> fonts;
+    if (language != kLanguageJapanese && language != kLanguageKorean) return nullptr;
+    const auto [it, first] = fonts.try_emplace(language);
+    if (!first) return it->second.get();
+    auto d = std::make_unique<DiscFont>();
+    const std::vector<uint8_t> file = LocationLanguageFont(language);
+    if (file.empty() || !d->font.Read(file.data(), file.size())) return nullptr;
+    d->baseline = d->font.Height() * 4 / 5;
+    if (const auto* g = d->font.Find('H'))
+        for (int y = 0; y < g->height; ++y)
+            for (int x = 0; x < g->width; ++x)
+                if (d->font.At(*g, x, y) > 1) d->baseline = y + 1;
+    MMI::BootLog("sharp fonts: the disc's %s font, %zu characters of %d rows", LocationGetLanguageName(language), d->font.Count(),
+                 d->font.Height());
+    it->second = std::move(d);
+    return it->second.get();
 }
 
 float ScaleFor(int height) {
@@ -447,10 +324,20 @@ void FontState::Analyse() {
         bool markOriginal = false;
         const uint32_t cp = SlotCodepoint(c);
         const int direct = face->glyph(cp);
+        const int dash = c == 0x96 || c == 0x97 ? face->glyph('-') : 0;
+        Box db;
         if (direct && cp != ' ') {
-            // (half a texel clear on each side: the widened draws sample the cell's edge)
-            parts.push_back(PlaceText(*face, direct, a->fontScale, baseline, centre, 0.5f, float(cell.w) - 0.5f, 0.5f,
-                                      float(cell.h) - 0.5f));
+            // (the original's ink: from the cell's first texel up to its last, which is the gap to the next cell)
+            parts.push_back(PlaceText(*face, direct, a->fontScale, baseline, centre, kInkEdge, float(cell.w) - 1, kInkEdge,
+                                      float(cell.h) - 1));
+        } else if (GlyphBox(*face, dash, db)) {
+            // a dash the outline font lacks (OCR-A's en / em dash): its hyphen at the original's length
+            Placed r;
+            r.face = face, r.glyph = dash, r.sy = a->fontScale;
+            r.sx = float(ink.x1 - ink.x0) / (db.x1 - db.x0);
+            r.ox = float(ink.x0) - db.x0 * r.sx;
+            r.oy = float(ink.y0 + ink.y1) * 0.5f + (db.y0 + db.y1) * 0.5f * r.sy;
+            parts.push_back(r);
         } else {
             for (const Decomposition& d : kDecompositions) {
                 if (d.ch != c) continue;
@@ -472,12 +359,12 @@ void FontState::Analyse() {
                 if (!letter.any || !markInk.any) break;
                 if (dotless) {
                     parts.push_back(PlaceText(*face, base, a->fontScale, baseline, float(letter.x0 + letter.x1) * 0.5f,
-                                              0.5f, float(cell.w) - 0.5f, 0.5f, float(cell.h) - 0.5f));
+                                              kInkEdge, float(cell.w) - 1, kInkEdge, float(cell.h) - 1));
                     parts.back().clipTop = float(split);
                 } else {
                     parts.push_back(PlaceText(*face, base, a->fontScale, baseline, float(letter.x0 + letter.x1) * 0.5f,
-                                              0.5f, float(cell.w) - 0.5f, below ? 0.5f : float(split),
-                                              below ? float(split) : float(cell.h) - 0.5f));
+                                              kInkEdge, float(cell.w) - 1, below ? kInkEdge : float(split),
+                                              below ? float(split) : float(cell.h) - 1));
                 }
                 int mark = 0;
                 for (const uint16_t* m = MarkCodepoints(d.mark); *m && !mark; ++m) mark = face->glyph(*m);
@@ -499,10 +386,13 @@ void FontState::Analyse() {
                         mine.a[size_t(y * cell.w + x)] = std::max(mine.a[size_t(y * cell.w + x)], ref.at(x, y));
             const float s = Similarity(ref, mine);
             if (std::isalpha(c) && c < 0x80) letterScores.push_back(s);
-            // the outline font's character turned round (OCR-A's U+00BF is a '?' of ANSI X3.17's alternates)
-            Plane turned(mine.w, mine.h);
-            for (size_t i = 0; i < mine.a.size(); ++i) turned.a[i] = mine.a[mine.a.size() - 1 - i];
-            if (Similarity(ref, turned) > s + 0.1f) outline = false;
+            // the outline font's character turned round (OCR-A's U+00BF is a '?' of ANSI X3.17's alternates). Only this
+            // slot: a '5', or a 'J' or '1' a pixel off, also resembles its own turned picture more.
+            if (c == 0xbf) {
+                Plane turned(mine.w, mine.h);
+                for (size_t i = 0; i < mine.a.size(); ++i) turned.a[i] = mine.a[mine.a.size() - 1 - i];
+                if (Similarity(ref, turned) > s + 0.1f) outline = false;
+            }
             if (s < kMinSimilarity) outline = false;
         }
         slot.outline = outline;
@@ -563,11 +453,11 @@ void FontState::ApplyV() {
     }
 }
 
-// The atlas at `scale`: the slots redrawn (sharp) or the original scaled up; a glyph cache when `cjk` is set
-void FontState::Apply(float atlasScale, bool sharp, const Face* cjk) {
+// The atlas at `scale`: the slots redrawn (sharp) or the original scaled up; with a glyph cache when asked for
+void FontState::Apply(float atlasScale, bool sharp, bool wideGlyphs) {
     Restore();
     sharp = sharp && analysis && analysis->ok;
-    if (!sharp && !cjk) return;
+    if (!sharp && !wideGlyphs) return;
     scale = atlasScale;
     width = int(std::lround(float(W) * scale));
     latinHeight = height = int(std::lround(float(H) * scale));
@@ -580,10 +470,11 @@ void FontState::Apply(float atlasScale, bool sharp, const Face* cjk) {
     auto orig1 = [&](const Cell& cell, int x, int y) {
         return x < 0 || y < 0 || x >= cell.w || y >= cell.h ? 0.0f : orig(cell.x + x, cell.y + y);
     };
-    // the original slot scaled up (bilinear inside the slot), optionally only the box `only`
+    // the original slot scaled up (bilinear inside the slot), optionally only the box `only`; its outermost atlas texels stay empty (a neighbour's filtered draw reads that far)
     auto upscaled = [&](const Cell& cell, int ax0, int ay0, int ax1, int ay1, const Ink* only) {
-        for (int y = ay0; y < ay1; ++y)
-            for (int x = ax0; x < ax1; ++x) {
+        const int edge = scale > 1.0f ? 1 : 0;
+        for (int y = ay0 + edge; y < ay1 - edge; ++y)
+            for (int x = ax0 + edge; x < ax1 - edge; ++x) {
                 const float sx = std::clamp((float(x) + 0.5f) / scale - float(cell.x) - 0.5f, 0.0f, float(cell.w - 1));
                 const float sy = std::clamp((float(y) + 0.5f) / scale - float(cell.y) - 0.5f, 0.0f, float(cell.h - 1));
                 const int ix = int(sx), iy = int(sy);
@@ -620,15 +511,23 @@ void FontState::Apply(float atlasScale, bool sharp, const Face* cjk) {
         const int ay1 = int(std::lround(float(cell.y + cell.h) * scale));
         if (sharp && slot.outline) {
             Plane big(ax1 - ax0, ay1 - ay0);
-            for (const Placed& p : slot.parts) Draw(p, scale, 0, 0, big, 0, 0, big.w, big.h);
+            // (the cell's place in the atlas is not whole texels: the rest goes into the drawing, so all letters
+            // of a line stand on the same height)
+            const float fx = float(cell.x) * scale - float(ax0), fy = float(cell.y) * scale - float(ay0);
+            for (const Placed& p : slot.parts) Draw(p, scale, fx, fy, big, 0, 0, big.w, big.h);
+            // (clear of the cell's edges: the filtered draw of a neighbour in the atlas reads that far)
+            const float left = fx + 0.5f, top = fy + 0.5f;
+            const float right = fx + (float(cell.w) - 1) * scale, bottom = fy + (float(cell.h) - 1) * scale;
             for (int y = 0; y < big.h; ++y)
-                for (int x = 0; x < big.w; ++x) put(ax0 + x, ay0 + y, big.at(x, y));
+                for (int x = 0; x < big.w; ++x)
+                    if (float(x) + 0.5f > left && float(x) + 0.5f < right && float(y) + 0.5f > top && float(y) + 0.5f < bottom)
+                        put(ax0 + x, ay0 + y, big.at(x, y));
             if (slot.markFromOriginal.any) upscaled(cell, ax0, ay0, ax1, ay1, &slot.markFromOriginal);
         } else {
             upscaled(cell, ax0, ay0, ax1, ay1, nullptr);
         }
     }
-    dynamic = cjk != nullptr;
+    dynamic = wideGlyphs;
     if (dynamic) {
         texture = Textures().createDynamic(width, height);
         if (uint32_t* t = Textures().texels(texture)) std::copy(pixels.begin(), pixels.end(), t);
@@ -677,10 +576,23 @@ const Font::Glyph* FontState::Find(uint32_t ch) {
         it->second.lastUse = gFrame;
         return &it->second.g;
     }
-    const Face* f = CjkFace();
-    if (!f || f != gCjkApplied || !dynamic || missing.count(ch)) return nullptr;
-    const int glyph = f->glyph(ch);
-    if (!glyph || em <= 0) {
+    if (!dynamic || CjkFaces() != gCjkApplied || missing.count(ch)) return nullptr;
+    // With sharp fonts off, the disc's own characters first; else the outline fonts, the language's before the others
+    // (a mixed text), then the disc's.
+    const DiscFont* disc = nullptr;
+    const AsianFont::Glyph* bitmap = nullptr;
+    auto fromDisc = [&] {
+        for (int language : {LocationCurrLanguage(), LocationTableLanguage()})
+            if (const DiscFont* d = bitmap ? nullptr : DiscFontOf(language); d && (bitmap = d->font.Find(ch))) disc = d;
+    };
+    if (!gSharp) fromDisc();
+    const Face* f = nullptr;
+    int glyph = 0;
+    for (const Face* face : {gCjkApplied.menu, gCjkApplied.table, FaceOf(kLanguageJapanese), FaceOf(kLanguageKorean),
+                             FaceOf(kLanguageRussian)})
+        if (!bitmap && !glyph && face && (glyph = face->glyph(ch))) f = face;
+    if (!bitmap && !glyph) fromDisc();
+    if ((!bitmap && !glyph) || em <= 0) {
         missing.insert(ch);
         return nullptr;
     }
@@ -704,12 +616,18 @@ const Font::Glyph* FontState::Find(uint32_t ch) {
     uint32_t* texels = Textures().texels(texture);
     if (cell < 0 || !texels) return nullptr;
     cellOwner[size_t(cell)] = ch;
-    // the cell: em wide, the face's typographic ascent / descent around the Latin baseline
-    int ascent, descent, gap;
-    if (!stbtt_GetFontVMetricsOS2(&f->info, &ascent, &descent, &gap)) stbtt_GetFontVMetrics(&f->info, &ascent, &descent, &gap);
-    const float units = stbtt_ScaleForMappingEmToPixels(&f->info, float(em));
-    int advanceUnits, bearing;
-    stbtt_GetGlyphHMetrics(&f->info, glyph, &advanceUnits, &bearing);
+    // the cell: em wide, the face's typographic ascent / descent around the Latin baseline (a disc font's rows: its own
+    // line height fitted to the em)
+    int ascent = 0, descent, gap, advanceUnits, bearing;
+    float units;
+    if (disc) {
+        units = float(em) / float(disc->font.Height());
+        ascent = disc->baseline, advanceUnits = bitmap->width;
+    } else {
+        if (!stbtt_GetFontVMetricsOS2(&f->info, &ascent, &descent, &gap)) stbtt_GetFontVMetrics(&f->info, &ascent, &descent, &gap);
+        units = stbtt_ScaleForMappingEmToPixels(&f->info, float(em));
+        stbtt_GetGlyphHMetrics(&f->info, glyph, &advanceUnits, &bearing);
+    }
     const int advance = std::clamp(int(std::lround(float(advanceUnits) * units)), 1, std::min(em, 255));
     const int baseline = int(std::lround(analysis && analysis->ok ? analysis->baselinePen : float(em) * 0.8f));
     Font::Glyph g;
@@ -723,7 +641,26 @@ const Font::Glyph* FontState::Find(uint32_t ch) {
     const int side = int(std::ceil(float(em) * scale));
     Plane p(side, side);
     // the face's baseline at (baseline - top) below the cell's top, in atlas texels
-    Rasterise(*f, glyph, units * scale, units * scale, 0.0f, float(baseline - top) * scale, p, 0, 0, side, side);
+    if (disc) {
+        // the bitmap, bilinear, 4 x 4 samples per atlas texel (it is larger than the em at low resolutions)
+        const float perTexel = 1.0f / (units * scale), rise = float(baseline - top) * scale - float(disc->baseline) * units * scale;
+        for (int y = 0; y < side; ++y)
+            for (int x = 0; x < side; ++x) {
+                float sum = 0;
+                for (int k = 0; k < 16; ++k) {
+                    const float sx = (float(x) + (float(k % 4) + 0.5f) * 0.25f) * perTexel - 0.5f;
+                    const float sy = (float(y) - rise + (float(k / 4) + 0.5f) * 0.25f) * perTexel - 0.5f;
+                    const int ix = int(std::floor(sx)), iy = int(std::floor(sy));
+                    const float fx = sx - float(ix), fy = sy - float(iy);
+                    auto at = [&](int px, int py) { return float(disc->font.At(*bitmap, px, py)); };
+                    sum += (at(ix, iy) * (1 - fx) + at(ix + 1, iy) * fx) * (1 - fy) +
+                           (at(ix, iy + 1) * (1 - fx) + at(ix + 1, iy + 1) * fx) * fy;
+                }
+                p.a[size_t(y * side + x)] = sum / 48.0f;
+            }
+    } else {
+        Rasterise(*f, glyph, units * scale, units * scale, 0.0f, float(baseline - top) * scale, p, 0, 0, side, side);
+    }
     for (int y = 0; y < side; ++y)
         for (int x = 0; x < side; ++x)
             if (const float a = p.at(x, y); a > 0)
@@ -741,8 +678,8 @@ const Font::Glyph* FontState::Find(uint32_t ch) {
 void ApplyAll() {
     LoadFaces();
     gScale = ScaleFor(gOutputHeight);
-    gCjkApplied = CjkFace();
-    for (auto& f : gFonts) f->Apply(gScale, gSharp, gCjkApplied);
+    gCjkApplied = CjkFaces();
+    for (auto& f : gFonts) f->Apply(gScale, gSharp, bool(gCjkApplied));
     const Stats s = GetStats();
     MMI::BootLog("sharp fonts: %s, x%.3f%s: %d atlases, %zu KB texels, %zu KB originals kept", gSharp ? "on" : "off",
                  double(gScale), gCjkApplied ? ", glyph cache" : "", s.fonts, s.textureBytes / 1024,
@@ -772,13 +709,12 @@ bool CoversLanguage(int language) {
 
 bool HasCharacter(int language, uint32_t ch) {
     LoadFaces();
-    const Face* f = language == kLanguageJapanese ? &gJp : language == kLanguageKorean ? &gKr :
-                    language == kLanguageRussian ? &gConsole : nullptr;
+    const Face* f = FaceOf(language);
     return f && f->glyph(ch) != 0;
 }
 
 void LanguageChanged() {
-    if (!gFonts.empty() && CjkFace() != gCjkApplied) ApplyAll();
+    if (!gFonts.empty() && CjkFaces() != gCjkApplied) ApplyAll();
 }
 
 void Build(LoadedLevel& level) {
@@ -805,7 +741,8 @@ void Build(LoadedLevel& level) {
         s->name = f.font.path();
         for (char& c : s->name) c = char(std::tolower(static_cast<unsigned char>(c)));
         s->face = s->name.find("ocraext") != std::string::npos ? &gOcr :
-                  s->name.find("console") != std::string::npos ? &gConsole : nullptr;
+                  s->name.find("console") != std::string::npos ? &gConsole :
+                  s->name.find("cpg") != std::string::npos && gCaps.ok ? &gCaps : nullptr;  // (the PC version's menus)
         const uint64_t key = Hash(s->name, s->alpha, s->W);
         if (auto it = gAnalyses.find(key); it != gAnalyses.end()) s->analysis = it->second;
         else {
@@ -832,7 +769,7 @@ void Release() {
     gRetired.clear();
     gFonts.clear();
     gScale = 0;
-    gCjkApplied = nullptr;
+    gCjkApplied = {};
 }
 
 void Flush() {
@@ -849,6 +786,12 @@ void Flush() {
         else gRetired[kept++] = r;
     }
     gRetired.resize(kept);
+}
+
+bool DrawnFromOutline(const Font* font, int slot) {
+    for (const auto& f : gFonts)
+        if (f->font == font && f->texture && f->analysis && f->analysis->ok) return slot >= 0 && slot < 256 && f->analysis->slots[slot].outline;
+    return false;
 }
 
 Stats GetStats() {

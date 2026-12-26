@@ -116,6 +116,8 @@ void destroyLink(Link* link);
 bool linkReady(const Socket& socket, Link& link, int ms);
 std::string linkRead(const Socket& socket, Link& link);
 void linkWrite(const Socket& socket, Link& link, std::string_view bytes);
+// The largest datagram a session may send: what one relay frame carries.
+inline constexpr size_t maxDatagram = 1400;
 const char* linkRoute(const Link& link);
 struct LinkDeleter { void operator()(Link* link) const { destroyLink(link); } };
 
@@ -256,6 +258,15 @@ public:
             auto n = send(fd, bytes.data(), static_cast<int>(bytes.size()), flags);
             if (n <= 0) throw std::runtime_error("WarriorSpy send failed");
             bytes.remove_prefix(n);
+        }
+    }
+    // A datagram the session can do without (voice, headset poses). If it cannot be sent, it is lost, as on the wire:
+    // it never ends the session. A lost connection shows at the next turn or handshake packet.
+    void writeOptional(std::string_view bytes) const {
+        if (bytes.size() > maxDatagram) return;
+        try {
+            write(bytes);
+        } catch (const std::runtime_error&) {
         }
     }
     std::string read(bool negotiating = false) const {

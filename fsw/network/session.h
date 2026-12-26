@@ -52,6 +52,13 @@ bool Muted(const std::u16string& player);
 void SetMuted(const std::u16string& player, bool muted);
 // CNetFacade::IsRemotePlayerTalking 0x21d2b8.
 bool PeerTalking();
+struct Presence;
+bool PartnerVR();
+bool PartnerArms();
+bool PartnerFingers();
+bool PartnerRifle();
+void LocalPose(const Presence& pose);
+Presence PartnerPose();
 // GetRemotePlayerVoiceState: 0 no voice, 1 voice on, 2 muted.
 int PartnerVoice();
 }

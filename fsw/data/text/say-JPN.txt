@@ -1,0 +1,81 @@
+# How a lesson's spoken line names the touch screen's buttons or the bound keys (main/menu_text.h, Spoken).
+# <a word of the line it is for, several with ;, * every line> TAB <what is written>|<on touch>|<on the keyboard>, "-": not
+# there; one text after the | is for both. @xbox: only for the lines of the Xbox and PC releases, whose pad has other names; the rows after it know one pad.
+@xbox	x ボタン|□ボタン
+@xbox	X ボタン|□ボタン
+@xbox	A ボタン|×ボタン
+@xbox	a ボタン|×ボタン
+@xbox	B ボタン|○ボタン
+@xbox	Y ボタン|△ボタン
+@xbox	黒いボタン|R2ボタン
+@xbox	黒ボタン|R2ボタン
+@xbox	白いボタン|L2ボタン
+@xbox	白ボタン|L2ボタン
+@xbox	左トリガ|L1ボタン
+@xbox	右トリガ|R1ボタン
+@xbox	、トリガを離せ|、R1ボタンを離せ
+@xbox	ボタンを引き、|ボタンを押し、
+@xbox	ボタンを引いた|ボタンを押した
+@xbox	ボタンを引いて|ボタンを押して
+@xbox	方向パッドの左を|方向キー左を
+@xbox	方向パッドの右ボタン|方向キー右
+@xbox	方向パッドの右|方向キー右
+@xbox	方向パッドを下に|方向キー下に
+@xbox	方向パッドの下|方向キー下
+@xbox	方向パッドの上|方向キー上
+@xbox	方向パッドアイコン|インジケータ
+@xbox	方向パッドを入力し|方向キーを押し
+@xbox	方向パッド|方向キー
+。移動カー;順番で押さ	再び×ボタンを押し続け|再び射撃ボタンを押し続け|-
+。移動カー;順番で押さ	再び ×ボタンを押し続け|再び射撃ボタンを押し続け|-
+。移動カー;順番で押さ	×ボタンを押し続け|GO を押し続け|-
+。移動カー;順番で押さ	カーソルを合わせ、×ボタン|カーソルを合わせ、GO |-
+*	左スティックを動かして、移動カーソルを表示|MOVE をタップして、移動カーソルを表示|{MOVEMENT_CURSOR}を押して、移動カーソルを表示
+*	右スティック|指|マウス
+*	左スティック|指|マウス
+*	スティックを|指を|マウスを
+*	□ボタンを押し続けるんだ|SPECIALS をタップするんだ|{FRAG_GRENADE}を押すんだ
+*	□ボタンを押し続けて|SPECIALS をタップして|{FRAG_GRENADE}を押して
+*	□ボタンを押し続け、|SPECIALS をタップし、|{FRAG_GRENADE}を押し、
+隠して安全	○ボタンを押し続けて|SPECIALS をタップして|{FRAG_GRENADE}を押して
+*	L1ボタンを押し続ける|ズームボタンをタップする|-
+*	L1ボタンを長押しすれば|ズームボタンをタップすれば|-
+*	L1ボタンを押したままにする|ズームボタンをタップする|-
+*	L1ボタンを押したままにすれば|ズームボタンをタップすれば|-
+*	L1ボタンを離すと|もう一度ズームボタンをタップすると|-
+*	R1ボタンを押している間は|兵士の目で見ている間は|-
+*	R1ボタンを押したままにして、|そのまま、|-
+*	R1ボタンを押し続けろ|兵士ボタンをタップしろ|-
+*	R1ボタンを押したままにしろ|兵士ボタンをタップしろ|-
+*	R1ボタンを押したままにしてみろ|兵士ボタンをタップしてみろ|-
+*	R1ボタンを長押ししてみよう|兵士ボタンをタップしてみよう|-
+*	R1ボタンを長押しすると|兵士ボタンをタップすると|-
+*	R1ボタンを押したままにすると|兵士ボタンをタップすると|-
+*	R1ボタンを離せ|もう一度兵士ボタンをタップしろ|-
+選択する。	コントローラの方向キー|左下の十字ボタン|{SELECT_TL}/{SELECT_AR}/{SELECT_G}/{SELECT_R}キー
+選択する。	方向キーを押して|示された腕をタップして|示されたキーを押して
+*	方向キーの入力|十字ボタンの腕|{FRAG_GRENADE}, {M4203_GRENADE}, {SMOKE_GRENADE}, {INDIRECT_FIRE}キー
+選択しろ。	方向キー右|十字ボタンの右|{SELECT_R}
+*	方向キー左|十字ボタンの左|{SELECT_AR}
+*	方向キー右|十字ボタンの右|{SMOKE_GRENADE}
+*	方向キー下に|十字ボタンの下を|{M4203_GRENADE}を
+*	方向キー下|十字ボタンの下|{M4203_GRENADE}
+*	方向キー上|十字ボタンの上|{INDIRECT_FIRE}
+を西に向け	×ボタン|方向転換ボタン|{FACING}
+ミッション	×ボタン|OBJ|{ACTION_BUTTON}
+ボタンで投	×ボタン|投げるボタン|{ACTION_BUTTON}
+左スティッ;これは;表示させ、;射撃は;示をだした;攻撃を開始;集中攻撃を	×ボタン|射撃ボタン|{ACTION_BUTTON}
+。移動カー;順番で押さ	×ボタン|射撃ボタン|{ACTION_BUTTON}
+*	×ボタン|GO|{ACTION_BUTTON}
+ライトナビ	○ボタン|戻るボタン|{CANCEL}
+隠せない場	○ボタン|停止ボタン|{TAKE_COVER}
+隠して安全	○ボタン|SPECIALS|{FRAG_GRENADE}
+*	○ボタン|停止ボタン|{CANCEL}
+ードカーソ	□ボタン|SPECIALS|{FRAG_GRENADE}
+起動しろ。	□ボタン|RECON|{MOVEMENT_CURSOR}
+*	□ボタン|AIM|{ACTION_BUTTON}
+*	△ボタン|チームボタン|{SWITCH_TEAMS}
+*	L1ボタン|ズームボタン|{ZOOM}
+*	R1ボタン|兵士ボタン|{SOLDIER_VIEW}
+*	L2ボタン|無線機|{REPORTING}
+*	R2ボタン|GPS|{GPS}

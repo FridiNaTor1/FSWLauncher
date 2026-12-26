@@ -166,8 +166,9 @@ void CMortarStrike::CreateExplosion(float radius, const scene::Vec3& at) const {
         if (CPhysicsManager::TraceLine(at + scene::Vec3{0, .5f, 0}, head, &hit, &normal, false, false)) continue;
         if (actor->human->invincible || ProtectedByDeveloper(actor)) continue;
         const int damage = actor->side == 0 ? 4 : 6;
-        CRulesManager::ChooseBodyPart(damage, *CRandomManager::Get()->GetAIRand());
+        const int part = CRulesManager::ChooseBodyPart(damage, *CRandomManager::Get()->GetAIRand());
         actor->QueueDamageState(damage, nullptr, 1);
+        CWeapon::Bleed(*actor, part, damage);
     }
     effects::EffectsManager::DestroyObjects(at, radius, 1.0f);
     // MExplosionEffect to the camera manager (the active camera's CImpactCamFX) at 1 - d / radius, d = the camera's

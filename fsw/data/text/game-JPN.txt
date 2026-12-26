@@ -1,4 +1,4 @@
-# Japanese menu text from the PC, PS2 PAL and Xbox Europe releases (tools/text/menu_text.py).
+# Japanese menu text from the PC, PS2 and Xbox releases (tools/text/menu_text.py).
 code.info.button_locked	ボタン使用不可
 code.info.movement_locked	その場所は指定できません
 code.info.pressAndHoldA	マウス 左ボタンを押したままにします
@@ -29,8 +29,13 @@ menu.Difficulty.Hard	上級曹長
 menu.Difficulty.HardDesc	上級者向けのモードです
 menu.Difficulty.Iron	実戦
 menu.Difficulty.IronDesc	実戦さながらのゲームモードです
+menu.Error.Adapter	"PlayStation 2"専用ネットワークアダプター(Ethernet)が確認できません。ネットワークアダプターを接続してもう一度ネットワークに接続するか、メインメニューからオフラインゲームを選んでください。
 Menu.Error.AddedFriendSuccessfully	フレンドが追加されました
+menu.Error.Corrupt	データは破損している可能性があります、消去しますか？
 Menu.Error.DashboardLaunchFailed	ダッシュボードを起動できません
+menu.Error.DeleteFail	消去できません
+menu.Error.DeleteFailB	MEMORY CARD差込口1にメモリーカード(PS2)を挿してください。「はい」でリトライするか、「いいえ」でセーブしないで続けるか選んでください
+menu.Error.DeleteSure	破損データを本当に消去しますか？
 Menu.Error.Disconnected	接続できません。A ボタンを押して問題解決を試みるか、B ボタンを押してキャンセルしてください
 Menu.Error.DuplicateUserName	その名前はすでに使用されています
 Menu.Error.FailedAcceptFriendRequest	フレンドリクエストを受けることができません
@@ -102,20 +107,42 @@ Menu.Error.Live.TooManyRequests	WarriorSpy に問題があります
 Menu.Error.Live.UpdateRequired	WarriorSpy サービスへの接続に必要な更新があります。A ボタンを押して更新するか、B ボタンを押してキャンセルしてください
 Menu.Error.Live.UserAlreadyExists	WarriorSpy に問題があります
 Menu.Error.Live.UserNotFound	WarriorSpy に問題があります
+menu.Error.LoadFail	ロードに失敗しました
+menu.Error.LoadFailB	データは破損している可能性があります。\r\nMEMORY CARD差込口1にメモリーカード(PS2)を挿してください。「はい」でリトライするか、「いいえ」でこのまま続けるか選んでください
 Menu.Error.LogOffFailed	ログアウトできません
 Menu.Error.NoAccountsFound	ID が見つかりません
 Menu.Error.NoError	原因不明のエラーが発生しました
+menu.Error.NoExist	データはありません。「はい」でもう一度試みるか、「いいえ」でセーブしないで続けるか選んでください
 menu.error.noreplayname	リプレイの名前を入力してください
 Menu.Error.NoReplays	リプレイが見つかりません
 Menu.Error.ObtainingUserAccounts	接続できません。A ボタンを押して問題解決を試みるか、B ボタンを押してキャンセルしてください
+menu.Error.OutOfSpace	MEMORY CARD差込口1のメモリーカード(PS2)の空き容量がたりません。更に%1KB以上空き容量を作ってください。このゲームのデータをすべてセーブできるには3440KBが必要です。「はい」でリトライするか、「いいえ」でセーブしないで続けるか選んでください
 Menu.Error.PartnerLeftLobby	チームメイトがセッションを抜けました
+menu.Error.Retry	リトライ？
+menu.Error.SaveFail	セーブに失敗しました
+menu.Error.SaveFailB	MEMORY CARD差込口1にメモリーカード(PS2)を挿してください。「はい」でリトライするか、「いいえ」でセーブしないで続けるか選んでください
 Menu.Error.StackOverflow	問題が発生しました
 Menu.Error.StartOnlineServiceFailed	接続できません。A ボタンを押して問題解決を試みるか、B ボタンを押してキャンセルしてください
 menu.Error.UnableToLoadProfile	プレイヤーを読み込めません
+menu.error.UnformattedCard	MEMORY CARD差込口1のメモリーカード（PS2)はフォーマットされていません。「はい」を選択してフォーマットをするか、「いいえ」を選択してセーブしないで続くかを選んでください
+menu.GameSpy.BadNick	WarriorSpyアカウントの名前は既に存在しています。名前を変えてもう一度作成してください
+menu.GameSpy.Connecting	WarriorSpyに接続します
+menu.GameSpy.CreateAccountError	WarriorSpyアカウントを作成できませんでした
+menu.GameSpy.CreateLogin	WarriorSpyアカウントを作成中
+menu.GameSpy.CreateOK	WarriorSpyアカウントは作成されました。WarriorSpyにログインします
+menu.GameSpy.Disconnect	WarriorSpyからログオフします。ネットワークとはつながっています
+menu.GameSpy.LoginError	WarriorSpyへログインに失敗しました。ユーザーネームをパスワードを確認してください
+menu.GameSpy.LoginSuccess	WarriorSpyにログインしました
+menu.GameSpy.NoConnect	WarriorSpyに接続できません。ネットワーク設定を確認し、「はい」でもう一度接続するか、「いいえ」でWarriorSpyアカウントメニュに戻るかを選んでください
+menu.General.DeleteSuccess	消去完了
 menu.General.ErrorMenu.Back	戻る
 menu.General.ErrorMenu.Error	エラー
 menu.General.ErrorMenu.ErrorAgain	エラー
+menu.General.LoadSuccess	ロード完了
+menu.General.SaveSuccess	セーブ完了
 menu.Globals.Accept	決定
+menu.Globals.Agree	OK
+menu.Globals.Apply	設定を変更して戻る
 menu.Globals.Back	戻る
 menu.globals.Blank	 
 menu.Globals.BootPlayer	プレイヤーをキック
@@ -123,22 +150,32 @@ menu.Globals.Cancel	キャンセル
 menu.globals.Change	変更
 menu.Globals.Clear	クリア
 menu.globals.confirmation	確認
+menu.Globals.Congrats	おめでとう！
 menu.Globals.Continue	コンティニュー
 menu.Globals.Delete	削除
+menu.Globals.Disagree	キャンセル
+menu.Globals.Dolby	Dolby Pro Logic II
 menu.Globals.DontTurnOffConsole	コンピュータ本体の電源を切らないでください
 menu.globals.Friends	フレンド
 menu.Globals.Join	参加
 menu.Globals.Load	読み込み
+menu.Globals.MainMenu	メインメニュー
+menu.Globals.Mono	モノ
 menu.Globals.No	いいえ
 menu.Globals.None	なし
 menu.Globals.Off	オフ
 menu.Globals.OK	OK
 menu.Globals.On	オン
 menu.globals.refresh	更新
+menu.Globals.ReplaysOff	セーブポイントのリプレイオフ
+menu.Globals.ReplaysOn	セーブポイントのリプレイオン
 menu.Globals.RestoreDefaults	初期設定
+menu.globals.retry	リトライ
 menu.Globals.Save	保存
 menu.Globals.Saving	保存中...
 menu.globals.Select	選択
+menu.Globals.Stereo	ステレオ 3D
+menu.Globals.Unlock	難易度「実戦」とボーナスレベル3つがアンロックされました。新しいプレイヤーでも使えます
 menu.Globals.UnsavedLost	保存していないゲームは消去されます
 menu.Globals.Yes	はい
 menu.InGame.ConfirmQuit.SureQuit	終了しますか?
@@ -158,6 +195,8 @@ menu.InGame.ControllerHelp.Zoom	ズーム
 menu.InGame.DispatchReplayMenu.ReplaySaved	リプレイ %1 を保存しました
 menu.InGame.DispatchReplayMenu.TradeReplay	リプレイの送信
 menu.ingame.loseoption	作戦失敗!
+menu.ingame.loseoption2	ミッション失敗！○ボタンでミッションを再スタートします
+menu.ingame.loseoption3	ミッション失敗！○ボタンで最新のセーブポイントから再スタートします
 menu.InGame.PauseMenu.CreateReplay	リプレイ作成
 menu.InGame.PauseMenu.Deploy	作戦開始
 menu.InGame.PauseMenu.JumpIntoReplay	現地点からゲーム再開
@@ -179,21 +218,28 @@ menu.InGame.RedeployMenu.Chapter	チャプター
 menu.InGame.RedeployMenu.Redeploy	作戦のやり直し
 menu.InGame.RedeployMenu.RedeployMenu	作戦選択メニュー
 menu.InGame.SaveReplayMenu.EnterNameForReplay	リプレイの名前を入力してください
+menu.InGame.SaveSitrep	セーブポイント%sをセーブしますか？
+menu.InGame.saving.Accessing	データにアクセス中
+menu.InGame.saving.ClientMissionFailed	ミッション失敗！ミッションをロードします、しばらくお待ちください
 menu.InGame.saving.HostRedeploying	ホストが新しいミッションを選択しました。しばらくお待ちください
 menu.InGame.saving.HostSavingGameAndReplay	ホストがゲームとリプレイを保存中です。しばらくお待ちください
 menu.InGame.saving.SavingGameAndReplay	ゲームとリプレイを保存中です
 menu.InGame.saving.SavingOnly	ゲームを保存中です
 menu.InGame.saving.SavingReplay	リプレイを保存中です
 menu.InGame.saving.TrainingSaveWarning	ゲームの保存中です。コンピュータ本体の電源を切らないでください。トレーニングのセーブデータはトレーニング終了時に消去されます
+menu.InGame.UnlockBonus	ボーナスをアンロックしました
 menu.Intro.LoadingMenu.Loading	読み込み中
 menu.Intro.StartMenu.PressStartBegin	スタートボタンを押すと開始します
 menu.Profile.Add	プロファイルの作成
 menu.profile.AlreadyExists	同じ名前のプレイヤーが既に存在します。別の名前をつけてください
 menu.Profile.Corrupt	プロファイル設定に問題があるため使用できません。ゲームを続ける前に削除してください。プロファイルを削除すると、そのセーブデータもすべて削除されます
 menu.Profile.CreateProfile	プロファイルが見つかりません。ゲームを開始する前に、プロファイルを作成してください
+menu.Profile.DeleteProfile	プレイヤーを作成しますか？
 menu.profile.maxprofilereached	これ以上プロファイルを作成することができません。 プロファイルを新規作成するには、既存のプロファイルを消去してください
+menu.Profile.NoMore	MEMORY CARD差込口1にフォーマットされていて、なお%1KB以上の空き容量のあるメモリーカード(PS2)が挿されていない限り、プレイヤーを複数作成することができません。このゲームのデータをすべてセーブできるには3440KBが必要です。新しいプレイヤーを作成する場合は既に存在するプレイヤーを上書きすることになります
 menu.profile.OutofHardDiskSpace	ゲームの保存に必要な空き容量が足りません。%1 の空き容量が必要です
 menu.profile.OutofHardDiskSpace2	ゲームの保存に必要な空き容量が足りません。%1 の空き容量が必要です
+menu.Profile.SaveProfile	プレイヤーをセーブ中
 menu.Profile.saving	プロファイルを保存中です
 menu.Shell.Extras.Bonus.NoBonus.SorryNoBonuses	選択可能なボーナスムービーはありません
 menu.Shell.Extras.Bonus.ShowBonuses.Bonuses	ボーナスムービー
@@ -277,6 +323,7 @@ menu.shell.Keyboard.TeamLeader	チームリーダー
 menu.shell.Keyboard.TeamLeaderControl	w
 menu.shell.Keyboard.Zoom	ズーム
 menu.shell.Keyboard.ZoomControl	左Shiftキー
+menu.Shell.Memcard.Checking	MEMORY CARD差込口1をチェックします
 menu.shell.Multiplayer.Begin	開始
 menu.Shell.Multiplayer.Boot	プレイヤー排除
 menu.Shell.Multiplayer.Chapter	チャプター
@@ -310,6 +357,20 @@ menu.Shell.Multiplayer.StagingRoomStatus.Waitingtostart	ホスト (%1) が始め
 menu.Shell.Multiplayer.StagingRoomStatus.YouHaveSlowSound	注意: チャットをするとゲームに影響が出ることがあります
 menu.Shell.Multiplayer.State	状況
 menu.shell.Multiplayer.WaitingToJoin	接続中... お待ち下さい...
+menu.Shell.Online.Connected	接続中
+menu.Shell.Online.Connecting	接続します
+menu.Shell.Online.Create	新規/編集
+menu.Shell.Online.DNASAuth	"DNAS"承認中です
+menu.Shell.Online.DNASLogo	"DNAS"は株式会社ソニー・コンピュータエンタテインメントの商品です。
+menu.Shell.Online.EnterPWD	パスワードを入力してください
+menu.Shell.Online.EnterUsername	ユーザーIDを入力してください
+menu.Shell.Online.GetCFG	あなたのネットワーク設定をロードします
+menu.Shell.Online.NetCFGError	このあなたのネットワーク設定ファイルは破損しています
+menu.Shell.Online.NetCFGMagic	このあなたのネットワーク設定ファイルは違うPlayStation 2に作成されましたので使用できません
+menu.Shell.Online.NetworkCFG	あなたのネットワーク設定ファイルを選んでください
+menu.Shell.Online.NoMatch	パスワードは正しくありません、もう一度パスワードを入力してください
+menu.Shell.Online.NoNetCFG	MEMORY CARD差込口1にあるメモリーカード(PS2)にはあなたのネットワーク設定ファイルはありません
+menu.Shell.Online.VerifyPWD	パスワードを確認してください
 menu.Shell.Options.AudioMenu.AudioOptions	オーディオ オプション
 menu.Shell.Options.AudioMenu.DisableSoundOptions	消音
 menu.Shell.Options.AudioMenu.EnableEAX	ＥＡＸ有効化
@@ -317,6 +378,7 @@ menu.Shell.Options.AudioMenu.MultiplayerSound	消音 すべてのプレイヤー
 menu.Shell.Options.AudioMenu.Music	BGM
 menu.Shell.Options.AudioMenu.QualityLevel	品質レベル
 menu.Shell.Options.AudioMenu.SoundEffects	効果音
+menu.Shell.Options.AudioMenu.SoundType	サウンド
 menu.Shell.Options.AudioMenu.Speech	ボイス
 menu.Shell.Options.AudioMenu.Subtitles	字幕
 menu.Shell.Options.ControlsMenu.CameraSensitivity	視点操作 感度
@@ -367,8 +429,10 @@ menu.Shell.Profile.LoadProfileMenu.ChooseProfile	プロファイル
 menu.Shell.Profile.LoadProfileMenu.Profiles	プロファイル
 menu.Shell.Profile.NewProfileDifficultyMenu.SelectDifficultyLevel	難易度選択
 menu.Shell.Profile.NewProfileMenu.InputProfileName	プロファイル作成
+menu.Shell.Profile.NoDelete	消去できるプレイヤーがありません
 menu.Shell.Profile.PlayerProfileInfoMenu.Difficulty	難易度:
 menu.Shell.Profile.ProfileName	プロファイル名
+menu.Shell.Profile.SaveProfile	プレイヤーをセーブしますか？
 menu.shell.training.basictrainingmenu.deploy	作戦開始
 menu.Shell.Training.BasicTrainingMenu.SelectTrainingLesson	MOUT トレーニング
 menu.shell.training.names.training	MOUT トレーニング
@@ -377,17 +441,35 @@ menu.shell.training.names.training2	MOUT 2
 menu.shell.training.names.training3	MOUT 3
 menu.shell.training.names.training4	MOUT 4
 menu.shell.training.names.training5	MOUT 5
+menu.warnings.Autosave	このゲームは自動セーブシステムを使用しています。ゲームの間はMEMORY CARD差込口1のメモリーカード(PS2)を抜かないで下さい。
 menu.warnings.Controller.out0	コントローラ端子 1 にコントローラを接続し直してください
 menu.warnings.Controller.out1	コントローラ端子 2 にコントローラを接続し直してください
 menu.warnings.Controller.out2	コントローラ端子 3 にコントローラを接続し直してください
 menu.warnings.Controller.out3	コントローラ端子 4 にコントローラを接続し直してください
+menu.warnings.controller.OutBoot	コントローラ端子1には\r\nアナログコントローラ(DUALSHOCK 2)\r\nが挿されていません。\r\nアナログコントローラ(DUALSHOCK 2)\r\nをコントローラ端子1に挿してください。
 menu.warnings.coopreplay	チームキャンペーンのリプレイをチームメイトなしでソロキャンペーンのリプレイとして読み込みます。\r\nこのリプレイを使ってゲームを開始した場合、このチャプターのこれ以降のソロキャンペーンのセーブデータとリプレイは上書きされます
+menu.warnings.CWS	リトライ？
+menu.warnings.Deleting	データを消去中
+menu.warnings.disconnect	ネットワークから切断しますか？
+menu.warnings.DNASUserCancel	"DNAS"承認がキャンセルされました
+menu.warnings.FormatConfirm	MEMORY CARD差込口1のメモリーカード(PS2)をフォーマットしますか？「はい」でフォーマットするか「いいえ」でセーブせずに続くか選んでください
+menu.warnings.FormatFailed	フォーマット失敗
+menu.warnings.FormatFailedB	フォーマットをリトライしますか？「はい」でリトライするか、「いいえ」でセーブせずに続くか選んでください
+menu.warnings.FormatSuccess	フォーマット成功
+menu.warnings.Formatting	MEMORY CARD差込口1のメモリーカード(PS2)をフォーマット中。メモリーカード(PS2)やアナログコントローラ(DUALSHOCK 2)を抜かないで下さい。本体の電源を切らないで下さい
+menu.warnings.FormattingH	フォーマット中
 menu.warnings.general.DiskSpace	ゲームの保存に必要な空き容量がありません。あと %1 の空き容量を確保してください。
 menu.warnings.general.SavesDisabled	チームメイトがセッションを抜けました。現在のプレイヤーはこのチャプターをまだアンロックしていません。このままゲームを続けることはできますが、セーブポイントは利用できません
 menu.Warnings.InternetQueryFailed	サーバーに接続できません
 menu.Warnings.InvalidServerName	サーバー名が無効です
 menu.warnings.kick	現在プレイ中のゲームセッションから %1 をキックしますか?
+menu.Warnings.Loading	ロード中
+menu.warnings.LoseProfile	プレイヤーと設定をMEMORY CARD差込口1のメモリーカード(PS2)にセーブしますか？「いいえ」を選択するとセーブされていないデータが失われます
+menu.warnings.LoseSITREP	「はい」選択するとチャプターは失われないがセーブポイントは失われます。「いいえ」を選択するとメインメニューに戻ります
+menu.warnings.MissingCard	MEMORY CARD差込口1にはメモリーカード(PS2)がありません。セーブするには%1KB以上の空き容量が必要です。最大3440KBまでは必要になります。「はい」でリトライするか「いいえ」でセーブせずに続くか選んでください
 menu.warnings.networkerror	ネットワークエラー
+menu.warnings.NoMemcard	MEMORY CARD差込口1にはメモリーカード(PS2)がありません。セーブするには109KB以上の空き容量が必要です。最大3440KBまでは必要になります。「はい」でリトライするか「いいえ」でこのままゲームを続けるか選んでください
+menu.warnings.NoYNCF	あなたのネットワーク設定ファイルはありません
 menu.warnings.oldProfileNotFound	前回使用したプロファイルが見つかりません。他のプロファイルを選択してください
 menu.warnings.ProfileChange	プロファイルを変更しますか? 現在の設定は新しいプロファイルの設定に変更されます
 menu.warnings.ProfileLost	前回使用したプロファイルが見つかりません。ハードディスクに使用できないセーブデータとリプレイがあります。これらのデータは消去されます
@@ -405,7 +487,9 @@ menu.warnings.replay.tooManyReplays	リプレイは 64 個までしか保存で�
 menu.warnings.save.corrupted	セーブデータを読み込めません
 menu.warnings.save.InGameOutofspace	ゲームの保存に必要な空き容量がありません
 menu.warnings.save.overwriteWarning	以前のセーブデータとリプレイを上書きしますか? このチャプターで作成した、これ以降のデータとリプレイはすべて削除されます
+menu.warnings.save.overwriteWarning2	以前のセーブデータとリプレイデータを上書きしますか? \r\n上書きした場合、これまでのリプレーデータとセーブポイントデータは削除されます
 menu.warnings.savesOutofSequence	このチャプターには使用できないセーブデータがあります。これらのデータは消去されます
+menu.warnings.WantSave	セーブしますか？「はい」でセーブするか「いいえ」でセーブせずに続くか選んでください
 menu.warnings.xlive.CrossGameInvite	%1 のゲームディスクをセットしてください
 menu.warnings.xlive.friendsGameNotFound	このゲームセッションはなくなりました
 menu.warnings.xlive.incorrectpassword2	パスコードが間違っています
@@ -415,8 +499,10 @@ menu.warnings.xlive.inshellAcceptCrossInviteConfirmation	%1 (%2 プレイ中) �
 menu.warnings.xlive.inshellAcceptInviteConfirmation	%1 に参加しますか?
 menu.XBoxLive.CreateMatch.CreateGameInstead.FailedFindMatch	ゲームが見つかりません。ゲームセッションを新規作成しますか?
 menu.XBoxLive.CreateMatch.GameCreationProgress.GameCreation	ゲームを作成中です。しばらくお待ちください
+menu.XBoxLive.CreateMatch.Join.Filter	ゲーム検索フィルターを入力してください
 menu.xboxlive.CreateMatch.OptiMatchResultMenu.Chapter	チャプター
 menu.xboxlive.CreateMatch.OptiMatchResultMenu.Connection	接続
+menu.XBoxLive.CreateMatch.OptiMatchResultMenu.FindHost	ホスト検索
 menu.XBoxLive.CreateMatch.OptiMatchResultMenu.GamesFound	検索結果
 menu.xboxlive.CreateMatch.OptiMatchResultMenu.Host	ホスト
 menu.XBoxLive.DropPlayer.DropButton	ソロで続ける
@@ -476,6 +562,7 @@ menu.XBoxLive.XBoxLiveLogin.ConfirmAcctCreationMenu.AreYouSure	続けますか?
 menu.XBoxLive.XBoxLiveLogin.ConfirmAcctCreationMenu.AreYouSureInGame	続けますか? 保存していないゲームデータは削除されます
 menu.XBoxLive.XBoxLiveLogin.ConfirmAcctCreationMenu.CreateNewAccount	新規 ID の作成
 menu.XBoxLive.XBoxLiveLogin.ConfirmSignOutMenu.ConfirmSignOut	ログアウトの確認
+menu.XBoxLive.XBoxLiveLogin.LogonLiveMenu.Disconnect	ネットワークから切断
 menu.XBoxLive.XBoxLiveLogin.LogonLiveMenu.NewAccount	新規 ID
 menu.XBoxLive.XBoxLiveLogin.LogonLiveMenu.SelectAccount	ID の選択
 menu.XBoxLive.XBoxLiveLogin.LogonLiveMenu.XBoxLive	WarriorSpy

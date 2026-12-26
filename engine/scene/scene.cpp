@@ -1,9 +1,15 @@
 #include "platform/frame_profile.h"
+#include "platform/prefetch.h"
 #include "scene/scene.h"
+#include "scene/rigid_layout.h"
+#include "render/stereo.h"
 #include "render/workers.h"
 #include "render/mesh_batch.h"
+#include "render/lightmap_merge.h"
+#include "render/mesh_indices.h"
 
 #include <algorithm>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <utility>
@@ -272,6 +278,57 @@ struct Scene::Prepared {
     }
 };
 
+void Scene::JoinVertices() {
+    // A geometry with the colours of all its instances
+    struct Shared {
+        std::vector<std::shared_ptr<const MeshColours>> colours;
+        std::shared_ptr<const MeshGeometry> geometry;  // the joined one, with its colours in the same order
+        std::vector<std::shared_ptr<const MeshColours>> joined;
+    };
+    std::unordered_map<const MeshGeometry*, Shared> all;
+    const auto each = [&](auto&& f) {
+        for (Mesh& mesh : meshes)
+            for (Primitive& p : mesh.prims)
+                if (p.geometry && p.colours && !p.geometry->dynamic) f(p);
+    };
+    each([&](Primitive& p) {
+        auto& of = all[p.geometry.get()].colours;
+        if (std::find(of.begin(), of.end(), p.colours) == of.end()) of.push_back(p.colours);
+    });
+    each([&](Primitive& p) {
+        const auto at = all.find(p.geometry.get());
+        if (at == all.end()) return;  // (a joined one)
+        Shared& s = at->second;
+        if (!s.geometry) {
+            auto g = std::make_shared<MeshGeometry>();
+            g->skinned = p.geometry->skinned;
+            g->vertices = p.geometry->vertices;
+            g->indices = p.geometry->indices;
+            std::vector<std::vector<uint32_t>*> streams;
+            for (const auto& c : s.colours) {
+                auto joined = std::make_shared<MeshColours>();
+                joined->rgba = c->rgba;
+                streams.push_back(&joined->rgba);
+                s.joined.push_back(std::move(joined));
+            }
+            if (render::CompactMeshVertices(g->vertices, streams, g->indices) && g->vertices.size() < p.geometry->vertices.size()) {
+                g->vertices.shrink_to_fit();
+                for (auto* c : streams) c->shrink_to_fit();
+                g->runs = p.geometry->runs;
+                g->bounds = p.geometry->bounds;
+                g->parts = p.geometry->parts;
+                g->reach = p.geometry->reach;
+                s.geometry = std::move(g);
+            } else {
+                s.geometry = p.geometry, s.joined = s.colours;
+            }
+        }
+        const size_t k = size_t(std::find(s.colours.begin(), s.colours.end(), p.colours) - s.colours.begin());
+        p.geometry = s.geometry, p.colours = s.joined[k];
+    });
+    TablesChanged();
+}
+
 void MeshGeometry::measureBounds() const {
     if (bounds.ready || vertices.empty() || dynamic || skinned) return;
     const auto* start = vertices.front().pos;
@@ -321,25 +378,47 @@ void MeshGeometry::measureParts(unsigned bones) {
     parts = std::move(boxes);
 }
 
-// IsBoxInside (0x424790) needs every corner inside every plane.
-// Use the oriented box's support radius for draws, leaving 30 cm
-// inside each boundary for edge details and numerical error. Most
-// volumes miss the centre, so defer the three projections per plane.
-bool DrawOccluder::hides(const Vec3& centre, const Vec3& half, const Mat4& world) const {
-    constexpr float margin = .3f;
-    if (count <= 0 || count > int(std::size(planes))) return false;
-    float distances[std::size(planes)];
-    for (int i = 0; i < count; ++i) {
-        distances[i] = planes[i].distance - Dot(planes[i].normal, centre);
-        if (!(distances[i] > margin)) return false;
+void MeshGeometry::measureReach(const Mat4* bind, size_t bones) const {
+    reach.clear();
+    if (!skinned || dynamic || vertices.empty()) return;
+    std::vector<float> far(bones, 0.f);
+    for (const auto& v : vertices) {
+        const unsigned shares = (v.flags >> 8) & 3;
+        if (!shares) return;
+        for (unsigned k = 0; k < shares; ++k) {
+            const size_t bone = v.bones[k];
+            if (bone >= bones) return;
+            const Vec3 p = TransformPoint({v.pos[0], v.pos[1], v.pos[2]}, bind[bone]);
+            far[bone] = std::max(far[bone], std::sqrt(Dot(p, p)));
+        }
     }
-    for (int i = 0; i < count; ++i) {
-        const auto& n = planes[i].normal;
-        const float radius = half.x * std::fabs(Dot(world.Row(0), n)) +
-                             half.y * std::fabs(Dot(world.Row(1), n)) +
-                             half.z * std::fabs(Dot(world.Row(2), n));
-        if (!(distances[i] > radius + margin)) return false;
+    reach = std::move(far);
+}
+
+bool SkinBox(const std::vector<Node>& nodes, const Node& n, const Mesh& mesh, const MeshGeometry& g, OcclusionBuffer::Box* box) {
+    return SkinBox(nodes, n, g.reach, mesh.palette && g.parts.empty(), box);
+}
+
+bool SkinBox(const std::vector<Node>& nodes, const Node& n, const std::vector<float>& reach, bool shared, OcclusionBuffer::Box* box) {
+    if (reach.empty() || !n.skinMatrices.empty() || reach.size() > n.bones.size()) return false;
+    Vec3 low{1e9f, 1e9f, 1e9f}, high{-1e9f, -1e9f, -1e9f};
+    for (size_t i = 0; i < reach.size(); ++i) {
+        if (reach[i] <= 0) continue;
+        const int bone = n.bones[i];
+        if (size_t(bone) >= nodes.size() || nodes[size_t(bone)].dirty) return false;
+        // (SkinMatrices puts a hidden part on one point, which stretches a triangle it shares with another part)
+        if (shared && (nodes[size_t(bone)].flags & 2)) return false;
+        const Mat4& world = nodes[size_t(bone)].world;
+        const Vec3 x = world.Row(0), y = world.Row(1), z = world.Row(2), at = world.Translation();
+        const float r = reach[i] * std::sqrt(std::max({Dot(x, x), Dot(y, y), Dot(z, z)})) + .01f;
+        low = {std::min(low.x, at.x - r), std::min(low.y, at.y - r), std::min(low.z, at.z - r)};
+        high = {std::max(high.x, at.x + r), std::max(high.y, at.y + r), std::max(high.z, at.z + r)};
     }
+    if (!(low.x <= high.x)) return false;
+    const Vec3 half = (high - low) * .5f;
+    *box = {};
+    box->centre = (high + low) * .5f;
+    box->axis[0].x = half.x, box->axis[1].y = half.y, box->axis[2].z = half.z;
     return true;
 }
 
@@ -348,21 +427,20 @@ bool DrawOccluder::hides(const Vec3& centre, const Vec3& half, const Mat4& world
 struct DrawPlanes {
     struct Plane { Vec3 normal; float offset; } planes[4];
 
-    void set(const ViewportState& vp, float hExtend) {
+    void set(const ViewportState& vp, float hExtend, float vExtend) {
         // XBVideo::SetProjMatrix 0x404198 includes overscan, zoom and
         // jitter. Keep a frame pixel for subpixel rounding at the edges.
         const auto& p = vp.proj.m;
         for (int i = 0; i < 4; ++i) {
             const int k = i / 2;
             const float side = i % 2 ? -1.f : 1.f;
-            const float limit = (k ? render::kFrameHeight : render::kFrameWidth * hExtend) * .5f + 1.f;
+            const float limit = (k ? render::kFrameHeight * vExtend : render::kFrameWidth * hExtend) * .5f + 1.f;
             const Vec3 axis{side * p[0][k], side * p[1][k], limit + side * (p[2][k] - 2048.f)};
             planes[i] = {{Dot(vp.view.Row(0), axis), Dot(vp.view.Row(1), axis), Dot(vp.view.Row(2), axis)},
                          Dot(vp.view.Translation(), axis) + side * p[3][k]};
         }
     }
-    bool outside(const MeshGeometry::Bounds& box, const Mat4& world,
-                 std::span<const DrawOccluder> occluders) const {
+    bool outside(const MeshGeometry::Bounds& box, const Mat4& world) const {
         const auto c = TransformPoint(box.centre, world);
         for (const auto& plane : planes) {
             const auto& n = plane.normal;
@@ -373,8 +451,6 @@ struct DrawPlanes {
                                  h.z * std::fabs(Dot(world.Row(2), n));
             if (d < -radius) return true;
         }
-        for (const auto& occluder : occluders)
-            if (occluder.hides(c, box.half, world)) return true;
         return false;
     }
 };
@@ -404,7 +480,7 @@ static bool OutsideParts(const Scene& sc, const Node& n, const Mesh& mesh, const
             hidden = sc.nodes[j].flags & 2;
         if (hidden) continue;
         auto world = Mul(mesh.bind[i], PartWorld(sc.nodes, bone));
-        if (!planes.outside(g.parts[i], world, sc.drawOccluders)) return false;
+        if (!planes.outside(g.parts[i], world)) return false;
     }
     return true;
 }
@@ -421,7 +497,7 @@ class Scene::Batches {
     struct Material {
         State pass[3];
         int count = 0;
-        bool skinned = false;
+        bool skinned = false, bones = false;  // drawn with its bones; vertices that have any (a format of their own)
         uint64_t stateId = 0;
     };
     uint64_t nextState = 0;
@@ -435,18 +511,8 @@ class Scene::Batches {
         return true;
     }
 public:
-    // Shared meshes may occur on several lanes. Only the caller writes the descriptors after the join.
-    std::array<std::vector<Primitive*>, render::maxThreads> lightResets;
-    Buckets tail;
+    std::vector<uint8_t> lit;  // per mesh while visiting: a primitive may hold its own set
     DrawPlanes planes;
-    struct BoundTest {
-        const MeshGeometry::Bounds* box;
-        const Mat4* world;
-        int bucket;
-        size_t index;
-    };
-    bool gatherBounds = false;
-    std::vector<BoundTest> bounds;
 
 private:
     using Key = Prepared::Key;
@@ -495,24 +561,50 @@ private:
     std::shared_ptr<UniformBank> spare;
     std::vector<uint8_t> changed;
     std::vector<Material> materials;
-    // Keep the expensive records in place when visibility shifts a bucket.
-    // order[0..used) belongs to this view, [used..reserved) to the current
-    // preparation jobs, and the rest can be recycled. position is its inverse.
-    std::vector<uint32_t> order, position;
+    // A record stays where it is. A mesh that can look the same in the next view keeps its own (previous), so what
+    // the camera has seen once needs no second preparation. Skins and other things that change with every view share
+    // the records in `passing`, the same ones each time: among the kept ones they would push out a wall per soldier.
+    static constexpr size_t keptLimit = 4096;
+    struct Turn {
+        uint32_t view = 0, span = 0;  // the last view that drew the record, the last span that expects it
+    };
+    std::vector<Turn> turns;
+    std::vector<uint32_t> passing;
     std::vector<std::vector<uint32_t>> previous;
-    uint32_t used = 0, reserved = 0;
+    size_t passed = 0, kept = 0;
+    uint32_t view = 1, expecting = 0, ordinal = 0;
 
-    void place(uint32_t index, uint32_t slot) {
-        if (position[index] == slot) return;
-        const auto other = order[slot];
-        std::swap(order[slot], order[position[index]]);
-        std::swap(position[index], position[other]);
+    uint32_t lookup(int node, int prim) const {
+        if (size_t(node) >= previous.size()) return UINT32_MAX;
+        const auto& prims = previous[size_t(node)];
+        return size_t(prim) < prims.size() ? prims[size_t(prim)] : UINT32_MAX;
     }
 
-    uint32_t lookup(const Item& it) const {
-        if (size_t(it.node) >= previous.size()) return UINT32_MAX;
-        const auto& prims = previous[it.node];
-        return size_t(it.prim) < prims.size() ? prims[it.prim] : UINT32_MAX;
+    uint32_t add() {
+        objects.emplace_back();
+        uniforms->emplace_back();
+        materials.emplace_back();
+        turns.emplace_back();
+        return uint32_t(objects.size() - 1);
+    }
+    // The record for a new draw. `keep`: it may be kept, and on return whether it is.
+    uint32_t claim(render::PoseId pose, bool& keep) {
+        uint32_t index = keep ? lookup(pose.node, pose.primitive) : UINT32_MAX;
+        if (index != UINT32_MAX) keep = turns[index].view != view;  // not when this view has the same mesh twice
+        else if (keep && (keep = kept < keptLimit)) {
+            ++kept;
+            index = add();
+            if (previous.size() <= size_t(pose.node)) previous.resize(size_t(pose.node) + 1);
+            auto& prims = previous[size_t(pose.node)];
+            if (prims.size() <= size_t(pose.primitive)) prims.resize(size_t(pose.primitive) + 1, UINT32_MAX);
+            prims[size_t(pose.primitive)] = index;
+        }
+        if (!keep) {
+            if (passed == passing.size()) passing.push_back(add());
+            index = passing[passed++];
+        }
+        turns[index].view = view;
+        return index;
     }
 
     std::vector<Range> ranges, reordered;
@@ -522,10 +614,11 @@ private:
     std::vector<size_t> spanSizes;
     size_t span = 0, offset = 0;
 
-    // CPU-side sources may share geometry and have distinct colour streams.
-    // Keep one device copy per visible group, shared across all its layers.
-    // The transform selector goes into spare flag bits. Keeping the transform
-    // in the shader preserves model-space lighting and pose interpolation.
+    // For a bounded transform window (meshBatchLimit). CPU-side sources may
+    // share geometry and have distinct colour streams. Keep one device copy
+    // per visible group, shared across all its layers. The transform selector
+    // goes into spare flag bits. Keeping the transform in the shader preserves
+    // model-space lighting and pose interpolation.
     struct Source {
         std::shared_ptr<const MeshGeometry> geometry;
         std::shared_ptr<const MeshColours> colours;
@@ -549,17 +642,17 @@ private:
 
     std::vector<Packed*> groups;
     size_t group = 0;
-    // For bounded transform windows keep each immutable range at its
-    // original offset until level teardown. A visibility change can split
-    // a draw into subranges but never has to repack the other objects.
+    // Each immutable range keeps its original offset until level teardown.
+    // A visibility change can split a draw into subranges but never has to
+    // repack the other objects.
     struct Slice {
         const Packed* owner;
         unsigned slot, index;
     };
     std::unordered_multimap<const MeshGeometry*, Slice> slices;
 
-    // References survive unordered container growth. Clear the hints
-    // with the backing slices when switching out of bounded mode.
+    // References survive unordered container growth. evictRegroups clears
+    // the hints with the slices it drops.
     std::vector<const Slice*> hints;
     const Slice* findSlice(size_t i) {
         const auto& r = ranges[i];
@@ -682,7 +775,6 @@ private:
 
     Ref pack(size_t first, size_t end, bool regroup = false) {
         const auto* key = objects[ranges[first].object].source->geometry.get();
-        const auto frame = render::meshBatchLimit ? tick : render::GetDisplay().shownSerial();
         if (group == groups.size()) groups.push_back(nullptr);
         auto& previous = groups[group++];
         auto matches = [&](Packed& entry) {
@@ -696,7 +788,7 @@ private:
             }
             if (i != end) return false;
             previous = &entry;
-            entry.used = frame;
+            entry.used = tick;
             return true;
         };
         if (previous && matches(*previous)) return previous->ref;
@@ -723,12 +815,12 @@ private:
             }
         }
         auto packed = std::make_unique<Packed>();
-        packed->used = frame;
+        packed->used = tick;
         packed->sources.reserve(end - first);
         auto& ref = packed->ref;
         std::vector<uint8_t> colours(vertices * 4);
         std::vector<render::RigidMeshPart> parts;
-        const bool direct = render::meshBatchLimit && render::streamRigidBatches;
+        const bool direct = render::streamRigidBatches;
         if (direct) parts.reserve(end - first);
         size_t base = 0;
         for (size_t i = first; i < end; ++i) {
@@ -752,17 +844,43 @@ private:
         regroupBytes += extra;
         packed->extra = extra;
         previous = packed.get();
-        if (render::meshBatchLimit) {
-            unsigned offset = 0, slot = 0;
-            for (const auto& src : packed->sources) {
-                if (!findSlice(first + slot)) slices.emplace(src.geometry.get(), Slice{packed.get(), slot, offset});
-                ++slot;
-                offset += src.count;
-            }
+        unsigned offset = 0, slot = 0;
+        for (const auto& src : packed->sources) {
+            if (!findSlice(first + slot)) slices.emplace(src.geometry.get(), Slice{packed.get(), slot, offset});
+            ++slot;
+            offset += src.count;
         }
         cache.emplace(key, std::move(packed));
         return ref;
     }
+
+    // The objects of one state for one draw, each by its own mesh: nothing is copied when one appears, goes or changes
+    // its level of detail.
+    std::vector<render::MeshPart> parts;
+    std::vector<uint32_t> numbers;  // boxOf the ranges of a run that is drawn one by one
+    Ref together(size_t first, size_t end, render::DisplayList& list) {
+        Ref ref;
+        for (size_t i = first; i < end; ++i) {
+            const auto& r = ranges[i];
+            const auto& p = *objects[r.object].source;
+            const auto& part = parts.emplace_back(GpuGeometry(*p.geometry), GpuColours(*p.colours), r.first, r.count);
+            if (!part.geometry || !part.colours) return parts.clear(), Ref{};
+            ref.indexCount += r.count;
+        }
+        for (size_t i = first; i < end; ++i) parts[i - first].boxed = boxOf(ranges[i].object, list);
+        ref.geometry = parts.front().geometry;
+        ref.colours = parts.front().colours;
+        ref.parts = list.addMeshParts(parts);
+        return ref;
+    }
+
+    // Its number among the list's objects with a box (DisplayList::boxed), 0: none is known or nobody asks
+    uint32_t boxOf(uint32_t object, render::DisplayList& list);
+    // Where the objects that move stood in the last list and in the one before, by node and primitive
+    struct Stood {
+        struct Place { uint64_t tick = ~0ull; render::WorldBox box; Mat4 world; render::LightColumn column; } now, before;
+    };
+    std::unordered_map<uint64_t, Stood> stood;
 
     static render::MeshBufferId stage(const std::vector<Source>& sources, size_t vertices, size_t indices) {
         std::vector<uint8_t> data(vertices * sizeof(render::MeshVertex));
@@ -791,6 +909,13 @@ private:
         return render::MeshesForCreate().create(std::move(data), sizeof(render::MeshVertex), std::move(triangles));
     }
 public:
+    // The level's meshes that never move, while a list is made that asks for boxes
+    Scene* scene = nullptr;
+    Occluders* fixed = nullptr;
+
+    // The box of a skinned shadow volume for BoxedObject (`number`: DisplayList::addVolume)
+    uint32_t boxOf(const ShadowJob& volume, uint32_t number, render::DisplayList& list);
+
     std::vector<render::Vertex> immediate;
     std::vector<uint16_t> fanIndices;
     Prepared serial;
@@ -813,7 +938,7 @@ public:
         auto& o = objects[job.checked];
         const auto flags = job.key.fog ? scene.m_displayFlags | 0x10 : scene.m_displayFlags & ~0x10u;
         if (o.flags != job.displayFlags(flags)) return;
-        const auto& p = scene.meshes[size_t(scene.nodes[size_t(it.node)].mesh)].prims[size_t(it.prim)];
+        const auto& p = scene.meshes[size_t(it.mesh)].prims[size_t(it.prim)];
         const auto& m = scene.materials[size_t(p.material)].m;
         const int bias = m.states[RS_DEPTHBIAS];
         job.updateView((*uniforms)[job.checked], scene.m_vp, bias);
@@ -880,8 +1005,7 @@ public:
         const auto& memo = o.memo;
         if (memo.state != state || memo.colour != it.colour || memo.lighting != it.lighting || !o.stable ||
             o.pose.node != it.node || o.pose.primitive != it.prim) return false;
-        const Node& node = scene.nodes[size_t(it.node)];
-        const Primitive& p = scene.meshes[size_t(node.mesh)].prims[size_t(it.prim)];
+        const Primitive& p = scene.meshes[size_t(it.mesh)].prims[size_t(it.prim)];
         if (p.material != memo.material || p.kind != PrimitiveKind::Static || o.address != p.geometry.get() ||
             o.cached.expired()) return false;
         const bool lit = it.lighting < scene.lightingSets.size();
@@ -924,6 +1048,7 @@ public:
         ref.colours = GpuColours(*o.source->colours);
         ref.firstIndex = o.first;
         ref.indexCount = o.count;
+        ref.boxed = boxOf(index, list);
         o.pose.geometry = ref.geometry;
         ref.uniform = list.addBatchUniforms(uniforms, index, 0, 0, o.pose, o.revision);
         list.addMeshDraw(materials[index].pass[0], ref);
@@ -931,13 +1056,13 @@ public:
 
     bool accept(const Hit& hit, RenderStats* st, render::DisplayList& list) {
         const auto index = hit.range.object;
-        if (index == UINT32_MAX || position[index] < used) return false;
-        place(index, used);
+        if (index == UINT32_MAX || turns[index].view == view) return false;
+        turns[index].view = view;
         if (objects[index].key.write) {
             ranges.push_back(hit.range);
-            ranges.back().ordinal = used;
+            ranges.back().ordinal = ordinal;
         } else emitOrdered(index, list);
-        ++used;
+        ++ordinal;
         if (st) {
             ++st->items;
             st->kicks += hit.kicks;
@@ -975,16 +1100,15 @@ public:
         return (p.kind == PrimitiveKind::Static || p.kind == PrimitiveKind::Skinned) && p.geometry && p.colours;
     }
 
-    // copyPoses resolves every submitted transform. If every item is
-    // also a drawable mesh the recorder can prepare the whole bucket,
+    // Set for a Snapshot's view, which draws on the world builder. Its
+    // transforms are resolved, and Snapshot::copyItems has noted which
+    // buckets hold only drawable meshes: those can be prepared whole,
     // even after a sort, without walking the nodes a second time.
-    // Set for a Snapshot's view, which draws on the world builder.
     bool recorderView = false;
 
     // A node can be submitted more than once. Only one helper may
     // update a given slot, and no helper may touch an earlier draw.
     std::vector<size_t> slots;
-    void finishSpan() { reserved = used; }
 #if defined(__vita__)
     void prefetch(size_t slot) const {
         if (slot == size_t(-1)) return;
@@ -998,13 +1122,13 @@ public:
 #endif
     void predict(const std::vector<Item>& items, size_t first, size_t end) {
         if (slots.size() < end - first) slots.resize(end - first);
-        reserved = used;
+        ++expecting;
         for (size_t i = first; i < end; ++i) {
-            const auto index = lookup(items[i]);
+            const auto index = lookup(items[i].node, items[i].prim);
             auto& slot = slots[i - first];
             slot = size_t(-1);
-            if (index == UINT32_MAX || position[index] < reserved) continue;
-            place(index, reserved++);
+            if (index == UINT32_MAX || turns[index].view == view || turns[index].span == expecting) continue;
+            turns[index].span = expecting;
             slot = index;
         }
     }
@@ -1021,19 +1145,18 @@ public:
 
     Uniform* reuse(const Item& it, const Primitive& p, render::PoseId pose, const Prepared& job, uint32_t flags,
                    render::DisplayList& list) {
-        // A miss can recycle a predicted slot when the pool is full.
-        // Never accept an earlier job's result after that point.
-        const auto index = lookup(it);
-        if (index == UINT32_MAX || position[index] < used) return nullptr;
+        // (not a second time in one view: the first draw still needs its row)
+        const auto index = lookup(it.node, it.prim);
+        if (index == UINT32_MAX || turns[index].view == view) return nullptr;
         if (!(job.checked == index ? job.match : matches(index, it, p, job))) return nullptr;
         auto& o = objects[index];
         if (o.flags != flags) return nullptr;
         o.source = &p;
         o.pose = pose;
-        place(index, used);
-        if (o.key.write) ranges.push_back({index, o.first, o.count, o.face, used});
+        turns[index].view = view;
+        if (o.key.write) ranges.push_back({index, o.first, o.count, o.face, ordinal});
         else emitOrdered(index, list);
-        ++used;
+        ++ordinal;
         return &(*uniforms)[index];
     }
 
@@ -1058,21 +1181,12 @@ public:
             uniforms.swap(spare);
             changed.assign(uniforms->size(), 0);
         }
-        used = reserved = 0;
+        ++view;
+        passed = ordinal = 0;
         span = offset = group = 0;
-        if (render::meshBatchLimit) {
-            ++tick;
-            evictRegroups(regroupBudget);
-            return;
-        }
-        hints.clear();
-        slices.clear();
-        const auto frame = render::GetDisplay().shownSerial();
-        for (auto i = cache.begin(); i != cache.end();)
-            if (i->second->used + 1 < frame) {
-                groups.clear();
-                i = cache.erase(i);
-            } else ++i;
+        ++tick;
+        evictRegroups(regroupBudget);
+        if (tick % 256 == 0) std::erase_if(stood, [&](const auto& s) { return s.second.now.tick + 1 < tick; });
     }
 
     bool queue(const Primitive& p, render::PoseId pose, const Uniform& u, const State* states,
@@ -1099,24 +1213,23 @@ public:
             if (!states[i].depthWrite || states[i].depthTest != s.depthTest || states[i].alphaFail != AlphaFail::Keep)
                 return false;
         const auto start = ranges.size();
-        append(p, pose, u, states, count, cull);
+        // (A submission with a matrix of its own is one of many of the same node: marks, shell cases.)
+        bool keep = key && pose.stable && oneRange(p, cull);
+        const auto index = append(p, pose, u, states, count, cull, keep);
         if (key && ranges.size() == start + 1) {
-            const auto index = order[used - 1];
-            if (previous.size() <= size_t(pose.node)) previous.resize(size_t(pose.node) + 1);
-            auto& prims = previous[pose.node];
-            if (prims.size() <= size_t(pose.primitive)) prims.resize(size_t(pose.primitive) + 1, UINT32_MAX);
-            prims[pose.primitive] = index;
             auto& o = objects[index];
-            o.cached = p.geometry;
-            o.address = p.geometry.get();
             o.first = ranges.back().first;
             o.count = ranges.back().count;
             o.face = ranges.back().cull;
             o.key = *key;
-            o.fixed = *input;
-            o.flags = flags;
-            o.stable = true;
-            if (index < changed.size()) changed[index] = 1;
+            if (keep) {
+                o.cached = p.geometry;
+                o.address = p.geometry.get();
+                o.fixed = *input;
+                o.flags = flags;
+                o.stable = true;
+                if (index < changed.size()) changed[index] = 1;
+            }
             // Only updateView changes the uniform on subsequent hits.
             // A reused address, even in a new scene, must never match
             // an earlier object's lighting in either GPU ring slot.
@@ -1133,28 +1246,24 @@ public:
         return true;
     }
 
-    void append(const Primitive& p, render::PoseId pose, const Uniform& u, const State* states,
-                int count, render::CullMode cull) {
+    // Do its runs make one range (append)?
+    static bool oneRange(const Primitive& p, render::CullMode cull) {
+        const IndexRun* last = nullptr;
+        for (const auto& run : p.geometry->runs) {
+            if (!run.count) continue;
+            if (last && (last->first + last->count != run.first ||
+                         (last->culled != run.culled && cull != render::CullMode::None))) return false;
+            last = &run;
+        }
+        return last;
+    }
+
+    // Returns the record; `keep` as for claim.
+    uint32_t append(const Primitive& p, render::PoseId pose, const Uniform& u, const State* states,
+                    int count, render::CullMode cull, bool& keep) {
         using namespace render;
-        if (used == objects.size()) {
-            objects.emplace_back();
-            uniforms->emplace_back();
-            materials.emplace_back();
-            order.push_back(used);
-            position.push_back(used);
-        }
-        // Prefer an unclaimed slot. If all remaining slots were predicted,
-        // consume the next one and let accept() reject the displaced hit.
-        if (used < reserved && reserved < order.size()) {
-            place(order[reserved], used);
-            ++reserved;
-        }
-        const auto index = order[used++];
+        const auto index = claim(pose, keep);
         auto& o = objects[index];
-        if (o.stable) {
-            auto& hint = previous[o.pose.node][o.pose.primitive];
-            if (hint == index) hint = UINT32_MAX;
-        }
         o.stable = false;
         o.memo.state = 0;
         o.revision = 0;
@@ -1163,6 +1272,7 @@ public:
         (*uniforms)[index] = u;
         materials[index].count = count;
         materials[index].skinned = (u.mode[2] & kMeshSkinned) != 0;
+        materials[index].bones = p.geometry->skinned;
         materials[index].stateId = ++nextState;
         std::copy_n(states, count, materials[index].pass);
         for (const auto& run : p.geometry->runs) {
@@ -1175,8 +1285,10 @@ public:
                     continue;
                 }
             }
-            ranges.push_back({index, run.first, run.count, face, used - 1});
+            ranges.push_back({index, run.first, run.count, face, ordinal});
         }
+        ++ordinal;
+        return index;
     }
 
     void flush(render::DisplayList& list) {
@@ -1225,19 +1337,23 @@ public:
                 auto& m = materials[r.object];
                 // A bounded transform window has one palette binding.
                 // Give each skin its own draw, including mixed materials.
-                if (render::meshBatchLimit && (end - first >= render::meshBatchLimit ||
-                    material.skinned || m.skinned)) break;
+                if (render::meshBatchLimit ? end - first >= render::meshBatchLimit || material.skinned || m.skinned
+                                           : m.bones != material.bones) break;
                 if (r.cull != head.cull || !sameState(m, material)) break;
                 ++end;
             }
             Ref merged;
             unsigned base = 0;
+            parts.clear();
             if (render::meshBatchLimit) merged = resident(first, end, base);
-            else if (render::indexedMeshTransforms && end - first > 1) merged = pack(first, end);
+            else if (render::indexedMeshTransforms && end - first > 1) merged = together(first, end, list);
             const bool share = render::shareLightmapUniforms && material.count == 3 &&
                                (merged.geometry || end == first + 1) &&
                                (*uniforms)[head.object].mode[0] == render::kMeshLightmap;
             Ref basePass;
+            numbers.clear();
+            if (!merged.geometry)
+                for (size_t i = first; i < end; ++i) numbers.push_back(boxOf(ranges[i].object, list));
             for (int pass = 0; pass < material.count; ++pass) {
                 State state = material.pass[pass];
                 state.cull = head.cull;
@@ -1257,8 +1373,9 @@ public:
                         ref.colours = GpuColours(*o.source->colours);
                         ref.firstIndex = r.first;
                         ref.indexCount = r.count;
+                        ref.boxed = numbers[i - first];
                     }
-                    o.pose.geometry = ref.geometry;
+                    o.pose.geometry = parts.empty() ? ref.geometry : parts[i - first].geometry;
                     if (render::deferBatchUniforms) {
                         ref.uniform = list.addBatchUniforms(uniforms, r.object, pass, base, o.pose, o.revision);
                     } else {
@@ -1322,7 +1439,20 @@ struct Scene::Snapshot {
         uint64_t revision = 0;
     };
     std::shared_ptr<Inputs> shared = std::make_shared<Inputs>();
-    std::vector<uint8_t> seenNodes, seenMeshes, seenMaterials;
+    // What a set of copied nodes and meshes has of the live scene. Most of a view is what it was: only a world
+    // resolved again and a mesh not copied since the tables changed are copied.
+    struct Held {
+        std::vector<uint32_t> worlds;  // Scene::m_worldVersions of the copies
+        enum : uint8_t { Copied = 1, Posed = 2 };  // Posed: a primitive of it needs the node's skeleton
+        std::vector<uint8_t> meshes;
+        std::vector<int> dynamic;      // meshes to copy each time: their geometry changes in place
+        uint64_t tables = 0;           // Scene::m_tables at the copies
+    } held;
+    std::vector<int> posed;            // the nodes with a skeleton
+    std::vector<uint8_t> seenNodes, seenMaterials, seenLights;
+    std::vector<uint16_t> lights;      // the lighting sets the items name
+    uint64_t tables = 0;               // as Held::tables, for the materials and textures
+    std::vector<uint8_t> heldMaterials;
     std::vector<ImmediateVertex> vertices;
     bool complete = false;
     // Device copies of replaced dynamic geometry (flags). Freezing runs on
@@ -1390,8 +1520,10 @@ struct Scene::Snapshot {
         const int material = captureMaterial(src, p.material, list);
         if (material < 0) return false;
         it.world = int(view.m_dynWorld.size());
-        view.m_dynWorld.push_back(src.World(it.node));
-        it.node = 0;
+        view.m_dynWorld.push_back({src.World(it.node)});
+        if (it.lighting < view.lightingSets.size() && it.lighting < src.lightingSets.size())
+            view.lightingSets[it.lighting] = src.lightingSets[it.lighting];
+        it.node = it.mesh = 0;
         it.prim = int(hudMeshes[0].prims.size());
         hudMeshes[0].prims.emplace_back(p).material = material;
         markers.push_back({it, commands.size()});
@@ -1458,144 +1590,221 @@ struct Scene::Snapshot {
         };
     }
 
-    // The frozen nodes and meshes of `buckets`' items into `nodes` / `meshes` (the view's own, or the staged pair
-    // filled while the builder still reads the view: stage below).
-    void copyPoses(Scene& src, const Buckets& buckets, std::vector<Node>& nodes) {
+    // The nodes and meshes that `from` has submitted or visited (null: none) into `nodes` / `meshes` (the view's own, or
+    // the staged pair filled while the builder still reads the view: stage below).
+    void copyItems(Scene& src, const Scene* from, std::vector<Node>& nodes, std::vector<Mesh>& meshes, Held& held) {
+        const size_t had = nodes.size();
+        if (nodes.capacity() < src.nodes.size()) nodes.reserve(src.nodes.capacity());  // (ReserveNodes)
         nodes.resize(src.nodes.size());
-        seenNodes.assign(src.nodes.size(), 0);
-        // Assign new identities only to resolved worlds we actually
-        // submit. One allocation covers the walk, including bones.
-        // A node replacement at the same index must never match an
-        // older snapshot, even if both were resolved just once.
-        static std::atomic<uint64_t> next{};
-        const uint64_t first = next.fetch_add(src.nodes.size(), std::memory_order_relaxed) + 1;
-        constexpr uint8_t transform = 1, instance = 2;
-        auto copyWorld = [&](int node) {
-            if (seenNodes[node] & transform) return;
-            seenNodes[node] |= transform;
-            auto& live = src.nodes[node];
-            auto& dst = nodes[node];
-            if (!live.dirty && live.worldRevision && dst.worldRevision == live.worldRevision) return;
-            const Mat4& world = src.World(node);
-            if (!live.worldRevision) live.worldRevision = first + node;
-            dst.world = world;
-            dst.worldRevision = live.worldRevision;
-            dst.dirty = false;
-        };
-        for (const auto& bucket : buckets) {
-            for (const auto& it : bucket) {
-                if (it.callback >= 0 || (seenNodes[it.node] & instance)) continue;
-                seenNodes[it.node] |= instance;
-                const Node& n = src.nodes[it.node];
-                Node& dst = nodes[it.node];
-                if (dst.mesh != n.mesh) dst.mesh = n.mesh;
-                copyWorld(it.node);
-                // The palette can change without moving the mesh.
-                if (!n.bones.empty() || !dst.bones.empty()) dst.bones = n.bones;
-                if (!n.skinMatrices.empty() || !dst.skinMatrices.empty()) dst.skinMatrices = n.skinMatrices;
-                for (int bone : n.bones)
-                    if (bone >= 0 && size_t(bone) < src.nodes.size()) copyWorld(bone);
-            }
-        }
-    }
-
-    void copyMeshes(const Scene& src, const Buckets& buckets, std::vector<Mesh>& meshes, bool (&frozen)[10]) {
+        for (size_t i = had; i < nodes.size(); ++i) nodes[i].dirty = false;
+        held.worlds.resize(src.nodes.size());
+        src.m_worldVersions.resize(src.nodes.size());
         meshes.resize(src.meshes.size());
-        seenMeshes.assign(src.meshes.size(), 0);
+        if (held.tables != src.m_tables) held.meshes.clear();
+        held.tables = src.m_tables;
+        held.meshes.resize(src.meshes.size());
+        for (int mesh : held.dynamic)
+            if (size_t(mesh) < held.meshes.size()) held.meshes[size_t(mesh)] = 0;
+        held.dynamic.clear();
         seenMaterials.assign(src.materials.size(), 0);
-        for (int b = 0; b < 10; ++b) {
-            const auto& bucket = buckets[b];
-            bool allMeshes = true;
-            for (const auto& it : bucket) {
-                if (it.callback >= 0) {
-                    allMeshes = false;
-                    continue;
-                }
-                const int index = src.nodes[it.node].mesh;
-                if (allMeshes) allMeshes = Batches::canPrepare(src.meshes[index].prims[it.prim]);
-                if (seenMeshes[index]) continue;
-                seenMeshes[index] = 1;
-                auto& mesh = meshes[index];
-                mesh.bind = src.meshes[index].bind;
-                mesh.palette = src.meshes[index].palette;
-                for (auto& p : mesh.prims)
-                    if (p.geometry && p.geometry->dynamic && p.geometry->gpu && p.geometry.use_count() == 1)
-                        retired.push_back(std::exchange(p.geometry->gpu, 0));
-                const auto& from = src.meshes[index].prims;
-                mesh.prims.resize(from.size());
-                for (size_t i = 0; i < from.size(); ++i) {
-                    auto& p = mesh.prims[i];
-                    const auto& live = from[i];
-                    // Descriptor and lighting edits need no new buffer.
-                    if (p.geometry != live.geometry) p.geometry = live.geometry;
-                    if (p.colours != live.colours) p.colours = live.colours;
-                    if (p.shadow != live.shadow) p.shadow = live.shadow;
-                    if (p.xbox != live.xbox) p.xbox = live.xbox;
-                    p.material = live.material;
-                    p.kind = live.kind;
-                    p.descFlags = live.descFlags;
-                    p.lighting = live.lighting;
-                    if (p.error != live.error) p.error = live.error;
-                    if (size_t(p.material) < seenMaterials.size()) seenMaterials[p.material] = 1;
-                    // Flags rewrite their vertices and drop the upload on
-                    // the next simulation step. Never share that handle.
-                    if (!p.geometry || !p.geometry->dynamic) continue;
-                    auto copy = std::make_shared<MeshGeometry>();
-                    copy->vertices = p.geometry->vertices;
-                    copy->indices = p.geometry->indices;
-                    copy->runs = p.geometry->runs;
-                    copy->dynamic = true;
-                    copy->skinned = p.geometry->skinned;
-                    p.geometry = std::move(copy);
+        lights.clear();
+        seenLights.assign(src.lightingSets.size(), 0);
+        posed.clear();
+        const uint32_t* const versions = src.m_worldVersions.data();
+        // `live`'s world is resolved
+        auto copyWorld = [&](int node) {
+            if (held.worlds[size_t(node)] == versions[node]) return;
+            held.worlds[size_t(node)] = versions[node];
+            nodes[size_t(node)].world = src.nodes[size_t(node)].world;
+        };
+        auto useLights = [&](uint16_t set) {
+            if (set < seenLights.size() && !std::exchange(seenLights[set], uint8_t(1))) lights.push_back(set);
+        };
+        useLights(0);
+        // True when the node's skeleton is needed too
+        auto useMesh = [&](int mesh) {
+            auto& state = held.meshes[size_t(mesh)];
+            if (!state) {
+                state = Held::Copied;
+                auto& copy = meshes[size_t(mesh)];
+                if (copyMesh(src.meshes[size_t(mesh)], copy)) held.dynamic.push_back(mesh);
+                for (const auto& p : copy.prims)
+                    if (p.kind != PrimitiveKind::Static) state |= Held::Posed;
+            }
+            return (state & Held::Posed) != 0;
+        };
+        if (from) {
+            for (const auto& bucket : from->m_buckets) {
+                for (const auto& it : bucket) {
+                    if (it.callback >= 0) continue;
+                    useLights(it.lighting);
+                    useMesh(it.mesh);
+                    // A dynamic instance has its own world matrix.
+                    if (it.posed) {
+                        if (posed.empty() || posed.back() != it.node) posed.push_back(it.node);
+                    } else if (it.world < 0) copyWorld(it.node);
                 }
             }
-            frozen[b] = allMeshes;
+            for (const auto& own : from->m_ownLights) useLights(own.set);
+            for (const auto& v : from->m_visited) {
+                useLights(v.lighting);
+                if (useMesh(v.mesh)) posed.push_back(v.node);
+                else copyWorld(v.node);
+            }
+        }
+        // The skeletons. The parts of a body share most bones.
+        seenNodes.assign(src.nodes.size(), 0);
+        for (int node : posed) {
+            if (seenNodes[size_t(node)]) continue;
+            seenNodes[size_t(node)] = 1;
+            const Node& n = src.nodes[size_t(node)];
+            Node& dst = nodes[size_t(node)];
+            if (n.dirty) src.World(node);
+            copyWorld(node);
+            dst.mesh = n.mesh;
+            if (!dst.bones.same(n.bones)) dst.bones = n.bones;
+            if (!n.skinMatrices.empty() || !dst.skinMatrices.empty()) dst.skinMatrices = n.skinMatrices;
+            const bool palette = size_t(n.mesh) < src.meshes.size() && src.meshes[size_t(n.mesh)].palette;
+            for (size_t b = 0; b < n.bones.size(); ++b) {
+                if (b + 4 < n.bones.size() && size_t(n.bones[b + 4]) < src.nodes.size()) {
+                    const Node& ahead = src.nodes[size_t(n.bones[b + 4])];
+                    Prefetch(&ahead);
+                    Prefetch(&ahead.local);
+                    Prefetch(&ahead.local.m[2]);
+                    Prefetch(&ahead.world.m[2]);
+                }
+                const int bone = n.bones[b];
+                if (size_t(bone) >= src.nodes.size()) continue;
+                if (src.nodes[size_t(bone)].dirty) src.World(bone);
+                copyWorld(bone);
+                if (!palette) continue;
+                // SkinMatrices asks for a hidden object at or above the bone. The view has no tree.
+                uint32_t hidden = 0;
+                for (int a = bone; size_t(a) < src.nodes.size() && !hidden; a = src.nodes[size_t(a)].parent)
+                    hidden = src.nodes[size_t(a)].flags & 2;
+                nodes[size_t(bone)].flags = hidden;
+            }
         }
     }
 
-    // Both copies on two lanes when there are helpers (the pose lane alone resolves lazy transforms).
-    void copyAll(Scene& src, const Buckets& buckets, std::vector<Node>& nodes, std::vector<Mesh>& meshes,
-                 bool (&frozen)[10]) {
-        if (render::threadCount() > 1) {
-            // The preceding list may still be recording on the first
-            // helper. Borrow the second one under the same claim as
-            // the recorder's uniform upload, or do both copies inline.
-            const bool borrow = render::threadCount() >= 3 && render::helpers()[0].outstanding();
-            render::parallel(2, [&](unsigned lane) {
-                if (lane) copyPoses(src, buckets, nodes);
-                else copyMeshes(src, buckets, meshes, frozen);
-            }, borrow);
-        } else {
-            copyPoses(src, buckets, nodes);
-            copyMeshes(src, buckets, meshes, frozen);
+    // True when the copy is good for this freeze only.
+    bool copyMesh(const Mesh& live, Mesh& mesh) {
+        mesh.palette = live.palette;
+        mesh.flags = live.flags;
+        if (!mesh.bind.same(live.bind)) mesh.bind = live.bind;
+        for (auto& p : mesh.prims)
+            if (p.geometry && p.geometry->dynamic && p.geometry->gpu && p.geometry.use_count() == 1)
+                retired.push_back(std::exchange(p.geometry->gpu, 0));
+        mesh.prims.resize(live.prims.size());
+        bool dynamic = false;
+        for (size_t i = 0; i < live.prims.size(); ++i) {
+            auto& p = mesh.prims[i];
+            const auto& from = live.prims[i];
+            if (size_t(from.material) < seenMaterials.size()) seenMaterials[size_t(from.material)] = 1;
+            // Descriptor edits need no new buffer.
+            if (p.geometry != from.geometry) p.geometry = from.geometry;
+            if (p.colours != from.colours) p.colours = from.colours;
+            if (p.shadow != from.shadow) p.shadow = from.shadow;
+            if (p.xbox != from.xbox) p.xbox = from.xbox;
+            p.material = from.material;
+            p.kind = from.kind;
+            p.descFlags = from.descFlags;
+            if (p.error != from.error) p.error = from.error;
+            // Flags rewrite their vertices and drop the upload on
+            // the next simulation step. Never share that handle.
+            if (!p.geometry || !p.geometry->dynamic) continue;
+            dynamic = true;
+            auto copy = std::make_shared<MeshGeometry>();
+            copy->vertices = p.geometry->vertices;
+            copy->indices = p.geometry->indices;
+            copy->runs = p.geometry->runs;
+            copy->dynamic = true;
+            copy->skinned = p.geometry->skinned;
+            p.geometry = std::move(copy);
         }
+        return dynamic;
     }
 
-    // While the builder still draws this view's previous freeze, copy the submitted nodes and meshes into a second
-    // pair; freeze swaps them in after the join (the same bytes as copying then: nothing between here and freeze
-    // changes the live nodes, meshes or buckets, which freeze checks by the bucket sizes). Then only the light
+    // The view's own reference to a texture. True when it was another one, or sampled otherwise.
+    static bool hold(SceneTexture& to, const SceneTexture& from) {
+        const auto& a = to.sampling;
+        const auto& b = from.sampling;
+        const bool changed = to.id != from.id || a.levels != b.levels || a.filter != b.filter || a.l != b.l ||
+                             a.k != b.k || a.gradients != b.gradients;
+        if (to.id != from.id) {
+            if (to.id) render::Textures().destroy(to.id);
+            to.id = from.id ? render::Textures().retain(from.id) : 0;
+        }
+        to.width = from.width;
+        to.height = from.height;
+        to.sampling = from.sampling;
+        return changed;
+    }
+
+    // Holds the whole scene before the first freeze (Scene::PrepareViews).
+    void fill(Scene& src) {
+        auto copyAll = [&](std::vector<Node>& nodes, std::vector<Mesh>& meshes, Held& held) {
+            copyItems(src, nullptr, nodes, meshes, held);
+            for (size_t i = 0; i < src.nodes.size(); ++i) {
+                if (src.nodes[i].mesh < 0) continue;
+                nodes[i].world = src.World(int(i));
+                held.worlds[i] = src.m_worldVersions[i];
+            }
+            for (size_t i = 0; i < src.meshes.size(); ++i) {
+                held.meshes[i] = Held::Copied;
+                if (copyMesh(src.meshes[i], meshes[i])) held.dynamic.push_back(int(i));
+                for (const auto& p : meshes[i].prims)
+                    if (p.kind != PrimitiveKind::Static) held.meshes[i] |= Held::Posed;
+            }
+        };
+        copyAll(view.nodes, view.meshes, held);
+        copyAll(stagedNodes, stagedMeshes, stagedHeld);
+        view.materials = src.materials;
+        view.textures.resize(src.textures.size());
+        for (size_t i = 0; i < src.textures.size(); ++i) hold(view.textures[i], src.textures[i]);
+        hold(view.lightmap, src.lightmap);
+        heldMaterials.assign(src.materials.size(), 1);
+        tables = src.m_tables;
+        shared->materials.clear();
+        for (const auto& m : src.materials) shared->materials.emplace_back(m);
+        if (!shared->revision) shared->revision = 1;
+    }
+
+    // While the builder still draws this view's previous freeze, copy the submitted and visited nodes and meshes into
+    // a second pair; freeze swaps them in after the join (the same bytes as copying then: nothing between here and
+    // freeze changes the live nodes, meshes or lists, which freeze checks by their sizes). Then only the light
     // rows, materials, textures and effect captures remain after the join.
     std::vector<Node> stagedNodes;
     std::vector<Mesh> stagedMeshes;
-    bool stagedFrozen[10]{};
-    size_t stagedSizes[10]{};
+    Held stagedHeld;
+    size_t stagedSizes[11]{};
     bool staged = false;
+    static void sizes(const Scene& from, size_t (&out)[11]) {
+        for (int b = 0; b < 10; ++b) out[b] = from.m_buckets[b].size();
+        out[10] = from.m_visited.size();
+    }
     void stage(Scene& src) {
-        copyAll(src, src.m_buckets, stagedNodes, stagedMeshes, stagedFrozen);
-        for (int b = 0; b < 10; ++b) stagedSizes[b] = src.m_buckets[b].size();
+        copyItems(src, &src, stagedNodes, stagedMeshes, stagedHeld);
+        sizes(src, stagedSizes);
         staged = true;
     }
 
     void freeze(Scene& src, render::DisplayList& list, RenderStats* stats) {
         view.m_recorder = true;
+        view.m_copiedWorlds = &held.worlds;
         if (!view.m_batches->recorderView) view.m_batches->recorderView = true;
+        view.m_tables = src.m_tables;
         view.m_vp = src.m_vp;
         view.m_cam = src.m_cam;
+        view.m_viewProj = src.m_viewProj;
         view.m_dirtyTransforms = src.m_dirtyTransforms;
         view.m_displayFlags = src.m_displayFlags;
         view.m_lightRows = src.m_lightRows;
         view.m_lm.flags = src.m_lm.flags;
         view.m_sun2x = src.m_sun2x;
+        view.cull = src.cull;
+        view.m_hExtend = src.m_hExtend;
+        view.turnMargin = src.turnMargin, view.tiltMargin = src.tiltMargin;
         view.m_scaleX = src.m_scaleX;
         view.m_rowPixels = src.m_rowPixels;
         view.ambient = src.ambient;
@@ -1614,23 +1823,25 @@ struct Scene::Snapshot {
         view.windowReflections = src.windowReflections;
         view.particleStorm = src.particleStorm;
         view.tweakZWrite = src.tweakZWrite;
-        view.lightingSets = src.lightingSets;
         view.m_dynWorld.swap(src.m_dynWorld);
         for (int b = 0; b < 10; ++b) view.m_buckets[b].swap(src.m_buckets[b]);
+        view.m_visited.swap(src.m_visited);
+        view.m_ownLights.swap(src.m_ownLights);
+        view.drawOccluders.swap(src.drawOccluders);
 
-        // Only the pose lane resolves lazy transforms, including parents
-        // shared by several skins. The other lane reads just the mesh index
-        // of each live node. Join before invoking live effect callbacks.
-        bool same = staged;
-        for (int b = 0; b < 10 && same; ++b) same = stagedSizes[b] == view.m_buckets[b].size();
-        if (same) {
+        size_t now[11];
+        sizes(view, now);
+        if (staged && std::equal(now, now + 11, stagedSizes)) {
             view.nodes.swap(stagedNodes);
             view.meshes.swap(stagedMeshes);
-            std::copy_n(stagedFrozen, 10, view.m_frozenMeshes);
+            std::swap(held, stagedHeld);
         } else {
-            copyAll(src, view.m_buckets, view.nodes, view.meshes, view.m_frozenMeshes);
+            copyItems(src, &view, view.nodes, view.meshes, held);
         }
         staged = false;
+        view.lightingSets.resize(src.lightingSets.size());
+        for (uint16_t set : lights)
+            if (set < src.lightingSets.size()) view.lightingSets[set] = src.lightingSets[set];
         vertices.clear();
         strips.clear();
         commands.clear();
@@ -1650,11 +1861,27 @@ struct Scene::Snapshot {
             if ((cmd.kind == Quads || cmd.kind == Triangles) && size_t(cmd.material) < seenMaterials.size())
                 seenMaterials[cmd.material] = 1;
         bool changed = view.materials.size() != src.materials.size() || view.textures.size() != src.textures.size();
-        view.materials.resize(src.materials.size());
         auto& inputs = shared->materials;
         if (inputs.size() != src.materials.size()) inputs.assign(src.materials.size(), {});
+        if (changed || tables != src.m_tables) {
+            tables = src.m_tables;
+            heldMaterials.assign(src.materials.size(), 0);
+            view.materials.resize(src.materials.size());
+            view.textures.resize(src.textures.size());
+            for (size_t i = 0; i < src.textures.size(); ++i) changed |= hold(view.textures[i], src.textures[i]);
+            // A mesh held from before has not named its materials.
+            auto name = [&](int mesh) {
+                for (const auto& p : view.meshes[size_t(mesh)].prims)
+                    if (size_t(p.material) < seenMaterials.size()) seenMaterials[size_t(p.material)] = 1;
+            };
+            for (const auto& bucket : view.m_buckets)
+                for (const auto& it : bucket)
+                    if (it.callback < 0) name(it.mesh);
+            for (const auto& v : view.m_visited) name(v.mesh);
+        }
         for (size_t i = 0; i < seenMaterials.size(); ++i) {
-            if (!seenMaterials[i]) continue;
+            if (!seenMaterials[i] || heldMaterials[i]) continue;
+            heldMaterials[i] = 1;
             const auto& m = src.materials[i];
             view.materials[i] = m;
             const MaterialInputs in(m);
@@ -1663,22 +1890,7 @@ struct Scene::Snapshot {
                 changed = true;
             }
         }
-        auto surface = [&](SceneTexture& to, const SceneTexture& from) {
-            const auto& a = to.sampling;
-            const auto& b = from.sampling;
-            if (to.id != from.id || a.levels != b.levels || a.filter != b.filter || a.l != b.l || a.k != b.k ||
-                a.gradients != b.gradients) changed = true;
-            if (to.id != from.id) {
-                if (to.id) render::Textures().destroy(to.id);
-                to.id = from.id ? render::Textures().retain(from.id) : 0;
-            }
-            to.width = from.width;
-            to.height = from.height;
-            to.sampling = from.sampling;
-        };
-        view.textures.resize(src.textures.size());
-        for (size_t i = 0; i < src.textures.size(); ++i) surface(view.textures[i], src.textures[i]);
-        surface(view.lightmap, src.lightmap);
+        changed |= hold(view.lightmap, src.lightmap);
         // A new id for changed contents, never one another view used for others.
         if (changed) ++shared->revision;
         view.m_inputRevision = shared->revision;
@@ -1689,6 +1901,437 @@ struct Scene::Snapshot {
         hudMaterials.clear();
     }
 };
+
+// The level for the depth buffer (scene/occlusion.h): the primitives of the nodes that only carry static meshes, in the
+// order of the trees. A record holds all that a picture asks about a mesh behind a house, so that neither its node nor its
+// mesh, material or geometry are read; consecutive records are what consecutive nodes need.
+struct Scene::Occluders {
+    enum Flag : uint8_t {
+        Drawn = 1,      // it has a material
+        Tested = 2,     // its box says whether it is seen
+        Solid = 4,      // its faces hide what is behind them
+        Lit = 8,        // Item::lit
+        Drawable = 16,  // Item::drawable
+        Boxed = 32,     // geometry: the box is known
+        Faces = 64,     // geometry: the buffer has faces of it
+    };
+    struct alignas(32) Part {
+        OcclusionBuffer::Box box;
+        int16_t bias = 0;        // the depth bias of its material
+        uint16_t material = 0;   // for Item::key
+        uint8_t bucket = 0, mode = 0, flags = 0;
+    };
+    static_assert(sizeof(Part) == 64);
+    // Per node: its mesh and world matrix when the parts were made, and the tables (Scene::m_tables) they were read from.
+    // A node that has moved or taken another mesh since has none.
+    struct Owner {
+        int mesh = -1;
+        uint32_t version = 0, first = 0;
+        uint16_t count = 0, tables = 0;
+    };
+    // The same index in all: a part, its bucket and Drawn and Lit in the upper bits, does this picture see it, and its piece
+    std::vector<Part> parts;
+    std::vector<uint8_t> kinds, seen;
+    OcclusionBuffer buffer;
+    std::vector<Owner> owners;
+    bool ready = false;  // this picture's meshes are tested against the buffer
+
+    struct Near { float distance; uint32_t part; };
+    std::vector<Near> near;             // this picture's parts in the view
+    std::vector<uint32_t> order;        // `near` from front to back
+    std::vector<std::pair<uint32_t, uint32_t>> ranges;  // per visited node its parts, count 0: none
+
+    const Owner* owner(int node, int mesh, const std::vector<uint32_t>& versions) const {
+        if (size_t(node) >= owners.size()) return nullptr;
+        const auto& o = owners[size_t(node)];
+        const uint32_t version = size_t(node) < versions.size() ? versions[size_t(node)] : 0;
+        return o.mesh == mesh && o.version == version ? &o : nullptr;
+    }
+
+    // The part that a primitive is, while its node stands where it stood when the parts were made
+    const Part* part(const Scene& scene, int node, int prim, const Primitive* source, uint32_t* index) {
+        if (size_t(node) >= owners.size()) return nullptr;
+        const int mesh = scene.nodes[size_t(node)].mesh;
+        if (mesh < 0 || !owner(node, mesh, scene.m_worldVersions)) return nullptr;
+        auto& o = owners[size_t(node)];
+        if (size_t(prim) >= o.count || source != scene.meshes[size_t(mesh)].prims.data() + prim) return nullptr;
+        if (o.tables != uint16_t(scene.m_tables) && !read(scene, o)) return nullptr;
+        *index = o.first + uint32_t(prim);
+        return &parts[*index];
+    }
+
+    // Drawn over all of its triangles, into the depth buffer too, and nothing behind it shines through
+    static bool solid(const Mesh& mesh, const Primitive& p, const SceneMaterial& sm) {
+        const Material& m = sm.m;
+        return p.kind == PrimitiveKind::Static && p.geometry && p.colours && !p.geometry->dynamic && !p.geometry->skinned &&
+               !(p.descFlags & 1) && !(mesh.flags & 1) && !sm.fixedPipeline && !(m.b8 & 2) && !m.states[RS_ALPHABLEND] &&
+               m.states[RS_ZENABLE] && m.states[RS_ZWRITE] && m.states[RS_ZFUNC] == 4 && !m.states[RS_DEPTHBIAS] &&
+               !(m.states[RS_ALPHATEST] && m.states[RS_ALPHAREF]);
+    }
+
+    // What the parts of a node take from its mesh and the materials. False: it no longer is the mesh they were made of.
+    bool read(const Scene& scene, Owner& o) {
+        o.tables = uint16_t(scene.m_tables);
+        if (size_t(o.mesh) >= scene.meshes.size() || scene.meshes[size_t(o.mesh)].prims.size() != o.count) {
+            o.mesh = -1;
+            return false;
+        }
+        const Mesh& mesh = scene.meshes[size_t(o.mesh)];
+        for (size_t i = 0; i < o.count; ++i) {
+            const Primitive& p = mesh.prims[i];
+            Part& part = parts[o.first + i];
+            part.flags &= Boxed | Faces;
+            kinds[o.first + i] = 0;
+            if (size_t(p.material) >= scene.materials.size()) continue;
+            const auto& sm = scene.materials[size_t(p.material)];
+            const Material& m = sm.m;
+            part.material = uint16_t(p.material);
+            part.mode = uint8_t(m.lightingMode());
+            part.bias = int16_t(m.states[RS_DEPTHBIAS]);
+            part.bucket = uint8_t(mesh.flags & 1 && !(m.b8 & 2) ? 2 : m.bucket);
+            part.flags |= Drawn;
+            if (SetsLights(sm, part.bucket)) part.flags |= Lit;
+            if (Batches::canPrepare(p)) part.flags |= Drawable;
+            // Never the unextruded box of a stencil volume
+            if (part.flags & Boxed && part.bucket != 2 && m.states[RS_ZENABLE] && m.states[RS_ZFUNC] == 4) part.flags |= Tested;
+            if (part.flags & Faces && part.flags & Tested && InOrder(part.bucket) && solid(mesh, p, sm)) part.flags |= Solid;
+            kinds[o.first + i] = uint8_t(part.bucket | (part.flags & (Drawn | Lit)) << 4);
+        }
+        return true;
+    }
+
+    explicit Occluders(Scene& scene) {
+        owners.resize(scene.nodes.size());
+        std::vector<OcclusionBuffer::Triangle> triangles;
+        std::vector<int> open;
+        // First objects and children first: the order in which ZeroObject::Render comes by
+        for (size_t k = scene.objects.size(); k-- > 0;) open.push_back(scene.objects[k].node);
+        std::vector<int> children;
+        while (!open.empty()) {
+            const int node = open.back();
+            open.pop_back();
+            if (size_t(node) >= scene.nodes.size()) continue;
+            const Node& n = scene.nodes[size_t(node)];
+            children.clear();
+            for (int c = n.child; size_t(c) < scene.nodes.size(); c = scene.nodes[size_t(c)].sibling) children.push_back(c);
+            open.insert(open.end(), children.rbegin(), children.rend());
+            if (n.distantNode >= 0 && !n.distantOnly) open.push_back(n.distantNode);
+            auto& owner = owners[size_t(node)];
+            if (size_t(n.mesh) >= scene.meshes.size() || owner.mesh >= 0) continue;
+            const Mesh& mesh = scene.meshes[size_t(n.mesh)];
+            // The box of a skin follows its bones.
+            if (mesh.prims.size() > UINT16_MAX || !std::ranges::all_of(mesh.prims, [](const Primitive& p) { return p.kind == PrimitiveKind::Static; }))
+                continue;
+            const Mat4& world = scene.World(node);
+            owner = {n.mesh, scene.WorldVersion(node), uint32_t(parts.size()), uint16_t(mesh.prims.size()), 0};
+            for (const auto& p : mesh.prims) {
+                triangles.clear();
+                auto& part = parts.emplace_back();
+                if (p.geometry && !p.geometry->dynamic) {
+                    const auto& g = *p.geometry;
+                    g.measureBounds();
+                    if (g.bounds.ready) {
+                        part.box = {g.bounds.centre, g.bounds.half, world};
+                        part.flags = Boxed;
+                    }
+                    if (g.bounds.ready && size_t(p.material) < scene.materials.size() &&
+                        solid(mesh, p, scene.materials[size_t(p.material)])) {
+                        const int cull = scene.materials[size_t(p.material)].m.states[RS_CULL];
+                        const uint8_t side = cull == 1 ? 3 : cull == 2 ? OcclusionBuffer::Back : OcclusionBuffer::Front;
+                        for (const auto& run : g.runs)
+                            for (size_t i = run.first; i + 2 < size_t(run.first) + run.count && i + 2 < g.indices.size(); i += 3) {
+                                auto& t = triangles.emplace_back();
+                                t.sides = run.culled ? side : 3;
+                                for (int k = 0; k < 3; ++k) {
+                                    const float* v = g.vertices[g.indices[i + size_t(k)]].pos;
+                                    t.p[k] = TransformPoint({v[0], v[1], v[2]}, world);
+                                }
+                            }
+                    }
+                }
+                buffer.add(triangles);
+            }
+        }
+        // (a headset's processor has the time for the smaller faces, too)
+        buffer.finish(stereo::enabled ? 65000 : 16000);
+        if (stereo::enabled)
+            for (const auto& part : parts) buffer.level()->boxes.push_back(part.box);
+        for (size_t i = 0; i < parts.size(); ++i)
+            if (buffer.pieces()[i].faces) parts[i].flags |= Faces;
+        kinds.resize(parts.size());
+        seen.resize(parts.size());
+        for (auto& o : owners)
+            if (o.mesh >= 0) read(scene, o);
+        for (const auto& mesh : scene.meshes)
+            for (const auto& p : mesh.prims)
+                if (p.kind == PrimitiveKind::Skinned && p.geometry && p.geometry->reach.empty())
+                    p.geometry->measureReach(mesh.bind.data(), mesh.bind.size());
+    }
+
+    // Sorts `near` into `order`, by eighths of a doubling of the distance.
+    void frontToBack() {
+        constexpr int buckets = 128;
+        auto key = [](float d) { return d > .125f ? std::min(int(std::bit_cast<uint32_t>(d) >> 20) - 0x3df, buckets - 1) : 0; };
+        std::array<uint32_t, buckets + 1> at{};
+        for (const auto& n : near) ++at[size_t(key(n.distance)) + 1];
+        for (size_t i = 1; i <= buckets; ++i) at[i] += at[i - 1];
+        order.resize(near.size());
+        for (size_t i = 0; i < near.size(); ++i) order[at[size_t(key(near[i].distance))]++] = uint32_t(i);
+    }
+
+    // How much nearer a depth bias draws, as if 1 / distance grew: its share of the projection's constant depth term
+    // (Prepared::updateView)
+    static float nearer(const ViewportState& vp, int bias) {
+        return std::max(float(bias) * .15f * vp.proj.m[2][2] / vp.proj.m[3][2], 0.f);
+    }
+};
+
+uint32_t Scene::Batches::boxOf(uint32_t object, render::DisplayList& list) {
+    using namespace render;
+    const auto& o = objects[object];
+    const State& s = materials[object].pass[0];
+    const auto& u = (*uniforms)[object];
+    const bool shadow = u.mode[0] == kMeshShadow && s.stencil != StencilMode::Off;
+    if ((!fixed && !(shadow && volumesApart)) || !o.pose.stable ||
+        (!shadow && (s.depthTest != CompareOp::GreaterOrEqual || s.stencil != StencilMode::Off))) return 0;
+    const int node = o.pose.node, prim = o.pose.primitive;
+    uint32_t piece = 0;
+    if (const auto* part = shadow ? nullptr : fixed->part(*scene, node, prim, o.source, &piece)) {
+        if (!(part->flags & Occluders::Tested)) return 0;
+        const bool solid = part->flags & Occluders::Solid && s.depthWrite && !AlphaTestCanFail(s.alphaTest, s.alphaRef, 0) &&
+                           (!s.blend.enable || LightmapReplaceBlend(s.blend));
+        return list.addBoxed({piece, o.pose.camera, part->bias, false, solid});
+    }
+    // Something that moves: between this list and the one before it is between its two boxes.
+    if (size_t(node) >= scene->nodes.size() || size_t(scene->nodes[size_t(node)].mesh) >= scene->meshes.size()) return 0;
+    const Node& n = scene->nodes[size_t(node)];
+    const Mesh& mesh = scene->meshes[size_t(n.mesh)];
+    if (size_t(prim) >= mesh.prims.size() || o.source != &mesh.prims[size_t(prim)]) return 0;
+    const Primitive& p = *o.source;
+    if (!p.geometry || size_t(p.material) >= scene->materials.size()) return 0;
+    OcclusionLevel::Box box;
+    if (p.kind == PrimitiveKind::Skinned) {
+        if (!SkinBox(scene->nodes, n, mesh, *p.geometry, &box)) return 0;
+    } else {
+        if (p.kind != PrimitiveKind::Static || n.dirty || p.geometry->dynamic || p.geometry->skinned || !p.geometry->bounds.ready) return 0;
+        box = {p.geometry->bounds.centre, p.geometry->bounds.half, n.world};
+    }
+    const Vec3 half{std::fabs(box.axis[0].x) + std::fabs(box.axis[1].x) + std::fabs(box.axis[2].x),
+                    std::fabs(box.axis[0].y) + std::fabs(box.axis[1].y) + std::fabs(box.axis[2].y),
+                    std::fabs(box.axis[0].z) + std::fabs(box.axis[1].z) + std::fabs(box.axis[2].z)};
+    const Vec3 low = box.centre - half, high = box.centre + half;
+    WorldBox way{{low.x, low.y, low.z}, {high.x, high.y, high.z}};
+    Vec3 toLight;
+    LightColumn column;
+    bool sided = false;  // `column` is known for the whole way
+    if (shadow) {
+        toLight = TransformVector({u.dirAxis[0][0], u.dirAxis[1][0], u.dirAxis[2][0]}, n.world);
+        sided = p.geometry->closed && column.from(toLight.x, toLight.y, toLight.z);
+        column.add(way);
+    }
+    Stood& stands = stood[uint64_t(uint32_t(node)) << 32 | uint32_t(prim)];
+    if (stands.now.tick != tick) stands.before = stands.now;  // (else in this list already: another view, another pass)
+    stands.now = {tick, way, n.world, column};
+    if (const auto& last = stands.before; last.tick + 1 == tick) {
+        // A rigid object turns about its node's place meanwhile: a corner's way bulges out of the line between its ends.
+        // (A skin's box has room for its bones in every direction.)
+        float bulge = 0;
+        if (p.kind == PrimitiveKind::Static) {
+            float trace = 0;
+            for (int r = 0; r < 3; ++r) {
+                const Vec3 a = last.world.Row(r), b = n.world.Row(r);
+                const float lengths = Dot(a, a) * Dot(b, b);
+                trace += lengths > 0 ? Dot(a, b) / std::sqrt(lengths) : 1;
+            }
+            const Vec3 arm = box.centre - n.world.Translation();
+            const float reach = std::sqrt(Dot(arm, arm)) + std::sqrt(Dot(box.axis[0], box.axis[0]) + Dot(box.axis[1], box.axis[1]) + Dot(box.axis[2], box.axis[2]));
+            bulge = reach * (1 - std::sqrt(std::clamp((trace + 1) * .25f, 0.f, 1.f)));
+        }
+        for (int k = 0; k < 3; ++k) {
+            way.low[k] = std::min(way.low[k], last.box.low[k]) - bulge;
+            way.high[k] = std::max(way.high[k], last.box.high[k]) + bulge;
+        }
+        if (shadow) for (int k = 0; k < 2; ++k) {
+            const float room = column.room(k, bulge);
+            column.low[k] = std::min(column.low[k], last.column.low[k]) - room;
+            column.high[k] = std::max(column.high[k], last.column.high[k]) + room;
+            // (the same light by way of an object that turns: but for the rounding)
+            sided = sided && std::fabs(last.column.way[k] - column.way[k]) < 1e-4f && std::fabs(last.column.slope - column.slope) < 1e-4f * (1 + column.slope);
+        }
+    }
+    // A volume: from there as far away from the light as its lit side is moved (mesh.vert PROG_SHADOW)
+    if (shadow) for (int k = 0; k < 3; ++k) {
+        const float far = -(k == 0 ? toLight.x : k == 1 ? toLight.y : toLight.z) * u.material[0];
+        way.low[k] += std::min(far, 0.f), way.high[k] += std::max(far, 0.f);
+    }
+    return list.addBoxed({0, o.pose.camera, int16_t(scene->materials[size_t(p.material)].m.states[RS_DEPTHBIAS])}, way,
+                         sided ? &column : nullptr);
+}
+
+// A skinned volume is worked out for each picture between the last list and this one: its box has room for all of them.
+uint32_t Scene::Batches::boxOf(const ShadowJob& volume, uint32_t number, render::DisplayList& list) {
+    OcclusionLevel::Box box;
+    const Node& node = scene->nodes[size_t(volume.node)];
+    if (!SkinBox(scene->nodes, node, volume.geometry->reach, scene->meshes[size_t(node.mesh)].palette, &box)) return 0;
+    const Vec3 half{box.axis[0].x, box.axis[1].y, box.axis[2].z};
+    Vec3 low = box.centre - half, high = box.centre + half;
+    Stood& stands = stood[uint64_t(uint32_t(volume.node)) << 32 | uint32_t(volume.prim)];
+    if (stands.now.tick != tick) stands.before = stands.now;
+    stands.now = {tick, {{low.x, low.y, low.z}, {high.x, high.y, high.z}}, {}, {}};
+    if (const auto& last = stands.before; last.tick + 1 == tick) {
+        low = {std::min(low.x, last.box.low[0]), std::min(low.y, last.box.low[1]), std::min(low.z, last.box.low[2])};
+        high = {std::max(high.x, last.box.high[0]), std::max(high.y, last.box.high[1]), std::max(high.z, last.box.high[2])};
+    }
+    const Vec3 push = volume.light * -(volume.floor ? volume.floor->reach(low, high, volume.light, 50.f) : 50.f);
+    render::BoxedObject o{0, scene->ListCamera(list)};
+    o.volume = number;
+    return list.addBoxed(o, {{low.x + std::min(push.x, 0.f), low.y + std::min(push.y, 0.f), low.z + std::min(push.z, 0.f)},
+                             {high.x + std::max(push.x, 0.f), high.y + std::max(push.y, 0.f), high.z + std::max(push.z, 0.f)}});
+}
+
+// Before the submission: is this a picture for the depth buffer? The game's camera only: not for a headset, nor for
+// pictures made with a later camera.
+void Scene::CullByDepth() {
+    if (m_occluders) m_occluders->ready = cull && turnMargin == 0 && tiltMargin == 0 && !stereo::enabled;
+}
+
+// The items of the visited nodes that have a pixel in this picture, as far as the depth buffer knows. The level's meshes
+// are gone through from front to back: one that is hidden need not hide others. What moves is tested later (DropHidden).
+void Scene::SubmitSeen() {
+    auto& oc = *m_occluders;
+    auto& buffer = oc.buffer;
+    using Part = Occluders::Part;
+    const auto& versions = m_copiedWorlds ? *m_copiedWorlds : m_worldVersions;
+    const auto* const visited = m_visited.data();
+    const size_t count = m_visited.size();
+    buffer.begin(m_vp, m_hExtend, false);
+    for (const auto& box : drawOccluders) buffer.block(box);
+
+    oc.near.clear();
+    oc.ranges.assign(count, {});
+    for (size_t i = 0; i < count; ++i) {
+        if (i + 8 < count && size_t(visited[i + 8].node) < oc.owners.size()) Prefetch(&oc.owners[size_t(visited[i + 8].node)]);
+        const auto& v = visited[i];
+        // (one that fades is blended)
+        const auto* const known = v.colour >> 24 == 0xff ? oc.owner(v.node, v.mesh, versions) : nullptr;
+        if (!known) continue;
+        if (known->tables != uint16_t(m_tables) && !oc.read(*this, oc.owners[size_t(v.node)])) continue;
+        oc.ranges[i] = {known->first, known->count};
+        for (uint32_t k = known->first, end = k + known->count; k < end; ++k) {
+            const Part& part = oc.parts[k];
+            Prefetch(&part + 4);
+            Prefetch(&(&part + 4)->box.axis[2]);
+            oc.seen[k] = 1;
+            if (!(part.flags & Occluders::Tested)) continue;
+            float distance;
+            if (!buffer.inView(part.box, &distance)) {
+                oc.seen[k] = 0;
+                continue;
+            }
+            if (part.flags & Occluders::Solid) buffer.present(k);
+            oc.near.push_back({distance, k});
+        }
+    }
+    oc.frontToBack();
+    for (size_t i = 0; i < oc.order.size(); ++i) {
+        if (i + 3 < oc.order.size()) {
+            const Part& next = oc.parts[oc.near[oc.order[i + 3]].part];
+            Prefetch(&next);
+            Prefetch(&next.box.axis[2]);
+        }
+        const auto [distance, k] = oc.near[oc.order[i]];
+        const Part& part = oc.parts[k];
+        if (buffer.covered(part.box, part.bias ? Occluders::nearer(m_vp, part.bias) : 0.f)) oc.seen[k] = 0;
+        else if (part.flags & Occluders::Solid) buffer.draw(k, distance);
+    }
+
+    // The items in the order of the trees. An unlit one is drawn with the light rows and flags of the last lit one before
+    // it (RenderItem), which therefore comes along, seen or not. The sorted buckets get all of their items, as the
+    // game's sort puts equal keys in another order when one is missing; DropHidden goes through them afterwards.
+    LastLit last[10];
+    auto push = [&](uint32_t index, uint32_t prim, uint16_t set, uint8_t seen) {
+        const auto& v = visited[index];
+        const Part& part = oc.parts[oc.ranges[index].first + prim];
+        auto& it = m_buckets[part.bucket].emplace_back();
+        it.node = v.node;
+        it.mesh = v.mesh;
+        it.prim = int(prim);
+        it.lighting = set;
+        it.drawable = part.flags & Occluders::Drawable;
+        it.lit = part.flags & Occluders::Lit;
+        it.colour = v.colour;
+        it.seen = seen;
+        SetKey(it, part.bucket, part.material, part.mode, nodes[size_t(v.node)].world);
+    };
+    for (size_t i = 0; i < count; ++i) {
+        const auto& v = visited[i];
+        const auto [first, parts] = oc.ranges[i];
+        if (!parts) {
+            SubmitPrims(v, uint32_t(i), m_ownLights, nullptr, [&](int bucket, bool lit) {
+                auto& l = last[bucket];
+                if (l.open && !lit) push(l.visited, l.prim, l.set, Item::Covered);
+                l.open = false;
+            });
+            continue;
+        }
+        const auto* own = v.own >= 0 ? &m_ownLights[size_t(v.own)] : nullptr;
+        const auto* const ownEnd = m_ownLights.data() + m_ownLights.size();
+        for (uint32_t k = 0; k < parts; ++k) {
+            const uint8_t kind = oc.kinds[first + k];
+            if (!(kind & Occluders::Drawn << 4)) continue;
+            uint16_t set = v.lighting;
+            if (own && own < ownEnd && own->visited == i && own->prim == k) set = own++->set;
+            const bool seen = oc.seen[first + k], lit = kind & Occluders::Lit << 4;
+            const int bucket = kind & 15;
+            auto& l = last[bucket];
+            if (!seen && InOrder(bucket)) {
+                if (lit) l = {uint32_t(i), k, set, true};
+                continue;
+            }
+            if (l.open && !lit) push(l.visited, l.prim, l.set, Item::Covered);
+            l.open = false;
+            push(uint32_t(i), k, set, seen ? Item::Seen : Item::Covered);
+        }
+    }
+    // The next bucket may start with an unlit one.
+    for (const auto& l : last)
+        if (l.open) push(l.visited, l.prim, l.set, Item::Covered);
+}
+
+// Does the item have no pixel in this picture?
+bool Scene::Hidden(const Item& it) {
+    if (it.seen != Item::Untested) return it.seen == Item::Covered;
+    auto& oc = *m_occluders;
+    const auto& p = meshes[size_t(it.mesh)].prims[size_t(it.prim)];
+    if (!p.geometry || p.geometry->dynamic) return false;
+    OcclusionBuffer::Box box;
+    if (p.kind == PrimitiveKind::Skinned) {
+        if (!SkinBox(nodes, nodes[size_t(it.node)], meshes[size_t(it.mesh)], *p.geometry, &box)) return false;
+    } else {
+        if (p.kind != PrimitiveKind::Static || !p.geometry->bounds.ready) return false;
+        box = OcclusionBuffer::Box(p.geometry->bounds.centre, p.geometry->bounds.half, ItemWorld(it));
+    }
+    if (oc.buffer.test(box) == OcclusionBuffer::Result::Visible) return false;
+    const auto& states = materials[size_t(p.material)].m.states;
+    if (!states[RS_ZENABLE] || states[RS_ZFUNC] != 4) return false;
+    const float nearer = Occluders::nearer(m_vp, states[RS_DEPTHBIAS]);
+    return !(nearer > 0) || oc.buffer.test(box, nearer) != OcclusionBuffer::Result::Visible;
+}
+
+// Takes the items without a pixel out of a bucket in its final order. The last lit item before an unlit one stays, hidden
+// or not (SubmitSeen). The next bucket may start with one.
+void Scene::DropHidden(std::vector<Item>& items) {
+    bool needed = true;
+    size_t kept = items.size();
+    for (size_t i = items.size(); i-- > 0;) {
+        const Item& it = items[i];
+        if (it.callback >= 0) needed = true;
+        else if (!(needed && it.lit) && Hidden(it)) continue;
+        else needed = !it.lit;
+        if (--kept != i) items[kept] = it;
+    }
+    items.erase(items.begin(), items.begin() + std::ptrdiff_t(kept));
+}
 
 Scene::Scene() : m_batches(std::make_shared<Batches>()) {
     m_lm.directional.push_back(&m_sun2x);
@@ -1800,8 +2443,9 @@ const Mat4& Scene::World(int node) {
     if (n.dirty) {
         if (n.parent >= 0 && size_t(n.parent) < nodes.size()) n.world = Mul(n.local, World(n.parent));
         else n.world = n.local;
-        n.worldRevision = 0;
         n.dirty = false;
+        if (size_t(node) >= m_worldVersions.size()) m_worldVersions.resize(nodes.size());
+        ++m_worldVersions[size_t(node)];
     }
     return n.world;
 }
@@ -1912,6 +2556,7 @@ void Scene::ReplaceTexture(int node, uint32_t nameCrc, int surface) {
                 if (s >= 0 && size_t(s) < surfaceNames.size() && surfaceNames[size_t(s)] == nameCrc) sm.surfaces[i] = surface;
             }
         }
+        TablesChanged();
     }
     for (int c = nodes[size_t(node)].child; c >= 0; c = nodes[size_t(c)].sibling) ReplaceTexture(c, nameCrc, surface);
 }
@@ -1971,6 +2616,15 @@ bool Scene::Visible(const SceneObject& o) {
     return BoxVisible(World(o.node), {d[0], d[1], d[2]});
 }
 
+// tan(half angle + margin) / tan(half angle)
+static float Widened(float cotHalf, float margin) {
+    if (margin <= 0.0f || cotHalf <= 0.0f) return 1.0f;
+    const float half = std::min(std::atan(1.0f / cotHalf) + margin, 1.5f);
+    return std::max(std::tan(half) * cotHalf, 1.0f);
+}
+float Scene::CullWide() const { return Widened(m_cam.proj.m[2][0] / m_hExtend, turnMargin); }
+float Scene::CullHigh() const { return Widened(m_cam.proj.m[1][1], tiltMargin); }
+
 bool Scene::SphereVisible(const Vec3& centre, float radius) const { return VisibleSphere(centre, radius, m_hExtend); }
 
 bool Scene::AxisAlignedBoxVisible(const Vec3& centre, const Vec3& halfExtent) const {
@@ -2003,10 +2657,10 @@ bool Scene::BoxVisible(const Mat4& world, const Vec3& halfExtent) const {
         return depth.w + axis.w * scale + extent < 0;
     };
     const Vec4 horizontal = column(2);
-    const float cotH = m_cam.proj.m[2][0] / m_hExtend;
+    const float cotH = m_cam.proj.m[2][0] / (m_hExtend * CullWide());
     if (outside(horizontal, cotH) || outside(horizontal, -cotH)) return false;
     const Vec4 vertical = column(1);
-    const float cotV = m_cam.proj.m[1][1];
+    const float cotV = m_cam.proj.m[1][1] / CullHigh();
     return !outside(vertical, cotV) && !outside(vertical, -cotV);
 }
 
@@ -2026,7 +2680,7 @@ bool Scene::BoundVisible(const Vec3& centre, float radius) const {
 }
 
 bool Scene::InsideSidePlanes(const Vec3& c, float r, float hExtend) const {
-    const float cotH = m_cam.proj.m[2][0] / hExtend, cotV = m_cam.proj.m[1][1];
+    const float cotH = m_cam.proj.m[2][0] / (hExtend * CullWide()), cotV = m_cam.proj.m[1][1] / CullHigh();
     if (cotH > 0.0f) {
         const float len = std::sqrt(1.0f + cotH * cotH);
         if ((std::fabs(c.z) * cotH - c.x) / len > r) return false;
@@ -2038,50 +2692,92 @@ bool Scene::InsideSidePlanes(const Vec3& c, float r, float hExtend) const {
     return true;
 }
 
-// ZeroObject::Render 0x429d08 -> ZeroMesh::Render -> ZeroVideo::Submit 0x431810 per primitive, then the children
-template<bool colour, class Visit>
-static void VisitSubmitted(const Scene& scene, int node, uint32_t rgba, const Visit& visit) {
-    const auto& nodes = scene.nodes;
-    if (node < 0 || size_t(node) >= nodes.size()) return;
-    const Node& n = nodes[size_t(node)];
+// ZeroObject::Render 0x429d08: the node, then its children. `visit(node, colour)` for each node that is drawn.
+template<class Visit>
+static void VisitTree(const Scene& scene, int node, uint32_t rgba, const Visit& visit) {
+    const Node* const nodes = scene.nodes.data();
+    const size_t count = scene.nodes.size();
+    if (size_t(node) >= count) return;
+    const Node& n = nodes[node];
+    // Four of five visits go on to the next record of the array.
+    Prefetch(&n + 4);
     if (n.flags & 2) return;
     if (n.pcOnly && (n.pcOnly == 2 || !scene.pcProps)) return;
-    if (n.distantNode >= 0 && n.detailAlpha < 1) VisitSubmitted<colour>(scene, n.distantNode, rgba, visit);
-    if (n.detailAlpha <= 0) return;
-    if constexpr (colour) {
-        if (n.detailAlpha < 1)
-            rgba = (rgba & 0xffffffu) | (uint32_t(float(rgba >> 24) * n.detailAlpha) << 24);
+    if (n.detailAlpha < 1) {
+        if (n.distantNode >= 0) VisitTree(scene, n.distantNode, rgba, visit);
+        if (n.detailAlpha <= 0) return;
+        rgba = (rgba & 0xffffffu) | (uint32_t(float(rgba >> 24) * n.detailAlpha) << 24);
     }
     visit(node, rgba);
-    for (int c = n.child; c >= 0 && size_t(c) < nodes.size(); c = nodes[size_t(c)].sibling)
-        if (!nodes[size_t(c)].distantOnly) VisitSubmitted<colour>(scene, c, rgba, visit);
+    for (int c = n.child; size_t(c) < count; c = nodes[c].sibling)
+        if (!nodes[c].distantOnly) VisitTree(scene, c, rgba, visit);
 }
 
-void Scene::SubmitDynamic(int node, const Mat4& world, uint32_t colour, uint16_t lighting) {
+void Scene::Forget(int node) {
+#ifndef __vita__  // (no pictures between two ticks there)
+    if (node < 0 || size_t(node) >= nodes.size()) return;
+    render::GetDisplay().forget(m_number, node);
+    std::erase_if(m_panes, [&](const auto& pane) { return int(pane.first >> 32) == node; });
+    for (int c = nodes[size_t(node)].child; c >= 0 && size_t(c) < nodes.size(); c = nodes[size_t(c)].sibling) Forget(c);
+#else
+    (void)node;
+#endif
+}
+
+void Scene::SubmitDynamic(int node, const Mat4& world, uint32_t colour, uint16_t lighting, uint32_t which) {
     if (node < 0 || size_t(node) >= nodes.size()) return;
     const Node& n = nodes[size_t(node)];
     if (n.flags & (2 | 9)) return;
     if (assettrace::Enabled()) TraceUse(node);
-    SubmitPrims<false>(node, lighting, colour, &world, m_buckets);
+    if (size_t(n.mesh) < meshes.size()) {
+        m_dynamicLights.clear();
+        Visited v{node, n.mesh, colour, lighting, false, -1};
+        TakeOwnLights(v, 0, m_dynamicLights);
+        // A tick that is not shown takes the lights only.
+        const Placed at{world, which};
+        if (m_drawing) SubmitPrims(v, 0, m_dynamicLights, &at, [](int, bool) {});
+    }
     for (int c = n.child; c >= 0 && size_t(c) < nodes.size(); c = nodes[size_t(c)].sibling)
-        SubmitDynamic(c, Mul(nodes[size_t(c)].local, world), colour, lighting);
+        SubmitDynamic(c, Mul(nodes[size_t(c)].local, world), colour, lighting, which);
 }
 
 // ZeroVideo::Submit (0x431810) and UpdateLights both treat descriptor
 // sets 0 and 1 as inherited. Store the post-submit value for both in a
 // live mission. Set 2, unlike 0 and 1, cannot receive a new light yet.
 void Scene::IndexPrimitiveLights() {
+    std::unordered_map<const ShadowVolumeGeometry*, std::shared_ptr<ShadowVolumeGeometry>> joined;
+    std::vector<std::shared_ptr<const ShadowVolumeGeometry>> sources;  // (their addresses stay theirs until the end)
     for (; m_indexedMeshes < meshes.size(); ++m_indexedMeshes) {
         auto& prims = meshes[m_indexedMeshes].prims;
         for (size_t i = 0; i < prims.size(); ++i) {
-            // This serial walk precedes both submission lanes. Clones share
-            // immutable vertex bounds, including across alternating views.
+            // Clones share immutable vertex bounds, including across alternating views.
             if (render::clipRigidMeshes && prims[i].kind == PrimitiveKind::Static && prims[i].geometry)
                 prims[i].geometry->measureBounds();
+            if (render::volumesApart && meshes[m_indexedMeshes].flags & 1) {
+                if (auto& shadow = prims[i].shadow; shadow && !shadow->joined) {
+                    auto& once = joined[shadow.get()];
+                    if (!once) {
+                        once = std::make_shared<ShadowVolumeGeometry>(*shadow);
+                        once->join();
+                    }
+                    once->measureReach(meshes[m_indexedMeshes].bind.data(), meshes[m_indexedMeshes].bind.size());
+                    sources.push_back(std::exchange(shadow, once));
+                } else if (prims[i].kind == PrimitiveKind::Static && prims[i].geometry) checkClosed(*prims[i].geometry);
+            }
             if (prims[i].lighting <= 1) prims[i].lighting = 1;
             else m_pendingLights.push_back({m_indexedMeshes, i});
         }
     }
+}
+
+void Scene::ReserveNodes(size_t more) {
+    const size_t room = nodes.size() + more;
+    std::vector<Node> table;
+    table.reserve(room);
+    std::move(nodes.begin(), nodes.end(), std::back_inserter(table));
+    nodes.swap(table);
+    m_worldVersions.reserve(room);
+    m_boneSlots.reserve(room);
 }
 
 void Scene::TrackPrimitiveLights() {
@@ -2098,22 +2794,71 @@ void Scene::SetPrimitiveLight(size_t mesh, size_t prim, uint16_t set) {
     p.lighting = set;
 }
 
-template<bool inherited>
-void Scene::SubmitPrims(int node, uint16_t lighting, uint32_t colour, const Mat4* dynWorld, Buckets& buckets) {
-    const Node& n = nodes[size_t(node)];
-    if (n.mesh < 0 || size_t(n.mesh) >= meshes.size()) return;
-    Mesh& mesh = meshes[size_t(n.mesh)];
+// ZeroVideo::Submit 0x431810 uses a descriptor's own lighting set (3 and above) for one submission, drawn or not, and
+// sets it back to 1. Nodes can share a mesh: the first one visited gets it.
+void Scene::TakeOwnLights(Visited& v, uint32_t index, std::vector<OwnLight>& own) {
+    auto& prims = meshes[size_t(v.mesh)].prims;
+    for (size_t i = 0; i < prims.size(); ++i) {
+        auto& p = prims[i];
+        if (p.lighting == 1 || size_t(p.material) >= materials.size()) continue;
+        if (p.lighting >= 3) {
+            if (v.own < 0) v.own = int(own.size());
+            own.push_back({index, uint32_t(i), p.lighting});
+        }
+        p.lighting = 1;
+    }
+}
+
+// The nodes with a mesh of the visible trees, in order, each with its world matrix resolved and its primitives' own
+// lights taken. What follows only reads the scene.
+void Scene::VisitObjects() {
+    auto& lit = m_batches->lit;
+    m_visited.clear();
+    m_ownLights.clear();
+    const bool trace = assettrace::Enabled();
+    if (m_trackLights && !m_pendingLights.empty()) {
+        lit.resize(meshes.size());
+        for (const auto& ref : m_pendingLights) lit[ref.mesh] = 1;
+    }
+    const bool own = !m_trackLights || !m_pendingLights.empty();
+    for (size_t k = 0; k < objects.size(); ++k) {
+        if (k + 6 < objects.size() && objects[k + 6].visible && objects[k + 6].drawn)
+            Prefetch(nodes.data() + objects[k + 6].node);
+        const auto& o = objects[k];
+        if (!o.visible || !o.drawn) continue;
+        VisitTree(*this, o.node, o.colour, [&](int node, uint32_t rgba) {
+            if (trace) TraceUse(node);
+            const Node& n = nodes[size_t(node)];
+            if (size_t(n.mesh) >= meshes.size()) return;
+            const bool moved = n.dirty && m_drawing;
+            if (moved) World(node);
+            auto& v = m_visited.emplace_back(Visited{node, n.mesh, rgba, o.lighting, moved, -1});
+            if (own && (!m_trackLights || lit[size_t(n.mesh)])) TakeOwnLights(v, uint32_t(m_visited.size() - 1), m_ownLights);
+        });
+    }
+    if (m_trackLights)
+        for (const auto& ref : m_pendingLights) lit[ref.mesh] = 0;
+}
+
+// ZeroMesh::Render -> ZeroVideo::Submit 0x431810 per primitive of one visited node
+template<class Before>
+void Scene::SubmitPrims(const Visited& v, uint32_t index, const std::vector<OwnLight>& owns, const Placed* dynWorld, Before&& before) {
+    const Node& n = nodes[size_t(v.node)];
+    const Mesh& mesh = meshes[size_t(v.mesh)];
+    const uint32_t colour = v.colour;
+    // With a depth buffer the buckets lose what has no pixel once they are sorted (DropHidden).
+    const bool clip = render::clipRigidMeshes && cull && !dynWorld && !(m_occluders && m_occluders->ready);
+    const auto* own = v.own >= 0 ? &owns[size_t(v.own)] : nullptr;
+    const auto* const ownEnd = owns.data() + owns.size();
     int worldIndex = -1;
     for (size_t i = 0; i < mesh.prims.size(); ++i) {
-        Primitive& p = mesh.prims[i];
-        if (p.material < 0 || size_t(p.material) >= materials.size()) continue;
-        const Material& m = materials[size_t(p.material)].m;
-        // ZeroVideo::Submit 0x431810: the descriptor's set when it is 3 or more, else the object's; then set 1
-        const uint16_t lit = !inherited && p.lighting >= 3 ? p.lighting : lighting;
-        if constexpr (!inherited) p.lighting = 1;
-        // A visible submission consumes the per-primitive light override even
-        // on an unpresented tick. No depth key, pose copy or bucket is needed.
-        if (!m_drawing) continue;
+        const Primitive& p = mesh.prims[i];
+        if (size_t(p.material) >= materials.size()) continue;
+        const SceneMaterial& sm = materials[size_t(p.material)];
+        const Material& m = sm.m;
+        // the descriptor's set when it is 3 or more, else the object's
+        uint16_t lights = v.lighting;
+        if (own && own < ownEnd && own->visited == index && own->prim == i) lights = own++->set;
         // XBMaterial::GetRenderPriority 0x40c160 (PC 0x10458310): a decal (+0xb8 bit 1) keeps its bucket; else a
         // shadow volume mesh goes to 2, a bucket-6 material stays depth sorted, and an item drawn with colour alpha
         // below 255 (ZeroVideo+0x127, CHuman::Render's near-camera fade) goes to bucket 7, drawn after every opaque
@@ -2123,27 +2868,25 @@ void Scene::SubmitPrims(int node, uint16_t lighting, uint32_t colour, const Mat4
             if (mesh.flags & 1) bucket = 2;  // shadow volume mesh
             else if (bucket != 6 && (colour >> 24) != 0xff) bucket = 7;
         }
-        // Only prune the draw. Lighting above and the root's gameplay
-        // visibility are unchanged. Never resolve lazy parents on parallel
-        // lanes, or use the unextruded box for stencil volumes.
-        if (render::clipRigidMeshes && cull && !dynWorld && bucket != 2 && !n.dirty &&
+        // Only prune the draw. The lights taken and the root's gameplay visibility are unchanged. Never use the
+        // unextruded box for stencil volumes. What moves is always drawn: it would come and go in the sorts below.
+        if (clip && bucket != 2 && !v.moved &&
             p.kind == PrimitiveKind::Static && p.geometry && !p.geometry->dynamic && p.geometry->bounds.ready) {
-            // ZeroBucket::Sort (0x42c038) can reorder equal keys when
-            // even an invisible item disappears. Keep its input intact.
-            std::span<const DrawOccluder> occluders;
-            if (!(p.descFlags & 1) && (bucket == 9 || bucket == 0 || bucket == 1 || bucket == 5))
-                occluders = drawOccluders;
-            if (m_batches->gatherBounds && !occluders.empty())
-                m_batches->bounds.push_back({&p.geometry->bounds, &n.world, bucket, buckets[bucket].size()});
-            else if (m_batches->planes.outside(p.geometry->bounds, n.world, occluders)) continue;
+            if (m_batches->planes.outside(p.geometry->bounds, n.world)) continue;
         }
-        if (mesh.palette && render::clipRigidMeshes && cull && !dynWorld && !(p.descFlags & 1) &&
+        if (mesh.palette && clip && !(p.descFlags & 1) &&
             (bucket == 9 || bucket == 0 || bucket == 1 || bucket == 5) && p.geometry && !p.geometry->dynamic &&
             OutsideParts(*this, n, mesh, *p.geometry, m_batches->planes)) continue;
-        auto& it = buckets[bucket].emplace_back();
-        it.node = node;
+        const bool lit = SetsLights(sm, bucket);
+        before(bucket, lit);
+        auto& it = m_buckets[bucket].emplace_back();
+        it.node = v.node;
+        it.mesh = v.mesh;
         it.prim = int(i);
-        it.lighting = lit;
+        it.lighting = lights;
+        it.drawable = Batches::canPrepare(p);
+        it.posed = p.kind != PrimitiveKind::Static;
+        it.lit = lit;
         it.colour = colour;
         if (dynWorld) {
             if (worldIndex < 0) {
@@ -2152,15 +2895,64 @@ void Scene::SubmitPrims(int node, uint16_t lighting, uint32_t colour, const Mat4
             }
             it.world = worldIndex;
         }
-        // Render_Xbox walks buckets 9, 0, 1 and 5 in submission order.
-        // Only the sorted buckets need XBMaterial::GetRenderPriority.
-        if (bucket == 6) {
-            if constexpr (!inherited) it.key = DepthKey((dynWorld ? *dynWorld : World(node)).Translation());
-        } else if (bucket == 2 || bucket == 4 || bucket == 7 || bucket == 8) {
-            const int lights = lit < lightingSets.size() ? lightingSets[lit].count : 0;
-            it.key = uint32_t(p.material & 0xffff) | uint32_t(lights & 0xff) << 16 |
-                     uint32_t(m.lightingMode() & 0xff) << 24;
+        SetKey(it, bucket, p.material, m.lightingMode(), dynWorld ? dynWorld->world : n.world);
+    }
+}
+
+// The graphics mode in which Render_Xbox draws a bucket
+int Scene::GfxMode(int bucket) {
+    switch (bucket) {
+    case 0: case 9: return 3;
+    case 1: case 4: case 5: return 4;
+    case 2: return 5;
+    default: return 0;
+    }
+}
+
+// Does an item with this material set the light rows and flags, which stay for the unlit ones after it? The fixed
+// pipeline, which also takes a material without a shader, leaves them alone.
+bool Scene::SetsLights(const SceneMaterial& sm, int bucket) {
+    return sm.m.lightingMode() && !sm.fixedPipeline && sm.m.shaders.Get(GfxMode(bucket), 0);
+}
+
+// Render_Xbox walks buckets 9, 0, 1 and 5 in submission order (InOrder). Only the sorted buckets need
+// XBMaterial::GetRenderPriority.
+void Scene::SetKey(Item& it, int bucket, int material, int mode, const Mat4& world) const {
+    if (bucket == 6) {
+        it.key = DepthKey(world.Translation());
+    } else if (bucket == 2 || bucket == 4 || bucket == 7 || bucket == 8) {
+        const int lights = it.lighting < lightingSets.size() ? lightingSets[it.lighting].count : 0;
+        it.key = uint32_t(material & 0xffff) | uint32_t(lights & 0xff) << 16 | uint32_t(mode & 0xff) << 24;
+    }
+}
+
+void Scene::SubmitVisited() {
+    if (m_occluders && m_occluders->ready) return SubmitSeen();
+    if (render::clipRigidMeshes) m_batches->planes.set(m_vp, m_hExtend * CullWide(), CullHigh());
+    const auto* const visited = m_visited.data();
+    const size_t last = m_visited.size();
+    for (size_t i = 0; i < last; ++i) {
+        // The records of the next nodes, one dereference further at each distance
+        if (i + 9 < last) {
+            const auto& v = visited[i + 9];
+            Prefetch(meshes.data() + v.mesh);
+            Prefetch(&nodes[size_t(v.node)].world);
+            Prefetch(&nodes[size_t(v.node)].world.m[2]);
         }
+        if (i + 6 < last) {
+            const auto& v = visited[i + 6];
+            const auto& prims = meshes[size_t(v.mesh)].prims;
+            Prefetch(prims.data());
+            if (prims.size() > 1) Prefetch(prims.data() + 1);
+        }
+        if (i + 3 < last) {
+            const auto& prims = meshes[size_t(visited[i + 3].mesh)].prims;
+            for (size_t k = 0; k < prims.size() && k < 2; ++k) {
+                if (size_t(prims[k].material) < materials.size()) Prefetch(&materials[size_t(prims[k].material)].m.bucket);
+                if (prims[k].geometry) Prefetch(&prims[k].geometry->bounds);
+            }
+        }
+        SubmitPrims(visited[i], uint32_t(i), m_ownLights, nullptr, [](int, bool) {});
     }
 }
 
@@ -2181,7 +2973,7 @@ void Scene::SubmitCallback(int bucket, uint32_t key, DrawCallback cb) {
     if (bucket < 0 || bucket >= 10 || !cb) return;
     Item it{};
     it.key = key;
-    it.node = -1, it.prim = -1;
+    it.node = it.mesh = it.prim = -1;
     it.lighting = 0;
     it.callback = int(m_callbacks.size());
     m_callbacks.push_back(std::move(cb));
@@ -2190,6 +2982,7 @@ void Scene::SubmitCallback(int bucket, uint32_t key, DrawCallback cb) {
 
 int Scene::AddMaterial(const SceneMaterial& m) {
     materials.push_back(m);
+    TablesChanged();
     return int(materials.size()) - 1;
 }
 
@@ -2198,7 +2991,8 @@ unsigned Scene::bucketLanes() const {
     return m_recorder ? (n >= 3 ? 2 : 1) : n;
 }
 
-void Scene::RenderBucket(int bucket, bool sort, int gfxMode, render::DisplayList& list, RenderStats* st) {
+void Scene::RenderBucket(int bucket, bool sort, render::DisplayList& list, RenderStats* st) {
+    const int gfxMode = GfxMode(bucket);
     std::vector<Item>& b = m_buckets[bucket];
     if (sort && b.size() > 1) {
         m_keys.resize(b.size());
@@ -2210,6 +3004,37 @@ void Scene::RenderBucket(int bucket, bool sort, int gfxMode, render::DisplayList
         b.swap(m_sorted);
     }
     if (st) st->perBucket[bucket] += int(b.size());
+    // RenderDynamic submits scorch marks and shell cases one by one.
+    // Sort first, including invisible ties. Keep the last instance in
+    // each run. Even an invisible draw leaves light rows and flags for
+    // the next material. Its identical successor replaces that state.
+    if (render::clipRigidMeshes && cull && (bucket == 1 || bucket == 4) &&
+        b.size() > 1 && !m_dynWorld.empty()) {
+        DrawPlanes clip;
+        clip.set(m_vp, m_hExtend * CullWide(), CullHigh());
+        // A callback could change the camera for the following items.
+        bool stable = true;
+        size_t kept = 0;
+        for (size_t i = 0; i < b.size(); ++i) {
+            const auto& it = b[i];
+            if (it.callback >= 0) stable = false;
+            if (stable && it.world >= 0 && i + 1 < b.size()) {
+                const auto& next = b[i + 1];
+                if (next.node == it.node && next.prim == it.prim && next.world >= 0 &&
+                    next.lighting == it.lighting && next.colour == it.colour) {
+                    const auto& p = meshes[size_t(it.mesh)].prims[size_t(it.prim)];
+                    if (p.kind == PrimitiveKind::Static && p.geometry && !p.geometry->dynamic &&
+                        p.geometry->bounds.ready && clip.outside(p.geometry->bounds, ItemWorld(it)))
+                        continue;
+                }
+            }
+            if (kept != i) b[kept] = it;
+            ++kept;
+        }
+        b.resize(kept);
+    }
+    // (the box of a stencil volume does not say where its shadow falls)
+    if (bucket != 2 && m_occluders && m_occluders->ready) DropHidden(b);
     const bool batch = bucket != 2 && bucket != 6 && bucket != 7;
     // Callbacks and immediate draws may change scene state. Resolve lazy
     // transforms on the caller, then prepare independent items between
@@ -2223,7 +3048,7 @@ void Scene::RenderBucket(int bucket, bool sort, int gfxMode, render::DisplayList
             while (end < b.size() && b[end].callback < 0) {
                 const auto& it = b[end];
                 const Node& node = nodes[size_t(it.node)];
-                const auto& p = meshes[size_t(node.mesh)].prims[size_t(it.prim)];
+                const auto& p = meshes[size_t(it.mesh)].prims[size_t(it.prim)];
                 if (!Batches::canPrepare(p)) break;
                 if (p.kind == PrimitiveKind::Static) ItemWorld(it);
                 else if (node.skinMatrices.empty()) {
@@ -2295,122 +3120,46 @@ void Scene::RenderBucket(int bucket, bool sort, int gfxMode, render::DisplayList
             while (i < end && m_batches->accept(hits[i - first], st, list)) ++i;
             if (i > start) m_batches->finishHits(*this, hits[i - first - 1].range.object);
             if (i == end) break;
-            // A preceding miss may have claimed a predicted slot.
-            // Prepare that displaced item again against the live cache.
+            // (no job: the record was drawn in this view already, so the item is prepared again)
             const auto& hit = hits[i - first];
             auto* job = hit.range.object == UINT32_MAX ? &jobs[hit.fallback] : nullptr;
             RenderItem(b[i], gfxMode, list, st, batch, job);
             ++i;
         }
-        m_batches->finishSpan();
         first = end;
     }
     { FSW_VITA_PART(Flush); m_batches->flush(list); }
     if (m_pending) { FSW_VITA_PART(ShadowFlush); FlushShadows(list, st); }
 }
 
-void Scene::SubmitObjects(int visible) {
-    // ZeroObject::Render (0x429d08) traverses each visible root in order.
-    // When all descriptors inherit, even repeated nodes and shared meshes
-    // are read-only. Keep one-use overrides and asset traces serial.
-    const bool trace = assettrace::Enabled();
-    if (!m_trackLights || !m_pendingLights.empty() || trace || !m_drawing ||
-        deferWorldFrom < 0 || visible < deferWorldFrom || render::threadCount() < 2) {
-        // ZeroVideo::Submit (0x431810) consumes each override on the
-        // first use, even if the draw is hidden. Keep that walk serial
-        // and split only the rigid box tests once its buckets are stable.
-        m_batches->gatherBounds = parallelDrawOcclusion && m_trackLights && !m_pendingLights.empty() &&
-                                  !trace && m_drawing && !drawOccluders.empty() && render::threadCount() >= 2;
-        for (const auto& o : objects) {
-            if (!o.visible || !o.drawn) continue;
-            VisitSubmitted<true>(*this, o.node, o.colour, [&](int i, uint32_t rgba) {
-                if (trace) TraceUse(i);
-                if (nodes[i].mesh >= 0) SubmitPrims<false>(i, o.lighting, rgba, nullptr, m_buckets);
-            });
-        }
-        m_batches->gatherBounds = false;
-        auto& tests = m_batches->bounds;
-        if (tests.empty()) return;
-        // A job owns one newly submitted item. Pre-submitted callbacks
-        // (node -1), dynamic instances and sorted buckets stay in place.
-        constexpr int hidden = -2;
-        const bool borrow = render::threadCount() >= 3 && render::helpers()[0].outstanding();
-        render::parallel(2, [&](unsigned lane) {
-            const size_t end = tests.size() * (lane + 1) / 2;
-            for (size_t k = tests.size() * lane / 2; k < end; ++k) {
-                const auto& test = tests[k];
-                if (m_batches->planes.outside(*test.box, *test.world, drawOccluders))
-                    m_buckets[test.bucket][test.index].node = hidden;
-            }
-        }, borrow);
-        for (int b : {9, 0, 1, 5})
-            std::erase_if(m_buckets[b], [](const Item& it) { return it.node == hidden; });
-        tests.clear();
-        return;
+// The builder draws the frozen views one after another: one batch cache and memo serve both.
+std::shared_ptr<Scene::Snapshot> Scene::NewView(const Snapshot* other) {
+    auto snapshot = std::make_shared<Snapshot>();
+    if (other) {
+        snapshot->view.m_batches = other->view.m_batches;
+        snapshot->view.m_occluders = other->view.m_occluders;
+        snapshot->shared = other->shared;
     }
-
-    // Split at a root boundary. The prefix follows preSubmit's particles
-    // and callbacks. Append the suffix before the original bucket sort.
-    size_t split = 0;
-    for (int left = visible / 2; left && split < objects.size(); ++split)
-        if (objects[split].visible) --left;
-    auto& tail = m_batches->tail;
-    for (auto& bucket : tail) bucket.clear();
-    const size_t firstDepth = m_buckets[6].size();
-    const bool borrow = render::threadCount() >= 3 && render::helpers()[0].outstanding();
-    render::parallel(2, [&](unsigned lane) {
-        auto& buckets = lane ? tail : m_buckets;
-        const size_t end = lane ? objects.size() : split;
-        for (size_t k = lane ? split : 0; k < end; ++k) {
-            const auto& o = objects[k];
-            if (!o.visible || !o.drawn) continue;
-            VisitSubmitted<true>(*this, o.node, o.colour, [&](int i, uint32_t rgba) {
-                if (nodes[i].mesh >= 0) SubmitPrims<true>(i, o.lighting, rgba, nullptr, buckets);
-            });
-        }
-    }, borrow);
-    for (size_t b = 0; b < std::size(tail); ++b)
-        m_buckets[b].insert(m_buckets[b].end(), tail[b].begin(), tail[b].end());
-    // World resolves lazy parents shared across roots. Only the new
-    // depth-sorted items need it. Callback and dynamic keys stay intact.
-    auto& depth = m_buckets[6];
-    for (size_t i = firstDepth; i < depth.size(); ++i)
-        depth[i].key = DepthKey(World(depth[i].node).Translation());
+    return snapshot;
 }
 
-void Scene::ResetSubmittedLights() {
-    // ZeroVideo::Submit (0x431810) only consumes the one-use light set on skipped ticks.
-    // Walk the same visible trees, recording changes without touching shared primitives.
-    const unsigned lanes = std::min(render::threadCount(), unsigned(objects.size()));
-    // While the previous list is recording, parallel() executes
-    // lane 1 inline. Split the trees over the remaining cores
-    // instead of giving the caller two full partitions.
-    const bool recording = lanes > 1 && render::helpers()[0].outstanding();
-    const unsigned stride = recording ? lanes - 1 : lanes;
-    auto& resets = m_batches->lightResets;
-    if (lanes) render::parallel(lanes, [&](unsigned lane) {
-        auto& pending = resets[lane];
-        pending.clear();
-        if (recording && lane == 1) return;
-        const unsigned first = recording && lane > 1 ? lane - 1 : lane;
-        for (size_t i = first; i < objects.size(); i += stride) {
-            const auto& o = objects[i];
-            if (!o.visible || !o.drawn) continue;
-            VisitSubmitted<false>(*this, o.node, 0, [&](int index, uint32_t) {
-                const int mesh = nodes[size_t(index)].mesh;
-                if (mesh < 0 || size_t(mesh) >= meshes.size()) return;
-                for (auto& p : meshes[size_t(mesh)].prims)
-                    if (p.lighting != 1 && p.material >= 0 && size_t(p.material) < materials.size())
-                        pending.push_back(&p);
-            });
-        }
-    });
-    for (unsigned i = 0; i < lanes; ++i)
-        for (auto* p : resets[i]) p->lighting = 1;
+// Both frozen views with all they can show, at the mission's first picture. The second one was made when the builder was
+// first late, so in the middle of a fight: every node, mesh and texture copied at once, and every draw prepared again
+// because the view's materials were new. That took 75 ms on the Vita and the pictures behind it as long again.
+void Scene::PrepareViews() {
+    m_snapshot = NewView(nullptr);
+    if (occlusionBuffer) m_snapshot->view.m_occluders = std::make_shared<Occluders>(*this);
+    m_spare = NewView(m_snapshot.get());
+    m_snapshot->fill(*this);
+    m_spare->fill(*this);
 }
 
 void Scene::Render(render::DisplayList& list, const render::FrameLayout& layout, RenderStats* st, bool draw) {
     m_drawing = draw;
+    if (draw && deferWorldFrom >= 0 && !m_snapshot) PrepareViews();
+#ifndef __vita__
+    if (draw && deferWorldFrom < 0 && (occlusionBuffer || stereo::enabled) && !m_occluders) m_occluders = std::make_shared<Occluders>(*this);
+#endif
     // A staged copy belongs to this call's freeze only.
     if (m_snapshot) m_snapshot->staged = false;
     m_hExtend = layout.hExtend > 1.0f ? layout.hExtend : 1.0f;
@@ -2433,8 +3182,18 @@ void Scene::Render(render::DisplayList& list, const render::FrameLayout& layout,
     m_dynWorld.clear();
     // UpdateHardwareSettings: the colour combine switches (InternalUpdate changes bit 1 per material: RenderItem)
     m_displayFlags = displayFlags;
+    CullByDepth();
     // the game's submissions before RenderAll (CParticleManager::Render, ...)
     if (preSubmit) { fsw::profile::Scope timer(fsw::profile::Particles); preSubmit(); }
+    if (!draw && undrawnUpkeep && !assettrace::Enabled()) {
+        if (updateLighting) { profile::Scope timer(profile::Lighting); updateLighting(); }
+        FSW_VITA_PART(Effects);
+        LockFog();
+        if (drawEffects) drawEffects(list, st);
+        m_fogLock = -1;
+        m_drawing = true;
+        return;
+    }
 
     // CSceneManager::UpdateObjects (the culling; the game's lighting part and UpdateLights in updateLighting), then
     // SubmitObjects
@@ -2462,7 +3221,7 @@ void Scene::Render(render::DisplayList& list, const render::FrameLayout& layout,
             unsigned hits = 0;
             for (size_t i = first; i < end; ++i) {
                 auto& o = objects[i];
-                o.visible = active(o) && (!cull || o.alwaysVisible || Visible(o));
+                o.visible = ObjectVisible(o);
                 hits += o.visible;
             }
             totals[lane] = hits;
@@ -2486,13 +3245,35 @@ void Scene::Render(render::DisplayList& list, const render::FrameLayout& layout,
     }
     if (updateLighting) { profile::Scope timer(profile::Lighting); updateLighting(); }
     if (m_trackLights) IndexPrimitiveLights();
+    // The world builder makes the items of the visible trees from the frozen list of their nodes.
+    const bool later = draw && deferWorldFrom >= 0 && visible >= deferWorldFrom && !list.split && !list.hasWorld() &&
+                       !stereo::enabled;
     {
         FSW_VITA_PART(Submit);
-        if (!draw && !assettrace::Enabled()) {
-            if (!m_trackLights || !m_pendingLights.empty()) ResetSubmittedLights();
+        if (!draw) {
+            // Only the one-use light sets are taken on a tick that is not shown.
+            if (!m_trackLights || !m_pendingLights.empty() || assettrace::Enabled()) VisitObjects();
         } else {
-            if (render::clipRigidMeshes) m_batches->planes.set(m_vp, m_hExtend);
-            SubmitObjects(visible);
+            if (stereo::enabled && stereo::anchor.scene == m_number) {
+                // Late head turns can expose objects outside the game camera. Keep its visibility bits
+                // for lighting and game queries, widening only the submission to the headset.
+                std::vector<uint8_t> saved;
+                saved.reserve(objects.size());
+                for (auto& o : objects) {
+                    saved.push_back(o.visible);
+                    o.visible = o.active && o.node >= 0 && size_t(o.node) < nodes.size() &&
+                                (stereo::chase || o.node != stereo::anchor.observer);
+                }
+                const bool wasCulled = cull;
+                cull = false;
+                VisitObjects();
+                SubmitVisited();
+                cull = wasCulled;
+                for (size_t i = 0; i < objects.size(); ++i) objects[i].visible = saved[i];
+            } else {
+                VisitObjects();
+                if (!later) SubmitVisited();
+            }
         }
     }
 
@@ -2511,8 +3292,7 @@ void Scene::Render(render::DisplayList& list, const render::FrameLayout& layout,
         // view's display flags.
         if (render::acquireStores && vita::finishingWorld(vita::worldStage.load(std::memory_order_acquire))) {
             // This view's world goes to the builder too: copy its nodes and meshes while the builder finishes.
-            if (stageFreeze && m_snapshot && deferWorldFrom >= 0 && visible >= deferWorldFrom && !list.split &&
-                !list.hasWorld()) {
+            if (stageFreeze && m_snapshot && later) {
                 FSW_VITA_PART(Freeze);
                 m_snapshot->stage(*this);
             }
@@ -2539,20 +3319,12 @@ void Scene::Render(render::DisplayList& list, const render::FrameLayout& layout,
         // CSceneManager::Render_Xbox draws the sky before the world buckets.
         drawSky(list, st);
     }
-    if (deferWorldFrom >= 0 && visible >= deferWorldFrom && !list.split && !list.hasWorld()) {
+    if (later) {
         if (!m_snapshot || m_snapshot.use_count() != 1) {
             // Two frozen views alternate while the builder holds one; each keeps its own batch memo.
             auto busy = std::move(m_snapshot);
             if (m_spare && m_spare.use_count() == 1) m_snapshot = std::move(m_spare);
-            else {
-                m_snapshot = std::make_shared<Snapshot>();
-                // The builder draws the views one after another: one
-                // batch cache and memo serve both.
-                if (busy) {
-                    m_snapshot->view.m_batches = busy->view.m_batches;
-                    m_snapshot->shared = busy->shared;
-                }
-            }
+            else m_snapshot = NewView(busy.get());
             m_spare = std::move(busy);
         }
         { FSW_VITA_PART(Freeze); m_snapshot->freeze(*this, list, st); }
@@ -2561,6 +3333,14 @@ void Scene::Render(render::DisplayList& list, const render::FrameLayout& layout,
             auto& view = snapshot->view;
             snapshot->Release();
             view.m_batches->retire();
+            {
+                FSW_VITA_PART(Submit);
+                view.CullByDepth();
+                view.SubmitVisited();
+                view.m_visited.clear();
+                for (int b = 0; b < 10; ++b)
+                    view.m_frozenMeshes[b] = std::ranges::all_of(view.m_buckets[b], &Item::drawable);
+            }
             view.RenderWorld(target, layout, &stats);
             snapshot->renderHud(target);
             snapshot->complete = true;
@@ -2576,15 +3356,22 @@ void Scene::Render(render::DisplayList& list, const render::FrameLayout& layout,
         m_fogLock = -1;
         return;
     }
+    m_batches->scene = this;
+    // A headset's pictures find out for themselves which of the level's meshes walls hide (render/behind_walls.h).
+    if (stereo::enabled && stereo::anchor.scene == m_number && m_occluders) {
+        m_batches->fixed = m_occluders.get();
+        list.level = m_occluders->buffer.level();
+    }
     RenderWorld(list, layout, st);
+    m_batches->fixed = nullptr;
 }
 
 void Scene::RenderWorld(render::DisplayList& list, const render::FrameLayout& layout, RenderStats* st) {
     LockFog();  // (fog locked on: buckets 9 and 0)
     if (renderFlags & 2) {
         FSW_VITA_PART(Opaque);
-        RenderBucket(9, false, 3, list, st);
-        RenderBucket(0, false, 3, list, st);
+        RenderBucket(9, false, list, st);
+        RenderBucket(0, false, list, st);
     }
     m_fogLock = -1;
     // the stencil shadows (XBVideo+0x141 set, IsDebuggingShadows false): the volumes of bucket 2 against the depth of
@@ -2603,10 +3390,10 @@ void Scene::RenderWorld(render::DisplayList& list, const render::FrameLayout& la
         if (m_recorder && vita::worldStage.load(std::memory_order_relaxed) == vita::WorldStage::Opaque)
             vita::worldStage.store(vita::WorldStage::Sorted, std::memory_order_release);
 #endif
-        if (renderFlags & 4) { FSW_VITA_PART(Bucket1); RenderBucket(1, false, 4, list, st); }
-        { FSW_VITA_PART(Bucket8); RenderBucket(8, true, 0, list, st); }
-        if (renderFlags & 0x40) { FSW_VITA_PART(Bucket4); RenderBucket(4, true, 4, list, st); }
-        if (renderFlags & 8) { FSW_VITA_PART(Bucket5); RenderBucket(5, false, 4, list, st); }
+        if (renderFlags & 4) { FSW_VITA_PART(Bucket1); RenderBucket(1, false, list, st); }
+        { FSW_VITA_PART(Bucket8); RenderBucket(8, true, list, st); }
+        if (renderFlags & 0x40) { FSW_VITA_PART(Bucket4); RenderBucket(4, true, list, st); }
+        if (renderFlags & 8) { FSW_VITA_PART(Bucket5); RenderBucket(5, false, list, st); }
     }
     m_fogLock = -1;
     // Z write locked off (state 7) from here to the end of Render_Xbox: the effects and buckets 6 / 7
@@ -2620,16 +3407,21 @@ void Scene::RenderWorld(render::DisplayList& list, const render::FrameLayout& la
     // locked on once more for CEffectsManager::Render and buckets 6 / 7 (state 0x36 locked to RGB around those),
     // unlocked at the end of Render_Xbox
     LockFog();
+    const size_t effectsFrom = list.draws().size();
     {
         FSW_VITA_PART(Effects);
 #ifdef __vita__
         if (m_recorder) vita::worldStage.store(vita::WorldStage::Effects, std::memory_order_release);
 #endif
         if (drawEffects) drawEffects(list, st);
-        if (renderFlags & 0x80) RenderBucket(6, true, 0, list, st);
-        if (renderFlags & 0x100) RenderBucket(7, true, 0, list, st);
+        if (renderFlags & 0x80) RenderBucket(6, true, list, st);
+        if (renderFlags & 0x100) RenderBucket(7, true, list, st);
     }
-    // PC Render_Xbox 0x10164748 runs bloom after bucket 7 and has no FSBLUR depth pass.
+    // PC Render_Xbox 0x10164748 runs bloom after bucket 7 and has no FSBLUR depth pass. Its bloom knows the sky by the
+    // picture's alpha, and the lock (D3DRS_COLORWRITEENABLE 7) keeps that as it is behind smoke. Without it the sky stopped
+    // glowing wherever a trace of smoke passed, with a hard edge. The PS2 blooms before the effects and knows no such
+    // mask (SetPS2RenderState leaves state 0x36 out).
+    if (!ps2Picture) list.keepAlpha(effectsFrom);
     if (!ps2Picture && bloomEnabled && (renderFlags & 0x200)) list.addEffect(render::PcBloomPasses(fxFrame));
     m_fogLock = -1;
     m_zWriteLock = -1;
@@ -2643,6 +3435,41 @@ void Scene::LockFog() {
     m_fogLock = 1;
     fog.enable = true;
     m_displayFlags |= 0x10;
+}
+
+// The shadows fall on what buckets 9 and 0 draw (RenderWorld). Each of these meshes is noted when it is first in the
+// picture, and again where it has moved to.
+void Scene::FindFloor() {
+    m_floorKnown = render::shortVolumes;
+    if (!m_floorKnown) return;
+    m_floored.resize(nodes.size());
+    std::vector<Vec3> at;
+    for (int bucket : {9, 0})
+        for (const Item& it : m_buckets[bucket]) {
+            const Primitive* p = it.callback < 0 ? &meshes[size_t(it.mesh)].prims[size_t(it.prim)] : nullptr;
+            if (!p || p->kind != PrimitiveKind::Static || !p->geometry || p->geometry->dynamic || it.world >= 0) {
+                m_floorKnown = false;
+                return;
+            }
+            const Mat4& world = World(it.node);
+            auto& known = m_floored[size_t(it.node)];
+            if (known.mesh == it.mesh && known.version == WorldVersion(it.node)) continue;
+            known = {it.mesh, WorldVersion(it.node)};
+            for (const auto& part : meshes[size_t(it.mesh)].prims) {
+                if (part.kind != PrimitiveKind::Static || !part.geometry) continue;
+                const auto& g = *part.geometry;
+                at.resize(g.vertices.size());
+                for (size_t i = 0; i < at.size(); ++i) {
+                    const float* v = g.vertices[i].pos;
+                    at[i] = TransformPoint({v[0], v[1], v[2]}, world);
+                }
+                for (size_t i = 0; i + 3 <= g.indices.size(); i += 3) {
+                    const Vec3 &a = at[g.indices[i]], &b = at[g.indices[i + 1]], &c = at[g.indices[i + 2]];
+                    m_floor->add({std::min({a.x, b.x, c.x}), std::min({a.y, b.y, c.y}), std::min({a.z, b.z, c.z})},
+                                 {std::max({a.x, b.x, c.x}), std::max({a.y, b.y, c.y}), std::max({a.z, b.z, c.z})});
+                }
+            }
+        }
 }
 
 // Render_Xbox's shadow block: ZBufferInvert, STENCIL::Activate (the count cleared), bucket 2 in gfx mode 5 with
@@ -2664,7 +3491,8 @@ void Scene::StencilShadows(render::DisplayList& list, RenderStats* st) {
     clear.colourMask = 0;
     clear.stencil = render::StencilMode::Set;
     sprite(clear, 0, 0, 0, 0);
-    RenderBucket(2, true, 5, list, st);
+    FindFloor();
+    RenderBucket(2, true, list, st);
     // STENCIL::Draw: the count's bit 4 (FBMSK 0x808080 clears the rest of each channel; RGBAQ 0) read back as a
     // PSMCT16S texture (TEXA AEM: black has alpha 0, else TA0 0x80) modulating RGBAQ = the ambient colour x 128 with
     // alpha 0x3c (0x20 in a particle storm), ALPHA_1 0x44 (Cs - Cd) x As + Cd into the frame under FBMSK 0xff000000
@@ -2739,17 +3567,41 @@ void Scene::FogOfWarVolumes(const std::vector<Vec3>& corners, render::DisplayLis
 }
 
 void Scene::ShadowJob::build(const Mat4& projection) {
+    rows.clear();
+    if (indexedShadowVolumes && !geometry->stream.indices.empty()) {
+        indexed = false;
+        valid = ShadowVolumeRows(*geometry, matrices.data(), matrices.size(), light, view, projection, rows);
+        return;
+    }
     indexed = indexedShadowVolumes &&
               ProjectShadowVolumeIndexed(*geometry, matrices.data(), matrices.size(), light, view, projection,
-                                         vertices, corners);
+                                         vertices, corners, floor.get(), box, render::volumesApart ? &column : nullptr);
+    sided = indexed && render::volumesApart && geometry->closed && column.slope >= 0;
     valid = indexed || ProjectShadowVolume(*geometry, matrices.data(), matrices.size(), light, view, projection,
-                                           vertices);
+                                           vertices, floor.get());
 }
 
 // World() fills lazy parent transforms and the light manager carries state
 // between items. Both stay on the caller. Only independent skinned volumes
 // run on helpers, with both stencil passes appended in bucket order.
 void Scene::FlushShadows(render::DisplayList& list, RenderStats* st) {
+    if (render::posedVolumes) {
+        // (worked out once the picture's moment between two ticks is known: DisplayList::poseVolumes)
+        for (size_t i = 0; i < m_pending; ++i) {
+            const auto& job = m_jobs[i];
+            const auto& bind = meshes[size_t(nodes[size_t(job.node)].mesh)].bind;
+            if (size_t(job.geometry->boneCount) > job.matrices.size() || job.geometry->vertices.size() > 32768) {
+                if (st) ++st->skinnedSkipped;
+                continue;
+            }
+            const uint32_t number = list.addVolume({job.geometry, job.floor, m_number, job.node, job.prim, ListCamera(list), job.light}, job.matrices,
+                                                   bind.size() == job.matrices.size() ? std::span(bind) : std::span<const Mat4>());
+            list.drawVolume(job.pass, number, render::volumesApart ? m_batches->boxOf(job, number, list) : 0);
+            if (st) ++st->shadowVolumes, st->triangles += uint32_t(job.geometry->triangles.size()) * 2;
+        }
+        m_pending = 0;
+        return;
+    }
     const unsigned n = std::min(bucketLanes(), unsigned(m_pending));
     render::parallel(n, [&](unsigned lane) {
         for (size_t i = lane; i < m_pending; i += n) m_jobs[i].build(m_vp.proj);
@@ -2764,6 +3616,11 @@ void Scene::FlushShadows(render::DisplayList& list, RenderStats* st) {
             if (st) ++st->skinnedSkipped;
             continue;
         }
+        if (!job.rows.empty()) {
+            list.addVolume(job.pass, job.geometry->stream, job.rows);
+            if (st) ++st->shadowVolumes, st->triangles += uint32_t(job.geometry->stream.indices.size() / 3) * 2;
+            continue;
+        }
         if (job.indexed) continue;
         list.add(job.pass[0], render::PrimType::Triangles, job.vertices.data(), job.vertices.size());
         if (st) ++st->shadowVolumes, st->triangles += uint32_t(job.vertices.size() / 3) * 2;
@@ -2775,35 +3632,30 @@ void Scene::FlushShadows(render::DisplayList& list, RenderStats* st) {
     // Indexed volumes: each vertex's two endpoints once (a corner is
     // usually shared by several triangles) and 16-bit corner indices,
     // both passes on the same ranges; a new pair when 16 bits run out.
-    auto emit = [&] {
-        if (!m_shadowIndices.empty()) {
-            list.addIndexed(m_jobs.front().pass[0], m_shadowVertices.data(), m_shadowVertices.size(),
-                            m_shadowIndices.data(), m_shadowIndices.size());
-            list.repeat(m_jobs.front().pass[1]);
-        }
-        m_shadowVertices.clear();
-        m_shadowIndices.clear();
-    };
+    bool indexed = false;
     for (size_t i = 0; i < m_pending; ++i) {
         const auto& job = m_jobs[i];
         if (!job.valid || !job.indexed) continue;
         if (st) ++st->shadowVolumes, st->triangles += uint32_t(job.corners.size() / 3) * 2;
         if (job.corners.size() < 3) continue;
-        if (m_shadowVertices.size() + job.vertices.size() > 65536) emit();
-        const auto base = uint16_t(m_shadowVertices.size());
-        m_shadowVertices.insert(m_shadowVertices.end(), job.vertices.begin(), job.vertices.end());
-        const size_t firstIndex = m_shadowIndices.size();
-        m_shadowIndices.resize(firstIndex + job.corners.size());
-        auto* out = m_shadowIndices.data() + firstIndex;
-        size_t k = 0;
-#if defined(__ARM_NEON) && (defined(__vita__) || (defined(__APPLE__) && defined(__aarch64__)))
-        const auto offset = vdupq_n_u16(base);
-        for (; k + 8 <= job.corners.size(); k += 8)
-            vst1q_u16(out + k, vaddq_u16(vld1q_u16(job.corners.data() + k), offset));
-#endif
-        for (; k < job.corners.size(); ++k) out[k] = uint16_t(base + job.corners[k]);
+        if (list.level || render::volumesApart) {
+            // A headset's pictures leave out what neither eye can see any of, and what the eyes are outside of is counted in
+            // a cheaper way (DisplayList::outside): each volume is a draw of its own
+            const Vec3 &a = job.box[0], &b = job.box[1];
+            const auto boxed = list.addBoxed({0, ListCamera(list)}, {{a.x, a.y, a.z}, {b.x, b.y, b.z}}, job.sided ? &job.column : nullptr);
+            list.addIndexed(job.pass[0], job.vertices.data(), job.vertices.size(), job.corners.data(), job.corners.size(), boxed);
+            list.repeat(job.pass[1]);
+            continue;
+        }
+        if (indexed) {
+            if (list.extendIndexed(job.vertices, job.corners)) continue;
+            list.repeat(m_jobs.front().pass[1]);
+        }
+        list.addIndexed(m_jobs.front().pass[0], job.vertices.data(), job.vertices.size(),
+                        job.corners.data(), job.corners.size());
+        indexed = true;
     }
-    emit();
+    if (indexed) list.repeat(m_jobs.front().pass[1]);
     m_pending = 0;
 }
 
@@ -2813,8 +3665,7 @@ void Scene::FlushShadows(render::DisplayList& list, RenderStats* st) {
 // programs draw the volume twice: the faces they keep at the batch's facing adding 8 (count + 1), then with the
 // facing flipped adding 248 (count - 1).
 void Scene::RenderShadowItem(const Item& it, render::DisplayList& list, RenderStats* st) {
-    const Node& node = nodes[size_t(it.node)];
-    const Primitive& p = meshes[size_t(node.mesh)].prims[size_t(it.prim)];
+    const Primitive& p = meshes[size_t(it.mesh)].prims[size_t(it.prim)];
     if (st) ++st->items;
     const bool skinned = p.kind == PrimitiveKind::ShadowVolume;
     if (skinned ? !p.shadow : (p.kind != PrimitiveKind::Static || !p.geometry || !p.colours)) {
@@ -2860,12 +3711,14 @@ void Scene::RenderShadowItem(const Item& it, render::DisplayList& list, RenderSt
     }
 
     if (skinned) {
-        // ZeroSkinMesh::RenderSetup's matrices; DrawSkinnedShadowVol + vu1shadowvolume 0x01a0 on the CPU (the volume
+        // ZeroSkinMesh::RenderSetup's matrices; DrawSkinnedShadowVol + vu1shadowvolume 0x01a0 (the volume
         // changes with the pose every frame); the first pass keeps the triangles whose screen cross product is
         // negative (counter-clockwise on screen: Vulkan's front faces), the second the others
         if (m_pending == m_jobs.size()) m_jobs.emplace_back();
         auto& job = m_jobs[m_pending++];
-        job.geometry = p.shadow.get();
+        job.node = it.node, job.prim = it.prim;
+        job.geometry = p.shadow;
+        job.floor = m_floorKnown ? m_floor : nullptr;
         job.light = toLight;
         std::memcpy(job.view.m, mv, sizeof mv);
         SkinMatrices(it.node, &job.matrices);
@@ -2885,10 +3738,22 @@ void Scene::RenderShadowItem(const Item& it, render::DisplayList& list, RenderSt
     u.frame[1] = frameY;
     std::memcpy(u.dirAxis[0], L.dirX, 16), std::memcpy(u.dirAxis[1], L.dirY, 16), std::memcpy(u.dirAxis[2], L.dirZ, 16);
     u.mode[0] = render::kMeshShadow;
+    u.material[0] = 50;
+    if (m_floorKnown && !p.geometry->dynamic) {
+        p.geometry->measureBounds();
+        const auto& b = p.geometry->bounds;
+        const auto half = [&](int k) {
+            return std::fabs(b.half.x * world.m[0][k]) + std::fabs(b.half.y * world.m[1][k]) + std::fabs(b.half.z * world.m[2][k]);
+        };
+        const Vec3 at = TransformPoint(b.centre, world), reach{half(0), half(1), half(2)};
+        // (the light is in the object's space, as its vertices)
+        if (b.ready) u.material[0] = m_floor->reach(at - reach, at + reach, TransformVector(toLight, world), 50);
+    }
     // This bucket has one directional light. Keep its two winding passes
     // together until the next callback or the end of the bucket.
-    m_batches->append(p, {this, it.node, it.prim, 0, 0, ListCamera(list), it.world < 0}, u, pass, 2,
-                      render::CullMode::Back);
+    bool keep = false;
+    m_batches->append(p, {m_number, it.node, it.prim, 0, 0, ListCamera(list), it.world < 0, ItemWhich(it)}, u, pass, 2,
+                      render::CullMode::Back, keep);
     if (st) {
         ++st->shadowVolumes;
         st->kicks += int(p.geometry->runs.size()) * 2;
@@ -2902,14 +3767,24 @@ void Scene::SetCameraFar(float farZ) {
     m_dirtyTransforms = true;
 }
 
+uint16_t Scene::LightingOf(int node) const {
+    for (const auto& o : objects)
+        if (o.node == node && o.lighting < lightingSets.size()) return o.lighting;
+    return 0;
+}
+
 void Scene::RenderNow(int node, render::DisplayList& list, RenderStats* st, uint8_t colourMask, const Mat4* texMatrix,
-                      uint32_t colour) {
+                      uint32_t colour, uint32_t which, uint16_t lighting) {
     m_colourMask = colourMask;
     m_texMatrix = texMatrix;
+    m_which = which;
+    m_lighting = lighting;
     const uint32_t tint = (colour & 0xff00ff00u) | ((colour & 0xffu) << 16) | ((colour >> 16) & 0xffu);
     RenderNowNode(node, list, st, tint);
     m_colourMask = 0xf;
     m_texMatrix = nullptr;
+    m_which = 0;
+    m_lighting = 0;
 }
 
 // ZeroObject::Render(4): hidden / culled objects are skipped (flags +0x18 bits 33 and 32 / 35 of the 64-bit read:
@@ -2922,14 +3797,16 @@ void Scene::RenderNowNode(int node, render::DisplayList& list, RenderStats* st, 
     if (n.flags & 0xb) return;
     if (n.mesh >= 0 && size_t(n.mesh) < meshes.size()) {
         const Mesh& mesh = meshes[size_t(n.mesh)];
-        for (size_t i = 0; i < mesh.prims.size(); ++i) {
+        // (what only casts a shadow is a plain hull round the thing itself)
+        for (size_t i = 0; i < mesh.prims.size() && !(mesh.flags & 1); ++i) {
             const Primitive& p = mesh.prims[i];
             if (p.material < 0 || size_t(p.material) >= materials.size()) continue;
             Item it;
             it.key = 0;
             it.node = node;
+            it.mesh = n.mesh;
             it.prim = int(i);
-            it.lighting = p.lighting >= 3 ? p.lighting : 0;
+            it.lighting = p.lighting >= 3 ? p.lighting : m_lighting;
             it.colour = colour;
             if (list.hasWorld() && m_snapshot) {
                 if (m_snapshot->captureMarker(*this, it, p, list)) continue;
@@ -2948,8 +3825,7 @@ void Scene::RenderNowNode(int node, render::DisplayList& list, RenderStats* st, 
 }
 
 void Scene::PrepareItem(const Item& it, int gfxMode, Prepared& out, size_t slot) {
-    const Node& node = nodes[size_t(it.node)];
-    const Primitive& p = meshes[size_t(node.mesh)].prims[size_t(it.prim)];
+    const Primitive& p = meshes[size_t(it.mesh)].prims[size_t(it.prim)];
     const SceneMaterial& sm = materials[size_t(p.material)];
     const Material& m = sm.m;
     const int points = dynamicLights && it.lighting < lightingSets.size() ?
@@ -3080,8 +3956,7 @@ void Scene::RenderItem(const Item& it, int gfxMode, render::DisplayList& list, R
         RenderShadowItem(it, list, st);
         return;
     }
-    const Node& node = nodes[size_t(it.node)];
-    const Primitive& p = meshes[size_t(node.mesh)].prims[size_t(it.prim)];
+    const Primitive& p = meshes[size_t(it.mesh)].prims[size_t(it.prim)];
     const SceneMaterial& sm = materials[size_t(p.material)];
     const Material& m = sm.m;
     if (st) ++st->items;
@@ -3106,6 +3981,13 @@ void Scene::RenderItem(const Item& it, int gfxMode, render::DisplayList& list, R
             v.pos = TransformPoint(v.pos, world);
             m_xboxWorld.push_back(v);
         }
+#ifndef __vita__
+        // (a pane goes with its car in the pictures between two ticks, the splinters of a broken one fall)
+        uint32_t which = ItemWhich(it);
+        if (it.world < 0)
+            if (uint32_t& own = m_panes[uint64_t(uint32_t(it.node)) << 32 | uint32_t(it.prim)]; !(which = own)) which = own = render::newThing();
+        const render::MovingScope moving(list, which, world.Translation());
+#endif
         RenderImmediatePolygons(p.material, m_xboxWorld.data(), m_xboxWorld.size(), false, list, st, it.colour);
         return;
     }
@@ -3164,7 +4046,7 @@ void Scene::RenderItem(const Item& it, int gfxMode, render::DisplayList& list, R
     // A batched skin uses the same palette as a direct draw. Without its
     // count the presentation pass treats the model-view as a rigid object
     // and leaves the entire skeleton at the newest tick.
-    render::PoseId pose{this, it.node, it.prim, 0, skinned ? int(prepared->skin.size()) : 0, ListCamera(list), it.world < 0};
+    render::PoseId pose{m_number, it.node, it.prim, 0, skinned ? int(prepared->skin.size()) : 0, ListCamera(list), it.world < 0, ItemWhich(it)};
     auto account = [&](bool ordered) {
         if (!st) return;
         st->kicks += ordered ? 1 : int(geo.runs.size()) * draws;
@@ -3295,7 +4177,7 @@ void Scene::RenderItem(const Item& it, int gfxMode, render::DisplayList& list, R
     }
 
     if (skinned && !mats.empty()) {
-        const auto& bind = meshes[nodes[it.node].mesh].bind;
+        const auto& bind = meshes[size_t(it.mesh)].bind;
         u.mode[3] = list.addBones(reinterpret_cast<const float(*)[16]>(mats.data()), int(mats.size()),
                                  bind.size() == mats.size() ? reinterpret_cast<const float(*)[16]>(bind.data()) : nullptr);
     }
@@ -3363,7 +4245,8 @@ void Scene::RenderItem(const Item& it, int gfxMode, render::DisplayList& list, R
     }
     ref.geometry = GpuGeometry(*p.geometry);
     ref.colours = GpuColours(*p.colours);
-    pose.geometry = ref.geometry;
+    pose.geometry = p.geometry->dynamic ? 0 : ref.geometry;
+    if (p.geometry->dynamic) list.recordCloth(pose, ref.geometry, p.geometry->vertices);
     for (int d = 0; d < draws; ++d) {
         render::MeshUniforms pu = u;
         pu.mode[1] = d;
@@ -3399,7 +4282,8 @@ void Scene::RenderItem(const Item& it, int gfxMode, render::DisplayList& list, R
             ref.firstIndex = 0;
             ref.indexCount = count;
             ref.uniform = passUniform[0];
-            if (list.extendMeshDraw(s, ref, RepeatGeometry(geo), RepeatColours(*p.colours), render::meshBatchLimit)) {
+            if (list.joinsLast(s, ref, geo.repeat, p.colours->repeat, render::meshBatchLimit) &&
+                list.extendMeshDraw(s, ref, RepeatGeometry(geo), RepeatColours(*p.colours), render::meshBatchLimit)) {
                 if (st) st->triangles += uint32_t(geo.indices.size() / 3);
                 return;
             }
@@ -3550,6 +4434,11 @@ void Scene::RenderImmediatePolygons(int material, const ImmediateVertex* v, size
         s.texture = tex->id;
         LayerTexture(tex->sampling, layerFlags, &s);
     }
+    // The PC's particles have their own programs (VSH_Particles 0x106186b0, PSH_Particles 0x10618890): three tenths of
+    // the level's fog, on the curve 2^-(density x depth), and it thins the alpha too. They have no alpha test: whatever
+    // is not 0 shows.
+    const bool pcParticle = sm.particle && !ps2Picture;
+    if (pcParticle) s.alphaRef = 0;
     // RenderQuadList: fog only with DISPLAY+0x88 bit 4 and the viewport's fog flag (DAT_0070fcbc)
     const bool fogOn = (m_displayFlags & 0x10) != 0 && fog.viewportFog;
     s.fog = fogOn;
@@ -3586,6 +4475,7 @@ void Scene::RenderImmediatePolygons(int material, const ImmediateVertex* v, size
     // large particle lists at polygon boundaries, leaving material
     // selection and the single depth-ordered draw on the caller.
     auto project = [&](size_t begin, size_t end) {
+        float clearAt = -1, clear = 1;  // pcParticle: a quad that faces the camera has one depth
         for (size_t polygon = begin; polygon < end; ++polygon) {
             const size_t i = polygon * polygonSize;
             auto* q = out.data() + polygon * stride;
@@ -3604,6 +4494,14 @@ void Scene::RenderImmediatePolygons(int material, const ImmediateVertex* v, size
                 if (fogOn) {
                     const int fv = int(m_vp.fog.x * depth + m_vp.fog.y);
                     o.fog = uint8_t(fv < 0 ? 0 : (fv < 0x100 ? fv : 0xff));
+                }
+                if (pcParticle) {
+                    if (std::abs(depth - clearAt) > .01f) {
+                        clearAt = depth;
+                        clear = fogOn && levelFog ? std::exp2(std::min(-.3f * fog.density * depth, 0.f)) : 1.f;
+                    }
+                    o.fog = uint8_t(clear * 255.f);
+                    o.a = uint8_t(std::min(f[3] * float(c >> 24 & 0xff) * (clear + .1f), 128.f));
                 }
             }
             if (quads) {

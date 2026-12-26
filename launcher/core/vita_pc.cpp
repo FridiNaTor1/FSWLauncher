@@ -2,11 +2,12 @@
 // go to the level's GXM cache as UBC1 / UBC3 blocks (no decode on the handheld), the other textures as linear
 // records, and the pak itself loses the texels the cache now holds.
 #include "vita.h"
+#include "effects/particle_data.h"
 #include "assets/overrides.h"
 #include "assets/vfs.h"
 #include "import/pc/pak.h"
-#include "platform/gxm_texture.h"
-#include "platform/vita_formats.h"
+#include "platform/texture_blocks.h"
+#include "platform/vita_texture.h"
 #include "render/display_list.h"
 #include <algorithm>
 #include <cstring>
@@ -123,6 +124,39 @@ PcTexturePlan planPcTextures(const pc::Pak& pak, uint64_t budget) {
     return plan;
 }
 
+// CParticleEmitter::GetLifeTime (0x2a61f8) can keep spawning after
+// the first particle dies. Preserve those emitters and any texture
+// they share with a burst, notably smoke rendered across the screen.
+void planParticleMips(const pc::Pak& pak, const effects::ParticleLibrary& lib, PcTexturePlan& plan) {
+    auto burst = [&](const effects::ParticleDesc& d) {
+        if (d.firstState < 0 || !(d.nParticles >= 1) || !(d.birthRate >= 0)) return false;
+        const float span = (d.nParticles - 1) * d.birthRate;
+        float lifetime = 0;
+        size_t steps = 0;
+        for (int i = d.firstState; i >= 0; i = lib.states[i].next) {
+            if (size_t(i) >= lib.states.size() || ++steps > lib.states.size()) return false;
+            const float seconds = lib.states[i].lifetime;
+            if (!(seconds > 0)) return false;
+            lifetime += seconds;
+        }
+        return lifetime > span && lifetime + span <= 1.0f;
+    };
+    std::vector<bool> keep(plan.entries.size());
+    for (const auto& d : lib.descs) {
+        if (d.geometryType != effects::ParticleGeometry::Texture || d.surface < 0) continue;
+        const int i = pak.surfaceTexture(d.surface);
+        if (i < 0 || size_t(i) >= plan.entries.size()) continue;
+        auto& e = plan.entries[i];
+        if (e.kind != PcTexturePlan::Blocks || e.dropped || e.topOnly || keep[i]) continue;
+        // The disc's 32, 64 and 128 square maps correspond to mip 1
+        // in the PC and Xbox chains. Never resample an image.
+        const unsigned w = (e.packed >> 20) & 15, h = (e.packed >> 24) & 15;
+        if (w != h || w < 6 || w > 8 || ((e.packed >> 16) & 15) < 2) continue;
+        e.particleMip = burst(d);
+        keep[i] = !e.particleMip;
+    }
+}
+
 bool writePcTextures(const pc::Pak& pak, const PcTexturePlan& plan, std::ostream& out,
                      const std::function<bool()>& progress) {
     static constexpr char padding[64]{};
@@ -140,19 +174,30 @@ bool writePcTextures(const pc::Pak& pak, const PcTexturePlan& plan, std::ostream
         pc::Bytes data;
         uint32_t packed = 0;
         if (!pak.textureData(i, &data, &packed)) return false;
-        const int type = (packed >> 8) & 255;
+        int type = (packed >> 8) & 255;
         unsigned w = 1u << ((packed >> 20) & 15), h = 1u << ((packed >> 24) & 15);
         size_t skip = 0;
         for (unsigned l = 0; l < e.dropped; ++l, w = std::max(1u, w / 2), h = std::max(1u, h / 2))
             skip += levelBytes(type, w, h);
         uint32_t stored = dropLevels(packed, e.dropped);
         if (e.topOnly) stored = (stored & ~0xf0000u) | 0x10000u;
-        const auto levels = data.subspan(skip, textureBytes(stored));
+        auto levels = data.subspan(skip, textureBytes(stored));
         // the lowest alpha in GS units, from the same decode the desktop runs
         if (!pc::decodeImage(levels, stored, image, false)) return false;
         unsigned low = 128;
         for (const auto& level : image.levels)
             for (uint32_t c : level) low = std::min(low, unsigned(c >> 24));
+        // Only 255 maps to the opaque value 128 in decodeImage.
+        // Check all retained levels. The source bytes, including
+        // any interleaved rotation keys, stay intact for stripPcPak.
+        std::vector<uint8_t> opaque;
+        if (type == 15 && low == 128) {
+            opaque.resize(levels.size() / 2);
+            if (!fsw::textures::encodeOpaqueDxt1(levels, opaque)) return false;
+            levels = opaque;
+            type = 12;
+            stored = (stored & ~0xff00u) | (12u << 8);
+        }
         Texture info;
         info.index = i;
         info.width = w;
@@ -163,20 +208,47 @@ bool writePcTextures(const pc::Pak& pak, const PcTexturePlan& plan, std::ostream
         info.minAlpha = low + 1;
         info.packed = stored;
         info.dropped = e.dropped;
+        info.particleMip = e.particleMip;
         const size_t size = info.bytes();
-        if (size != levels.size()) return false;
-        std::vector<uint8_t> swizzled(size);
-        const unsigned block = type == 12 ? 8 : 16;
-        for (size_t l = 0, at = 0; l < info.levels; ++l) {
-            const unsigned lw = std::max(1u, w >> l), lh = std::max(1u, h >> l);
-            SwizzleBlocks(levels.data() + at, swizzled.data() + at, lw, lh, block, true);
-            at += Texture::blockBytes(info.format, w, h, unsigned(l));
-        }
+        std::vector<uint8_t> swizzled;
+        if (!orderBlocks(info, levels, swizzled, true)) return false;
         out.write(reinterpret_cast<const char*>(&info), sizeof info);
         out.write(reinterpret_cast<const char*>(swizzled.data()), std::streamsize(size));
         if (!out.write(padding, std::streamsize((64 - size % 64) % 64))) return false;
     }
     return bool(out);
+}
+
+// FindDescriptor (0x2a80e8) and MuzzleEffects start from the first
+// matching name. Only discard a second complete graph. A valid first
+// graph cannot reach it even through a chained emitter or a state list.
+bool hasRepeatedParticleGraph(const pc::Pak& pak) {
+    using pc::Pak;
+    if (pak.xbox()) return false;
+    const uint32_t descs = pak.count(Pak::ParticleDescriptor), states = pak.count(Pak::ParticleState);
+    if (!descs || !states || (descs & 1) || (states & 1)) return false;
+    auto link = [&](Pak::Type type, uint32_t a, uint32_t b) {
+        if (!a || !b) return a == b;
+        const int first = pak.indexOf(type, a), second = pak.indexOf(type, b);
+        const auto half = pak.count(type) / 2;
+        return first >= 0 && uint32_t(first) < half && second >= 0 && uint32_t(second) == half + uint32_t(first);
+    };
+    for (auto type : {Pak::ParticleState, Pak::ParticleDescriptor}) {
+        const bool desc = type == Pak::ParticleDescriptor;
+        const auto half = pak.count(type) / 2;
+        for (uint32_t i = 0; i < half; ++i) {
+            const auto a = pak.record(type, i), b = pak.record(type, i + half);
+            // PC Setup (0x101ecc90) has two atlas layouts. The port
+            // resolves the geometry CRC, ignoring the rectangle at +a0.
+            if (a.size() != (desc ? 188u : 116u) || b.size() != a.size() ||
+                std::memcmp(a.data(), b.data(), desc ? 0xa0 : 0x70) != 0) return false;
+            const size_t last = a.size() - 4;
+            if (!link(Pak::ParticleState, word(a, last), word(b, last))) return false;
+            if (desc && (!link(type, word(a, last - 8), word(b, last - 8)) ||
+                         !link(type, word(a, last - 4), word(b, last - 4)))) return false;
+        }
+    }
+    return true;
 }
 
 std::vector<uint8_t> stripPcPak(std::span<const uint8_t> file, const pc::Pak& pak, const PcTexturePlan& plan) {
@@ -256,6 +328,12 @@ std::vector<uint8_t> stripPcPak(std::span<const uint8_t> file, const pc::Pak& pa
     // the texture block size in the header's tail (pc::Pak::load)
     const size_t types = 31 - size_t(pak.xbox());
     put(result.data() + 12 + 12 * types, uint32_t(newSize));
+    // Change only the counts. Keep the first graph's addresses,
+    // all other main-block offsets and the original export stride.
+    if (hasRepeatedParticleGraph(pak)) {
+        for (auto type : {pc::Pak::ParticleState, pc::Pak::ParticleDescriptor})
+            put(result.data() + 12 + 4 * (2 * types + type), pak.count(type) / 2);
+    }
     return result;
 }
 }  // namespace fsw::vita

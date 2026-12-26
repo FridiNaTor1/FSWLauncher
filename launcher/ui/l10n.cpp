@@ -21,6 +21,32 @@ struct Row {
     const char* ru;
 };
 constexpr Row kRows[] = {
+    // the launcher on a phone
+    {"The launcher downloads the new version and checks it, then Android installs it and closes the launcher. Open it again afterwards. Your game, saves and settings stay as they are.", "Le lanceur télécharge la nouvelle version et la vérifie, puis Android l’installe et ferme le lanceur. Rouvrez-le ensuite. Votre jeu, vos sauvegardes et vos paramètres restent tels quels.", "Der Launcher lädt die neue Version herunter und prüft sie, dann installiert Android sie und schließt den Launcher. Danach wieder öffnen. Spiel, Spielstände und Einstellungen bleiben unverändert.", "Il launcher scarica la nuova versione e la verifica, poi Android la installa e chiude il launcher. Riaprilo dopo. Il gioco, i salvataggi e le impostazioni restano come sono.", "El lanzador descarga la nueva versión y la comprueba; después Android la instala y cierra el lanzador. Ábrelo de nuevo. Tu juego, tus partidas guardadas y tus ajustes no cambian.", "Лаунчер загрузит и проверит новую версию, затем Android установит её и закроет лаунчер. После этого откройте его снова. Игра, сохранения и настройки останутся без изменений."},
+    {"Android has to allow this launcher to install its updates. Switch it on for FSW Launcher in the settings that open, then come back.", "Android doit autoriser ce lanceur à installer ses mises à jour. Activez-le pour FSW Launcher dans les paramètres qui s’ouvrent, puis revenez.", "Android muss diesem Launcher erlauben, seine Updates zu installieren. In den Einstellungen, die sich öffnen, für FSW Launcher einschalten und dann zurückkehren.", "Android deve consentire a questo launcher di installare i suoi aggiornamenti. Attivalo per FSW Launcher nelle impostazioni che si aprono, poi torna qui.", "Android debe permitir que este lanzador instale sus actualizaciones. Actívalo para FSW Launcher en los ajustes que se abren y después vuelve.", "Android должен разрешить этому лаунчеру устанавливать обновления. Включите это для FSW Launcher в открывшихся настройках и вернитесь."},
+    {"OPEN SETTINGS", "OUVRIR LES PARAMÈTRES", "EINSTELLUNGEN ÖFFNEN", "APRI IMPOSTAZIONI", "ABRIR AJUSTES", "ОТКРЫТЬ НАСТРОЙКИ"},
+    {"Confirm the update in Android's window.", "Confirmez la mise à jour dans la fenêtre d’Android.", "Das Update im Fenster von Android bestätigen.", "Conferma l’aggiornamento nella finestra di Android.", "Confirma la actualización en la ventana de Android.", "Подтвердите обновление в окне Android."},
+    {"The update was not installed.", "La mise à jour n’a pas été installée.", "Das Update wurde nicht installiert.", "L’aggiornamento non è stato installato.", "La actualización no se instaló.", "Обновление не было установлено."},
+    {"Not enough free space for the update.", "Pas assez d’espace libre pour la mise à jour.", "Nicht genug freier Speicher für das Update.", "Spazio libero insufficiente per l’aggiornamento.", "No hay espacio libre suficiente para la actualización.", "Недостаточно свободного места для обновления."},
+    {"Android did not install the update.", "Android n’a pas installé la mise à jour.", "Android hat das Update nicht installiert.", "Android non ha installato l’aggiornamento.", "Android no instaló la actualización.", "Android не установил обновление."},
+    {"Android has no page to allow it on this device.", "Android n’a pas de page pour l’autoriser sur cet appareil.", "Android hat auf diesem Gerät keine Seite, um das zu erlauben.", "Android non ha una pagina per consentirlo su questo dispositivo.", "Android no tiene una página para permitirlo en este dispositivo.", "На этом устройстве в Android нет страницы для такого разрешения."},
+    {"The update package is damaged. Nothing was changed.", "Le paquet de mise à jour est endommagé. Rien n’a été modifié.", "Das Update-Paket ist beschädigt. Nichts wurde geändert.", "Il pacchetto di aggiornamento è danneggiato. Non è stato modificato nulla.", "El paquete de actualización está dañado. No se cambió nada.", "Пакет обновления повреждён. Ничего не изменено."},
+    {"The update package is for another app. Nothing was changed.", "Le paquet de mise à jour est destiné à une autre application. Rien n’a été modifié.", "Das Update-Paket ist für eine andere App. Nichts wurde geändert.", "Il pacchetto di aggiornamento è per un’altra app. Non è stato modificato nulla.", "El paquete de actualización es de otra aplicación. No se cambió nada.", "Пакет обновления предназначен для другого приложения. Ничего не изменено."},
+    {"The update package is not newer than this version. Nothing was changed.", "Le paquet de mise à jour n’est pas plus récent que cette version. Rien n’a été modifié.", "Das Update-Paket ist nicht neuer als diese Version. Nichts wurde geändert.", "Il pacchetto di aggiornamento non è più recente di questa versione. Non è stato modificato nulla.", "El paquete de actualización no es más reciente que esta versión. No se cambió nada.", "Пакет обновления не новее этой версии. Ничего не изменено."},
+    {"The update package is signed with another key than this launcher. Nothing was changed.", "Le paquet de mise à jour est signé avec une autre clé que ce lanceur. Rien n’a été modifié.", "Das Update-Paket ist mit einem anderen Schlüssel signiert als dieser Launcher. Nichts wurde geändert.", "Il pacchetto di aggiornamento è firmato con una chiave diversa da questo launcher. Non è stato modificato nulla.", "El paquete de actualización está firmado con otra clave que este lanzador. No se cambió nada.", "Пакет обновления подписан не тем ключом, что этот лаунчер. Ничего не изменено."},
+    {"Removes the installed game files. Your settings and saves stay.", "Supprime les fichiers du jeu installés. Vos réglages et sauvegardes restent.", "Entfernt die installierten Spieldateien. Einstellungen und Spielstände bleiben.", "Rimuove i file di gioco installati. Impostazioni e salvataggi restano.", "Elimina los archivos del juego instalados. Tus ajustes y partidas se conservan.", "Удаляет установленные файлы игры. Настройки и сохранения останутся."},
+    {"TOUCH", "TACTILE", "TOUCH", "TOUCH", "TÁCTIL", "КАСАНИЕ"},
+    {"CHOOSE FILE", "CHOISIR LE FICHIER", "DATEI WÄHLEN", "SCEGLI FILE", "ELEGIR ARCHIVO", "ВЫБРАТЬ ФАЙЛ"},
+    {"COPYING", "COPIE", "KOPIEREN", "COPIA", "COPIANDO", "КОПИРОВАНИЕ"},
+    {"Hold a finger on a name to read what it does.", "Gardez le doigt sur un nom pour lire à quoi il sert.", "Einen Namen gedrückt halten, um zu lesen, was er bewirkt.", "Tieni il dito su un nome per leggere a cosa serve.", "Mantén el dedo sobre un nombre para leer qué hace.", "Удерживайте палец на названии, чтобы прочитать описание."},
+    {"Choose an Xbox or PS2 disc image (ISO) or the GOG offline installer.", "Choisissez une image disque Xbox ou PS2 (ISO) ou l’installateur hors ligne GOG.", "Ein Xbox- oder PS2-Disc-Image (ISO) oder den GOG-Offline-Installer wählen.", "Scegli un’immagine disco Xbox o PS2 (ISO) o l’installer offline GOG.", "Elige una imagen de disco de Xbox o PS2 (ISO) o el instalador sin conexión de GOG.", "Выберите образ диска Xbox или PS2 (ISO) или автономный установщик GOG."},
+    {"Choose an Xbox ISO (Europe, USA or Asia), a PS2 ISO (Europe, USA, Japan or Korea) or the GOG 2.1.0.7 offline installer. The launcher reads the file where it is, copies what the game needs and checks every file. Keep the launcher open until it is done.", "Choisissez une ISO Xbox (Europe, USA ou Asie), une ISO PS2 (Europe, USA, Japon ou Corée) ou l’installateur hors ligne GOG 2.1.0.7. Le lanceur lit le fichier là où il est, copie ce dont le jeu a besoin et vérifie chaque fichier. Gardez le lanceur ouvert jusqu’à la fin.", "Eine Xbox-ISO (Europa, USA oder Asien), eine PS2-ISO (Europa, USA, Japan oder Korea) oder den GOG-Offline-Installer 2.1.0.7 wählen. Der Launcher liest die Datei dort, wo sie liegt, kopiert, was das Spiel braucht, und prüft jede Datei. Den Launcher offen lassen, bis er fertig ist.", "Scegli una ISO Xbox (Europa, USA o Asia), una ISO PS2 (Europa, USA, Giappone o Corea) o l’installer offline GOG 2.1.0.7. Il launcher legge il file dove si trova, copia ciò che serve al gioco e controlla ogni file. Tieni aperto il launcher fino alla fine.", "Elige una ISO de Xbox (Europa, EE. UU. o Asia), una ISO de PS2 (Europa, EE. UU., Japón o Corea) o el instalador sin conexión GOG 2.1.0.7. El launcher lee el archivo donde está, copia lo que el juego necesita y comprueba cada archivo. Mantén el launcher abierto hasta que termine.", "Выберите ISO Xbox (Европа, США или Азия), ISO PS2 (Европа, США, Япония или Корея) или автономный установщик GOG 2.1.0.7. Лаунчер читает файл там, где он находится, копирует нужное игре и проверяет каждый файл. Не закрывайте лаунчер до завершения."},
+    {"The file comes from an online service or app: it is copied to this device first.", "Le fichier vient d’un service en ligne ou d’une application : il est d’abord copié sur cet appareil.", "Die Datei kommt von einem Onlinedienst oder einer App: Sie wird zuerst auf dieses Gerät kopiert.", "Il file arriva da un servizio online o da un’app: prima viene copiato su questo dispositivo.", "El archivo viene de un servicio en línea o una aplicación: primero se copia a este dispositivo.", "Файл находится в онлайн-службе или приложении: сначала он копируется на это устройство."},
+    {"Choose your copy of Ten Hammers: an Xbox or PS2 disc image (ISO).", "Choisissez votre copie de Ten Hammers : une image disque Xbox ou PS2 (ISO).", "Die eigene Kopie von Ten Hammers wählen: ein Xbox- oder PS2-Disc-Image (ISO).", "Scegli la tua copia di Ten Hammers: un’immagine disco Xbox o PS2 (ISO).", "Elige tu copia de Ten Hammers: una imagen de disco de Xbox o PS2 (ISO).", "Выберите свою копию Ten Hammers: образ диска Xbox или PS2 (ISO)."},
+    {"This device has no file picker.", "Cet appareil n’a pas de sélecteur de fichiers.", "Dieses Gerät hat keine Dateiauswahl.", "Questo dispositivo non ha un selettore di file.", "Este dispositivo no tiene selector de archivos.", "На этом устройстве нет средства выбора файлов."},
+    {"The file cannot be opened. Choose it again.", "Impossible d’ouvrir le fichier. Choisissez-le à nouveau.", "Die Datei lässt sich nicht öffnen. Bitte erneut wählen.", "Impossibile aprire il file. Sceglilo di nuovo.", "No se puede abrir el archivo. Elígelo de nuevo.", "Не удаётся открыть файл. Выберите его ещё раз."},
+    {"Not enough free space for a copy of the file.", "Pas assez d’espace libre pour une copie du fichier.", "Nicht genug freier Speicher für eine Kopie der Datei.", "Spazio libero insufficiente per una copia del file.", "No hay espacio libre suficiente para una copia del archivo.", "Недостаточно свободного места для копии файла."},
+    {"The file could not be read to its end. Try again.", "Le fichier n’a pas pu être lu jusqu’au bout. Réessayez.", "Die Datei konnte nicht bis zum Ende gelesen werden. Bitte erneut versuchen.", "Non è stato possibile leggere il file fino alla fine. Riprova.", "No se pudo leer el archivo hasta el final. Inténtalo de nuevo.", "Не удалось прочитать файл до конца. Попробуйте ещё раз."},
     {"GRAPHICS", "IMAGE", "GRAFIK", "GRAFICA", "GRÁFICOS", "ГРАФИКА"},
     {"AUDIO", "SON", "TON", "AUDIO", "SONIDO", "ЗВУК"},
     {"MOVIES", "VIDÉOS", "VIDEOS", "FILMATI", "VÍDEOS", "ВИДЕО"},
@@ -42,8 +68,6 @@ constexpr Row kRows[] = {
      "НАСТРОЙКИ"},
     {"ABOUT", "\xC3\x80 PROPOS", "INFO", "INFORMAZIONI", "ACERCA DE",
      "О ПРОЕКТЕ"},
-    {"COMING LATER", "PLUS TARD", "FOLGT SP\xC3\x84TER", "IN ARRIVO", "M\xC3\x81S ADELANTE",
-     "СКОРО"},
     {"// THEATER OF OPERATIONS", "// TH\xC3\x89\xC3\x82TRE DES OP\xC3\x89RATIONS", "// EINSATZGEBIET", "// TEATRO DELLE OPERAZIONI",
      "// TEATRO DE OPERACIONES",
      "// ТЕАТР ВОЕННЫХ ДЕЙСТВИЙ"},
@@ -293,8 +317,6 @@ constexpr Row kRows[] = {
      "ПРЕРВАНО"},
     {"NOT BUILT YET", "PAS ENCORE COMPIL\xC3\x89", "NOCH NICHT ERSTELLT", "NON ANCORA COMPILATO", "A\xC3\x9AN NO COMPILADO",
      "ЕЩЁ НЕ СОБРАНО"},
-    {"NOT INSTALLABLE YET", "PAS ENCORE INSTALLABLE", "NOCH NICHT INSTALLIERBAR", "NON ANCORA INSTALLABILE", "A\xC3\x9AN NO INSTALABLE",
-     "ПОКА НЕДОСТУПНО"},
     {"INSTALLING", "INSTALLATION", "INSTALLATION", "INSTALLAZIONE", "INSTALANDO",
      "УСТАНОВКА"},
     {"UPGRADING", "AM\xC3\x89LIORATION", "ERG\xC3\x84NZUNG", "MIGLIORAMENTO", "MEJORANDO",
@@ -413,6 +435,8 @@ constexpr Row kRows[] = {
      "PC: il contrasto della versione PC. PS2: l'aspetto pi\xC3\xB9 chiaro della PS2. Port: i colori cos\xC3\xAC come disegnati.",
      "PC: el contraste de la versi\xC3\xB3n PC. PS2: el aspecto m\xC3\xA1s claro de PS2. Port: los colores tal como se dibujan.",
      "PC: контраст версии для PC. PS2: более светлый вид PS2. Порт: цвета как нарисованы."},
+    {"Prepared levels", "Niveaux préparés", "Vorbereitete Level", "Livelli preparati", "Niveles preparados",
+     "Подготовленные уровни"},
     {"Game rate", "Cadence du jeu", "Spieltakt", "Frequenza del gioco", "Frecuencia del juego",
      "Частота игры"},
     {"The game's frame rate. 60 Hz runs like the USA (NTSC) release; 50 Hz like the European (PAL) one. The game's speed is "
@@ -529,6 +553,15 @@ constexpr Row kRows[] = {
      "Для медленных устройств: если тел больше 15, самое старое мёртвое тело перестаёт двигаться (правило PS2). Выкл.: все тела остаются физическими. В совместной игре у обоих игроков должна быть одна настройка. Со следующей миссии."},
     {"On (15)", "Activé (15)", "An (15)", "Attivo (15)", "Sí (15)", "Вкл. (15)"},
     {"Off (PS2, PC)", "D\xC3\xA9sactiv\xC3\xA9 (PS2, PC)", "Aus (PS2, PC)", "Disattivato (PS2, PC)", "No (PS2, PC)", "Выкл. (PS2, ПК)"},
+    {"Start-up film", "Film de démarrage", "Startfilm", "Filmato iniziale", "Vídeo de inicio", "Заставка при запуске"},
+    {"What both games show before the title. New: our own film, with short flashes and picture noise. Original logos: the films of the installed copy. Any key or button skips it.",
+     "Ce que les deux jeux montrent avant le titre. Nouveau : notre propre film, avec de brefs flashs et des parasites d’image. Logos d’origine : les vidéos de la copie installée. N’importe quelle touche le passe.",
+     "Was beide Spiele vor dem Titel zeigen. Neu: unser eigener Film, mit kurzen Blitzen und Bildstörungen. Originallogos: die Filme der installierten Kopie. Jede Taste überspringt ihn.",
+     "Ciò che i due giochi mostrano prima del titolo. Nuovo: il nostro filmato, con brevi lampi e disturbi dell’immagine. Loghi originali: i filmati della copia installata. Qualsiasi tasto lo salta.",
+     "Lo que muestran los dos juegos antes del título. Nuevo: nuestro propio vídeo, con destellos breves y ruido de imagen. Logotipos originales: los vídeos de la copia instalada. Cualquier tecla o botón lo salta.",
+     "Что обе игры показывают перед титульным экраном. Новая: наш собственный ролик с короткими вспышками и помехами. Оригинальные логотипы: ролики установленной копии. Любая клавиша или кнопка пропускает его."},
+    {"New", "Nouveau", "Neu", "Nuovo", "Nuevo", "Новая"},
+    {"Original logos", "Logos d’origine", "Originallogos", "Loghi originali", "Logotipos originales", "Оригинальные логотипы"},
     {"Menu textures", "Textures des menus", "Men\xC3\xBCtexturen", "Texture dei menu", "Texturas de los men\xC3\xBAs",
      "Текстуры меню"},
     {"The menus' frames, buttons and arrows. Remade: drawn again, sharp at any resolution. Original: the installed game's own.",
@@ -663,25 +696,25 @@ constexpr Row kRows[] = {
      "Scegli una ISO Xbox o PS2, un installer offline GOG o una cartella del gioco PC.",
      "Elige una ISO de Xbox o PS2, un instalador sin conexi\xC3\xB3n de GOG o una carpeta del juego de PC.",
      "Выберите образ диска ISO, автономный установщик GOG или папку игры на ПК."},
-    {"Choose a European or USA Xbox ISO, PS2 ISO (SLES-53114 or SLUS-21145), GOG 2.1.0.7 offline installer or PC game folder. "
+    {"Choose an Xbox ISO (Europe, USA or Asia), a PS2 ISO (Europe, USA, Japan or Korea), the GOG 2.1.0.7 offline installer or a PC game folder. "
      "The launcher copies the files the port uses and checks each one by SHA-256. Files that are already right are kept. The "
      "install then packs them into the native packages (shared library + one package per level).",
-     "Choisissez une ISO Xbox europ\xC3\xA9" "enne ou am\xC3\xA9ricaine, une ISO PS2 (SLES-53114 ou SLUS-21145), l'installateur hors ligne "
+     "Choisissez une ISO Xbox (Europe, États-Unis ou Asie), une ISO PS2 (Europe, États-Unis, Japon ou Corée), l'installateur hors ligne "
      "GOG 2.1.0.7 ou un dossier du jeu PC. Le lanceur copie les fichiers utilis\xC3\xA9s par le portage et v\xC3\xA9rifie le SHA-256 de "
      "chacun. Les fichiers d\xC3\xA9j\xC3\xA0 corrects sont gard\xC3\xA9s. L'installation les empaquette ensuite en paquets natifs "
      "(biblioth\xC3\xA8que commune + un paquet par niveau).",
-     "Eine europ\xC3\xA4ische oder US-Xbox-ISO, eine PS2-ISO (SLES-53114 oder SLUS-21145), den GOG-2.1.0.7-Offline-Installer oder "
+     "Eine Xbox-ISO (Europa, USA oder Asien), eine PS2-ISO (Europa, USA, Japan oder Korea), den GOG-2.1.0.7-Offline-Installer oder "
      "einen PC-Spielordner w\xC3\xA4hlen. Der Launcher kopiert die Dateien, die die Portierung nutzt, und pr\xC3\xBC" "ft jede per SHA-256. "
      "Bereits richtige Dateien bleiben. Danach packt die Installation sie in native Pakete (gemeinsame Bibliothek + ein Paket "
      "pro Level).",
-     "Scegli una ISO Xbox europea o USA, una ISO PS2 (SLES-53114 o SLUS-21145), l'installer offline GOG 2.1.0.7 o una cartella "
+     "Scegli una ISO Xbox (Europa, USA o Asia), una ISO PS2 (Europa, USA, Giappone o Corea), l'installer offline GOG 2.1.0.7 o una cartella "
      "del gioco PC. Il launcher copia i file usati dal porting e verifica lo SHA-256 di ciascuno. I file gi\xC3\xA0 corretti restano. "
      "L'installazione li impacchetta poi in pacchetti nativi (libreria comune + un pacchetto per livello).",
-     "Elige una ISO de Xbox europea o de EE. UU., una ISO de PS2 (SLES-53114 o SLUS-21145), el instalador sin conexi\xC3\xB3n de GOG "
+     "Elige una ISO de Xbox (Europa, EE. UU. o Asia), una ISO de PS2 (Europa, EE. UU., Japón o Corea), el instalador sin conexi\xC3\xB3n de GOG "
      "2.1.0.7 o una carpeta del juego de PC. El lanzador copia los archivos que usa la adaptaci\xC3\xB3n y comprueba el SHA-256 de "
      "cada uno. Los archivos ya correctos se conservan. Luego la instalaci\xC3\xB3n los empaqueta en paquetes nativos (biblioteca "
      "com\xC3\xBAn + un paquete por nivel).",
-     "Выберите образ диска ISO европейского или американского издания, автономный установщик GOG 2.1.0.7 или папку игры на ПК. Лаунчер скопирует нужные файлы, проверит SHA-256 и упакует их в общую библиотеку и пакеты уровней. Исправные файлы сохранятся."},
+     "Выберите образ диска Xbox (Европа, США или Азия) или PS2 (Европа, США, Япония или Корея), автономный установщик GOG 2.1.0.7 или папку игры на ПК. Лаунчер скопирует нужные файлы, проверит SHA-256 и упакует их в общую библиотеку и пакеты уровней. Исправные файлы сохранятся."},
     {"One install, upgraded with another release you own: every level, texture, model and sound that is better there, and "
      "every level this install lacks (the epilogues). Gameplay data comes whole from one release per level. No second copy of "
      "the game is kept.",
@@ -698,6 +731,12 @@ constexpr Row kRows[] = {
      "y cada nivel que falte (los ep\xC3\xADlogos). Los datos de juego de un nivel vienen de una sola versi\xC3\xB3n. No se guarda una "
      "segunda copia del juego.",
      "Дополните установленную игру другим своим изданием. Будут добавлены недостающие уровни и эпилоги, улучшенные текстуры, модели и звук. Данные каждого уровня берутся целиком из одной версии. Вторая копия игры не сохраняется."},
+    {"One install, upgraded with another release you own: textures, models, sound, movies and languages from the best of them, and what only the other one has. No second copy of the game is kept.",
+     "Une seule installation, améliorée avec une autre version que vous possédez : textures, modèles, sons, vidéos et langues de la meilleure des deux, et ce que l'autre est seule à avoir. Aucune deuxième copie du jeu n'est gardée.",
+     "Eine Installation, ergänzt mit einer anderen Version, die Sie besitzen: Texturen, Modelle, Klang, Filme und Sprachen der besseren von beiden und was nur die andere hat. Es bleibt keine zweite Kopie des Spiels.",
+     "Un'unica installazione, migliorata con un'altra versione che possiedi: texture, modelli, suoni, filmati e lingue della migliore, e ciò che ha solo l'altra. Non resta una seconda copia del gioco.",
+     "Una sola instalación, mejorada con otra versión que tengas: texturas, modelos, sonido, vídeos e idiomas de la mejor, y lo que solo tiene la otra. No se guarda una segunda copia del juego.",
+     "Дополните установленную игру другим своим изданием: текстуры, модели, звук, ролики и языки берутся из лучшего из них, а также то, что есть только в другом. Вторая копия игры не сохраняется."},
     {"This install has plain files. Upgrade converts it to the native packages (shared library + one package per level: less "
      "disk, faster loads); the plain files are removed only after every file reads back right.",
      "Cette installation a des fichiers d'origine. Mettre \xC3\xA0 niveau la convertit en paquets natifs (moins d'espace, chargements "
@@ -742,12 +781,15 @@ constexpr Row kRows[] = {
      "Il programma del gioco (fsw) non \xC3\xA8 ancora compilato: Gioca lo avvia quando \xC3\xA8 accanto al launcher.",
      "El programa del juego (fsw) a\xC3\xBAn no est\xC3\xA1 compilado: Jugar lo iniciar\xC3\xA1 cuando est\xC3\xA9 junto al lanzador.",
      "Игра (fsw) ещё не собрана. Поместите программу рядом с лаунчером, чтобы запустить её кнопкой «Играть»."},
-    {"The port of Full Spectrum Warrior: Ten Hammers follows the first game in this launcher.",
-     "Le portage de Full Spectrum Warrior: Ten Hammers suivra le premier jeu dans ce lanceur.",
-     "Die Portierung von Full Spectrum Warrior: Ten Hammers folgt nach dem ersten Spiel in diesem Launcher.",
-     "Il porting di Full Spectrum Warrior: Ten Hammers seguir\xC3\xA0 il primo gioco in questo launcher.",
-     "La adaptaci\xC3\xB3n de Full Spectrum Warrior: Ten Hammers llegar\xC3\xA1 despu\xC3\xA9s del primer juego en este lanzador.",
-     "После первой игры в лаунчере появится порт Full Spectrum Warrior: Ten Hammers."},
+    {"Choose your copy of Ten Hammers: an Xbox or PS2 disc image, the folder of the Steam version, or the GOG installer with its .bin files.",
+     "Choisissez votre copie de Ten Hammers : une image disque Xbox ou PS2, le dossier de la version Steam, ou l’installateur GOG avec ses fichiers .bin.",
+     "Die eigene Kopie von Ten Hammers wählen: ein Xbox- oder PS2-Disc-Image, den Ordner der Steam-Version oder den GOG-Installer mit seinen .bin-Dateien.",
+     "Scegli la tua copia di Ten Hammers: un’immagine disco Xbox o PS2, la cartella della versione Steam o l’installer GOG con i suoi file .bin.",
+     "Elige tu copia de Ten Hammers: una imagen de disco de Xbox o PS2, la carpeta de la versión de Steam o el instalador de GOG con sus archivos .bin.",
+     "Выберите свою копию Ten Hammers: образ диска Xbox или PS2, папку версии Steam или установщик GOG с его файлами .bin."},
+    {"Path to the Ten Hammers image, folder or installer", "Chemin de l’image, du dossier ou de l’installateur de Ten Hammers",
+     "Pfad zum Image, Ordner oder Installer von Ten Hammers", "Percorso dell’immagine, della cartella o dell’installer di Ten Hammers",
+     "Ruta de la imagen, la carpeta o el instalador de Ten Hammers", "Путь к образу, папке или установщику Ten Hammers"},
     {"This launcher contains no game data. It installs the game from your own disc or PC copy into a private folder and starts "
      "the native port. Full Spectrum Warrior is a trademark of its owners; this project is not affiliated with them.",
      "Ce lanceur ne contient aucune donn\xC3\xA9" "e du jeu. Il installe le jeu depuis votre propre disque ou copie PC dans un dossier "
@@ -761,6 +803,12 @@ constexpr Row kRows[] = {
      "Este lanzador no contiene datos del juego. Instala el juego desde tu propio disco o copia de PC en una carpeta privada e "
      "inicia la adaptaci\xC3\xB3n nativa. Full Spectrum Warrior es una marca de sus propietarios; este proyecto no est\xC3\xA1 afiliado.",
      "Лаунчер не содержит игровых данных. Он устанавливает игру с вашего диска или из вашей копии для ПК в личную папку и запускает порт. Full Spectrum Warrior — товарный знак его владельцев. Проект с ними не связан."},
+    {"Each game is an application of its own with its own folder on the Vita. Both can use the same output folder.",
+     "Chaque jeu est une application à part, avec son propre dossier sur la Vita. Les deux peuvent utiliser le même dossier de sortie.",
+     "Jedes Spiel ist eine eigene Anwendung mit eigenem Ordner auf der Vita. Beide können denselben Ausgabeordner benutzen.",
+     "Ogni gioco è un'applicazione a sé, con la propria cartella sulla Vita. Entrambi possono usare la stessa cartella di destinazione.",
+     "Cada juego es una aplicación propia con su propia carpeta en la Vita. Ambos pueden usar la misma carpeta de salida.",
+     "Каждая игра — отдельное приложение со своей папкой на Vita. Для обеих можно выбрать одну и ту же папку."},
     {"Choose a folder on this computer or the root of a card mounted over USB with VitaShell.",
      "Choisissez un dossier sur cet ordinateur ou la racine d'une carte mont\xC3\xA9" "e en USB avec VitaShell.",
      "Einen Ordner auf diesem Computer oder die Wurzel einer per USB mit VitaShell eingebundenen Karte w\xC3\xA4hlen.",
@@ -848,8 +896,7 @@ constexpr Row kRows[] = {
      "ПОЗЖЕ"},
     {"Check for updates at start", "Rechercher les mises à jour au démarrage", "Beim Start nach Updates suchen", "Cerca aggiornamenti all'avvio", "Buscar actualizaciones al iniciar",
      "Проверять обновления при запуске"},
-    {"The Linux AppImage and the Windows portable package look for a newer release on GitHub when the launcher starts.", "L'AppImage Linux et le paquet portable Windows recherchent une version plus récente sur GitHub au démarrage du lanceur.", "Das Linux-AppImage und das portable Windows-Paket suchen beim Start des Launchers auf GitHub nach einer neueren Version.", "L'AppImage per Linux e il pacchetto portatile per Windows cercano una versione più recente su GitHub all'avvio del launcher.", "El AppImage de Linux y el paquete portátil de Windows buscan una versión más reciente en GitHub al iniciar el lanzador.",
-     "AppImage для Linux и переносная версия для Windows ищут более новый выпуск на GitHub при запуске лаунчера."},
+    {"The launcher looks for a newer release on GitHub when it starts.", "Le lanceur cherche une version plus récente sur GitHub à son démarrage.", "Der Launcher sucht beim Start auf GitHub nach einer neueren Version.", "All’avvio il launcher cerca una versione più recente su GitHub.", "El lanzador busca una versión más reciente en GitHub al iniciarse.", "При запуске лаунчер ищет более новый выпуск на GitHub."},
     {"CHECKING...", "VÉRIFICATION...", "PRÜFE...", "CONTROLLO...", "COMPROBANDO...",
      "ПРОВЕРКА..."},
     {"CHECK FOR UPDATES", "RECHERCHER DES MISES À JOUR", "NACH UPDATES SUCHEN", "CERCA AGGIORNAMENTI", "BUSCAR ACTUALIZACIONES",

@@ -7,7 +7,9 @@
 // x/y as (int)(v * 31) * 0x380, L1 / R1 as 0 / 0x7fff) and 14 button bytes (0 / 0x80), raises the axis / button
 // callbacks on changes and latches presses (buttonValue) and releases (buttonClear) for Query. The face buttons'
 // order differs in the shell (g_IsInShell): in a mission byte 11 is Triangle and byte 9 Circle, in the shell the
-// other way round. Select and R3 have no byte (bytes 5 and 7 stay 0).
+// other way round. Select has no byte (byte 5 stays 0). The original never reads R3 and leaves byte 7 at 0, although its
+// HUD has the command (THUDButtonID 8, the team's facing); QoL: byte 7 is R3 here, for the controls that give it (a
+// controller's Facing row, the keyboard's FACING key, the VR gesture).
 #include <cstdint>
 
 // The game's "in the front end" flag (Main.cpp: RunLevel sets it); Input::Update reads it. Defined with the input
@@ -20,9 +22,9 @@ inline constexpr int kAxes = 25;       // axisValue[0..24]: 1 + 6 per controller
 inline constexpr int kButtons = 0x138; // buttonValue / buttonClear: 0x100 + 14 per controller (+ keyboard below 0x100)
 inline constexpr int kButtonBase = 0x100;
 inline constexpr int kButtonsPerController = 14;
-// Button bytes of a controller (index into the 14): 0 Up, 1 Down, 2 Left, 3 Right, 4 Start, 6 L3, 8 Cross,
+// Button bytes of a controller (index into the 14): 0 Up, 1 Down, 2 Left, 3 Right, 4 Start, 6 L3, 7 R3, 8 Cross,
 // 9 Circle (shell: Triangle), 10 Square, 11 Triangle (shell: Circle), 12 R2, 13 L2.
-enum : int { kUp = 0, kDown = 1, kLeft = 2, kRight = 3, kStart = 4, kL3 = 6, kCross = 8, kFace9 = 9, kSquare = 10,
+enum : int { kUp = 0, kDown = 1, kLeft = 2, kRight = 3, kStart = 4, kL3 = 6, kR3 = 7, kCross = 8, kFace9 = 9, kSquare = 10,
              kFace11 = 11, kR2 = 12, kL2 = 13 };
 
 using AxisHandler = void (*)(int axis, int delta);

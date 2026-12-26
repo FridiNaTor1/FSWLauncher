@@ -1,7 +1,7 @@
 name: Vita package
 
 # Every push and pull request; the release workflow (release.yml) calls it too, with release: true, for the release's
-# FSWPORT01.vpk (version, commit and date compiled in, as the other packages).
+# FSWPORT01.vpk and FSWPORT02.vpk, Ten Hammers (version, commit and date compiled in, as the other packages).
 "on":
   workflow_dispatch:
   pull_request:
@@ -19,9 +19,9 @@ permissions:
 jobs:
   vita:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
       - name: Install pinned VitaSDK
@@ -43,15 +43,22 @@ jobs:
           if [ -n "$RELEASE" ]; then
             release=(-DFSW_RELEASE_BUILD=ON "-DFSW_BUILD_COMMIT=${GITHUB_SHA::8}" "-DFSW_BUILD_DATE=$(date -u +%Y-%m-%d)")
           fi
-          cmake --preset vita -DCMAKE_COMPILE_WARNING_AS_ERROR=ON "${release[@]}"
+          cmake --preset vita -DFSW_BUILD_TH_GAME=ON -DCMAKE_COMPILE_WARNING_AS_ERROR=ON "${release[@]}"
           cmake --build --preset vita
-          cd build/vita/fsw
-          unzip -t FSWPORT01.vpk
-          sha256sum FSWPORT01.vpk > FSWPORT01.vpk.sha256
-      - uses: actions/upload-artifact@v4
+          mkdir -p dist
+          cp build/vita/fsw/FSWPORT01.vpk build/vita/fswth/FSWPORT02.vpk dist/
+          cd dist
+          for vpk in FSWPORT01.vpk FSWPORT02.vpk; do
+            unzip -t "$vpk"
+            sha256sum "$vpk" > "$vpk.sha256"
+          done
+      - name: Everything in the packages belongs there
+        run: |
+          python3 tools/release/check_contents.py dist/FSWPORT01.vpk dist/FSWPORT02.vpk
+          # (the programs before they were packed)
+          python3 tools/release/check_contents.py --program build/vita/fsw/fsw build/vita/fswth/fswth
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: FSWPORT01
-          path: |
-            build/vita/fsw/FSWPORT01.vpk
-            build/vita/fsw/FSWPORT01.vpk.sha256
+          name: vita
+          path: dist/
           if-no-files-found: error

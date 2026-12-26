@@ -3,6 +3,7 @@
 // protocol version or other content is refused at the load barrier with its reason.
 #include "network/compat.h"
 #include "network/handshake.h"
+#include "network/presence.h"
 #include "network/socket.h"
 
 #include <chrono>
@@ -74,6 +75,73 @@ struct Pair {
 int main() try {
     using fsw::coop::SessionTickRate;
     using fsw::coop::NeededTickRate;
+    {
+        Pair pair;
+        pair.guest.localVR=true;
+        pair.run();
+        CHECK(pair.host.peerVR && pair.host.peerPoses && !pair.guest.peerVR && pair.guest.peerPoses);
+        CHECK(pair.host.peerArms && pair.guest.peerArms);
+        CHECK(pair.host.peerFingers && pair.guest.peerFingers);
+        Pair arms;
+        arms.editLoaded=arms.editStart=[](std::string& msg) { msg.replace(32,4,4,0); };
+        arms.run();
+        CHECK(arms.host.peerArms && !arms.host.peerFingers && !arms.guest.peerFingers);
+        Pair legacy;
+        legacy.editLoaded=legacy.editStart=[](std::string& msg) { msg.replace(28,4,4,0); };
+        legacy.run();
+        CHECK(legacy.host.peerPoses && !legacy.host.peerArms && !legacy.guest.peerArms);
+        Pair old;
+        old.editLoaded=old.editStart=[](std::string& msg) { msg.replace(24,4,4,0); };
+        old.run();
+        CHECK(!old.host.peerPoses && !old.guest.peerPoses && old.host.phase()==Phase::Running);
+        fsw::coop::PoseBuffer buffer;
+        fsw::coop::Presence pose;
+        pose.mask=7;
+        pose.team=2;
+        for (auto& m:pose.part) m.forward={1,0,0};
+        auto t=pair.now;
+        auto sample=buffer.encode(pose,65535,t);
+        CHECK(sample.size()==46 && buffer.receive(sample,t));
+        CHECK(!buffer.receive(sample,t+5ms));
+        pose.part[2].offset.x=.4f;
+        CHECK(buffer.receive(buffer.encode(pose,0,t+40ms),t+40ms));
+        CHECK(!buffer.receive(sample,t+50ms));
+        CHECK(std::abs(buffer.sample(t+100ms).part[2].offset.x-.2f)<.001f);
+        CHECK(std::abs(buffer.sample(t+240ms).part[2].offset.x-.8f)<.001f);
+        CHECK(!buffer.sample(t+400ms).mask);
+        sample[8]=9;
+        CHECK(!buffer.receive(sample,t+500ms));
+        CHECK(!buffer.receive(sample.substr(0,45),t+500ms));
+        pose.role=3;
+        sample=buffer.encode(pose,1,t+250ms);
+        CHECK(sample.size()==65 && buffer.receive(sample,t+250ms));
+        CHECK(buffer.sample(t+260ms).role==3);
+        pose.part[2].up={0,0,1};
+        CHECK(buffer.receive(buffer.encode(pose,2,t+290ms),t+290ms));
+        auto mid=buffer.sample(t+350ms).part[2];
+        CHECK(mid.up.y>.7f && mid.up.z>.7f && std::abs(Dot(mid.forward,mid.up))<.001f);
+        pose.part[2].up=pose.part[2].forward;
+        CHECK(!buffer.receive(buffer.encode(pose,3,t+330ms),t+330ms));
+        pose.part[2].up={0,0,1};
+        pose.fingers=6;
+        for (auto& hand:pose.direction) for (auto& d:hand) d={0,0,-1};
+        sample=buffer.encode(pose,3,t+330ms);
+        CHECK(sample.size()==96 && buffer.receive(sample,t+330ms));
+        CHECK(!buffer.receive(sample.substr(0,95),t+340ms));
+        pose.direction[1][14]={1,0,0};
+        sample=buffer.encode(pose,4,t+370ms);
+        sample[65]=7;
+        CHECK(!buffer.receive(sample,t+370ms));
+        sample[65]=6;
+        CHECK(buffer.receive(sample,t+370ms));
+        auto bend=buffer.sample(t+430ms);
+        CHECK(bend.fingers==6 && bend.direction[0][14].z<-.99f);
+        CHECK(bend.direction[1][14].x>.6f && bend.direction[1][14].z<-.6f);
+        pose.fingers=0;
+        pose.role=0;
+        pose.part[0].forward={};
+        CHECK(!buffer.receive(buffer.encode(pose,1,t),t+500ms));
+    }
     // the rule: the lowest rate a machine needs, else the host's own
     CHECK(NeededTickRate(true) == 30 && NeededTickRate(false) == 0);
     CHECK(SessionTickRate(60, 0, 0) == 60 && SessionTickRate(50, 0, 0) == 50);

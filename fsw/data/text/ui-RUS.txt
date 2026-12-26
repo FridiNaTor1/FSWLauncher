@@ -122,9 +122,6 @@ Your teammate left. You can continue offline without saving.	Напарник в
 Your teammate left. This chapter is locked at this difficulty. You can continue without saving.	Напарник вышел. На этой сложности глава закрыта. Можно продолжить без сохранения.
 Player 1	Игрок 1
 Player 2	Игрок 2
-Player 1 controller defaults restored	Настройки геймпада игрока 1 сброшены
-Player 2 controller defaults restored	Настройки геймпада игрока 2 сброшены
-Keyboard and mouse defaults restored	Настройки клавиатуры и мыши сброшены
 Ad Hoc	Напрямую
 Disconnect	Отключиться
 LAN	Локальная сеть
@@ -137,49 +134,7 @@ L2  Report	L2  Доклад
 L3  Formation	L3  Строй
 Keyboard / mouse	Клавиатура и мышь
 Controller	Геймпад
-KEYBOARD AND MOUSE	КЛАВИАТУРА И МЫШЬ
-CONTROLLER	ГЕЙМПАД
-Action	Действие
-Cancel	Отмена
-Target cursor	Прицел
-Switch teams	Смена группы
-Zoom	Приближение
 R1 (unused)	R1 (свободно)
-Radio report	Доклад
-Formation turn	Поворот строя
-Face direction	Направление
-Pause	Пауза
-Select	Выбрать
-Movement cursor	Курсор движения
-Select team leader	Командир группы
-Select auto rifleman	Пулемётчик
-Select grenadier	Гранатомётчик
-Select rifleman	Стрелок
-Take cover	В укрытие
-Frag grenade	Осколочная
-M203 grenade	Граната M203
-Smoke grenade	Дымовая
-Indirect fire	Огневая поддержка
-Zoom (hold)	Зум (удерж.)
-Zoom in	Приблизить
-Zoom out	Отдалить
-Chat (online)	Сетевой чат
-View up	Взгляд вверх
-View down	Взгляд вниз
-View left	Взгляд влево
-View right	Взгляд вправо
-Wheel up	Колесо вверх
-Wheel down	Колесо вниз
-LMB	ЛКМ
-MMB	СКМ
-RMB	ПКМ
-Press a key	Нажмите клавишу
-Press a button	Нажмите кнопку
-Press a key or mouse button (Esc cancels, Delete clears)	Нажмите клавишу или кнопку мыши. Esc — отмена, Del — сброс.
-Press a controller button (Esc cancels)	Нажмите кнопку геймпада. Esc — отмена.
-Left / Right: key slot. Select: change.	Влево/вправо — выбор, подтверждение — замена.
-: cleared	 — сброшено
- moved from	 вместо действия
 Browse games	Поиск игр
 Host game	Создать игру
 Sign out	Выйти
@@ -200,6 +155,8 @@ PC EXTRAS	ДОПОЛНЕНИЯ ПК
 PC extras	Дополнения ПК
 Stressed voices	Голоса под огнём
 Lasting bullet holes	Следы от пуль не исчезают
+Start-up film	Заставка при запуске
+New	Новая
 Visible flies	Видимые мухи
 Burning buildings	Горящие здания
 Faster AI awareness	Быстрая реакция ИИ
@@ -208,5 +165,301 @@ Field of view	Поле зрения
 PC art	Графика ПК
 Auto	Авто
 # the Online menu's Discord screen (ui/discord_menu.h)
-Join our Discord!	Присоединяйтесь к нашему Discord!
+Join our Discord!	Наш Discord
 Open Link	Открыть ссылку
+Zoom	Приближение
+Pause	Пауза
+Select	Выбрать
+Take cover	В укрытие
+Frag grenade	Осколочная
+Smoke grenade	Дымовая
+# the Controls pages and the level options
+Level fog	Туман уровня
+Draw distance	Дальность вида
+VR hand signals	Жесты VR
+VR controllers	Контроллеры VR
+VR HAND SIGNALS	ЖЕСТЫ VR
+VR CONTROLLERS	КОНТРОЛЛЕРЫ VR
+# online pages, voice chat and mission buttons
+VERIFY PASSWORD	ПОВТОРИТЕ ПАРОЛЬ
+The connection may be slow. Join anyway?	Связь может быть медленной. Всё равно войти?
+Wrong username or password.	Неверное имя или пароль.
+That username is taken or looks like another one.	Это имя уже занято или слишком похоже на другое.
+Too many attempts. Wait ten minutes and try again.	Много попыток. Подождите 10 минут.
+WarriorSpy is not taking new accounts right now.	Сейчас нельзя создать аккаунт.
+Online play is disabled.	Сетевая игра отключена.
+This account is disabled.	Этот аккаунт отключён.
+WarriorSpy is under maintenance.	WarriorSpy на обслуживании.
+Connection failed. Go back and retry.	Нет соединения. Повторите попытку.
+Connection lost. Sign in again.	Связь потеряна. Войдите снова.
+You	Вы
+# the VR headset's own page (VIDEO OPTIONS)
+Headset	Шлем
+HEADSET	ШЛЕМ
+Refresh rate	Частота обновления
+Less sharp, down to 75%, while the headset	Менее чётко (до 75%), пока шлем
+cannot keep up or gets too warm.	не успевает или перегревается.
+Posture	Положение
+Standing	Стоя
+Seated	Сидя
+Under-fire warning	Сигнал под огнём
+Light	Слабый
+Strong	Сильный
+Turning	Поворот
+Snap	Рывками
+Smooth	Плавно
+# the VR pages of hand signs and controllers: what a row is for, what it does, the gesture or the button (ui/vr_reference.h, game/lesson_vr.h)
+Team or soldier	Группа или боец
+Open a fire sector	Открыть сектор огня
+Order or cursor	Приказ или курсор
+Stop or cancel	Остановить или отменить
+Move cursor	Курсор движения
+Sustain covering fire	Вести огонь на подавление
+Team view	Вид группы
+Get behind cover	Занять укрытие
+Advance in pairs	Продвигаться парами
+Rotate formation	Повернуть строй
+Open item keys	Открыть клавиши предметов
+Face the view	Повернуть по взгляду
+Hold to magnify	Удерживать для увеличения
+Ground, door, man	Земля, дверь, боец
+Open and move cursor	Открыть и вести курсор
+Cursor or enemy	Курсор или враг
+Go, interact or fire	Идти, действовать или стрелять
+Far spot	Дальняя точка
+Enemy or fire sector	Враг или сектор огня
+While pointing	Пока указываете
+Close without an order	Закрыть без приказа
+Turn command camera	Повернуть камеру
+Target or grenade	Цель или граната
+Adjust aim	Поправить прицел
+Report ready	Доклад готов
+Hear the report	Прослушать доклад
+Binoculars / chest	Бинокль / грудь
+Raise to eyes	Поднести к глазам
+Binoculars / lower	Бинокль / опустить
+Open hand to stow	Разжать руку, чтобы убрать
+After dialogue	После диалога
+Lift GPS or stow it	Достать или убрать GPS
+GPS / X and Y	GPS / X и Y
+Twist to pan	Вращать для сдвига
+GPS / ZOOM	GPS / ZOOM
+Clockwise zooms in	По часовой: ближе
+GPS / PAGE or HELP	GPS / PAGE или HELP
+Objectives or help	Задачи или помощь
+GPS / REQUEST RECON	GPS / REQUEST RECON
+Request a pass	Запросить облёт
+GPS / EXIT	GPS / EXIT
+Close GPS	Закрыть GPS
+GPS / free hand	GPS / свободная рука
+Scroll the map	Сдвинуть карту
+Zoom the map	Масштаб карты
+Map or objectives	Карта или задачи
+Toggle help	Показать или скрыть помощь
+Wrist / team view	Запястье / вид группы
+Change teams	Сменить группу
+Asset available	Есть третья группа
+Select Charlie	Выбрать Чарли
+Team leader	Командир группы
+Automatic rifleman	Пулемётчик
+Grenadier	Гранатомётчик
+Rifleman	Стрелок
+Aim as one soldier	Целиться одним бойцом
+Wrist / items	Запястье / предметы
+Grenade launcher	Гранатомёт
+Request support	Запросить поддержку
+Wrist / mission	Запястье / задание
+Open pause menu	Открыть меню паузы
+Open fire sector	Открыть сектор огня
+Accept or reorient	Подтвердить или повернуть
+Aim from shoulder	Целиться от плеча
+Rifle raised	Винтовка поднята
+A round with each pull	Одно нажатие, один выстрел
+Rifle / manual	Винтовка / вручную
+Discard and refill	Сменить магазин
+Menus	Меню
+Navigate options	Переход по пунктам
+Select option	Выбрать пункт
+Go back	Вернуться
+Hold right trigger	Держать правый курок
+Poke Charlie	Нажать Charlie
+Hold Y	Держать Y
+Hold A	Держать A
+Right trigger	Правый курок
+Fist to left ear	Кулак к левому уху
+Squeeze at left ear	Сжать у левого уха
+Grab at left hip, lift	Взять у левого бедра, поднять
+Squeeze at left hip	Сжать у левого бедра
+Poke other team	Нажать другую группу
+Tap Y	Нажать Y
+Hold B	Держать B
+Poke G	Нажать G
+Poke R	Нажать R
+Poke AR	Нажать AR
+Poke TL	Нажать TL
+Left trigger	Левый курок
+Hold X	Держать X
+Right stick	Правый стик
+Point at the ground	Указать на землю
+Left stick	Левый стик
+Right stick / north	Правый стик / север
+Right stick / south	Правый стик / юг
+Right stick / east	Правый стик / восток
+Right stick / west	Правый стик / запад
+Point to aim	Указать цель
+Left stick to aim	Целиться левым стиком
+B to close	B закрывает
+Poke FRAG	Нажать FRAG
+Poke SMOKE	Нажать SMOKE
+Poke M203	Нажать M203
+Poke SUPPORT	Нажать SUPPORT
+Click right stick	Нажать правый стик
+Drag the map	Тянуть карту
+Free stick	Свободный стик
+Tap the map	Коснуться карты
+Left trigger / squeeze	Левый курок / сжать
+Poke II	Нажать II
+Menu / both sticks	Меню / оба стика
+Poke the center	Нажать середину
+Poke OK	Нажать OK
+Point either index	Указать любым пальцем
+Pinch or drag	Сжать пальцы или тянуть
+Pinch Back	Сжать пальцы на «Назад»
+Raise right grip	Поднять правый контроллер
+Curl right index	Согнуть правый палец
+Right A	Правая A
+Pinch and twist	Сжать пальцы и вращать
+Grip and twist	Сжать и вращать
+Poke a key	Нажать клавишу
+Touch with tip	Коснуться концом
+Left grip at belt	Сжать левый у пояса
+Point	Указать
+Thumb on right stick	Палец на правом стике
+Pinch, turn the hand	Сжать пальцы, повернуть руку
+Hold trigger and turn	Держать курок и повернуть
+Make a fist	Сжать кулак
+Tap left B	Нажать левую B
+Hold left B	Держать левую B
+Hold left A	Держать левую A
+Hold right A	Держать правую A
+Left B	Левая B
+Click both sticks	Нажать оба стика
+Hold right B	Держать правую B
+Right B	Правая B
+MOVE OUT	ВПЕРЁД
+COVER MY MOVE	ПЕРЕБЕЖКАМИ
+FIRE	ОГОНЬ
+THROW	БРОСОК
+CEASE FIRE	ПРЕКРАТИТЬ ОГОНЬ
+HALT	СТОЙ
+TAKE COVER	В УКРЫТИЕ
+FACE THAT WAY	ЛИЦОМ ТУДА
+CANCEL	ОТМЕНА
+SUPPRESS	ПОДАВИТЬ
+Arm higher	Руку выше
+Arm out straight	Руку вытянуть
+Flat hand	Ладонь прямая
+Hand higher	Ладонь выше
+Palm ahead	Ладонью вперёд
+Start higher	Начать выше
+All the way down	До самого низа
+Down again	Ещё раз вниз
+Tap twice	Коснуться дважды
+Not seen, once more	Не видно, ещё раз
+Mark a place first	Сначала отметьте место
+Mark a target first	Сначала отметьте цель
+BUSY	ЗАНЯТЫ
+Too far, mark nearer	Далеко, отметьте ближе
+Too close, mark farther	Близко, отметьте дальше
+Something is in the way	Мешает препятствие
+Mark the waypoint	Отметьте точку маршрута
+Not here	Не здесь
+Not that way	Не туда
+Nothing is marked	Отметок нет
+Not now	Не сейчас
+Magazine is full	Магазин полон
+No magazines left	Магазинов больше нет
+LEFT HAND TO THE BELT	ЛЕВУЮ РУКУ К ПОЯСУ
+RIGHT HAND TO THE BELT	ПРАВУЮ РУКУ К ПОЯСУ
+GRIP AT THE BELT	ВЗЯТЬ НА ПОЯСЕ
+MARKED	ОТМЕЧЕНО
+TARGET MARKED	ЦЕЛЬ ОТМЕЧЕНА
+MARK REMOVED	ОТМЕТКА УБРАНА
+REMOVE	УБРАТЬ
+TARGET	ЦЕЛЬ
+PINCH: MARK	СЖАТЬ: ОТМЕТИТЬ
+PINCH: FIRE	СЖАТЬ: ОГОНЬ
+FACING	НАПРАВЛЕНИЕ
+BOUND	ПЕРЕБЕЖКАМИ
+SUPPORT CALLED	ПОДДЕРЖКА ВЫЗВАНА
+CASUALTY	РАНЕНЫЙ
+MOVING	ВЫДВИГАЮТСЯ
+SMOKE OUT	ДЫМ
+FRAG OUT	ГРАНАТА
+SUPPRESSING	ПОДАВЛЯЮТ
+FIRING	СТРЕЛЯЮТ
+RELOAD	ПЕРЕЗАРЯДИТЬ
+Quick orders	Быстрые приказы
+Rifle at the left	Винтовка слева
+Pinch to mark	Сжать пальцы: отметить
+Tap your helmet twice	Дважды коснуться каски
+Hold the center key	Держать среднюю клавишу
+Arm up, swing it forward	Руку вверх и вперёд
+Raise your open hand	Поднять открытую ладонь
+Arm high aside, swing it down	Руку вверх в сторону и вниз
+Point at them, then pinch	Указать на врага, сжать пальцы
+Binoculars to your eyes	Бинокль к глазам
+Poke ONE	Нажать ONE
+Look round	Осмотреться
+Look north, arm out that way	Смотреть на север, руку туда
+Look south, arm out that way	Смотреть на юг, руку туда
+Look east, arm out that way	Смотреть на восток, руку туда
+Look west, arm out that way	Смотреть на запад, руку туда
+Point there, then pinch	Указать туда, сжать пальцы
+Arm out that way, hand flat	Руку туда, ладонь прямая
+Arm level, sweep it	Руку ровно, водить в стороны
+Arm back, then throw	Руку назад и бросок
+Go on sweeping your arm	Водить рукой дальше
+Hand before your face, up and down	Ладонь перед лицом вверх и вниз
+Cross your wrists	Скрестить запястья
+Poke PAGE	Нажать PAGE
+Poke EXIT	Нажать EXIT
+Poke HELP	Нажать HELP
+Poke RECON	Нажать RECON
+Hold it at your shoulder	Держать у плеча
+Both hands ahead, as on a rifle	Руки вперёд, как на винтовке
+Left hand to the belt and back	Левую руку к поясу и обратно
+Grab at the chest	Взять на груди
+Ground, door, man down	Земля, дверь, раненый
+Stays until the order	Остаётся до приказа
+An enemy you see	Видимый враг
+A marked place	Отмеченное место
+The team goes there	Группа идёт туда
+Grenade or smoke	Граната или дым
+It lands at the mark	Падает на отметку
+Marked, or looked at	По метке или взгляду
+The team opens fire	Группа открывает огонь
+While they fire	Пока они стреляют
+Stop firing	Прекратить огонь
+The mark is gone	Отметка исчезает
+The camera follows	Камера следует
+Both hands ahead	Обе руки вперёд
+# (end of the VR pages)
+How often the display shows a new picture.	Как часто экран показывает новый кадр.
+Default leaves that to the headset.	Стандарт: решает сам шлем.
+Seated: your eyes are as high as your	Сидя: ваши глаза на высоте глаз солдата,
+soldier's, your equipment hangs higher.	снаряжение висит выше.
+What the right stick does. Snap: 30 degrees	Правый стик: рывками по 30 градусов или
+at a time. Smooth: as long as you hold it.	плавно, пока вы его держите.
+Warns you while your head is above the cover.	Предупреждает, если голова выше укрытия.
+Strong darkens the view even if you stand.	Сильный затемняет обзор, даже если вы стоите.
+Hands out of view	Руки вне обзора
+Keeps your hands when the cameras can't see	Сохраняет руки, когда камеры их не видят.
+them. Uses body tracking, stores nothing.	Отслеживает тело, ничего не записывает.
+The headset did not allow body tracking.	Шлем не разрешил отслеживание тела.
+Its settings for this app can change that.	Это меняется в его настройках приложения.
+Not allowed	Не разрешено
+# the held GPS while it starts up (game/vr_gpsboot.cpp)
+Self test	Самопроверка
+Searching for satellites	Поиск спутников
+Position found	Позиция найдена

@@ -7,8 +7,10 @@
 
 #include "embedded_gamecontrollerdb.h"
 #include "platform/log.h"
+#include "platform/press_queue.h"
 #include "platform/steam_gamepad.h"
 #include "platform/touch_input.h"
+#include "platform/typing.h"
 
 namespace fsw::pad {
 // the touch screen was the last device used (touch_input.h; Android, or FSW_DEV_TOUCH on the desktop); a phone starts
@@ -20,15 +22,23 @@ struct Controller {
     SDL_GameController* handle;
     std::array<int, SDL_CONTROLLER_AXIS_MAX> directions{};
     std::optional<input::ControllerFamily> steamFamily;
+    input::PressQueue presses;
 };
 std::vector<Controller> sControllers;
 SDL_JoystickID sActive = -1;
 bool sLastWasPad = true;
+bool sPointer = touch::enabled();  // a finger or the mouse was used last, no key and no controller
 input::KbmState sKbm;
+input::Typing sTyping;
+bool sStartedText = false;  // setTyping turned SDL's text events on
+uint32_t sField = 0, sAsked = 0;
+input::KbmState sFresh, sLate;  // keys no poll() has seen yet, and those of them that were let go already
+int sPolled[2]{};  // sKbm's mouse position the last poll() gave out
 bool sBackSeen = false, sBackRelease = false;  // Android's back button (handleEvent)
 bool sCaptured = false;
 input::ButtonMap sButtonMap[input::kPorts];
 uint16_t sPhysical[input::kPorts] = {};
+bool sKeepPresses = false;
 bool sInited = false;
 struct Motors {
     SDL_GameController* handle = nullptr;
@@ -87,7 +97,7 @@ void addController(int index) {
     const SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(index);
     if (id < 0 || findController(id) != sControllers.end()) return;
     if (SDL_GameController* c = SDL_GameControllerOpen(index)) {
-        sControllers.push_back({id, c, {}, steamFamily(c)});
+        sControllers.push_back({id, c, {}, steamFamily(c), {}});
         assignAvailable();
         if (sActive < 0) sActive = id;
         log::print("pad: connected %s (instance %d)", SDL_GameControllerName(c), id);
@@ -100,7 +110,7 @@ void noteController(Controller& controller) {
     if (sActive != controller.id || !sLastWasPad) controller.steamFamily = steamFamily(controller.handle);
     if (sActive != controller.id) log::print("pad: active instance %d", controller.id);
     sActive = controller.id;
-    lastTouch = false;
+    lastTouch = sPointer = false;
     sLastWasPad = true;
 }
 
@@ -115,9 +125,66 @@ int axisDirection(Uint8 axis, Sint16 value, int previous) {
 
 uint8_t stick(Sint16 v) { return uint8_t(std::clamp((int(v) + 32768) >> 8, 0, 255)); }
 uint8_t trigger(Sint16 v) { return uint8_t(std::clamp(int(v) >> 7, 0, 255)); }
+// One controller's state; `physical`: its buttons before the map
+input::PadState readPad(SDL_GameController* c, const input::ButtonMap& map, uint16_t& physical) {
+    using namespace input;
+    PadState p;
+    p.connected = true;
+    const auto known = std::find_if(sControllers.begin(), sControllers.end(), [c](const Controller& x) { return x.handle == c; });
+    auto b = [&](SDL_GameControllerButton x) {
+        const bool down = SDL_GameControllerGetButton(c, x) != 0;
+        return known == sControllers.end() ? down : known->presses.down(int(x), down);
+    };
+    if (b(SDL_CONTROLLER_BUTTON_BACK)) p.buttons |= kSelect;
+    if (b(SDL_CONTROLLER_BUTTON_LEFTSTICK)) p.buttons |= kL3;
+    if (b(SDL_CONTROLLER_BUTTON_RIGHTSTICK)) p.buttons |= kR3;
+    if (b(SDL_CONTROLLER_BUTTON_START)) p.buttons |= kStart;
+    if (b(SDL_CONTROLLER_BUTTON_DPAD_UP)) p.buttons |= kUp;
+    if (b(SDL_CONTROLLER_BUTTON_DPAD_RIGHT)) p.buttons |= kRight;
+    if (b(SDL_CONTROLLER_BUTTON_DPAD_DOWN)) p.buttons |= kDown;
+    if (b(SDL_CONTROLLER_BUTTON_DPAD_LEFT)) p.buttons |= kLeft;
+    if (b(SDL_CONTROLLER_BUTTON_LEFTSHOULDER)) p.buttons |= kL1;
+    if (b(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)) p.buttons |= kR1;
+    if (b(SDL_CONTROLLER_BUTTON_Y)) p.buttons |= kTriangle;
+    if (b(SDL_CONTROLLER_BUTTON_B)) p.buttons |= kCircle;
+    if (b(SDL_CONTROLLER_BUTTON_A)) p.buttons |= kCross;
+    if (b(SDL_CONTROLLER_BUTTON_X)) p.buttons |= kSquare;
+    const uint8_t lt = trigger(SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_TRIGGERLEFT));
+    const uint8_t rt = trigger(SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_TRIGGERRIGHT));
+    // (a trigger counts as pressed past about an eighth of its travel)
+    if (lt > 0x20) p.buttons |= kL2;
+    if (rt > 0x20) p.buttons |= kR2;
+    physical = p.buttons;
+    p.buttons = map.apply(p.buttons);
+    // the trigger travel follows the trigger to the button it is mapped to (another button mapped to L2 / R2
+    // presses it fully: SetPressuresFromButtons)
+    auto travel = [&](uint16_t source) -> uint8_t { return source == kL2 ? lt : source == kR2 ? rt : 0; };
+    p.pressure[kPL2] = travel(map.source[6]);
+    p.pressure[kPR2] = travel(map.source[7]);
+    p.lx = stick(SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTX));
+    p.ly = stick(SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTY));
+    p.rx = stick(SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_RIGHTX));
+    p.ry = stick(SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_RIGHTY));
+    SetPressuresFromButtons(p);
+    return p;
+}
+// Ctrl+V (Cmd+V on a Mac) by the letter on the key, or by its place on layouts without Latin letters; Shift+Insert.
+bool pasteKey(const SDL_Keysym& key) {
+    if (key.mod & KMOD_ALT) return false;
+    if (key.scancode == SDL_SCANCODE_INSERT) return key.mod & KMOD_SHIFT;
+#ifdef __APPLE__
+    const int modifier = KMOD_GUI;
+#else
+    const int modifier = KMOD_CTRL;
+#endif
+    return (key.mod & modifier) && (key.sym == SDLK_v || (key.sym > 0x7f && key.scancode == SDL_SCANCODE_V));
+}
 }  // namespace
 
 bool init() {
+#ifdef __ANDROID__
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI, "0");  // Android has the controllers; SDL's own driver would ask for each by a dialog
+#endif
     if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) != 0) {
         log::print("pad: SDL game controllers unavailable (%s): keyboard only", SDL_GetError());
         return false;
@@ -187,7 +254,10 @@ void handleEvent(const SDL_Event& e) {
         }
         break;
     case SDL_CONTROLLERBUTTONDOWN:
-        if (const auto c = findController(e.cbutton.which); c != sControllers.end()) noteController(*c);
+        if (const auto c = findController(e.cbutton.which); c != sControllers.end()) {
+            noteController(*c);
+            if (sKeepPresses) c->presses.add(e.cbutton.button, e.cbutton.timestamp);
+        }
         break;
     case SDL_CONTROLLERAXISMOTION:
         if (const auto c = findController(e.caxis.which); c != sControllers.end() && e.caxis.axis < c->directions.size()) {
@@ -208,12 +278,37 @@ void handleEvent(const SDL_Event& e) {
             else sBackRelease = true;
             break;
         }
-        if (e.type == SDL_KEYDOWN && !e.key.repeat) sLastWasPad = false, lastTouch = false;
+        // (the screen keyboard's keys: the player is still on the touch screen)
+        if (e.type == SDL_KEYDOWN && !e.key.repeat && !keyboard::shown()) sLastWasPad = lastTouch = sPointer = false;
+        // Its Done key comes with its release at once: a field's Return, Tab... are down until a VBlank saw them.
+        if (const int code = e.key.keysym.scancode; sTyping.active() && !input::PrintingKey(code)) {
+            if (e.type == SDL_KEYDOWN) sFresh.setKey(code, true), sLate.setKey(code, false);
+            else if (sFresh.key(code)) {
+                sLate.setKey(code, true);
+                sTyping.up(code);
+                break;
+            }
+        }
         sKbm.setKey(e.key.keysym.scancode, e.type == SDL_KEYDOWN);
+        if (e.type == SDL_KEYUP) sTyping.up(e.key.keysym.scancode);
+        else sTyping.down(e.key.keysym.scancode, e.key.repeat != 0);
+        if (e.type == SDL_KEYDOWN && sTyping.active() && pasteKey(e.key.keysym)) {
+            if (char* text = SDL_GetClipboardText()) {
+                sTyping.paste(text);
+                SDL_free(text);
+            }
+        }
+        break;
+    case SDL_TEXTINPUT:
+#ifndef __APPLE__
+        // (Alt with a letter is no text; AltGr is the right Alt, on Windows with Ctrl)
+        if ((SDL_GetModState() & KMOD_LALT) && !(SDL_GetModState() & (KMOD_CTRL | KMOD_RALT | KMOD_MODE))) break;
+#endif
+        sTyping.text(e.text.text);
         break;
     case SDL_MOUSEMOTION:
         if (e.motion.which == SDL_TOUCH_MOUSEID) break;  // (touch_input.h has the fingers)
-        if (std::abs(e.motion.xrel) > 2 || std::abs(e.motion.yrel) > 2) sLastWasPad = false, lastTouch = false;
+        if (std::abs(e.motion.xrel) > 2 || std::abs(e.motion.yrel) > 2) sLastWasPad = false, lastTouch = false, sPointer = true;
         if (sCaptured) {
             sKbm.mouseX += e.motion.xrel;
             sKbm.mouseY += e.motion.yrel;
@@ -226,7 +321,7 @@ void handleEvent(const SDL_Event& e) {
     case SDL_MOUSEBUTTONDOWN:
     case SDL_MOUSEBUTTONUP:
         if (e.button.which == SDL_TOUCH_MOUSEID) break;
-        if (e.type == SDL_MOUSEBUTTONDOWN) sLastWasPad = false, lastTouch = false;
+        if (e.type == SDL_MOUSEBUTTONDOWN) sLastWasPad = false, lastTouch = false, sPointer = true;
         if (!sCaptured) {
             sKbm.mouseX = e.button.x;
             sKbm.mouseY = e.button.y;
@@ -246,6 +341,8 @@ void handleEvent(const SDL_Event& e) {
         if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
             std::fill(std::begin(sKbm.keys), std::end(sKbm.keys), uint8_t{});
             sKbm.mouseButtons = 0;
+            sFresh = sLate = {};
+            sTyping.focusLost();
         }
         break;
     default:
@@ -264,52 +361,20 @@ input::InputFrame poll(bool keyboardFocus) {
     using namespace input;
     InputFrame f;
     std::fill(std::begin(sPhysical), std::end(sPhysical), uint16_t{});
-    for (int port = 0; port < kPorts; ++port) {
-        SDL_GameController* c = controllerAt(port);
-        if (!c) continue;
-        PadState& p = f.pad[port];
-        p.connected = true;
-        auto b = [c](SDL_GameControllerButton x) { return SDL_GameControllerGetButton(c, x) != 0; };
-        if (b(SDL_CONTROLLER_BUTTON_BACK)) p.buttons |= kSelect;
-        if (b(SDL_CONTROLLER_BUTTON_LEFTSTICK)) p.buttons |= kL3;
-        if (b(SDL_CONTROLLER_BUTTON_RIGHTSTICK)) p.buttons |= kR3;
-        if (b(SDL_CONTROLLER_BUTTON_START)) p.buttons |= kStart;
-        if (b(SDL_CONTROLLER_BUTTON_DPAD_UP)) p.buttons |= kUp;
-        if (b(SDL_CONTROLLER_BUTTON_DPAD_RIGHT)) p.buttons |= kRight;
-        if (b(SDL_CONTROLLER_BUTTON_DPAD_DOWN)) p.buttons |= kDown;
-        if (b(SDL_CONTROLLER_BUTTON_DPAD_LEFT)) p.buttons |= kLeft;
-        if (b(SDL_CONTROLLER_BUTTON_LEFTSHOULDER)) p.buttons |= kL1;
-        if (b(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)) p.buttons |= kR1;
-        if (b(SDL_CONTROLLER_BUTTON_Y)) p.buttons |= kTriangle;
-        if (b(SDL_CONTROLLER_BUTTON_B)) p.buttons |= kCircle;
-        if (b(SDL_CONTROLLER_BUTTON_A)) p.buttons |= kCross;
-        if (b(SDL_CONTROLLER_BUTTON_X)) p.buttons |= kSquare;
-        const uint8_t lt = trigger(SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_TRIGGERLEFT));
-        const uint8_t rt = trigger(SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_TRIGGERRIGHT));
-        // (a trigger counts as pressed past about an eighth of its travel)
-        if (lt > 0x20) p.buttons |= kL2;
-        if (rt > 0x20) p.buttons |= kR2;
-        sPhysical[port] = p.buttons;
-        const input::ButtonMap& map = sButtonMap[port];
-        p.buttons = map.apply(p.buttons);
-        // the trigger travel follows the trigger to the button it is mapped to (another button mapped to L2 / R2
-        // presses it fully: SetPressuresFromButtons)
-        auto travel = [&](uint16_t source) -> uint8_t { return source == kL2 ? lt : source == kR2 ? rt : 0; };
-        p.pressure[kPL2] = travel(map.source[6]);
-        p.pressure[kPR2] = travel(map.source[7]);
-        p.lx = stick(SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTX));
-        p.ly = stick(SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTY));
-        p.rx = stick(SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_RIGHTX));
-        p.ry = stick(SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_RIGHTY));
-        SetPressuresFromButtons(p);
-    }
+    for (int port = 0; port < kPorts; ++port)
+        if (SDL_GameController* c = controllerAt(port)) f.pad[port] = readPad(c, sButtonMap[port], sPhysical[port]);
     f.kbm = sKbm;
+    sTyping.hide(f.kbm);
+    sPolled[0] = sKbm.mouseX, sPolled[1] = sKbm.mouseY;
+    for (int code = 0; code < 512; ++code)
+        if (sLate.key(code)) sKbm.setKey(code, false);
+    sFresh = sLate = {};
     sBackSeen = true;
     if (sBackRelease) sKbm.setKey(SDL_SCANCODE_ESCAPE, false), sBackRelease = false;
     if (keyboardFocus) {
         PadState& p = f.pad[0];
         p.connected = true;
-        auto k = [](SDL_Scancode s) { return sKbm.key(s); };
+        auto k = [&](SDL_Scancode s) { return f.kbm.key(s); };
         struct Map { SDL_Scancode key; uint16_t bit; };
         static const Map kMap[] = {
             {SDL_SCANCODE_UP, kUp}, {SDL_SCANCODE_DOWN, kDown}, {SDL_SCANCODE_LEFT, kLeft}, {SDL_SCANCODE_RIGHT, kRight},
@@ -319,7 +384,8 @@ input::InputFrame poll(bool keyboardFocus) {
             {SDL_SCANCODE_H, kR3},
         };
         for (const Map& m : kMap)
-            if (k(m.key)) p.buttons |= m.bit;
+            // (in a text field Return and Tab are the field's own, ui/ui_kbm.cpp)
+            if (k(m.key) && !(sTyping.active() && (m.bit == kStart || m.bit == kSelect))) p.buttons |= m.bit;
         auto axis = [&](SDL_Scancode neg, SDL_Scancode pos, uint8_t& v) {
             if (k(neg) != k(pos)) v = k(neg) ? 0x00 : 0xff;
         };
@@ -332,12 +398,39 @@ input::InputFrame poll(bool keyboardFocus) {
     return f;
 }
 
-void noteKeyboardMouse() { sLastWasPad = false, lastTouch = false; }
-void noteTouch() { lastTouch = sLastWasPad = true; }
+void setTyping(uint32_t field, const keyboard::Field* screen) {
+    const bool opened = field && field != sField;
+    sField = field;
+    sTyping.field(field, sKbm);
+    const bool asked = screen && screen->asked != sAsked;
+    if (screen) sAsked = screen->asked;
+    if (!field) {
+        if (sStartedText) keyboard::hide();
+        sStartedText = false;
+    } else if (screen && (asked || (opened && sPointer)) && keyboard::supported()) {
+        keyboard::show(*screen);
+        sStartedText = true;
+    } else if ((opened && keyboard::shown()) || !SDL_IsTextInputActive()) {
+        // (also after the player put the screen keyboard away: a real one still types)
+        keyboard::textOnly();
+        sStartedText = true;
+    }
+}
+
+bool typing() { return sTyping.active(); }
+std::u32string typed() { return sTyping.take(); }
+
+void noteTouch() { lastTouch = sLastWasPad = sPointer = true; }
 bool touchActive() { return lastTouch; }
 
 void setButtonMap(const input::ButtonMap& map, int port) {
     if (port >= 0 && port < input::kPorts) sButtonMap[port] = map;
+}
+
+void nextPresses() {
+    sKeepPresses = true;
+    for (Controller& c : sControllers)
+        c.presses.next(SDL_GetTicks(), [&](int b) { return SDL_GameControllerGetButton(c.handle, SDL_GameControllerButton(b)) != 0; });
 }
 
 uint16_t physicalButtons(int port) { return port >= 0 && port < input::kPorts ? sPhysical[port] : 0; }
@@ -355,15 +448,11 @@ bool activeDualSense() {
     return active != sControllers.end() && SDL_GameControllerGetType(active->handle) == SDL_CONTROLLER_TYPE_PS5;
 }
 
-input::ControllerFamily lastInputFamily() {
+static input::ControllerFamily familyOf(const Controller& controller) {
     using Family = input::ControllerFamily;
-    if (!sLastWasPad) return Family::Keyboard;
-    if (lastTouch) return Family::PlayStation;  // (the lesson text keeps the pad's wording on touch for now)
-    const auto active = findController(sActive);
-    if (active == sControllers.end()) return Family::Keyboard;
-    SDL_GameController* c = active->handle;
+    SDL_GameController* c = controller.handle;
     const uint16_t vendor = SDL_GameControllerGetVendor(c), product = SDL_GameControllerGetProduct(c);
-    if (input::isSteamVirtual(vendor, product) && active->steamFamily) return *active->steamFamily;
+    if (input::isSteamVirtual(vendor, product) && controller.steamFamily) return *controller.steamFamily;
     const char* name = SDL_GameControllerName(c);
     Family fallback = Family::Xbox;
     switch (SDL_GameControllerGetType(c)) {
@@ -381,10 +470,53 @@ input::ControllerFamily lastInputFamily() {
     return input::controllerFamily(vendor, product, name ? name : "", steamDeck && std::string_view(steamDeck) == "1", fallback);
 }
 
+input::ControllerFamily lastInputFamily() {
+    using Family = input::ControllerFamily;
+    if (!sLastWasPad) return Family::Keyboard;
+    if (lastTouch) return Family::PlayStation;  // (the lesson text keeps the pad's wording on touch for now)
+    const auto active = findController(sActive);
+    return active == sControllers.end() ? Family::Keyboard : familyOf(*active);
+}
+
+std::vector<SDL_JoystickID> controllers() {
+    std::vector<SDL_JoystickID> ids;
+    for (const auto& c : sControllers) ids.push_back(c.id);
+    return ids;
+}
+
+SDL_JoystickID controllerOf(int port) {
+    SDL_GameController* c = controllerAt(port);
+    return c ? SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(c)) : -1;
+}
+
+input::PadState readController(SDL_JoystickID id, const input::ButtonMap& map) {
+    const auto c = findController(id);
+    uint16_t physical;
+    return c == sControllers.end() ? input::PadState{} : readPad(c->handle, map, physical);
+}
+
+input::ControllerFamily controllerFamily(SDL_JoystickID id) {
+    const auto c = findController(id);
+    return c == sControllers.end() ? input::ControllerFamily::Keyboard : familyOf(*c);
+}
+
+void rumbleController(SDL_JoystickID id, uint16_t low, uint16_t high) {
+    if (const auto c = findController(id); c != sControllers.end())
+        SDL_GameControllerRumble(c->handle, low, high, low || high ? 0xffff : 0);
+}
+
 const char* controllerName(int port) {
     SDL_GameController* c = controllerAt(port);
     const char* name = c ? SDL_GameControllerName(c) : nullptr;
     return name ? name : "";
+}
+std::array<int, 2> freshMotion() {
+    if (!sCaptured) return {};
+    SDL_PumpEvents();
+    SDL_Event e[64];
+    for (int n; (n = SDL_PeepEvents(e, 64, SDL_GETEVENT, SDL_MOUSEMOTION, SDL_MOUSEMOTION)) > 0;)
+        for (int i = 0; i < n; ++i) handleEvent(e[i]);
+    return {sKbm.mouseX - sPolled[0], sKbm.mouseY - sPolled[1]};
 }
 void setCapturedMouse(SDL_Window* window, bool captured, int x, int y) {
     if (captured == sCaptured) return;
@@ -395,6 +527,7 @@ void setCapturedMouse(SDL_Window* window, bool captured, int x, int y) {
         sKbm.mouseX = x;
         sKbm.mouseY = y;
     }
+    sPolled[0] = sKbm.mouseX, sPolled[1] = sKbm.mouseY;
 }
 
 }  // namespace fsw::pad

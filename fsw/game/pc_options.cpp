@@ -154,6 +154,7 @@ PcOptions ReadOptions(const ini::Document& doc) {
     pick("texture_detail", o.textureDetail, TextureDetailName, 3);
     flag("stressed_voices", o.stressedVoices, "extras");
     flag("lasting_bullet_holes", o.lastingBulletHoles, "extras");
+    flag("touch_hints", o.touchHints, "extras");
     flag("visible_flies", o.visibleFlies, "extras");
     if (const std::string* v = doc.find("extras", "pc_art")) {
         const std::string l = ini::lower(*v);
@@ -161,6 +162,7 @@ PcOptions ReadOptions(const ini::Document& doc) {
         else if (l == "off" || l == "0") o.pcArt = PcArt::Off;
         else if (l == "auto") o.pcArt = PcArt::Auto;
     }
+    if (const std::string* v = doc.find("extras", "start_film")) o.startFilm = StartFilmFrom(ini::lower(*v));
     flag("burning_buildings", o.burningBuildings, "extras");
     flag("faster_ai_awareness", o.fasterAiAwareness, "extras");
     flag("body_limit", o.bodyLimit, "extras");
@@ -189,7 +191,9 @@ void WriteOptions(const PcOptions& o, ini::Document& doc) {
     doc.set("extras", "lasting_bullet_holes", o.lastingBulletHoles ? "1" : "0");
     doc.set("graphics", "field_of_view", std::to_string(o.fieldOfView));
     doc.set("extras", "visible_flies", o.visibleFlies ? "1" : "0");
+    doc.set("extras", "touch_hints", o.touchHints ? "1" : "0");
     doc.set("extras", "pc_art", PcArtName(o.pcArt));
+    doc.set("extras", "start_film", StartFilmName(o.startFilm));
     doc.set("extras", "burning_buildings", o.burningBuildings ? "1" : "0");
     doc.set("extras", "faster_ai_awareness", o.fasterAiAwareness ? "1" : "0");
     doc.set("extras", "body_limit", o.bodyLimit ? "1" : "0");

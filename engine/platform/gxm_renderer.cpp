@@ -1,6 +1,8 @@
 #include <psp2/kernel/processmgr.h>
 #include "platform/gxm_renderer.h"
+#include "platform/gxm_pool.h"
 #include "platform/gxm_alpha.h"
+#include "platform/gxm_slim.h"
 #include "platform/gxm_view.h"
 #include "platform/gxm_dual.h"
 #include "platform/vita_video.h"
@@ -27,33 +29,6 @@
 namespace fsw::gxm {
 namespace {
 using namespace render;
-struct Memory {
-    SceUID id = -1;
-    void* ptr = nullptr;
-    enum Kind { Data, VertexCode, FragmentCode } kind = Data;
-    bool init(unsigned bytes, Kind k = Data, unsigned* offset = nullptr) {
-        kind = k;
-        bytes = (bytes + 4095) & ~4095u;
-        id = sceKernelAllocMemBlock("FSW draw", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, bytes, nullptr);
-        void* base = nullptr;
-        if (id < 0 || sceKernelGetMemBlockBase(id, &base) < 0) return false;
-        int rc = k == VertexCode ? sceGxmMapVertexUsseMemory(base, bytes, offset) :
-                 k == FragmentCode ? sceGxmMapFragmentUsseMemory(base, bytes, offset) :
-                 sceGxmMapMemory(base, bytes, SCE_GXM_MEMORY_ATTRIB_RW);
-        if (rc < 0) return false;
-        ptr = base;
-        return true;
-    }
-    ~Memory() {
-        if (ptr) {
-            if (kind == VertexCode) sceGxmUnmapVertexUsseMemory(ptr);
-            else if (kind == FragmentCode) sceGxmUnmapFragmentUsseMemory(ptr);
-            else sceGxmUnmapMemory(ptr);
-        }
-        if (id >= 0) sceKernelFreeMemBlock(id);
-    }
-};
-
 struct Stage {
     std::vector<uint32_t> data;
     SceGxmShaderPatcherId id{};
@@ -214,7 +189,10 @@ struct MeshProgramSet {
     }
 };
 
-SceGxmBlendInfo blendInfo(const BlendDesc& b, unsigned mask) {
+// `keepAlpha`: the frame's alpha times 1 - source alpha, so that a pixel with
+// source alpha 0 keeps it (SlimAlpha::Zero) and any other loses the 255 that
+// marks it for the bloom mask. Otherwise the source alpha is written.
+SceGxmBlendInfo blendInfo(const BlendDesc& b, unsigned mask, bool keepAlpha = false) {
     constexpr uint8_t factors[] = {0, 1, SCE_GXM_BLEND_FACTOR_SRC_ALPHA, SCE_GXM_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
         SCE_GXM_BLEND_FACTOR_DST_ALPHA, SCE_GXM_BLEND_FACTOR_ONE_MINUS_DST_ALPHA,
         SCE_GXM_BLEND_FACTOR_SRC_ALPHA, SCE_GXM_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA};
@@ -225,7 +203,8 @@ SceGxmBlendInfo blendInfo(const BlendDesc& b, unsigned mask) {
         info.colorSrc = factors[int(b.src)];
         info.colorDst = factors[int(b.dst)];
         info.alphaFunc = SCE_GXM_BLEND_FUNC_ADD;
-        info.alphaSrc = SCE_GXM_BLEND_FACTOR_ONE;
+        info.alphaSrc = keepAlpha ? SCE_GXM_BLEND_FACTOR_ZERO : SCE_GXM_BLEND_FACTOR_ONE;
+        if (keepAlpha) info.alphaDst = SCE_GXM_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
     }
     return info;
 }
@@ -233,12 +212,24 @@ SceGxmBlendInfo blendInfo(const BlendDesc& b, unsigned mask) {
 // One fragment program with its patched blend / mask combinations.
 struct Fragment {
     Stage fs;
+    std::string name;
     const SceGxmProgramParameter* params = nullptr;
     std::map<uint32_t, SceGxmFragmentProgram*> programs;
     uint32_t lastKey = 0;
     SceGxmFragmentProgram* last = nullptr;
-    SceGxmFragmentProgram* get(SceGxmShaderPatcher* p, const SceGxmProgram* vertex, const BlendDesc& b, unsigned mask) {
-        const auto info = blendInfo(b, mask);
+    bool load(SceGxmShaderPatcher* patcher, const std::string& name, const char* parameter = nullptr) {
+        const auto file = "app0:shaders/" + name + ".fp.gxp";
+        this->name = name;
+        if (fs.load(patcher, file.c_str())) {
+            if (parameter) params = fs.param(parameter);
+            if (!parameter || params) return true;
+        }
+        std::fprintf(stderr, "GXM renderer step failed: %s\n", file.c_str());
+        return false;
+    }
+    SceGxmFragmentProgram* get(SceGxmShaderPatcher* p, const SceGxmProgram* vertex, const BlendDesc& b, unsigned mask,
+                               bool keepAlpha = false) {
+        const auto info = blendInfo(b, mask, keepAlpha);
         uint32_t key;
         std::memcpy(&key, &info, sizeof key);
         if (last && key == lastKey) return last;
@@ -352,6 +343,9 @@ struct Renderer::State {
     Memory buffer, vp, fp, fixed;
     SceGxmShaderPatcher* patcher = nullptr;
     MeshProgramSet meshPrograms, mergedPrograms;
+    Stage volumeStage;
+    SceGxmVertexProgram* volumeProgram = nullptr;
+    const SceGxmProgramParameter* volumeMapping = nullptr;
     // The merged lightmap draws (render/lightmap_merge.h): lm_<F><S><L>.fp.
     std::array<Fragment, 32> mergedFragments;
     Fragment pcMap;
@@ -376,9 +370,16 @@ struct Renderer::State {
         }
     } blur, blur5;
     Fragment gammaProgram;
+    Fragment bloomMask, bloomBlur, copyProgram, toneProgram;  // SlimPost
     Fragment constProgram;  // self-test: const.fp
     std::array<Fragment, variant::count> variants, halfVariants;
     std::array<Fragment, fastvariant::count> fastVariants;
+    // The slim programs (gxm_slim.h): sl_<FOG><KIND>.fp; layer.vp with
+    // layer.fp, layertest.fp and layerflat.fp for display lists.
+    std::array<std::array<Fragment, 4>, 2> slimMesh;
+    Program layerProgram;
+    Fragment layerTest, layerFlat, slimLight, slimClouds, noPixel;
+    const SceGxmProgramParameter *layerMapping = nullptr, *layerParams = nullptr;
     // [display] fast_programs (on) / the self-test row: the short programs.
     bool fast = true, normalFast = true;
     // [display] half_programs / the self-test row.
@@ -426,6 +427,7 @@ struct Renderer::State {
     unsigned scissorOnly = 0, alphaOnly = 0, both = 0, fogPasses = 0;
     std::map<std::tuple<int, int, int, int, int, int, int, int, int>, unsigned> alphaTests;
     std::map<unsigned, unsigned> programUse;
+    std::map<std::string, unsigned> slimUse;
     struct MeshStats : ClassStats {
         unsigned vertices = 0, wideDraws = 0, twoSidedTriangles = 0;
     };
@@ -453,6 +455,8 @@ struct Renderer::State {
     ~State() {
         sceGxmFinish(ctx);
         if (patcher) {
+            if (volumeProgram) sceGxmShaderPatcherReleaseVertexProgram(patcher, volumeProgram);
+            if (volumeStage.id) sceGxmShaderPatcherUnregisterProgram(patcher, volumeStage.id);
             meshPrograms.release(patcher);
             mergedPrograms.release(patcher);
             for (auto& v : mergedFragments) v.release(patcher);
@@ -461,8 +465,12 @@ struct Renderer::State {
             for (auto& v : variants) v.release(patcher);
             for (auto& v : halfVariants) v.release(patcher);
             for (auto& v : fastVariants) v.release(patcher);
+            for (auto& row : slimMesh)
+                for (auto& v : row) v.release(patcher);
+            layerProgram.release(patcher);
+            for (auto* v : {&layerTest, &layerFlat, &slimLight, &slimClouds, &noPixel}) v->release(patcher);
             constProgram.release(patcher);
-            gammaProgram.release(patcher);
+            for (auto* v : {&gammaProgram, &bloomMask, &bloomBlur, &copyProgram, &toneProgram}) v->release(patcher);
             remap.release(patcher);
             effect.release(patcher);
             strip.release(patcher);
@@ -538,6 +546,18 @@ struct Renderer::State {
             fastVariants[i].params = fastVariants[i].fs.param("f");
             if (!step(fastVariants[i].params != nullptr, "short program parameters")) return false;
         }
+        for (unsigned fog = 0; fog < 2; ++fog)
+            for (unsigned kind = 0; kind < 4; ++kind)
+                if (!slimMesh[fog][kind].load(patcher, "sl_" + std::to_string(fog) + std::to_string(kind), "f")) return false;
+        if (!step(layerProgram.init(patcher, "app0:shaders/layer.vp.gxp", "app0:shaders/layer.fp.gxp", false), "layer programs") ||
+            !layerTest.load(patcher, "layertest", "f") || !layerFlat.load(patcher, "layerflat") ||
+            !noPixel.load(patcher, "layerflat") ||
+            !slimLight.load(patcher, "slimlight", "f") || !slimClouds.load(patcher, "slimclouds", "f")) return false;
+        layerProgram.main.name = "layer";
+        noPixel.name = "none";
+        layerMapping = layerProgram.vs.param("mapping");
+        layerParams = layerProgram.vs.param("f");
+        if (!step(layerMapping && layerParams, "layer parameters")) return false;
         for (unsigned i = 0; i < mergedFragments.size(); ++i) {
             char file[48];
             std::snprintf(file, sizeof file, "app0:shaders/lm_%u%u%u.fp.gxp", i / 16, i / 4 % 4, i % 4);
@@ -550,6 +570,8 @@ struct Renderer::State {
         if (!step(pcMap.params != nullptr, "PC lightmap parameters")) return false;
         if (!step(constProgram.fs.load(patcher, "app0:shaders/const.fp.gxp"), "const.fp")) return false;
         if (!step(gammaProgram.fs.load(patcher, "app0:shaders/gamma.fp.gxp"), "gamma.fp")) return false;
+        if (!bloomMask.load(patcher, "bloommask") || !bloomBlur.load(patcher, "bloomblur", "weights") ||
+            !copyProgram.load(patcher, "copy") || !toneProgram.load(patcher, "tone", "k")) return false;
         constProgram.params = constProgram.fs.param("f");
         stripDepth = strip.vs.param("depth");
         stripSettings = strip.fs.param("settings");
@@ -565,7 +587,7 @@ struct Renderer::State {
         struct Binding {
             TextureId id = 0;
             SamplerDesc sampler;
-            bool valid = false;
+            bool valid = false, top = false;
         } unit[2];
         SceGxmVertexProgram* vertex = nullptr;
         SceGxmFragmentProgram* fragment = nullptr;
@@ -604,19 +626,28 @@ struct Renderer::State {
         }
     }
 
-    bool setMapping(const SceGxmProgramParameter* param) {
+    bool setMapping(const SceGxmProgramParameter* param, const float* layer = nullptr) {
         static constexpr float zero[4]{};
         const auto* values = collapse() ? zero : bound.drawView.mapping.data();
         void* buf;
         return sceGxmReserveVertexDefaultUniformBuffer(ctx, &buf) >= 0 &&
-               sceGxmSetUniformDataF(buf, param, 0, 4, values) >= 0;
+               sceGxmSetUniformDataF(buf, param, 0, 4, values) >= 0 &&
+               (!layer || sceGxmSetUniformDataF(buf, layerParams, 0, 12, layer) >= 0);
     }
 
     // A shadow volume's two stencil passes (Increment on the faces its
     // first pass keeps, Decrement on the others) as one two-sided draw:
     // the count is the same modulo 32 in any order (wrapping operations).
     bool volumePair = false, contextTwoSided = false;
+    // A draw that writes no colour and drops no pixel: no pixel program runs.
+    bool stencilOnly = false, contextStencilOnly = false;
     void state(const DrawState& s, bool writeZ, bool equal = false) {
+        if (stencilOnly != contextStencilOnly) {
+            const auto mode = stencilOnly ? SCE_GXM_FRAGMENT_PROGRAM_DISABLED : SCE_GXM_FRAGMENT_PROGRAM_ENABLED;
+            sceGxmSetFrontFragmentProgramEnable(ctx, mode);
+            sceGxmSetBackFragmentProgramEnable(ctx, mode);
+            contextStencilOnly = stencilOnly;
+        }
         const auto testDepth = equal ? CompareOp::Equal : s.depthTest;
         if (bound.rasterValid && bound.depth == testDepth && bound.write == writeZ &&
             bound.cull == s.cull && bound.stencil == s.stencil && bound.twoSided == volumePair) return;
@@ -661,16 +692,19 @@ struct Renderer::State {
     const Texture* textureFor(TextureId id) const {
         return id == kSceneColour ? &sceneColour : resources.texture(id);
     }
-    void bind(unsigned unit, TextureId id, const SamplerDesc& sampler) {
+    // `top`: every pixel reads the first level magnified (TopLevelOnly).
+    void bind(unsigned unit, TextureId id, const SamplerDesc& sampler, bool top = false) {
         auto& last = bound.unit[unit];
-        if (last.valid && last.id == id && (!id || last.sampler == sampler)) return;
-        last = {id, sampler, true};
+        if (last.valid && last.id == id && (!id || (last.sampler == sampler && last.top == top))) return;
+        last = {id, sampler, true, top};
         auto* t = force == ForceWhite ? nullptr : textureFor(id);
         SceGxmTexture texture = t ? t->handle : white;
         auto wrap = [](Wrap w) { return w == Wrap::Repeat ? SCE_GXM_TEXTURE_ADDR_REPEAT : SCE_GXM_TEXTURE_ADDR_CLAMP; };
         sceGxmTextureSetUAddrMode(&texture, wrap(sampler.wrapU));
         sceGxmTextureSetVAddrMode(&texture, wrap(sampler.wrapV));
-        sceGxmTextureSetMinFilter(&texture, sampler.min == Filter::Linear ? SCE_GXM_TEXTURE_FILTER_LINEAR : SCE_GXM_TEXTURE_FILTER_POINT);
+        if (top && sceGxmTextureGetMipmapCount(&texture) > 1) sceGxmTextureSetMipmapCount(&texture, 1);
+        const auto minimum = top ? sampler.mag : sampler.min;
+        sceGxmTextureSetMinFilter(&texture, minimum == Filter::Linear ? SCE_GXM_TEXTURE_FILTER_LINEAR : SCE_GXM_TEXTURE_FILTER_POINT);
         sceGxmTextureSetMagFilter(&texture, sampler.mag == Filter::Linear ? SCE_GXM_TEXTURE_FILTER_LINEAR : SCE_GXM_TEXTURE_FILTER_POINT);
         sceGxmTextureSetMipFilter(&texture, sampler.mipLinear ? SCE_GXM_TEXTURE_MIP_FILTER_ENABLED : SCE_GXM_TEXTURE_MIP_FILTER_DISABLED);
         sceGxmSetFragmentTexture(ctx, unit, &texture);
@@ -698,7 +732,10 @@ struct Renderer::State {
     struct MeshKey {
         int program;
         const void* colours;
-        MeshKey(int index = 0, const void* stream = nullptr) : program(index), colours(stream) {}
+        // Colours whose alpha stays at or below 128 leave the program so.
+        bool dim;
+        MeshKey(int index = 0, const void* stream = nullptr, bool dim = false)
+            : program(index), colours(stream), dim(dim) {}
     };
     MeshKey meshKey(const MeshDrawRef& ref, const Mesh& mesh, const DrawState& state) const {
         if (generalMesh || !hostUniforms || ref.uniform + uint64_t(ref.objects) > hostUniformCount) return 0;
@@ -706,9 +743,10 @@ struct Renderer::State {
         bool simple = !fullDual, depth = clipFogDepth;
         const bool single = mesh.stride == PaletteStream::stride;
         bool covered = !single && state.fog && state.combine == TextureCombine::Standard && mesh.stride != sizeof(MeshVertex);
-        bool skin = false, fog = false, points = false, lit = false;
+        bool skin = false, fog = false, points = false, lit = false, dim = true;
         for (uint32_t j = 0; j < std::max(1u, ref.objects); ++j) {
             const auto& u = hostUniforms[ref.uniform + j];
+            dim = dim && DimMaterial(u.source->material[3]);
             if (kind < 0) kind = u.mode[0];
             else if (kind != u.mode[0]) return 0;
             simple = simple && SimpleDual(u, single);
@@ -720,17 +758,29 @@ struct Renderer::State {
             lit |= (u.mode[2] & kMeshUnlit) == 0;
         }
         if (simple) {
-            if (single) return meshvariant::single;
-            if (covered) return meshvariant::fogDual;
+            if (single) return {meshvariant::single, nullptr, dim};
+            if (covered) return {meshvariant::fogDual, nullptr, dim};
             if (mesh.hasLighting) {
                 if (auto* stream = resources.lighting(ref, hostUniforms + ref.uniform))
-                    return {depth ? meshvariant::prelitW : meshvariant::prelit, stream};
+                    return {depth ? meshvariant::prelitW : meshvariant::prelit, stream, dim};
             }
-            return meshvariant::dual;
+            return {meshvariant::dual, nullptr, dim};
         }
         const int light = points ? 2 : lit || kind == kMeshLightmap ? 1 : 0;
         if (kind == kMeshShadow) return skin || fog || points ? 0 : meshvariant::index(3, 0, 1, 0);
-        return meshvariant::valid(kind, skin, light, fog) ? meshvariant::index(kind, skin, light, fog) : 0;
+        return {meshvariant::valid(kind, skin, light, fog) ? meshvariant::index(kind, skin, light, fog) : 0, nullptr, dim};
+    }
+    // No vertex colour of a mesh draw leaves the program above 128.
+    bool dimColours(const MeshDrawRef& ref, const Mesh& colours) const {
+        if (colours.maxColour > 128) return false;
+        for (uint32_t j = 0; j < ref.objects; ++j) {
+            const auto& u = hostUniforms[ref.uniform + j];
+            // additive counts in the lit programs only
+            if ((u.mode[2] & kMeshLightOnly) || (u.mode[2] & (kMeshUnlit | kMeshAdditive)) == kMeshAdditive) return false;
+            for (int i = 0; i < 3; ++i)
+                if (!DimMaterial(u.source->material[i])) return false;
+        }
+        return true;
     }
     std::vector<MeshKey> meshKeys;
     std::vector<MeshDrawRef> lightingMisses;
@@ -879,7 +929,7 @@ struct Renderer::State {
     // level whose filters agree: no LOD to pick), 3 hardware LOD by a
     // dependent read, 1 / 2 the original's LOD (blended / nearest level).
     unsigned shortSampling(const DrawState& s, const Texture* t) const {
-        const bool single = t && sceGxmTextureGetMipmapCount(&t->handle) == 1 && s.sampler.min == s.sampler.mag;
+        const bool single = t && sceGxmTextureGetMipmapCount(&t->handle) <= 1 && s.sampler.min == s.sampler.mag;
         if (single) return dependentReads ? 3 : 0;
         if (s.lod.gradients) return 3;
         return s.lod.nearestLevel ? 2 : 1;
@@ -935,10 +985,16 @@ struct Renderer::State {
             sceGxmSetVertexUniformBuffer(ctx, 1, bones) < 0 ||
             sceGxmSetVertexStream(ctx, 0, mesh->vertices) < 0 ||
             sceGxmSetVertexStream(ctx, 1, colours->vertices) < 0) return false;
-        bind(0, s0.texture, s0.sampler);
-        bind(1, s1.texture, s1.sampler);
+        // The slim program reads both textures directly. The last pass's
+        // alpha is the frame's, and it has no material.
+        const bool top0 = TopLevelOnly(s0), top1 = TopLevelOnly(s1);
+        const bool slim = (slimPrograms & SlimLightmaps) && force == ForceNone && !rgb && !dependentReads &&
+            s1.texAlpha && s2.texAlpha && (top0 || !shortSampling(s0, tex)) && (top1 || !shortSampling(s1, lm)) &&
+            colours->maxAlpha * tex->maxAlpha < 254 * 128;
+        bind(0, s0.texture, s0.sampler, slim && top0);
+        bind(1, s1.texture, s1.sampler, slim && top1);
         const unsigned index = (s2.fog ? 16 : 0) + shortSampling(s0, tex) * 4 + shortSampling(s1, lm);
-        auto& fragment = force == ForceConst ? constProgram : rgb ? pcMap : mergedFragments[index];
+        auto& fragment = slim ? slimLight : force == ForceConst ? constProgram : rgb ? pcMap : mergedFragments[index];
         auto* frag = fragment.get(patcher, programs.programs[program].vs.program(), BlendDesc{}, 15);
         if (!frag) return false;
         if (bound.fragment != frag) {
@@ -946,6 +1002,12 @@ struct Renderer::State {
             bound.fragment = frag;
         }
         state(s0, s0.depthWrite);
+        if (slim) {
+            const auto f = SlimLightParams(s2, slimScale(tex), slimScale(lm), LightmapAddScale(s2.blend));
+            if (census) ++slimUse[fragment.name];
+            if (sceGxmReserveFragmentDefaultUniformBuffer(ctx, &buf) < 0 ||
+                sceGxmSetUniformDataF(buf, fragment.params, 0, f.size(), f.data()) < 0) return false;
+        }
         auto scales = [](const Texture* t, float& rgb, float& alpha) {
             rgb = t->bits == 16 ? 248.f : 255.f;
             alpha = t->bits == 16 || t->fullAlpha ? 128.f : 255.f;
@@ -970,8 +1032,8 @@ struct Renderer::State {
             f[4] = rgb1 / 255.f;
             f[5] = float(s2.fog);
         }
-        if (sceGxmReserveFragmentDefaultUniformBuffer(ctx, &buf) < 0 ||
-            sceGxmSetUniformDataF(buf, fragment.params, 0, force == ForceConst ? 24 : rgb ? 20 : 28, f) < 0) return false;
+        if (!slim && (sceGxmReserveFragmentDefaultUniformBuffer(ctx, &buf) < 0 ||
+                      sceGxmSetUniformDataF(buf, fragment.params, 0, force == ForceConst ? 24 : rgb ? 20 : 28, f) < 0)) return false;
         for (unsigned start = 0; start < ref.indexCount; start += 63996) {
             const void* elements = static_cast<const uint8_t*>(mesh->indices) + (ref.firstIndex + start) * (wide ? 4 : 2);
             const unsigned n = std::min(63996u, ref.indexCount - start);
@@ -985,11 +1047,61 @@ struct Renderer::State {
         ++mergedDraws;
         return true;
     }
+    // One draw with a slim program (gxm_slim.h). `pixel` null: it keeps the
+    // earlier programs.
+    struct SlimDraw {
+        Fragment* pixel = nullptr;
+        bool layer = false;  // layer.vp instead of draw.vp
+        bool discard = false, keepAlpha = false;
+        BlendDesc blend;
+        std::array<float, 20> f{};
+        unsigned floats = 0;  // of f
+        std::array<float, 12> vertex{};
+    };
+    static SlimScale slimScale(const Texture* t) {
+        const bool packed = t->bits == 16;
+        return {packed ? 248.f : 255.f, packed || t->fullAlpha ? 128.f : 255.f};
+    }
+    // `list`: the vertices of a display-list draw, null for a mesh.
+    // `alpha`: the highest vertex alpha, `canFail`: of the alpha test.
+    SlimDraw slimDraw(const DrawState& s, const BlendDesc& b, const AlphaTestPlan& plan, const Texture* tex,
+                      bool canFail, unsigned alpha, const ListRange* list) {
+        SlimDraw d;
+        const float highest = tex ? alpha * tex->maxAlpha / 128.f : alpha;
+        const auto kind = SlimKind(s, plan, canFail, highest);
+        if (kind == SlimAlpha::Not) return d;
+        // A constant source factor over a full-strength frame is part of the colour.
+        const bool constant = b.enable && (b.src >= BlendFactor::Constant || b.dst >= BlendFactor::Constant);
+        if (constant && (!list || b.src != BlendFactor::Constant || b.dst != BlendFactor::One)) return d;
+        const float factor = constant ? b.constant : 1.f;
+        d.blend = b;
+        if (constant) d.blend.src = BlendFactor::One;
+        d.discard = kind == SlimAlpha::Discard;
+        d.keepAlpha = kind == SlimAlpha::Zero;
+        const SlimScale scale = tex ? slimScale(tex) : SlimScale(128, 128);
+        const bool even = highest <= 128 || (!tex && list && list->low == list->high);
+        if (list && !d.discard && (tex ? kind == SlimAlpha::Zero || even : even && !canFail) &&
+            !(tex && s.fog && list->bright)) {
+            const auto fold = LayerParams(s, tex != nullptr, kind, scale, factor);
+            d.layer = true;
+            d.vertex = fold.vertex;
+            d.pixel = !tex ? &layerFlat : kind == SlimAlpha::Zero ? &layerTest : &layerProgram.main;
+            if (kind == SlimAlpha::Zero) {
+                std::copy(fold.test.begin(), fold.test.end(), d.f.begin());
+                d.floats = 4;
+            }
+        } else if (tex && !constant) {
+            d.pixel = &slimMesh[s.fog][int(kind)];
+            d.f = SlimParams(s, kind, scale);
+            d.floats = 20;
+        }
+        return d;
+    }
     // `elements` / `elementCount`: an indexed display-list draw (16-bit
     // indices into the `count` vertices at `data`).
     bool submit(const DrawState& s, const Vertex* data, unsigned count, bool lines,
                 Viewport view, float aspect, const MeshDrawRef* ref = nullptr, const Vertex* host = nullptr,
-                const uint16_t* elements = nullptr, unsigned elementCount = 0) {
+                const uint16_t* elements = nullptr, unsigned elementCount = 0, const Draw* volume = nullptr) {
         auto& v = bound.drawView;
         v.update(view, s, aspect);
         const int left = v.left, top = v.top, right = v.right, bottom = v.bottom;
@@ -1002,30 +1114,32 @@ struct Renderer::State {
         if (ref && (!mesh || !colours || !mesh->indices)) return false;
         const bool wide = mesh && mesh->format == SCE_GXM_INDEX_FORMAT_U32;
         int meshProgram = 0;
+        bool dim = false;
         const void* litStream = nullptr;
-        SceGxmVertexProgram* vertex = draw.vertex;
+        auto bindVertex = [&](SceGxmVertexProgram* vertex, const SceGxmProgramParameter* mapping, const float* constants = nullptr) {
+            if (bound.vertex != vertex) {
+                sceGxmSetVertexProgram(ctx, vertex);
+                bound.vertex = vertex;
+            }
+            return setMapping(mapping, constants);
+        };
+        void* buf;
         if (mesh) {
             const unsigned skin = mesh->stride == sizeof(MeshVertex) || mesh->stride == PaletteStream::stride;
             const auto key = positionOnly(skin) ? MeshKey(meshvariant::position) :
                 currentDraw >= firstKey ? meshKeys[currentDraw] : meshKey(*ref, *mesh, s);
             meshProgram = key.program;
             litStream = key.colours;
+            dim = key.dim && colours->maxAlpha <= 128;
             if (meshProgram == meshvariant::dual && mesh->hasLighting && ref->objects > 1 && !ref->layer &&
                 !hostUniforms[ref->uniform].mode[1] && !hostUniforms[ref->uniform].lights[2])
                 lightingMisses.push_back(*ref);
-            vertex = meshPrograms.get(patcher, meshProgram, mesh->stride, wide);
+            auto* vertex = meshPrograms.get(patcher, meshProgram, mesh->stride, wide);
             if (!vertex) {
                 meshProgram = 0;
                 vertex = meshPrograms.get(patcher, 0, mesh->stride, wide);
             }
-        }
-        if (bound.vertex != vertex) {
-            sceGxmSetVertexProgram(ctx, vertex);
-            bound.vertex = vertex;
-        }
-        if (!setMapping(mesh ? meshPrograms.programs[meshProgram].mapping : drawMapping)) return false;
-        void* buf;
-        if (mesh) {
+            if (!bindVertex(vertex, meshPrograms.programs[meshProgram].mapping)) return false;
             // Read the fields from the cached host copy: the ring is uncached.
             if (ref->uniform + uint64_t(ref->objects) > hostUniformCount) return false;
             const auto& host = hostUniforms[ref->uniform];
@@ -1047,8 +1161,6 @@ struct Renderer::State {
                 sceGxmSetVertexStream(ctx, 0, mesh->vertices) < 0 ||
                 sceGxmSetVertexStream(ctx, 1, rgba) < 0) return false;
         }
-        bind(0, s.texture, s.sampler);
-        bind(1, s.secondTexture, s.sampler);
         const auto* tex = textureFor(s.texture);
         const auto* layer = resources.texture(s.secondTexture);
         // GXM normalizes 1555 to [0,1]. Restore CompactTexture's original
@@ -1064,8 +1176,9 @@ struct Renderer::State {
                 else if (*factor == BlendFactor::OneMinusConstant) *factor = BlendFactor::Zero;
             }
         }
-        bool constant = b.enable && (b.src >= BlendFactor::Constant || b.dst >= BlendFactor::Constant);
-        auto plan = PlanAlphaTest(s.alphaTest, s.alphaFail, s.depthWrite, s.colourMask & 8);
+        if ((slimPrograms & SlimOpaque) && Replaces(b)) b = {};
+        const bool constant = b.enable && (b.src >= BlendFactor::Constant || b.dst >= BlendFactor::Constant);
+        const auto plan = PlanAlphaTest(s.alphaTest, s.alphaFail, s.depthWrite, s.colourMask & 8);
         // GXM clips regions by whole tiles, so a draw that can reach
         // outside its scissor drops those pixels in the program. 2D
         // draws are clipped to the 4:3 frame but rarely leave it: test
@@ -1073,11 +1186,8 @@ struct Renderer::State {
         // hidden-surface removal) for every draw that cannot lose a pixel.
         // The short programs read the texture at stq.xy: a display list
         // qualifies when Q is 1 at every vertex (the clipped copy keeps it).
-        bool unitQ = false;
-        if (!mesh && host && count <= 4096) {
-            unitQ = true;
-            for (unsigned i = 0; i < count && unitQ; ++i) unitQ = host[i].q == 1.f;
-        }
+        const auto range = !mesh && host && count <= 4096 ? ListRange({host, count}) : ListRange();
+        const bool unitQ = range.unitQ;
         bool whole = (!left && !top && right == view.width && bottom == view.height) ||
                      (!mesh && inside(host, count, lines, view, l, ax, left, top, right, bottom));
         if (!whole && !mesh && !lines && !elements &&
@@ -1107,20 +1217,14 @@ struct Renderer::State {
         // for a single level whose two filters agree (the LOD then only
         // picks between equal filters).
         const bool hardware = s.lod.gradients ||
-            (tex && sceGxmTextureGetMipmapCount(&tex->handle) == 1 && s.sampler.min == s.sampler.mag);
+            (tex && sceGxmTextureGetMipmapCount(&tex->handle) <= 1 && s.sampler.min == s.sampler.mag);
         const unsigned sample = region ? 2 : hardware ? 0 : 1;
         // The lowest alpha a pixel of this draw can have (0..255), for
         // tests like "alpha >= 0" or "alpha > 0" on opaque texels.
         unsigned lowAlpha = 0;
-        if (plan.pass[0].test && (s.alphaTest == CompareOp::GreaterOrEqual || s.alphaTest == CompareOp::Greater)) {
-            unsigned colour = 0;
-            if (!mesh && host && count <= 4096) {
-                colour = 255;
-                for (unsigned i = 0; i < count && colour; ++i) colour = std::min<unsigned>(colour, host[i].a);
-            }
+        if (plan.pass[0].test && (s.alphaTest == CompareOp::GreaterOrEqual || s.alphaTest == CompareOp::Greater))
             lowAlpha = LowestPixelAlpha(tex != nullptr, s.combine != TextureCombine::Standard, s.texFunc, s.texAlpha,
-                                        colour, tex ? tex->minAlpha : 0);
-        }
+                                        range.low, tex ? tex->minAlpha : 0);
         // Both layered sky meshes provide (u, v, 1) and hardware gradients.
         // Keep the general program for other combines, region wraps and scissors.
         const bool sky = function == variant::Combine && mesh && shortPcSky && directPcUv && !dependentReads &&
@@ -1142,6 +1246,94 @@ struct Renderer::State {
         }
         if (useFast && !(fastMask & (!mesh ? 4u : fastSample == 1 || fastSample == 2 ? 2u : 1u))) useFast = false;
         if (currentDraw < fastFirst || currentDraw >= fastLast) useFast = false;
+        // The slim programs, and none at all where only the stencil counts.
+        SlimDraw slim;
+        bool noPixels = false, firstLevel = false;
+        if (fast && force == ForceNone && fastMask == 7 && whole && plan.passes == 1 && !plan.pass[0].invert &&
+            !generalMesh && currentDraw >= fastFirst && currentDraw < fastLast) {
+            bool canFail = plan.pass[0].test && AlphaTestCanFail(s.alphaTest, s.alphaRef, lowAlpha);
+            if (!s.colourMask) {
+                noPixels = (slimPrograms & SlimStencil) && !canFail;
+            } else if (sky) {
+                if ((slimPrograms & SlimSky) && s.combine == TextureCombine::Clouds && gsClouds && dim &&
+                    tex->maxAlpha <= 128 && layer->maxAlpha <= 128 && dimColours(*ref, *colours)) {
+                    slim.pixel = &slimClouds;
+                    slim.blend = b;
+                    slim.blend.src = BlendFactor::One;  // the colour leaves premultiplied
+                    const auto f = SlimCloudParams(slimScale(tex), slimScale(layer));
+                    std::copy(f.begin(), f.end(), slim.f.begin());
+                    slim.floats = f.size();
+                }
+            } else if (!volume && (slimPrograms & (mesh ? SlimMeshes : SlimLists))) {
+                firstLevel = tex && TopLevelOnly(s);
+                const bool read = function == variant::Modulate && s.texAlpha && !region && !dependentReads &&
+                    (firstLevel || (s.lod.gradients ? !mesh || directPcUv : !shortSampling(s, tex)));
+                if (mesh ? read : range.known && (!tex || (read && unitQ))) {
+                    if (mesh && canFail && tex->minAlpha && colours->minAlpha)
+                        canFail = AlphaTestCanFail(s.alphaTest, s.alphaRef,
+                                                   MinModulatedAlpha(colours->minAlpha, tex->minAlpha,
+                                                                     {hostUniforms + ref->uniform, ref->objects}));
+                    slim = slimDraw(s, b, plan, tex, canFail, !mesh ? range.high : dim ? 128 : 255, mesh ? nullptr : &range);
+                }
+            }
+        }
+        if (!mesh) {
+            if (!bindVertex(volume ? volumeProgram : slim.layer ? layerProgram.vertex : draw.vertex,
+                            volume ? volumeMapping : slim.layer ? layerMapping : drawMapping,
+                            slim.layer ? slim.vertex.data() : nullptr)) return false;
+            if (volume && sceGxmSetVertexUniformBuffer(ctx, 0, volumeRows + volume->firstRow) < 0) return false;
+        }
+        auto emit = [&](bool discard) {
+            if (elements) {
+                if (census) classes[drawClass(false, s, discard, b.enable)].add(elementCount);
+                const void* stream = volume ? static_cast<const void*>(volumeCorners + volume->first) : data;
+                return sceGxmSetVertexStream(ctx, 0, stream) >= 0 &&
+                       sceGxmDraw(ctx, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, elements,
+                                  replayCount(elementCount)) >= 0;
+            }
+            for (unsigned start = 0; start < count; start += 63996) {
+                const void* elements = indices;
+                if (mesh) elements = static_cast<const uint8_t*>(mesh->indices) +
+                    (ref->firstIndex + start) * (wide ? 4 : 2);
+                else sceGxmSetVertexStream(ctx, 0, data + start);
+                const unsigned n = std::min(63996u, count - start);
+                if (census) {
+                    const int category = drawClass(mesh != nullptr, s, discard, b.enable);
+                    classes[category].add(lines ? 0 : n);
+                    if (category == 3 && hostUniforms[ref->uniform].mode[0] == kMeshDual &&
+                        (ref->layer ? ref->layer : hostUniforms[ref->uniform].mode[1]) == 1)
+                        blendedDualSecond.add(n);
+                    if (mesh) countMesh(meshProgram, elements, n, wide, s.cull);
+                }
+                if (sceGxmDraw(ctx, lines ? SCE_GXM_PRIMITIVE_LINES : SCE_GXM_PRIMITIVE_TRIANGLES,
+                               wide ? SCE_GXM_INDEX_FORMAT_U32 : SCE_GXM_INDEX_FORMAT_U16, elements,
+                               lines ? n : replayCount(n)) < 0) return false;
+            }
+            return true;
+        };
+        if (noPixels || slim.pixel) {
+            if (skipClass(drawClass(mesh != nullptr, s, slim.discard, b.enable))) return true;
+            discardDraws += slim.discard;
+            auto& pixel = noPixels ? noPixel : *slim.pixel;
+            if (census) ++slimUse[pixel.name];
+            const unsigned mask = s.colourMask & ((plan.pass[0].writeRGB ? 7 : 0) | (plan.pass[0].writeA ? 8 : 0));
+            auto* frag = pixel.get(patcher, (slim.layer ? layerProgram.vs : draw.vs).program(), slim.blend, mask, slim.keepAlpha);
+            if (!frag) return false;
+            if (bound.fragment != frag) {
+                sceGxmSetFragmentProgram(ctx, frag);
+                bound.fragment = frag;
+            }
+            if (slim.pixel && slim.pixel != &layerFlat) bind(0, s.texture, s.sampler, firstLevel);
+            if (slim.pixel == &slimClouds) bind(1, s.secondTexture, s.sampler);
+            stencilOnly = noPixels;
+            state(s, plan.pass[0].writeZ);
+            stencilOnly = false;
+            if (slim.floats && (sceGxmReserveFragmentDefaultUniformBuffer(ctx, &buf) < 0 ||
+                                sceGxmSetUniformDataF(buf, pixel.params, 0, slim.floats, slim.f.data()) < 0)) return false;
+            return emit(slim.discard);
+        }
+        bind(0, s.texture, s.sampler);
+        bind(1, s.secondTexture, s.sampler);
         for (int i = 0; i < plan.passes; ++i) {
             const auto& pass = plan.pass[i];
             const float test = pass.test ? float(s.alphaTest) : 1;
@@ -1238,31 +1430,7 @@ struct Renderer::State {
                         packedLayer ? 248.f : 255.f, packedLayer || (layer && layer->fullAlpha) ? 128.f : 255.f};
                     if (sceGxmSetUniformDataF(buf, program.params, 0, 32, params) < 0) return false;
                 }
-                if (elements) {
-                    if (census) classes[drawClass(false, s, discard, b.enable)].add(elementCount);
-                    sceGxmSetVertexStream(ctx, 0, data);
-                    if (sceGxmDraw(ctx, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, elements,
-                                   replayCount(elementCount)) < 0) return false;
-                    continue;
-                }
-                for (unsigned start = 0; start < count; start += 63996) {
-                    const void* elements = indices;
-                    if (mesh) elements = static_cast<const uint8_t*>(mesh->indices) +
-                        (ref->firstIndex + start) * (wide ? 4 : 2);
-                    else sceGxmSetVertexStream(ctx, 0, data + start);
-                    const unsigned n = std::min(63996u, count - start);
-                    if (census) {
-                        const int category = drawClass(mesh != nullptr, s, discard, b.enable);
-                        classes[category].add(lines ? 0 : n);
-                        if (category == 3 && hostUniforms[ref->uniform].mode[0] == kMeshDual &&
-                            (ref->layer ? ref->layer : hostUniforms[ref->uniform].mode[1]) == 1)
-                            blendedDualSecond.add(n);
-                        if (mesh) countMesh(meshProgram, elements, n, wide, s.cull);
-                    }
-                    if (sceGxmDraw(ctx, lines ? SCE_GXM_PRIMITIVE_LINES : SCE_GXM_PRIMITIVE_TRIANGLES,
-                                   wide ? SCE_GXM_INDEX_FORMAT_U32 : SCE_GXM_INDEX_FORMAT_U16, elements,
-                                   lines ? n : replayCount(n)) < 0) return false;
-                }
+                if (!emit(discard)) return false;
             }
         }
         return true;
@@ -1272,6 +1440,9 @@ struct Renderer::State {
     // GPU signalled the frame that last used it.
     std::unique_ptr<Memory> ring[2];
     size_t capacity[2]{}, stripUsed = 0;
+    // Room for a mission's largest pictures from the start: a larger block has to be cleared, mapped and written anew,
+    // 25 to 45 ms in the middle of play and once for each ring.
+    static constexpr size_t ringRoom = 4u << 20;
     std::vector<DisplayList::MeshBinding> bindings;
     std::vector<uint64_t> revisions[2];
     const DisplayList::MeshBinding* hostUniforms = nullptr;
@@ -1289,6 +1460,8 @@ struct Renderer::State {
     StripVertex* strips = nullptr;
     Vertex* vertices = nullptr;
     uint16_t* listIndices = nullptr;
+    VolumeStream::Row* volumeRows = nullptr;
+    VolumeStream::Corner* volumeCorners = nullptr;
 
     // present() waits for the frame that last used this ring. Size from
     // the shown list, including PAL expansion. Never reallocate between
@@ -1309,7 +1482,10 @@ struct Renderer::State {
             if (d.kind == DrawKind::Mesh && d.mesh.layer) extra += d.mesh.objects;
         const size_t rows = meshes ? list.uniformCount() + extra + 2 * meshBatchLimit : 0;
         const size_t floats = meshes ? list.boneMatrices().size() + 256 * 16 : 0;
+        // As for the bone palette, allow a full uniform block at the last binding.
+        const size_t volumeSize = list.shadowRows().empty() ? 0 : list.shadowRows().size() + VolumeStream::capacity;
         const size_t bytes = rows * sizeof(MeshUniforms) + floats * sizeof(float) +
+                             volumeSize * sizeof(VolumeStream::Row) + list.shadowCorners().size() * sizeof(VolumeStream::Corner) +
                              quads * 6 * sizeof(StripVertex) + list.vertices().size() * sizeof(Vertex) +
                              (list.vertices().empty() ? 0 : clipLimit * sizeof(Vertex)) +
                              list.indices().size() * sizeof(uint16_t);
@@ -1320,16 +1496,24 @@ struct Renderer::State {
         hostUniforms = bindings.data();
         if (!bytes) return true;
         if (capacity[slot] < bytes) {
+            size_t rounded = std::max(ringRoom, (bytes + bytes / 2 + 65535) & ~size_t(65535));
             auto block = std::make_unique<Memory>();
-            const size_t rounded = (bytes + 65535) & ~size_t(65535);
-            if (!block->init(rounded)) return false;
+            if (!block->init(rounded)) {
+                rounded = (bytes + 65535) & ~size_t(65535);
+                block = std::make_unique<Memory>();
+                if (!block->init(rounded)) return false;
+            }
+            std::fprintf(stderr, "frame ring %u: %u KiB for a picture of %u KiB\n", slot, unsigned(rounded >> 10),
+                         unsigned(bytes >> 10));
             revisions[slot].clear();
             ring[slot] = std::move(block);
             capacity[slot] = rounded;
         }
         uniforms = static_cast<MeshUniforms*>(ring[slot]->ptr);
         palette = reinterpret_cast<float*>(uniforms + rows);
-        strips = reinterpret_cast<StripVertex*>(palette + floats);
+        volumeRows = reinterpret_cast<VolumeStream::Row*>(palette + floats);
+        volumeCorners = reinterpret_cast<VolumeStream::Corner*>(volumeRows + volumeSize);
+        strips = reinterpret_cast<StripVertex*>(volumeCorners + list.shadowCorners().size());
         vertices = reinterpret_cast<Vertex*>(strips + quads * 6);
         if (!list.vertices().empty()) clipArea = vertices + list.vertices().size();
         listIndices = reinterpret_cast<uint16_t*>(vertices + list.vertices().size() +
@@ -1364,6 +1548,8 @@ struct Renderer::State {
         // DisplayList can reference the same shadow range from both
         // winding passes. Copy each vertex once in its native format.
         std::copy(list.vertices().begin(), list.vertices().end(), vertices);
+        std::copy(list.shadowRows().begin(), list.shadowRows().end(), volumeRows);
+        std::copy(list.shadowCorners().begin(), list.shadowCorners().end(), volumeCorners);
         std::copy(list.indices().begin(), list.indices().end(), listIndices);
         return true;
     }
@@ -1595,6 +1781,9 @@ struct Renderer::State {
             k.small = k.kernel.halfSize();
             k.blurs = blurs;
         }
+        if (bloom && (slimPrograms & SlimPost) && force != ForceLegacy && halfBloom && halfVertical && compactBloom &&
+            k.small.taps == 5 && first.sourceTarget == 0 && display.halfTexture(1))
+            return slimBloom(display, setup, at, k.small);
         const unsigned a = unsigned(first.target), b = 3 - a;
         // Reuse the top-left quarters of the two linear scratch surfaces.
         // Keep offsets in original scene pixels and composite at full size.
@@ -1637,6 +1826,55 @@ struct Renderer::State {
                blurAxis(halfSize ? small[1] : *horizontal, k.kernel, true, last.blend, last.colourMask,
                         bloom ? 10.f : 0.f, k.kernel.gain);
     }
+
+    // The same three half-size scenes and the final one with short programs,
+    // the small ones on a render target of their size.
+    bool slimBloom(fsw::gxm::Display& display, const FxSetup& setup, size_t at, const BlurKernel& k) {
+        auto half = [&](unsigned target) { return display.end() >= 0 && display.beginHalf(target) >= 0; };
+        auto draw = [&](Fragment& program, const Program& vertex, const SceGxmTexture& source, bool linear,
+                        bool halfSize, const BlendDesc& blend, unsigned mask) {
+            auto* frag = program.get(patcher, vertex.vs.program(), blend, mask);
+            if (!frag) return false;
+            texels += (&program == &bloomBlur ? 5 : &program == &bloomMask ? 2 : 1) * fullScreen(source, linear, halfSize);
+            sceGxmSetVertexProgram(ctx, vertex.vertex);
+            sceGxmSetFragmentProgram(ctx, frag);
+            return true;
+        };
+        auto triangle = [&] {
+            return sceGxmDraw(ctx, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, indices, 3) >= 0;
+        };
+        auto offsets = [&](const std::array<float, 5 * 4>& values) {
+            void* buf;
+            return sceGxmReserveVertexDefaultUniformBuffer(ctx, &buf) >= 0 &&
+                   sceGxmSetUniformDataF(buf, blur5.offsets, 0, values.size(), values.data()) >= 0;
+        };
+        auto mask = [&] {
+            const float x = .25f / sceneWidth, y = .25f / sceneHeight;
+            return half(1) && draw(bloomMask, blur5, *display.frameTexture(0), false, true, {}, 15) &&
+                   offsets({0, 0, 0, 0, x, -y, 0, 0, -x, y}) && triangle();
+        };
+        auto axis = [&](unsigned source, bool vertical) {
+            if (!half(3 - source) || !draw(bloomBlur, blur5, *display.halfTexture(source), true, true, {}, 15)) return false;
+            std::array<float, 5 * 4> taps{};
+            float weights[3 * 4];
+            for (unsigned i = 0; i < 5; ++i)
+                taps[4 * i + vertical] = k.offset[i] / (vertical ? sceneHeight : sceneWidth);
+            for (unsigned i = 0; i < 3; ++i) {
+                const float w = k.weight[i ? 2 * i - 1 : 0] * (vertical ? k.gain : 1);
+                for (unsigned c = 0; c < 4; ++c) weights[4 * i + c] = c == 3 && vertical ? 16 * w : w;  // PSH_BloomFinal
+            }
+            void* buf;
+            return offsets(taps) && sceGxmReserveFragmentDefaultUniformBuffer(ctx, &buf) >= 0 &&
+                   sceGxmSetUniformDataF(buf, bloomBlur.params, 0, 12, weights) >= 0 && triangle();
+        };
+        const auto& last = setup.passes.back();
+        if (!mask() || !axis(1, false) || !axis(2, true) ||
+            !beginPass(display, setup, at, setup.passes.size() - 1, 0, true) ||
+            !draw(copyProgram, effect, *display.halfTexture(1), true, false, last.blend, last.colourMask)) return false;
+        if (clippedWorldEnd)
+            sceGxmSetRegionClip(ctx, SCE_GXM_REGION_CLIP_OUTSIDE, 0, 32, sceneWidth - 1, sceneHeight - 33);
+        return triangle();
+    }
     struct CachedKernel {
         BlurKernel kernel, small;
         int blurs = 0;
@@ -1669,8 +1907,8 @@ struct Renderer::State {
     bool replay(fsw::gxm::Display& display, const DisplayList& list, bool onHelper) {
         bound = {};
         planDepth(list);
-        clippedWorldEnd = separable && halfBloom && halfVertical &&
-                         CoveredTiles(list, sceneWidth, sceneHeight, copyAt[0]) ? nextEffect[0] : 0;
+        clippedWorldEnd = ClippedWorldEnd(list, sceneWidth, sceneHeight, copyAt[0], nextEffect[0],
+                                          separable && halfBloom && halfVertical);
         if (display.begin(true, 0, false, depthFrom[nextEffect[0]]) < 0) return false;
         const auto& draws = list.draws();
         size_t first = 0;
@@ -1721,7 +1959,7 @@ struct Renderer::State {
                    m.indexCount == n.indexCount && m.uniform == n.uniform && m.objects == n.objects &&
                    m.layer == n.layer;
         }
-        return a.first == b.first && a.count == b.count && a.firstIndex == b.firstIndex &&
+        return a.firstRow == b.firstRow && a.first == b.first && a.count == b.count && a.firstIndex == b.firstIndex &&
                a.indexCount == b.indexCount;
     }
 
@@ -1732,13 +1970,20 @@ struct Renderer::State {
         while (first < end) {
             const auto& head = draws[first];
             currentDraw = first;
-            if (twoSidedVolumes && VolumePair(list, first)) {
+            const bool paired = twoSidedVolumes && VolumePair(list, first);
+            if (paired || head.kind == DrawKind::Volume) {
                 const bool split = list.split && first < list.overlayStart;
                 auto view = split ? SplitViewport(sceneWidth, sceneHeight, list.splitLayout, first >= list.secondStart)
                                   : Viewport{0, 0, sceneWidth, sceneHeight};
-                volumePair = true;
+                volumePair = paired;
                 bool ok;
-                if (head.kind == DrawKind::Mesh)
+                if (head.kind == DrawKind::Volume)
+                    ok = volumeProgram && size_t(head.firstIndex) + head.indexCount <= list.indices().size() &&
+                         size_t(head.first) + head.count <= list.shadowCorners().size() &&
+                         head.firstRow < list.shadowRows().size() &&
+                         submit(head.state, nullptr, head.count, false, view, list.hudAspect, nullptr, nullptr,
+                                listIndices + head.firstIndex, head.indexCount, &head);
+                else if (head.kind == DrawKind::Mesh)
                     ok = submit(head.state, nullptr, head.mesh.indexCount, false, view, list.hudAspect, &head.mesh);
                 else if (head.indexCount)
                     ok = head.firstIndex + head.indexCount <= list.indices().size() &&
@@ -1749,7 +1994,7 @@ struct Renderer::State {
                                 list.vertices().data() + head.first);
                 volumePair = false;
                 if (!ok) return false;
-                first += 2;
+                first += paired ? 2 : 1;
                 continue;
             }
             if (head.kind == DrawKind::Effect) {
@@ -1864,9 +2109,13 @@ struct Renderer::State {
     // outW x outH: the scanout size (native, or the scene size when the
     // display scales the picture).
     bool resolve(const SceGxmTexture* frame, Output output, unsigned outW = Width, unsigned outH = Height) {
+        std::array<float, 8> curve;
+        const bool slim = (slimPrograms & SlimPost) && force != ForceLegacy && output.tone == 2 && !output.dither &&
+                          ToneParams(output.brightness, curve);
         const bool gammaOnly = output.tone == 2 && output.brightness == 100 && !output.dither &&
                                unsigned(sceneHeight) == outH;
-        auto* frag = gammaOnly ? gammaProgram.get(patcher, remap.vs.program(), {}, 15)
+        auto* frag = slim ? toneProgram.get(patcher, remap.vs.program(), {}, 15)
+                   : gammaOnly ? gammaProgram.get(patcher, remap.vs.program(), {}, 15)
                                : remap.fragment(patcher, {}, 15);
         if (!frag) return false;
         bound.rasterValid = false;
@@ -1881,9 +2130,13 @@ struct Renderer::State {
         sceGxmSetFragmentTexture(ctx, 1, &ramp);
         sceGxmSetVertexStream(ctx, 0, fixed.ptr);
         texels += outW * outH;
+        void* buf;
+        if (slim)
+            return sceGxmReserveFragmentDefaultUniformBuffer(ctx, &buf) >= 0 &&
+                   sceGxmSetUniformDataF(buf, toneProgram.params, 0, 8, curve.data()) >= 0 &&
+                   sceGxmDraw(ctx, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, indices, 3) >= 0;
         if (gammaOnly)
             return sceGxmDraw(ctx, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, indices, 3) >= 0;
-        void* buf;
         auto l = ComputeFrameLayout(Width, Height);
         float rect[] = {std::round(l.rectX), std::round(l.rectY), std::round(l.rectW), std::round(l.rectH)};
         float controls[] = {output.brightness * .01f, float(output.tone), float(output.dither)};
@@ -2362,6 +2615,22 @@ bool Renderer::init() {
     deferBatchUniforms = true;
     return true;
 }
+// Optional for in-place updates that still have an older shader directory.
+// Only enable the new reader path once the program is ready.
+bool Renderer::initVolumeProgram() {
+    if (!state) return false;
+    auto& s = *state;
+    if (!s.volumeStage.load(s.patcher, "app0:shaders/shadow.vp.gxp")) return false;
+    const auto* corner = s.volumeStage.param("corner");
+    s.volumeMapping = s.volumeStage.param("mapping");
+    if (!corner || !s.volumeMapping) return false;
+    SceGxmVertexAttribute attr{0, 0, SCE_GXM_ATTRIBUTE_FORMAT_U16, 4, 0};
+    attr.regIndex = sceGxmProgramParameterGetResourceIndex(corner);
+    SceGxmVertexStream stream{sizeof(VolumeStream::Corner), SCE_GXM_INDEX_SOURCE_INDEX_16BIT};
+    return sceGxmShaderPatcherCreateVertexProgram(s.patcher, s.volumeStage.id, &attr, 1, &stream, 1,
+                                                 &s.volumeProgram) >= 0;
+}
+
 void Renderer::setSeparableEffects(bool on, bool halfBloom, bool halfVertical, bool compactBloom) {
     if (state) state->compactBloom = compactBloom;
     if (state) state->halfBloom = halfBloom;
@@ -2370,6 +2639,12 @@ void Renderer::setSeparableEffects(bool on, bool halfBloom, bool halfVertical, b
 }
 bool Renderer::uploadTexture(render::TextureId id) {
     return state && state->resources.upload(render::Textures(), id);
+}
+
+void Renderer::releaseDestroyed() {
+    if (!state) return;
+    sceGxmFinish(display.context());
+    state->resources.releaseDestroyed(render::Textures(), render::Meshes());
 }
 
 bool Renderer::idle() const {
@@ -2427,7 +2702,8 @@ bool Renderer::record(const render::DisplayList& list, Output output, bool onHel
     s.lightingMisses.clear();
     bool ok = s.replay(display, list, onHelper);
     streamBytes = list.vertices().size() * sizeof(Vertex) + list.indices().size() * sizeof(uint16_t) +
-                  s.stripUsed * sizeof(State::StripVertex);
+                  list.shadowRows().size() * sizeof(VolumeStream::Row) +
+                  list.shadowCorners().size() * sizeof(VolumeStream::Corner) + s.stripUsed * sizeof(State::StripVertex);
     ringBytes = s.capacity[slot];
     const SceGxmNotification done{s.notes + slot, frame};
     discardDraws = s.discardDraws;
@@ -2515,10 +2791,13 @@ void Renderer::measureFrame(const render::DisplayList& list, Output output, cons
         State::Geometry geometry = State::Normal;
         bool fullDual = false;
         bool keepTests = false;
+        bool slim = true;
     };
     const Mode modes[] = {{"exact dv_* programs (no short ones)", ForceNone, output.height, false, false, false, true, 0,
                            7, false},
                           {"current programs", ForceNone, output.height, false, false, false, false, 0, 7, true, true},
+                          {"current, without the slim programs", ForceNone, output.height, false, false, false, false,
+                           0, 7, true, true, false, State::Normal, false, false, false},
                           {"current, keep mesh alpha tests", ForceNone, output.height, false, false, false, false,
                            0, 7, true, false, false, State::Normal, false, true},
                           {"current, full dual vertex math", ForceNone, output.height, false, false, false, false,
@@ -2571,6 +2850,7 @@ void Renderer::measureFrame(const render::DisplayList& list, Output output, cons
                           {"collapsed XY, first triangle", ForceNone, output.height, false, false, false, false, 0,
                            7, true, false, false, State::FirstTriangle}};
     constexpr int frames = 6;
+    const unsigned chosenSlim = slimPrograms;
     // The replayed pictures read back: the exact row's, and each compared
     // row's against it (written as ux0:data/FSW/replay_<tag>_<row>.ppm).
     std::vector<uint32_t> exactPicture, picture;
@@ -2600,6 +2880,7 @@ void Renderer::measureFrame(const render::DisplayList& list, Output output, cons
     s.scissorOnly = s.alphaOnly = s.both = s.fogPasses = 0;
     s.alphaTests.clear();
     s.programUse.clear();
+    s.slimUse.clear();
     s.meshProgramUse.clear();
     s.mergeRefusals.clear();
     s.clippedDraws = 0;
@@ -2627,6 +2908,8 @@ void Renderer::measureFrame(const render::DisplayList& list, Output output, cons
         std::fprintf(stderr, "gpu selftest frame %s program %s: %u draws\n", tag,
                      index == ~0u ? "draw" : index >= fastvariant::censusBase ?
                      fastvariant::name(index - fastvariant::censusBase).c_str() : variant::name(index).c_str(), n);
+    for (const auto& [name, n] : s.slimUse)
+        std::fprintf(stderr, "gpu selftest frame %s program %s: %u draws\n", tag, name.c_str(), n);
     for (const auto& [index, stats] : s.meshProgramUse) {
         const int key = index - meshvariant::count;
         char merged[16];
@@ -2652,6 +2935,7 @@ void Renderer::measureFrame(const render::DisplayList& list, Output output, cons
         s.clipOn = !m.noClip && s.normalClipOn;
         s.half = m.half || s.normalHalf;
         s.fast = !m.exact && s.normalFast;
+        slimPrograms = m.exact || !m.slim ? 0 : chosenSlim;
         s.onlyClass = m.only;
         s.fastMask = m.fastMask;
         s.mergeLightmaps = m.merge;
@@ -2737,6 +3021,7 @@ void Renderer::measureFrame(const render::DisplayList& list, Output output, cons
     s.keepTests = false;
     s.fullDual = false;
     s.geometry = State::Normal;
+    slimPrograms = chosenSlim;
     // Bisection: the draws whose short programs or merge move pixels by
     // more than 8 levels (the exact row's picture as reference).
     if (!exactPicture.empty()) {

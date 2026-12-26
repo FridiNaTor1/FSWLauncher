@@ -34,6 +34,7 @@
 #include "game/camera.h"
 #include "game/dev_orders.h"
 #include "game/mission.h"
+#include "game/draw_poses.h"
 #include "game/objects.h"
 #include "game/physics.h"
 #include "game/weapon.h"
@@ -578,10 +579,13 @@ static void testTrainingFireHit() {
     // The close opponent takes a lethal wound from the captured AI seed.
     random.GetProjectileRand()->SetSeed(0x9ec356ff);
     random.GetAIRand()->SetSeed(0xdd5ec502);
+    for (auto& bone : opponent.collBones) bone.a = opponent.node;
+    const int splashes = effects::BloodSplash::Count();
     CHECK(shooter.FireWorldBurst(opponent.headCache, 1, 0, 10, false, &opponentAI));
     CHECK(weapon.clip == 29 && random.GetProjectileRand()->Seed() == 0xf0a4b2a3);
     CHECK(random.GetAIRand()->Seed() == 0xc01cef84);
     CHECK(opponent.bodyState == 0 && opponent.queue.front().anim.anim == &hit);
+    CHECK(effects::BloodSplash::Count() == splashes);  // (a lesson's weapons draw no blood)
     opponentAI.Idle(0.023f);
     CHECK(opponent.bodyState == 6 && opponent.queue.front().anim.anim == &fall);
     CHECK(opponent.queue.front().idle == IDLE_STD_TAGGED && opponent.queue.front().time == 0.0f);
@@ -621,6 +625,8 @@ static void testTrainingFireHit() {
     weapon.UseCharacterRound({}, opponent.headCache, 0, false, false, false, opponentAI);
     opponentAI.Idle(.023f);
     CHECK(opponent.bodyState == 4 && opponent.IsIdle(IDLE_KNL));
+    CHECK(effects::BloodSplash::Count() == splashes + 1);  // BulletHit 0x1395f8: always for a man who falls
+    effects::EffectsManager::Get()->Reset();
     // Campaign death during a move: KillActions finishes the move just after
     // SetDamageState. StopMoving needs the new idle even on a dead soldier.
     opponent.bodyState = 0;
@@ -739,6 +745,80 @@ static void testVisualMotion() {
     soldier.ApplyPose(world);
     CHECK(Near(world.World(spine).Translation().y, .25f, .001f));
     CHECK(Near(soldier.queue.front().time, .25f));
+}
+
+// The pose for the picture waits until a picture or a fade asks for it. Whoever asks, and when, gets the bones that an
+// evaluation at every update gives, also when another core works them out meanwhile.
+static void testVisualPoseOnDemand() {
+    auto set = SyntheticSet();
+    for (size_t i = 0; i < set.anims.size(); ++i) {
+        auto& clip = set.anims[i];
+        const float k = float(i + 1) * 0.1f;
+        clip.tracks[1] = Track({k, 1, 0}, {0, 1, k});
+        clip.tracks[2] = Track({0, k, 0.3f}, {0.3f, 0, k});
+        auto installed = clip;
+        installed.tracks[1] = Track({0, 1, k}, {k * 2, 1, 0});
+        installed.tracks[2] = Track({k, 0.5f, 0}, {0, k, 0.7f});
+        set.visualClips.emplace(clip.nameCrc, installed);
+    }
+    auto tables = BuildSoldierTables(set, false);
+    tables->lodBones.assign(set.bones.size(), 0);
+    tables->lodBones[2] = 1;  // kept at its base pose while the soldier is far away
+    ZeroCamera camera;
+    SetVideoCamera(&camera);
+    const auto clip = [&](size_t i) { return AnimRef{&set.anims[i], 0}; };
+    int asked = 0, fades = 0;
+    DrawPoses poses;
+    DrawPoses::ahead = true;
+    for (unsigned pattern = 0; pattern < 200; ++pattern) {
+        CSoldier soldiers[3];
+        auto queue = [&](int mode, int idle, float in, float out, size_t anim, AnimRef second = {}, float blend = 0) {
+            for (auto& s : soldiers) {
+                s.QueueAnim(mode, idle, in, out, clip(anim), second, blend, 1, 1);
+                s.idleReq = idle;  // (nothing to turn or change to at the end)
+            }
+        };
+        for (auto& s : soldiers) {
+            s.set = &set;
+            s.CHuman::Init();
+            s.tables = tables.get();
+        }
+        queue(HumanAnim::IDLE, IDLE_STD, 0, 0, 0);
+        uint32_t bits = pattern * 2654435761u + 12345u;
+        auto draw = [&](unsigned range) {
+            bits = bits * 1664525u + 1013904223u;
+            return (bits >> 16) % range;
+        };
+        auto& every = soldiers[0];
+        auto& seldom = soldiers[1];
+        auto& elsewhere = soldiers[2];
+        for (int tick = 0; tick < 150; ++tick) {
+            poses.Finish();
+            if (draw(12) == 0) {
+                fades++;
+                queue(HumanAnim::TRANSITION, IDLE_KNL, float(draw(3)), float(draw(3)), 2 + draw(3), clip(draw(2)),
+                      float(draw(2)) * 0.5f);
+                queue(HumanAnim::IDLE, draw(2) ? IDLE_KNL : IDLE_STD, float(draw(3)), 0, draw(2));
+            }
+            if (draw(10) == 0) camera.local.m[3][0] = draw(2) ? 100.0f : 0.0f;
+            for (auto& s : soldiers) s.Tick(1.0f / 30);
+            elsewhere.inPicture = tick % 3;
+            poses.Start({&elsewhere});
+            every.EvaluateVisualPose();
+            if (draw(1 + pattern % 9)) continue;
+            seldom.EvaluateVisualPose();
+            poses.Finish();
+            elsewhere.EvaluateVisualPose();
+            ++asked;
+            for (auto* s : {&seldom, &elsewhere})
+                CHECK(every.visualPose.size() == 3 && s->visualPose.size() == 3 &&
+                      !std::memcmp(every.visualPose.data(), s->visualPose.data(), 3 * sizeof(scene::BonePose)));
+        }
+        poses.Finish();
+    }
+    DrawPoses::ahead = false;
+    CHECK(asked > 1000 && fades > 1000);
+    SetVideoCamera(nullptr);
 }
 
 static void testIdleMachine() {
@@ -873,6 +953,46 @@ static void testHeadKeys() {
           std::fabs(k.blend - 0.5f) < 1e-6f);
     k = EvalHeadKeys(two, 150);  // past the last key: it holds
     CHECK(k.a == 3 && k.b == -1 && std::fabs(k.ta - 0.8f) < 1e-6f);
+}
+
+// The heads' tables point into their level's animation sets, and the next level's sets can lie at the very same address:
+// the faces of a second mission in one sitting were drawn from freed memory, which crashed now and then.
+static void testHeadOfNextLevel() {
+    std::vector<scene::AnimationSet> sets(1);
+    const auto level = [&](size_t others, float x) {
+        const auto clip = [](const char* name, float at) {
+            scene::Animation a;
+            a.nameCrc = CalcStrCRC(name);
+            a.tracks.assign(2, Track({at, 0, 0}, {at, 0, 0}));
+            return a;
+        };
+        sets[0] = {};
+        sets[0].id = 1;
+        sets[0].bones.resize(2);
+        sets[0].anims.assign(others, clip("another", 3));
+        sets[0].anims.push_back(clip("sld1_head_basepose", x));
+        SetAnimationSets(&sets);
+    };
+    const auto face = [] {
+        ZeroWorld world;
+        CAnimHead head;
+        head.world = &world;
+        head.set = GetAnimationSet(1);
+        head.Update(0, false);
+        head.PrepareDrawing();
+        return head.pose.size() == 2 ? head.pose[1].pos.x : -1;
+    };
+    level(0, 1);
+    CHECK(std::fabs(face() - 1) < 1e-3f);
+    level(4, 2);
+    CHECK(std::fabs(face() - 2) < 1e-3f);
+    {
+        MissionLevel mission;
+        mission.sets = sets;
+        SetAnimationSets(&mission.sets);
+        CHECK(GetAnimationSet(1));
+    }
+    CHECK(!GetAnimationSet(1));  // (a level that goes takes its sets along)
 }
 
 static void testAlphaStep() {
@@ -1895,6 +2015,7 @@ static int headTest(const char* path) {
         h.lipAnim = -1;  // (no lip animation in the samples: lip == -1)
         CHECK(lip == -1);
         h.Update(0.0f, alpha < 1.0f);
+        h.PrepareDrawing();
         ++samples;
         blinking += timer < 0.0f;
         bool ok = true;
@@ -2165,11 +2286,13 @@ int main(int argc, char** argv) {
     testQueue();
     testRootMotion();
     testVisualMotion();
+    testVisualPoseOnDemand();
     testIdleMachine();
     testTweakRate();
     testMovementHelpers();
     testAlphaStep();
     testHeadKeys();
+    testHeadOfNextLevel();
     testBulletDispersion();
     testBulletWorldTrace();
     testWeaponShellEjection();

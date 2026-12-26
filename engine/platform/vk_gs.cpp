@@ -1,22 +1,35 @@
 #include "platform/vk_gs.h"
+#include "render/pose_blend.h"
+#include "render/stereo.h"
 
 #include <algorithm>
 #include <bit>
 #include <cmath>
 #include <chrono>
 #include <cstring>
-#include <fstream>
 #include <map>
+#include <set>
+#include <span>
 #include <tuple>
 #include <deque>
 #include <vector>
 
+#include "platform/dynamic_scale.h"
 #include "platform/fs_util.h"
+#include "platform/headset_costs.h"
 #include "platform/log.h"
+#include "platform/stand_still.h"
 #include "platform/vk_internal.h"
+#include "platform/vk_meshes.h"
+#include "platform/vk_pipeline_list.h"
+#include "platform/vk_pipelines.h"
 #include "render/compact_texture.h"
 #include "render/workers.h"
+#include "render/lightmap_merge.h"
 #include "render/mesh_batch.h"
+#include "render/mesh_cull.h"
+#include "render/behind_walls.h"
+#include "render/quad_cutout.h"
 #include "render/frame_layout.h"
 #include "render/draw_state.h"
 #include "render/fs_effects.h"
@@ -30,13 +43,24 @@ namespace vi = fsw::vk::internal;
 
 VideoOptions video;
 float poseFraction = 1;
-int renderPercent = 100, samples = 0;
-float renderSeconds = 0, maxAnisotropy = 1;
+DynamicScale dynamicScale;
+int& renderPercent = dynamicScale.percent;
+float maxAnisotropy = 1;
 // Tile GPUs: the lossless compact textures (render/compact_texture.h: palette indices, 16-bit colour) go to the
 // device as the RGBA they decode to, sampled by the texture unit (gs.frag's mode 0) instead of gs.frag's per-texel
 // palette lookups and manual filtering. The CPU copies stay compact. FSW_VK_EXPAND=0 / 1 overrides.
 bool expandTextures = false;
+// A headset's tile GPU: the short pixel programs for the world's meshes (shaders/tile.frag), the lightmap shading's three
+// passes in one opaque draw. (Phones could gain too: nobody has measured or looked at it there.) FSW_VK_TILE=0 / 1 overrides.
+bool tilePrograms = false;
+bool quadPrograms = false;  // particles with quad.frag
+bool uniformRows = false;   // tile GPUs: mesh.vert with FSW_ROWS
 int sampleLimit = 1;  // the most MSAA samples the frame's attachments (and FSBLUR's depth sampling) support
+int samplesFor(int asked) {
+    int samples = 1;
+    while (samples * 2 <= std::min(asked, sampleLimit)) samples *= 2;
+    return samples;
+}
 
 struct PushConstants {
     float map[4];
@@ -46,8 +70,27 @@ struct PushConstants {
     float texSize[2];
     int32_t flags, tfx, atst, aref;
     int32_t mesh, sampling;  // mesh draws: index of the draw's MeshUniforms
+    // Both eyes in one pass: gl_Position of the right eye from the left one's (render/eye_step.h, in clip units)
+    float eyeScale[4];  // xy scale, zw times w
+    float eyeShift[4];  // xy shift, zw the same in view space
 };
-static_assert(sizeof(PushConstants) == 96, "push constant layout");
+static_assert(sizeof(PushConstants) == 128, "push constant layout");
+constexpr uint32_t kFlatConstants = offsetof(PushConstants, eyeScale);  // what a single picture's shaders read
+// tile.frag's view of the same block (the vertex program's parts at their places)
+struct TileConstants {
+    float map[4];
+    float fog[4], factor[4], lod[4], light[2], samples, add, test[2];
+    int32_t mesh;
+    float cover;
+    float eyeScale[4], eyeShift[4];
+};
+static_assert(sizeof(TileConstants) == sizeof(PushConstants) && offsetof(TileConstants, mesh) == offsetof(PushConstants, mesh) &&
+              offsetof(TileConstants, eyeScale) == kFlatConstants);
+// compose.frag
+struct ComposeConstants {
+    float glow[2], centre[2];
+    float brightness, vignette;
+};
 struct RemapConstants {
     int32_t rect[4];
     int32_t display[2];
@@ -105,15 +148,7 @@ struct GpuTexture {
     uint64_t version = 0;
     bool ready = false;
     uint8_t minAlpha = 0;  // the lowest alpha of any texel of any level, as gs.frag reads it (0..255)
-};
-
-// a MeshStore buffer on the device: vertices (+ indices)
-struct GpuMesh {
-    bool rigid = false;
-    VkIndexType indexType = VK_INDEX_TYPE_UINT32;
-    VkBuffer vertices = VK_NULL_HANDLE, indices = VK_NULL_HANDLE;
-    VkDeviceMemory vertexMemory = VK_NULL_HANDLE, indexMemory = VK_NULL_HANDLE;
-    bool ready = false;
+    std::shared_ptr<const Cutout> cutout;  // what can be seen of it as a particle (null: all, or not looked at)
 };
 
 // A render target of the full-screen effects (render/fs_effects.h FxTargetDesc) at the output's resolution
@@ -133,6 +168,20 @@ struct Lane {
     bool ok = false;
 };
 
+// The commands of draws with several objects (vkCmdDrawIndexedIndirect). When they run out, single draws take over and
+// the slot's next frame has more.
+struct Commands {
+    using Command = VkDrawIndexedIndirectCommand;
+    Buffer buffer;
+    uint32_t used = 0;
+    // `count` of them at `first`; null: no room
+    Command* take(uint32_t count, uint32_t& first) {
+        first = used;
+        used += count;
+        return VkDeviceSize(used) * sizeof(Command) <= buffer.size ? static_cast<Command*>(buffer.mapped) + first : nullptr;
+    }
+};
+
 // What the CPU writes while recording one frame, once per frame slot (vi::kMaxFramesInFlight): reused only after the
 // fence of the frame that last used the slot, so the frame still on the GPU keeps its own.
 struct Frame {
@@ -141,34 +190,80 @@ struct Frame {
     VkDescriptorPool pool = VK_NULL_HANDLE;
     uint32_t poolSets = 0, allocated = 0;
     uint64_t generation = 0;  // State::generation when `pool` was last reset or made (GpuTexture::generation)
-    VkDescriptorSet palette = VK_NULL_HANDLE, remapSet = VK_NULL_HANDLE, meshSet = VK_NULL_HANDLE;
-    Buffer vertices, listIndices, staging, meshStaging, meshUniforms, bones, fxVertices;
+    VkDescriptorSet palette = VK_NULL_HANDLE, remapSet = VK_NULL_HANDLE, glowSet = VK_NULL_HANDLE, meshSet = VK_NULL_HANDLE;
+    Buffer vertices, listIndices, volumeVertices, volumeIndices, clothVertices, staging, meshUniforms, bones, fxVertices;
+    Commands commands[maxThreads];  // a lane's; the frame's own command buffer, recorded after them, goes on with the first
     VkDescriptorPool fxPool = VK_NULL_HANDLE;
     uint32_t fxPoolSets = 0;
-    // textures and meshes destroyed or replaced while this slot was recorded: the other slot's frame may still draw
-    // with them; freed when this slot comes round again (its fence has passed by then, and the other's before it)
+    // textures destroyed or replaced while this slot was recorded: the other slot's frame may still draw with them; freed
+    // when this slot comes round again (its fence has passed by then, and the other's before it)
     std::vector<GpuTexture> deadTextures;
-    std::vector<GpuMesh> deadMeshes;
+    // Draws of particles whose vertices were cut (uploadCut), by their place in the list
+    struct Cut { uint32_t draw, first, count; };
+    std::vector<Cut> cuts;
 };
 
-struct State {
-    Frame frames[vi::kMaxFramesInFlight];
-    bool registered = false;
-    VkDevice device = VK_NULL_HANDLE;
-    // The frame's render passes: colour (the target or `frame`), the whole alpha (`alpha`), depth. `pass` starts a
-    // frame (depth and alpha cleared), `passLoad` continues it after a full-screen effect, `passFx` runs effect
-    // passes on the frame (depth read-only: tested by the sprites and sampled by FSBLUR). All three are compatible:
-    // the pipelines and framebuffers are shared.
+// The shaders that exist twice: for one picture and for both eyes in one pass (FSW_MULTIVIEW)
+struct Modules {
+    VkShaderModule vert = VK_NULL_HANDLE, frag = VK_NULL_HANDLE, fragMs = VK_NULL_HANDLE,
+                   fxFrag = VK_NULL_HANDLE, fxPcFrag = VK_NULL_HANDLE, fxBlurFrag = VK_NULL_HANDLE,
+                   remapFrag = VK_NULL_HANDLE, quadVert = VK_NULL_HANDLE;
+    // mesh.vert by PipelineKey::tile, and the same with FSW_ROWS
+    VkShaderModule mesh[3]{}, rows[3]{};
+    VkShaderModule propVert = VK_NULL_HANDLE;  // prop.vert
+};
+// How many of the frame's bones a draw with mesh.vert's FSW_ROWS sees beside its row (MeshUniforms). Together less than what an
+// Adreno keeps in registers for a program (7 KB).
+constexpr uint32_t kBoneWindow = 96;
+
+// The render passes, which exist for one picture and for both eyes too
+struct Passes {
+    // The frame's: colour (the target or `frame`), the whole alpha (`alpha`), depth. `pass` starts a frame (depth and
+    // alpha cleared), `passLoad` continues it after a full-screen effect, `passFx` runs effect passes on the frame
+    // (depth read-only: tested by the sprites and sampled by FSBLUR). All three are compatible: the pipelines and
+    // framebuffers are shared.
     VkRenderPass pass = VK_NULL_HANDLE, passLoad = VK_NULL_HANDLE, passFx = VK_NULL_HANDLE;
     VkRenderPass clearPass = VK_NULL_HANDLE, clearOnlyPass = VK_NULL_HANDLE;
-    // MSAA (VideoOptions::msaa): the same five passes at `passSamples` samples. Colour and alpha are drawn into
+    // MSAA (VideoOptions::msaa): the same five passes at `samples` samples. Colour and alpha are drawn into
     // `msColour` / `msAlpha` and resolved into the target or `frame` and `alpha` as each pass ends (attachments 3 and
     // 4), so everything that samples the frame between passes reads the resolved picture; depth (and the stencil
     // count) is the multisampled `depth` itself (FSBLUR samples its sample 0: fx.frag FSW_MS_DEPTH). `msCopyPass`
     // brings a picture already on the target into `msColour` at the frame's start.
     VkRenderPass msPass = VK_NULL_HANDLE, msPassLoad = VK_NULL_HANDLE, msPassFx = VK_NULL_HANDLE;
     VkRenderPass msClearPass = VK_NULL_HANDLE, msClearOnlyPass = VK_NULL_HANDLE, msCopyPass = VK_NULL_HANDLE;
-    int passSamples = 0;
+    int samples = 0;
+    // Tile GPUs in stereo: the world's samples stay in tile memory. Its pass resolves colour, alpha and depth, the
+    // effects and what follows them (HUD) use the single-sampled depth. (State::single*: swapped in after the world)
+    VkRenderPass worldPass = VK_NULL_HANDLE;
+    // A headset's frame in one go (drawTileFrame): only the resolved colour leaves tile memory. `glowPass`: a target of
+    // the glow's, every pixel written
+    VkRenderPass tilePass = VK_NULL_HANDLE, glowPass = VK_NULL_HANDLE;
+    VkRenderPass remapPass = VK_NULL_HANDLE, fxTargetPass = VK_NULL_HANDLE;
+};
+
+struct State {
+    Frame frames[vi::kMaxFramesInFlight];
+    bool registered = false;
+    // The pictures a pass draws at once: 2 for a headset's eyes (multiview; menus and cutscenes there are one picture).
+    // The attachments below have this many layers.
+    int views = 1;
+    Passes passes[2];  // [views - 1]
+    VkDevice device = VK_NULL_HANDLE;
+    PFN_vkCreateRenderPass2KHR createRenderPass2 = nullptr;
+    VkFramebuffer worldFramebuffer = VK_NULL_HANDLE, singleFramebuffer = VK_NULL_HANDLE;
+    VkImage singleDepth = VK_NULL_HANDLE;
+    VkDeviceMemory singleDepthMemory = VK_NULL_HANDLE;
+    VkImageView singleDepthView = VK_NULL_HANDLE, singleDepthSampleView = VK_NULL_HANDLE;
+    bool inWorldPass = false;
+    // drawTileFrame: the frame drawn in one go, its cover (tile.frag kCover; negative: not in such a frame), the sky
+    // being drawn behind everything
+    VkFramebuffer tileFramebuffer = VK_NULL_HANDLE;
+    VkImageView coverView = VK_NULL_HANDLE;  // `frame`'s alpha as red
+    FxTarget glow[2];
+    float cover = -1;
+    bool behind = false;
+    VkPipelineLayout composeLayout = VK_NULL_HANDLE;
+    VkShaderModule composeFrag = VK_NULL_HANDLE;
     int fbSamples = 1;  // the framebuffer's sample count (1: no MSAA)
     VkImage msColour = VK_NULL_HANDLE, msAlpha = VK_NULL_HANDLE;
     VkDeviceMemory msColourMemory = VK_NULL_HANDLE, msAlphaMemory = VK_NULL_HANDLE;
@@ -195,35 +290,48 @@ struct State {
     VkImage frame = VK_NULL_HANDLE;
     VkDeviceMemory frameMemory = VK_NULL_HANDLE;
     VkImageView frameView = VK_NULL_HANDLE;
-    VkFramebuffer frameFramebuffer = VK_NULL_HANDLE, remapFramebuffer = VK_NULL_HANDLE;
-    VkRenderPass remapPass = VK_NULL_HANDLE;
+    VkFramebuffer frameFramebuffer = VK_NULL_HANDLE;
+    // per target (a headset's runtime hands out several) and the width drawn of it
+    std::map<std::pair<VkImageView, int>, VkFramebuffer> remapFramebuffers;
+    // For eyes drawn smaller (vi::shrink), by their width: the tile framebuffer and the glow's on the same images
+    struct SmallEyes { VkFramebuffer tile = VK_NULL_HANDLE, glow[2]{}; };
+    std::map<int, SmallEyes> smallEyes;
     VkPipelineLayout remapLayout = VK_NULL_HANDLE;
-    VkPipeline remapPipeline = VK_NULL_HANDLE;
-    VkShaderModule remapVert = VK_NULL_HANDLE, remapFrag = VK_NULL_HANDLE;
+    VkPipeline remapPipelines[2] = {VK_NULL_HANDLE, VK_NULL_HANDLE};  // [views - 1]
+    VkShaderModule remapVert = VK_NULL_HANDLE;
     VkSampler remapSampler = VK_NULL_HANDLE;
     VkDescriptorSetLayout setLayout = VK_NULL_HANDLE, meshSetLayout = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
-    VkShaderModule vert = VK_NULL_HANDLE, frag = VK_NULL_HANDLE, meshVert = VK_NULL_HANDLE, fragMs = VK_NULL_HANDLE;
-    std::map<uint64_t, VkPipeline> pipelines;
-    // The driver's compiled pipelines and the keys drawn so far, kept between runs (setPipelineCache): the keys are
-    // created again at start, so a mission's first frames find their pipelines (tile GPUs compile at creation)
-    VkPipelineCache cache = VK_NULL_HANDLE;
+    bool stencilCleared = false;  // the pass started with the shadows' count at 15
+    // The shown list's mesh parameters for the current eye (empty outside stereo)
+    std::vector<MeshUniforms> pose;
+    uint64_t poseOf = 0;  // DisplayList::contents() of the list it was made from
+    std::vector<float> poseBones;
+    std::vector<Vertex> vertices, cutVertices;  // uploadCut
+    std::vector<uint8_t> unseen;  // per uniform row: all that would read it is hidden
+    std::vector<uint8_t> unseenDraws;  // per draw of vertices: it is hidden
+    // Cloth between two ticks: where in clothVertices each mesh's vertices for this picture are
+    struct Cloth { MeshBufferId geometry; uint32_t bytes; };
+    std::vector<Cloth> cloth;
+    std::vector<MeshVertex> clothVertices;
+    Modules modules[2];  // [views - 1]
+    int aheadFor = -1;  // the options that pipelines were made ahead for (collectPipelines), -1: not yet
     std::map<uint32_t, VkSampler> samplers;
     // Native store IDs are compact and reused. Growing the tables at the
     // back must preserve pointers in the current upload batch.
     std::deque<GpuTexture> textures;
-    std::deque<GpuMesh> meshes;
+    DeviceMeshes meshes;
     uint32_t liveTextures = 0;
     uint64_t generation = 1;  // counts descriptor pool resets of every slot
     GpuTexture white, sceneColour;
+    VkImageView whiteLayers = VK_NULL_HANDLE;  // `white` for the two-view shaders
     // full-screen effects
-    VkRenderPass fxTargetPass = VK_NULL_HANDLE;
     VkDescriptorSetLayout fxSetLayout = VK_NULL_HANDLE;
     VkPipelineLayout fxLayout = VK_NULL_HANDLE, fxBlurLayout = VK_NULL_HANDLE;
-    VkShaderModule fxVert = VK_NULL_HANDLE, fxFrag = VK_NULL_HANDLE, fxPcFrag = VK_NULL_HANDLE, fxMsFrag = VK_NULL_HANDLE,
-                   fxBlurFrag = VK_NULL_HANDLE;
+    VkShaderModule fxVert = VK_NULL_HANDLE, fxMsFrag = VK_NULL_HANDLE;
+    VkShaderModule tileFrag = VK_NULL_HANDLE, tileFragMs = VK_NULL_HANDLE, lightmapFrag = VK_NULL_HANDLE,
+                   quadFrag = VK_NULL_HANDLE, propFrag = VK_NULL_HANDLE;
     VkSampler fxLinear = VK_NULL_HANDLE, fxNearest = VK_NULL_HANDLE;
-    std::map<uint32_t, VkPipeline> fxPipelines;
     std::vector<FxTarget> fxTargets;
     bool depthSampled = false;  // the depth format sampleable (FSBLUR's depth pass)
     int remapBypass = 0;
@@ -231,6 +339,18 @@ struct State {
 };
 State g;
 Frame* fr = &g.frames[0];  // the slot being recorded (prepare / draw)
+render::BehindWalls walls;  // what the headset's picture being recorded leaves out
+Passes& passes() { return g.passes[g.views - 1]; }
+
+// A render pass whose draws reach every view at once (views 2: the attachments' layers, gl_ViewIndex in the shaders)
+bool createPass(VkRenderPassCreateInfo& rp, int views, VkRenderPass* out) {
+    const uint32_t both = 3;
+    VkRenderPassMultiviewCreateInfo multiview{VK_STRUCTURE_TYPE_RENDER_PASS_MULTIVIEW_CREATE_INFO};
+    multiview.subpassCount = multiview.correlationMaskCount = 1;
+    multiview.pViewMasks = multiview.pCorrelationMasks = &both;
+    if (views > 1) rp.pNext = &multiview;
+    return vkCreateRenderPass(g.device, &rp, nullptr, out) == VK_SUCCESS;
+}
 
 bool makeBuffer(Buffer& b, VkDeviceSize size, VkBufferUsageFlags usage) {
     VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -253,35 +373,19 @@ void freeBuffer(Buffer& b) {
     if (b.memory) vkFreeMemory(g.device, b.memory, nullptr);
     b = Buffer{};
 }
+// Until the GPU has nothing left to do: a picture takes this long only when something it draws with has to be made anew.
+void waitIdle(const char* why) {
+    const standstill::Place place(why);
+    vkDeviceWaitIdle(g.device);
+}
+
 bool ensureBuffer(Buffer& b, VkDeviceSize size, VkBufferUsageFlags usage) {
     if (b.size >= size) return true;
+    const standstill::Place place("a larger buffer");
     freeBuffer(b);
     VkDeviceSize n = 1 << 16;
     while (n < size) n <<= 1;
     return makeBuffer(b, n, usage);
-}
-
-bool makeDeviceBuffer(VkBuffer* buf, VkDeviceMemory* mem, VkDeviceSize size, VkBufferUsageFlags usage) {
-    VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-    bi.size = size;
-    bi.usage = usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-    if (vkCreateBuffer(g.device, &bi, nullptr, buf) != VK_SUCCESS) return false;
-    VkMemoryRequirements req;
-    vkGetBufferMemoryRequirements(g.device, *buf, &req);
-    VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-    ai.allocationSize = req.size;
-    ai.memoryTypeIndex = vi::memoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (ai.memoryTypeIndex == UINT32_MAX) ai.memoryTypeIndex = vi::memoryType(req.memoryTypeBits, 0);
-    if (vkAllocateMemory(g.device, &ai, nullptr, mem) != VK_SUCCESS) return false;
-    vkBindBufferMemory(g.device, *buf, *mem, 0);
-    return true;
-}
-void freeMesh(GpuMesh& m) {
-    if (m.vertices) vkDestroyBuffer(g.device, m.vertices, nullptr);
-    if (m.indices) vkDestroyBuffer(g.device, m.indices, nullptr);
-    if (m.vertexMemory) vkFreeMemory(g.device, m.vertexMemory, nullptr);
-    if (m.indexMemory) vkFreeMemory(g.device, m.indexMemory, nullptr);
-    m = GpuMesh{};
 }
 
 void freeTexture(GpuTexture& t) {
@@ -343,7 +447,7 @@ void imageBarrier(VkCommandBuffer cmd, VkImage image, int levels, VkImageLayout 
     b.newLayout = to;
     b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     b.image = image;
-    b.subresourceRange = {aspect, 0, uint32_t(levels), 0, 1};
+    b.subresourceRange = {aspect, 0, uint32_t(levels), 0, VK_REMAINING_ARRAY_LAYERS};
     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0,
                          nullptr, 1, &b);
 }
@@ -391,12 +495,25 @@ struct PipelineKey {
     int samples = 1;  // 1, 2, 4, 8
     // gs.frag's specialisation constants: kTest (the program can discard), kGeneral (the whole pixel pipeline)
     bool test = true, general = true;
+    bool world = false;  // drawn in worldPass (its samples stay in tile memory)
+    bool eyes = false;   // both eyes in one pass
+    // The short pixel programs: 1 tile.frag, 2 the merged lightmap passes (tilePrograms), 3 quad.frag (quadPrograms);
+    // `sampling`: its kSampling
+    int tile = 0, sampling = 0;
+    // Drawn in tilePass: one colour attachment, its alpha the cover (tile.frag kCover); 2: blended, after the glow
+    int cover = 0;
+    bool volume = false;  // a shadow volume's two stencil passes in one draw: front faces by `stencil`, back faces the other way
+    // mesh.vert FSW_ROWS (uniformRows): 1 a draw sees its object's row, 2 that and the object's bones
+    int rows = 0;
+    bool prop = false;  // TextureCombine::Prop: prop.vert and prop.frag
     uint64_t pack() const {
         return uint64_t(blend.enable) | uint64_t(blend.src) << 1 | uint64_t(blend.dst) << 4 | uint64_t(blend.op) << 7 |
                uint64_t(writeMask) << 9 | uint64_t(depth) << 13 | uint64_t(depthWrite) << 16 | uint64_t(topology) << 17 |
                uint64_t(mesh) << 18 | uint64_t(cull) << 19 | uint64_t(stencil) << 21 |
                uint64_t(samples > 1 ? std::countr_zero(unsigned(samples)) : 0) << 24 | uint64_t(rigid) << 27 |
-               uint64_t(test) << 28 | uint64_t(general) << 29;
+               uint64_t(test) << 28 | uint64_t(general) << 29 | uint64_t(world) << 30 | uint64_t(eyes) << 31 |
+               uint64_t(tile) << 32 | uint64_t(sampling) << 34 | uint64_t(cover) << 36 |
+               uint64_t(volume) << 38 | uint64_t(rows) << 39 | uint64_t(prop) << 41;
     }
     static PipelineKey unpack(uint64_t v) {
         PipelineKey k;
@@ -415,6 +532,14 @@ struct PipelineKey {
         k.rigid = v >> 27 & 1;
         k.test = v >> 28 & 1;
         k.general = v >> 29 & 1;
+        k.world = v >> 30 & 1;
+        k.eyes = v >> 31 & 1;
+        k.tile = int(v >> 32 & 3);
+        k.sampling = int(v >> 34 & 3);
+        k.cover = int(v >> 36 & 3);
+        k.volume = v >> 38 & 1;
+        k.rows = int(v >> 39 & 3);
+        k.prop = v >> 41 & 1;
         return k;
     }
 };
@@ -426,23 +551,48 @@ VkPipelineColorBlendAttachmentState alphaBlendState(const VkPipelineColorBlendAt
     return alpha;
 }
 
-unsigned pipelinesUnsaved = 0;  // pipelines made since the cache file was last written
-VkPipeline pipelineFor(const PipelineKey& k, bool cachedOnly) {
-    const uint64_t key = k.pack();
-    auto it = g.pipelines.find(key);
-    if (it != g.pipelines.end()) return it->second;
+// Every pipeline that a picture needs has a key of 64 bits that says how to make it, its kind on top: what the list draws
+// (PipelineKey), a full-screen effect (FxPipelineKey), a headset's picture put together (tone << 1 | glow).
+enum class PipelineKind { Draw, Effect, Compose };
+constexpr int kKindAt = 60;
+VkPipeline makePipeline(uint64_t key);  // (from any thread)
+void collectPipelines();
+
+vi::Pipelines<uint64_t> pipelines("vk_gs", "FSWPIPE2");  // (another layout of a key needs another name)
+bool wantedAhead = false;                                 // pipelinesReady has been asked
+
+VkPipeline pipelineOf(uint64_t key, bool cachedOnly = false) {
+    if (const VkPipeline* made = pipelines.Find(key)) return *made;
     if (cachedOnly) return VK_NULL_HANDLE;
+    return pipelines.Of(key, key, [&] { return makePipeline(key); }, [&] {
+        char text[24];
+        std::snprintf(text, sizeof text, "0x%llx", (unsigned long long)key);
+        return std::string(text);
+    });
+}
+
+VkPipeline makeDrawPipeline(const PipelineKey& k) {
     VkPipelineShaderStageCreateInfo stages[2]{{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO},
                                               {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}};
+    const Modules& code = g.modules[k.eyes];
     stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-    stages[0].module = k.mesh ? g.meshVert : g.vert;
+    stages[0].module = k.tile == 3 ? code.quadVert : !k.mesh ? code.vert : (k.rows ? code.rows : code.mesh)[k.tile];
     stages[0].pName = "main";
+    const uint32_t bones = k.rows == 2 ? kBoneWindow : 1;
+    const VkSpecializationMapEntry bonesEntry{3, 0, 4};
+    const VkSpecializationInfo bonesSpec{1, &bonesEntry, sizeof bones, &bones};
+    if (k.rows) stages[0].pSpecializationInfo = &bonesSpec;
     stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-    stages[1].module = k.samples > 1 ? g.fragMs : g.frag;
+    // (only meshes' tests become coverage: writing a sample mask costs tile GPUs early depth)
+    stages[1].module = k.samples > 1 && k.test && k.mesh ? code.fragMs : code.frag;
     stages[1].pName = "main";
-    const VkBool32 constants[2] = {k.test, k.general};
-    const VkSpecializationMapEntry entries[2] = {{0, 0, sizeof(VkBool32)}, {1, sizeof(VkBool32), sizeof(VkBool32)}};
-    const VkSpecializationInfo spec{2, entries, sizeof constants, constants};
+    if (k.tile) stages[1].module = k.tile == 3 ? g.quadFrag : k.tile == 2 ? g.lightmapFrag
+                                   : k.samples > 1 && k.test ? g.tileFragMs : g.tileFrag;
+    if (k.prop) stages[0].module = code.propVert, stages[1].module = g.propFrag;
+    // (blended draws need their own alpha: the blend state below keeps the cover)
+    const uint32_t constants[3] = {k.test, k.tile ? uint32_t(k.sampling) : uint32_t(k.general), k.cover && !k.blend.enable};
+    const VkSpecializationMapEntry entries[3] = {{0, 0, 4}, {1, 4, 4}, {2, 8, 4}};
+    const VkSpecializationInfo spec{3, entries, sizeof constants, constants};
     stages[1].pSpecializationInfo = &spec;
     const VkVertexInputBindingDescription binding{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
     const VkVertexInputAttributeDescription attrs[5] = {
@@ -506,6 +656,8 @@ VkPipeline pipelineFor(const PipelineKey& k, bool cachedOnly) {
         }
         ds.stencilTestEnable = VK_TRUE;
         ds.front = ds.back = so;
+        if (k.volume)
+            ds.back.passOp = k.stencil == StencilMode::Increment ? VK_STENCIL_OP_DECREMENT_AND_WRAP : VK_STENCIL_OP_INCREMENT_AND_WRAP;
     }
     VkPipelineColorBlendAttachmentState att{};
     att.blendEnable = k.blend.enable;
@@ -517,17 +669,23 @@ VkPipeline pipelineFor(const PipelineKey& k, bool cachedOnly) {
     att.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
     att.alphaBlendOp = VK_BLEND_OP_ADD;
     att.colorWriteMask = k.writeMask;
+    if (k.cover) {
+        // In front of the sky it no longer glows: a little less than 1, also where only one of four samples is covered
+        // (three steps of 255). The world loses as little with each layer: compose.frag has room for twenty.
+        att.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+        att.dstAlphaBlendFactor = k.cover == 2 ? VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA : VK_BLEND_FACTOR_CONSTANT_ALPHA;
+    }
     // the whole alpha byte: written with A, never blended
     VkPipelineColorBlendAttachmentState atts[2] = {att, alphaBlendState(att)};
     VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-    cb.attachmentCount = 2;
+    cb.attachmentCount = k.cover ? 1 : 2;
     cb.pAttachments = atts;
     const VkDynamicState dyn[3] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_BLEND_CONSTANTS};
     VkPipelineDynamicStateCreateInfo dy{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
     dy.dynamicStateCount = 3;
     dy.pDynamicStates = dyn;
     VkGraphicsPipelineCreateInfo gp{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
-    gp.stageCount = 2;
+    gp.stageCount = k.writeMask || k.test ? 2 : 1;  // (depth and stencil alone need no pixel program)
     gp.pStages = stages;
     gp.pVertexInputState = &vin;
     gp.pInputAssemblyState = &ia;
@@ -538,87 +696,15 @@ VkPipeline pipelineFor(const PipelineKey& k, bool cachedOnly) {
     gp.pColorBlendState = &cb;
     gp.pDynamicState = &dy;
     gp.layout = g.layout;
-    gp.renderPass = k.samples > 1 ? g.msPass : g.pass;
+    const Passes& passes = g.passes[k.eyes];
+    gp.renderPass = k.cover ? passes.tilePass : k.world && passes.worldPass ? passes.worldPass
+                    : k.samples > 1 ? passes.msPass : passes.pass;
     VkPipeline p = VK_NULL_HANDLE;
-    if (vkCreateGraphicsPipelines(g.device, g.cache, 1, &gp, nullptr, &p) != VK_SUCCESS) {
-        log::print("vk_gs: pipeline 0x%llx failed", (unsigned long long)key);
+    if (vkCreateGraphicsPipelines(g.device, pipelines.cache(), 1, &gp, nullptr, &p) != VK_SUCCESS) {
+        log::print("vk_gs: pipeline 0x%llx failed", (unsigned long long)k.pack());
         p = VK_NULL_HANDLE;
     }
-    g.pipelines[key] = p;
-    if (p) ++pipelinesUnsaved;
     return p;
-}
-
-// The pipeline cache file: "FSWPIPE1", the key count and keys (u64), the size of the driver's cache data and the
-// data (Vulkan's own header: checked against this device, else dropped; the keys stay).
-fs::path cacheFile;
-std::vector<uint64_t> savedKeys;
-constexpr char kCacheMagic[8] = {'F', 'S', 'W', 'P', 'I', 'P', 'E', '1'};
-
-void loadPipelineCache(const VkPhysicalDeviceProperties& props) {
-    std::vector<char> blob;
-    savedKeys.clear();
-    if (!cacheFile.empty()) {
-        std::ifstream in(cacheFile, std::ios::binary);
-        char magic[8]{};
-        uint32_t count = 0, size = 0;
-        if (in.read(magic, 8) && !std::memcmp(magic, kCacheMagic, 8) && in.read(reinterpret_cast<char*>(&count), 4) &&
-            count < 65536) {
-            savedKeys.resize(count);
-            if (!in.read(reinterpret_cast<char*>(savedKeys.data()), std::streamsize(count) * 8)) savedKeys.clear();
-            else if (in.read(reinterpret_cast<char*>(&size), 4) && size >= 32 && size < (64u << 20)) {
-                blob.resize(size);
-                if (!in.read(blob.data(), size)) blob.clear();
-            }
-        }
-        // VkPipelineCacheHeaderVersionOne: length, version, vendor, device, pipelineCacheUUID
-        uint32_t header[4];
-        if (!blob.empty()) std::memcpy(header, blob.data(), 16);
-        if (!blob.empty() && (header[1] != VK_PIPELINE_CACHE_HEADER_VERSION_ONE || header[2] != props.vendorID ||
-                              header[3] != props.deviceID || std::memcmp(blob.data() + 16, props.pipelineCacheUUID, VK_UUID_SIZE)))
-            blob.clear();
-    }
-    VkPipelineCacheCreateInfo ci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
-    ci.initialDataSize = blob.size();
-    ci.pInitialData = blob.empty() ? nullptr : blob.data();
-    if (vkCreatePipelineCache(g.device, &ci, nullptr, &g.cache) != VK_SUCCESS) {
-        ci.initialDataSize = 0;
-        ci.pInitialData = nullptr;
-        if (vkCreatePipelineCache(g.device, &ci, nullptr, &g.cache) != VK_SUCCESS) g.cache = VK_NULL_HANDLE;
-    }
-    if (!cacheFile.empty())
-        log::print("vk_gs: pipeline cache %s: %zu keys, %zu bytes of driver data", pathToUtf8(cacheFile).c_str(),
-                   savedKeys.size(), blob.size());
-}
-
-void savePipelineCache() {
-    if (cacheFile.empty() || !g.cache) return;
-    std::vector<uint64_t> keys = savedKeys;
-    for (const auto& [key, pipe] : g.pipelines)
-        if (pipe && std::find(keys.begin(), keys.end(), key) == keys.end()) keys.push_back(key);
-    size_t size = 0;
-    std::vector<char> blob;
-    if (vkGetPipelineCacheData(g.device, g.cache, &size, nullptr) == VK_SUCCESS && size) {
-        blob.resize(size);
-        if (vkGetPipelineCacheData(g.device, g.cache, &size, blob.data()) != VK_SUCCESS) blob.clear();
-        blob.resize(std::min(size, blob.size()));
-    }
-    std::error_code ec;
-    fs::create_directories(cacheFile.parent_path(), ec);
-    fs::path temporary = cacheFile;
-    temporary += ".new";
-    {
-        std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
-        const uint32_t count = uint32_t(keys.size()), bytes = uint32_t(blob.size());
-        out.write(kCacheMagic, 8);
-        out.write(reinterpret_cast<const char*>(&count), 4);
-        out.write(reinterpret_cast<const char*>(keys.data()), std::streamsize(keys.size()) * 8);
-        out.write(reinterpret_cast<const char*>(&bytes), 4);
-        out.write(blob.data(), std::streamsize(blob.size()));
-        if (!out) return;
-    }
-    atomicReplace(temporary, cacheFile);
-    pipelinesUnsaved = 0;
 }
 
 // The lowest alpha any texel of the upload can have after gs.frag's unpacking (RGBA bytes, a palette entry, or the
@@ -642,6 +728,21 @@ uint8_t lowestAlpha(const TextureImage& img, const CompactTexture& data) {
         }
     }
     return uint8_t(low);
+}
+
+// The visible part of a small texture without mip levels (a particle's), as gs.frag reads its alpha
+std::shared_ptr<const Cutout> cutoutOf(const TextureImage& img, const CompactTexture& data) {
+    const size_t texels = size_t(img.width) * size_t(img.height);
+    if (img.dynamic || img.levels.size() != 1 || texels > 1 << 16) return nullptr;
+    std::vector<uint8_t> alpha(texels);
+    if (data.stride == 4 && img.levels[0].size() >= texels) {
+        for (size_t i = 0; i < texels; ++i) alpha[i] = uint8_t(img.levels[0][i] >> 24);
+    } else if (data.stride == 1 && data.bytes.size() >= texels) {
+        for (size_t i = 0; i < texels; ++i) alpha[i] = data.bytes[i] < data.palette.size() ? uint8_t(data.palette[data.bytes[i]] >> 24) : 0;
+    } else if (data.stride == 2 && data.bytes.size() >= texels * 2) {
+        for (size_t i = 0; i < texels; ++i) alpha[i] = data.bytes[2 * i + 1] & 0x80;
+    } else return nullptr;
+    return Cutout::make(img.width, img.height, alpha.data());
 }
 
 VkSampler samplerFor(const SamplerDesc& d, int levels, bool cachedOnly, bool compact) {
@@ -688,7 +789,8 @@ void freeFxTarget(FxTarget& t) {
     t = FxTarget{};
 }
 
-// an image with its memory and a view (single level)
+VkImageViewType viewType() { return g.views > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D; }
+// an image with its memory and a view (single level), a layer for each view
 bool makeImage(VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect, int w, int h, VkImage* image,
                VkDeviceMemory* memory, VkImageView* view, int samples = 1) {
     VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
@@ -696,7 +798,7 @@ bool makeImage(VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspe
     ii.format = format;
     ii.extent = {uint32_t(w), uint32_t(h), 1};
     ii.mipLevels = 1;
-    ii.arrayLayers = 1;
+    ii.arrayLayers = uint32_t(g.views);
     ii.samples = VkSampleCountFlagBits(samples);
     ii.tiling = VK_IMAGE_TILING_OPTIMAL;
     ii.usage = usage;
@@ -711,10 +813,28 @@ bool makeImage(VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspe
     vkBindImageMemory(g.device, *image, *memory, 0);
     VkImageViewCreateInfo vci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vci.image = *image;
-    vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    vci.viewType = viewType();
     vci.format = format;
-    vci.subresourceRange = {aspect, 0, 1, 0, 1};
+    vci.subresourceRange = {aspect, 0, 1, 0, uint32_t(g.views)};
     return vkCreateImageView(g.device, &vci, nullptr, view) == VK_SUCCESS;
+}
+
+bool makeFxTarget(FxTarget& t, int w, int h, VkRenderPass pass) {
+    if (!makeImage(VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                   VK_IMAGE_ASPECT_COLOR_BIT, w, h, &t.image, &t.memory, &t.view))
+        return false;
+    VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+    fi.renderPass = pass;
+    fi.attachmentCount = 1;
+    fi.pAttachments = &t.view;
+    fi.width = uint32_t(w);
+    fi.height = uint32_t(h);
+    fi.layers = 1;
+    if (vkCreateFramebuffer(g.device, &fi, nullptr, &t.framebuffer) != VK_SUCCESS) return false;
+    t.width = w;
+    t.height = h;
+    t.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    return true;
 }
 
 void destroyFramebuffer() {
@@ -738,15 +858,34 @@ void destroyFramebuffer() {
         image = VK_NULL_HANDLE;
         memory = VK_NULL_HANDLE;
     }
+    for (FxTarget& t : g.glow) freeFxTarget(t);
+    if (g.coverView) vkDestroyImageView(g.device, g.coverView, nullptr);
+    g.coverView = VK_NULL_HANDLE;
+    for (const auto& [width, small] : g.smallEyes)
+        for (VkFramebuffer f : {small.tile, small.glow[0], small.glow[1]})
+            if (f) vkDestroyFramebuffer(g.device, f, nullptr);
+    g.smallEyes.clear();
+    for (VkFramebuffer* f : {&g.worldFramebuffer, &g.singleFramebuffer, &g.tileFramebuffer}) {
+        if (*f) vkDestroyFramebuffer(g.device, *f, nullptr);
+        *f = VK_NULL_HANDLE;
+    }
+    if (g.singleDepthSampleView) vkDestroyImageView(g.device, g.singleDepthSampleView, nullptr);
+    if (g.singleDepthView) vkDestroyImageView(g.device, g.singleDepthView, nullptr);
+    if (g.singleDepth) vkDestroyImage(g.device, g.singleDepth, nullptr);
+    if (g.singleDepthMemory) vkFreeMemory(g.device, g.singleDepthMemory, nullptr);
+    g.singleDepthSampleView = g.singleDepthView = VK_NULL_HANDLE;
+    g.singleDepth = VK_NULL_HANDLE;
+    g.singleDepthMemory = VK_NULL_HANDLE;
     if (g.msCopyFramebuffer) vkDestroyFramebuffer(g.device, g.msCopyFramebuffer, nullptr);
     g.msCopyFramebuffer = VK_NULL_HANDLE;
     if (g.framebuffer) vkDestroyFramebuffer(g.device, g.framebuffer, nullptr);
     if (g.frameFramebuffer) vkDestroyFramebuffer(g.device, g.frameFramebuffer, nullptr);
-    if (g.remapFramebuffer) vkDestroyFramebuffer(g.device, g.remapFramebuffer, nullptr);
+    for (const auto& [target, framebuffer] : g.remapFramebuffers) vkDestroyFramebuffer(g.device, framebuffer, nullptr);
+    g.remapFramebuffers.clear();
     if (g.frameView) vkDestroyImageView(g.device, g.frameView, nullptr);
     if (g.frame) vkDestroyImage(g.device, g.frame, nullptr);
     if (g.frameMemory) vkFreeMemory(g.device, g.frameMemory, nullptr);
-    g.frameFramebuffer = g.remapFramebuffer = VK_NULL_HANDLE;
+    g.frameFramebuffer = VK_NULL_HANDLE;
     g.frameView = VK_NULL_HANDLE;
     g.frame = VK_NULL_HANDLE;
     g.frameMemory = VK_NULL_HANDLE;
@@ -762,11 +901,14 @@ void destroyFramebuffer() {
     g.framebufferView = VK_NULL_HANDLE;
 }
 
-bool ensureFramebuffer(const vi::Context& c, int samples) {
-    if (g.framebuffer && g.framebufferView == c.targetView && g.fbW == c.targetW && g.fbH == c.targetH &&
+bool ensureFramebuffer(vi::Context c, int samples) {
+    if (g.views > 1) c.targetW = c.imageW, c.targetH = c.imageH;  // (the images hold every size that the eyes are drawn at)
+    // (both eyes: every frame goes through `frame`, the target is only the remap's)
+    const VkImageView target = g.views > 1 ? VK_NULL_HANDLE : c.targetView;
+    if (g.frameFramebuffer && g.framebufferView == target && g.fbW == c.targetW && g.fbH == c.targetH &&
         g.fbSamples == samples)
         return true;
-    if (g.framebuffer) vkDeviceWaitIdle(g.device);  // the frame still in flight draws with the old attachments
+    if (g.frameFramebuffer) waitIdle("attachments of another size");  // the frame still in flight draws with the old attachments
     destroyFramebuffer();
     g.fbSamples = samples;
     const bool ms = samples > 1;
@@ -775,7 +917,7 @@ bool ensureFramebuffer(const vi::Context& c, int samples) {
     ii.format = g.depthFormat;
     ii.extent = {uint32_t(c.targetW), uint32_t(c.targetH), 1};
     ii.mipLevels = 1;
-    ii.arrayLayers = 1;
+    ii.arrayLayers = uint32_t(g.views);
     ii.samples = VkSampleCountFlagBits(samples);
     ii.tiling = VK_IMAGE_TILING_OPTIMAL;
     ii.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | (g.depthSampled ? VK_IMAGE_USAGE_SAMPLED_BIT : 0);
@@ -789,9 +931,9 @@ bool ensureFramebuffer(const vi::Context& c, int samples) {
     vkBindImageMemory(g.device, g.depth, g.depthMemory, 0);
     VkImageViewCreateInfo vci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vci.image = g.depth;
-    vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    vci.viewType = viewType();
     vci.format = g.depthFormat;
-    vci.subresourceRange = {depthAspects(), 0, 1, 0, 1};
+    vci.subresourceRange = {depthAspects(), 0, 1, 0, uint32_t(g.views)};
     if (vkCreateImageView(g.device, &vci, nullptr, &g.depthView) != VK_SUCCESS) return false;
     g.depthSampleView = g.depthView;
     if (g.stencil) {
@@ -821,14 +963,14 @@ bool ensureFramebuffer(const vi::Context& c, int samples) {
     const VkImageView views[5] = {ms ? g.msColourView : c.targetView, ms ? g.msAlphaView : g.alphaView, g.depthView,
                                   c.targetView, g.alphaView};
     VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
-    fi.renderPass = ms ? g.msPass : g.pass;
+    fi.renderPass = ms ? passes().msPass : passes().pass;
     fi.attachmentCount = ms ? 5 : 3;
     fi.pAttachments = views;
     // Direct frames always use the output. A supersampled scene can exceed it.
     fi.width = uint32_t(std::min(c.targetW, vi::context()->targetW));
     fi.height = uint32_t(std::min(c.targetH, vi::context()->targetH));
     fi.layers = 1;
-    if (vkCreateFramebuffer(g.device, &fi, nullptr, &g.framebuffer) != VK_SUCCESS) return false;
+    if (target && vkCreateFramebuffer(g.device, &fi, nullptr, &g.framebuffer) != VK_SUCCESS) return false;
     // The remap and effects sample the resolved frame with sampler2D. Only msColour has multiple samples.
     if (!makeImage(VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                    VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
@@ -841,25 +983,54 @@ bool ensureFramebuffer(const vi::Context& c, int samples) {
     fi.pAttachments = frameViews;
     if (vkCreateFramebuffer(g.device, &fi, nullptr, &g.frameFramebuffer) != VK_SUCCESS) return false;
     if (ms) {
-        fi.renderPass = g.msCopyPass;
+        fi.renderPass = passes().msCopyPass;
         fi.attachmentCount = 1;
         fi.pAttachments = &g.msColourView;
         if (vkCreateFramebuffer(g.device, &fi, nullptr, &g.msCopyFramebuffer) != VK_SUCCESS) return false;
+        if (stereo::enabled && (c.tiler || g.views > 1) && passes().worldPass) {
+            if (!makeImage(g.depthFormat, ii.usage, depthAspects(), c.targetW, c.targetH, &g.singleDepth,
+                           &g.singleDepthMemory, &g.singleDepthView))
+                return false;
+            vci = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+            vci.image = g.singleDepth;
+            vci.viewType = viewType();
+            vci.format = g.depthFormat;
+            vci.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, uint32_t(g.views)};
+            if (vkCreateImageView(g.device, &vci, nullptr, &g.singleDepthSampleView) != VK_SUCCESS) return false;
+            const VkImageView world[6] = {g.msColourView, g.msAlphaView, g.depthView, g.frameView, g.alphaView, g.singleDepthView};
+            fi.renderPass = passes().worldPass;
+            fi.attachmentCount = 6;
+            fi.pAttachments = world;
+            if (vkCreateFramebuffer(g.device, &fi, nullptr, &g.worldFramebuffer) != VK_SUCCESS) return false;
+            fi.renderPass = passes().pass;
+            fi.attachmentCount = 3;
+            fi.pAttachments = world + 3;
+            if (vkCreateFramebuffer(g.device, &fi, nullptr, &g.singleFramebuffer) != VK_SUCCESS) return false;
+        }
+        if (passes().tilePass) {
+            const VkImageView tile[3] = {g.msColourView, g.depthView, g.frameView};
+            fi.renderPass = passes().tilePass;
+            fi.attachmentCount = 3;
+            fi.pAttachments = tile;
+            if (vkCreateFramebuffer(g.device, &fi, nullptr, &g.tileFramebuffer) != VK_SUCCESS) return false;
+            vci = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+            vci.image = g.frame;
+            vci.viewType = viewType();
+            vci.format = VK_FORMAT_R8G8B8A8_UNORM;
+            vci.components.r = VK_COMPONENT_SWIZZLE_A;
+            vci.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, uint32_t(g.views)};
+            if (vkCreateImageView(g.device, &vci, nullptr, &g.coverView) != VK_SUCCESS) return false;
+            for (FxTarget& t : g.glow)
+                if (!makeFxTarget(t, (c.targetW + 1) / 2, (c.targetH + 1) / 2, passes().glowPass)) return false;
+        }
     }
-    fi.renderPass = g.remapPass;
-    fi.attachmentCount = 1;
-    fi.pAttachments = &c.targetView;
-    fi.width = uint32_t(vi::context()->targetW);
-    fi.height = uint32_t(vi::context()->targetH);
-    if (vkCreateFramebuffer(g.device, &fi, nullptr, &g.remapFramebuffer) != VK_SUCCESS) return false;
-    g.framebufferView = c.targetView;
+    g.framebufferView = target;
     g.fbW = c.targetW;
     g.fbH = c.targetH;
     return true;
 }
 
-template <class ModuleFn>
-bool createRemap(ModuleFn module) {
+bool makeRemapPass(int views) {
     VkAttachmentDescription at{};
     at.format = VK_FORMAT_R8G8B8A8_UNORM;
     at.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -879,7 +1050,10 @@ bool createRemap(ModuleFn module) {
     rp.pAttachments = &at;
     rp.subpassCount = 1;
     rp.pSubpasses = &sub;
-    if (vkCreateRenderPass(g.device, &rp, nullptr, &g.remapPass) != VK_SUCCESS) return false;
+    return createPass(rp, views, &g.passes[views - 1].remapPass);
+}
+
+bool createRemap() {
     const VkPushConstantRange pcr{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(RemapConstants)};
     VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     pl.setLayoutCount = 1;
@@ -887,21 +1061,29 @@ bool createRemap(ModuleFn module) {
     pl.pushConstantRangeCount = 1;
     pl.pPushConstantRanges = &pcr;
     if (vkCreatePipelineLayout(g.device, &pl, nullptr, &g.remapLayout) != VK_SUCCESS) return false;
-    static const uint32_t vertCode[] = {
-#include "remap.vert.inc"
-    };
-    static const uint32_t fragCode[] = {
-#include "remap.frag.inc"
-    };
-    if (!module(vertCode, sizeof vertCode, &g.remapVert) || !module(fragCode, sizeof fragCode, &g.remapFrag)) return false;
+    const VkDescriptorSetLayout two[2] = {g.setLayout, g.setLayout};
+    const VkPushConstantRange compose{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(ComposeConstants)};
+    pl.setLayoutCount = 2;
+    pl.pSetLayouts = two;
+    pl.pPushConstantRanges = &compose;
+    if (vkCreatePipelineLayout(g.device, &pl, nullptr, &g.composeLayout) != VK_SUCCESS) return false;
+    VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    si.magFilter = si.minFilter = VK_FILTER_NEAREST;
+    si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    return vkCreateSampler(g.device, &si, nullptr, &g.remapSampler) == VK_SUCCESS;
+}
+
+// A pipeline of remapPass, one triangle over the target
+VkPipeline makeOutputPipeline(int views, VkShaderModule frag, VkPipelineLayout layout, const VkSpecializationInfo* constants) {
     VkPipelineShaderStageCreateInfo stages[2]{{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO},
                                               {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}};
     stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
     stages[0].module = g.remapVert;
     stages[0].pName = "main";
     stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-    stages[1].module = g.remapFrag;
+    stages[1].module = frag;
     stages[1].pName = "main";
+    stages[1].pSpecializationInfo = constants;
     VkPipelineVertexInputStateCreateInfo vin{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
     ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
@@ -933,18 +1115,25 @@ bool createRemap(ModuleFn module) {
     gp.pMultisampleState = &ms;
     gp.pColorBlendState = &cb;
     gp.pDynamicState = &dy;
-    gp.layout = g.remapLayout;
-    gp.renderPass = g.remapPass;
-    if (vkCreateGraphicsPipelines(g.device, g.cache, 1, &gp, nullptr, &g.remapPipeline) != VK_SUCCESS) return false;
-    VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
-    si.magFilter = si.minFilter = VK_FILTER_NEAREST;
-    si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    return vkCreateSampler(g.device, &si, nullptr, &g.remapSampler) == VK_SUCCESS;
+    gp.layout = layout;
+    gp.renderPass = g.passes[views - 1].remapPass;
+    VkPipeline p = VK_NULL_HANDLE;
+    return vkCreateGraphicsPipelines(g.device, pipelines.cache(), 1, &gp, nullptr, &p) == VK_SUCCESS ? p : VK_NULL_HANDLE;
+}
+bool makeRemapPipeline(int views) {
+    g.remapPipelines[views - 1] = makeOutputPipeline(views, g.modules[views - 1].remapFrag, g.remapLayout, nullptr);
+    return g.remapPipelines[views - 1] != VK_NULL_HANDLE;
+}
+VkPipeline makeComposePipeline(int tone, bool glow) {
+    const int32_t constants[2] = {tone, glow};
+    const VkSpecializationMapEntry entries[2] = {{0, 0, 4}, {1, 4, 4}};
+    const VkSpecializationInfo info{2, entries, sizeof constants, constants};
+    return makeOutputPipeline(2, g.composeFrag, g.composeLayout, &info);
 }
 
-// The frame's render passes (State::pass / passLoad / passFx)
+// The frame's render passes (Passes::pass / passLoad / passFx)
 enum class Pass { Begin, Resume, Effect, Clear, ClearDiscard };
-bool makeFramePass(Pass kind, VkRenderPass* out, int samples = 1) {
+bool makeFramePass(Pass kind, int views, VkRenderPass* out, int samples = 1) {
     const bool clear = kind == Pass::Clear || kind == Pass::ClearDiscard;
     const bool begin = kind == Pass::Begin || clear, fx = kind == Pass::Effect;
     const bool ms = samples > 1;
@@ -1019,24 +1208,125 @@ bool makeFramePass(Pass kind, VkRenderPass* out, int samples = 1) {
     rp.pAttachments = at;
     rp.subpassCount = 1;
     rp.pSubpasses = &sub;
-    return vkCreateRenderPass(g.device, &rp, nullptr, out) == VK_SUCCESS;
+    return createPass(rp, views, out);
+}
+
+// Clear, draw, resolve everything a later pass can read (the depth and shadow count: sample 0), drop the samples
+bool makeWorldPass(int views, int samples) {
+    VkAttachmentDescription2 at[6];
+    for (int i = 0; i < 6; ++i) {
+        const bool resolved = i >= 3, depth = i == 2 || i == 5;
+        at[i] = {VK_STRUCTURE_TYPE_ATTACHMENT_DESCRIPTION_2};
+        at[i].format = depth ? g.depthFormat : i % 3 ? g.alphaFormat : VK_FORMAT_R8G8B8A8_UNORM;
+        at[i].samples = VkSampleCountFlagBits(resolved ? 1 : samples);
+        at[i].loadOp = at[i].stencilLoadOp = resolved ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : VK_ATTACHMENT_LOAD_OP_CLEAR;
+        at[i].storeOp = at[i].stencilStoreOp = resolved ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        at[i].finalLayout = depth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    }
+    VkAttachmentReference2 ref[6];
+    for (uint32_t i = 0; i < 6; ++i) {
+        ref[i] = {VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2};
+        ref[i].attachment = i;
+        ref[i].layout = at[i].finalLayout;
+    }
+    VkSubpassDescriptionDepthStencilResolve resolve{VK_STRUCTURE_TYPE_SUBPASS_DESCRIPTION_DEPTH_STENCIL_RESOLVE};
+    resolve.depthResolveMode = resolve.stencilResolveMode = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;
+    resolve.pDepthStencilResolveAttachment = &ref[5];
+    VkSubpassDescription2 sub{VK_STRUCTURE_TYPE_SUBPASS_DESCRIPTION_2, &resolve};
+    sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    sub.colorAttachmentCount = 2;
+    sub.pColorAttachments = ref;
+    sub.pResolveAttachments = ref + 3;
+    sub.pDepthStencilAttachment = &ref[2];
+    const uint32_t both = 3;
+    if (views > 1) sub.viewMask = both;
+    // (all resolves, the depth's too, are colour attachment writes)
+    VkSubpassDependency2 dep[2]{{VK_STRUCTURE_TYPE_SUBPASS_DEPENDENCY_2}, {VK_STRUCTURE_TYPE_SUBPASS_DEPENDENCY_2}};
+    constexpr VkPipelineStageFlags attachments = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+        VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+    dep[0].srcSubpass = dep[1].dstSubpass = VK_SUBPASS_EXTERNAL;
+    dep[0].srcStageMask = dep[0].dstStageMask = dep[1].srcStageMask = attachments;
+    dep[0].srcAccessMask = dep[1].srcAccessMask =
+        VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    dep[0].dstAccessMask = dep[0].srcAccessMask | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
+    dep[1].dstStageMask = attachments | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
+    dep[1].dstAccessMask = dep[0].dstAccessMask | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT;
+    VkRenderPassCreateInfo2 rp{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO_2};
+    rp.attachmentCount = 6;
+    rp.pAttachments = at;
+    rp.subpassCount = 1;
+    rp.pSubpasses = &sub;
+    rp.dependencyCount = 2;
+    rp.pDependencies = dep;
+    if (views > 1) rp.correlatedViewMaskCount = 1, rp.pCorrelatedViewMasks = &both;
+    return g.createRenderPass2(g.device, &rp, nullptr, &g.passes[views - 1].worldPass) == VK_SUCCESS;
+}
+
+// The whole frame of a headset in one pass: the samples and the depth never leave tile memory
+bool makeTilePass(int views, int samples) {
+    VkAttachmentDescription at[3]{};
+    for (auto& a : at) {
+        a.format = VK_FORMAT_R8G8B8A8_UNORM;
+        a.samples = VkSampleCountFlagBits(samples);
+        a.loadOp = a.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        a.storeOp = a.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        a.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    }
+    at[1].format = g.depthFormat;
+    at[1].finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    at[2].samples = VK_SAMPLE_COUNT_1_BIT;
+    at[2].loadOp = at[2].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    at[2].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    at[2].finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    const VkAttachmentReference colour{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},
+        depth{1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL}, resolved{2, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    VkSubpassDescription sub{};
+    sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    sub.colorAttachmentCount = 1;
+    sub.pColorAttachments = &colour;
+    sub.pResolveAttachments = &resolved;
+    sub.pDepthStencilAttachment = &depth;
+    VkSubpassDependency dep[2]{};
+    dep[0].srcSubpass = dep[1].dstSubpass = VK_SUBPASS_EXTERNAL;
+    dep[0].srcStageMask = dep[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+        VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+    dep[0].srcStageMask |= VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;  // (the frame before reads the resolved picture)
+    dep[0].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    dep[0].dstAccessMask = dep[0].srcAccessMask | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
+    dep[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    dep[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    dep[1].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    dep[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    VkRenderPassCreateInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+    rp.attachmentCount = 3;
+    rp.pAttachments = at;
+    rp.subpassCount = 1;
+    rp.pSubpasses = &sub;
+    rp.dependencyCount = 2;
+    rp.pDependencies = dep;
+    return createPass(rp, views, &g.passes[views - 1].tilePass);
 }
 
 // The MSAA passes at `samples` (recreated when the count changes, after the frames in flight have finished)
-void destroyMsPasses() {
-    for (VkRenderPass* p : {&g.msPass, &g.msPassLoad, &g.msPassFx, &g.msClearPass, &g.msClearOnlyPass, &g.msCopyPass}) {
-        if (*p) vkDestroyRenderPass(g.device, *p, nullptr);
-        *p = VK_NULL_HANDLE;
+void destroyMsPasses(Passes& p) {
+    for (VkRenderPass* pass : {&p.worldPass, &p.tilePass, &p.msPass, &p.msPassLoad, &p.msPassFx, &p.msClearPass, &p.msClearOnlyPass,
+                               &p.msCopyPass}) {
+        if (*pass) vkDestroyRenderPass(g.device, *pass, nullptr);
+        *pass = VK_NULL_HANDLE;
     }
-    g.passSamples = 0;
+    p.samples = 0;
 }
-bool ensureMsPasses(int samples) {
-    if (g.passSamples == samples) return true;
-    if (g.passSamples) vkDeviceWaitIdle(g.device);  // the frame still in flight may use them
-    destroyMsPasses();
-    if (!makeFramePass(Pass::Clear, &g.msClearPass, samples) || !makeFramePass(Pass::ClearDiscard, &g.msClearOnlyPass, samples) ||
-        !makeFramePass(Pass::Begin, &g.msPass, samples) || !makeFramePass(Pass::Resume, &g.msPassLoad, samples) ||
-        !makeFramePass(Pass::Effect, &g.msPassFx, samples))
+bool ensureMsPasses(int views, int samples) {
+    Passes& p = g.passes[views - 1];
+    if (p.samples == samples) return true;
+    pipelines.Stop();  // a thread may be making one for them
+    g.aheadFor = -1;
+    if (p.samples) waitIdle("passes with other samples");  // the frame still in flight may use them
+    destroyMsPasses(p);
+    if (!makeFramePass(Pass::Clear, views, &p.msClearPass, samples) ||
+        !makeFramePass(Pass::ClearDiscard, views, &p.msClearOnlyPass, samples) ||
+        !makeFramePass(Pass::Begin, views, &p.msPass, samples) || !makeFramePass(Pass::Resume, views, &p.msPassLoad, samples) ||
+        !makeFramePass(Pass::Effect, views, &p.msPassFx, samples))
         return false;
     // the picture copied in: the multisampled colour alone, every pixel written
     VkAttachmentDescription at{};
@@ -1058,14 +1348,15 @@ bool ensureMsPasses(int samples) {
     rp.pAttachments = &at;
     rp.subpassCount = 1;
     rp.pSubpasses = &sub;
-    if (vkCreateRenderPass(g.device, &rp, nullptr, &g.msCopyPass) != VK_SUCCESS) return false;
-    g.passSamples = samples;
+    if (!createPass(rp, views, &p.msCopyPass)) return false;
+    if (g.createRenderPass2 && g.stencil && !makeWorldPass(views, samples)) p.worldPass = VK_NULL_HANDLE;
+    if (views > 1 && tilePrograms && g.stencil && !(p.glowPass && makeTilePass(views, samples))) p.tilePass = VK_NULL_HANDLE;
+    p.samples = samples;
     return true;
 }
 
-template <class ModuleFn>
-bool createFx(ModuleFn module) {
-    // render targets: one RGBA attachment (alpha = the whole byte / 255), kept between passes
+// the effects' render targets: one RGBA attachment (alpha = the whole byte / 255), kept between passes
+bool makeFxTargetPass(int views) {
     VkAttachmentDescription at{};
     at.format = VK_FORMAT_R8G8B8A8_UNORM;
     at.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -1084,7 +1375,22 @@ bool createFx(ModuleFn module) {
     rp.pAttachments = &at;
     rp.subpassCount = 1;
     rp.pSubpasses = &sub;
-    if (vkCreateRenderPass(g.device, &rp, nullptr, &g.fxTargetPass) != VK_SUCCESS) return false;
+    if (!createPass(rp, views, &g.passes[views - 1].fxTargetPass)) return false;
+    at.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    at.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    at.finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    VkSubpassDependency dep[2]{};
+    dep[0].srcSubpass = dep[1].dstSubpass = VK_SUBPASS_EXTERNAL;
+    dep[0].srcStageMask = dep[1].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    dep[0].srcAccessMask = dep[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    dep[0].dstStageMask = dep[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    dep[0].dstAccessMask = dep[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    rp.dependencyCount = 2;
+    rp.pDependencies = dep;
+    return views < 2 || createPass(rp, views, &g.passes[views - 1].glowPass);
+}
+
+bool createFx() {
     VkDescriptorSetLayoutBinding b[3];
     for (uint32_t i = 0; i < 3; ++i)
         b[i] = {i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
@@ -1103,25 +1409,6 @@ bool createFx(ModuleFn module) {
                                         sizeof(BlurConstants)};
     pl.pPushConstantRanges = &blurRange;
     if (vkCreatePipelineLayout(g.device, &pl, nullptr, &g.fxBlurLayout) != VK_SUCCESS) return false;
-    static const uint32_t vertCode[] = {
-#include "fx.vert.inc"
-    };
-    static const uint32_t fragCode[] = {
-#include "fx.frag.inc"
-    };
-    static const uint32_t pcFragCode[] = {
-#include "fx_pc.frag.inc"
-    };
-    static const uint32_t msFragCode[] = {
-#include "fx_ms.frag.inc"
-    };
-    static const uint32_t blurFragCode[] = {
-#include "fx_blur.frag.inc"
-    };
-    if (!module(vertCode, sizeof vertCode, &g.fxVert) || !module(fragCode, sizeof fragCode, &g.fxFrag) ||
-        !module(pcFragCode, sizeof pcFragCode, &g.fxPcFrag) || !module(msFragCode, sizeof msFragCode, &g.fxMsFrag) ||
-        !module(blurFragCode, sizeof blurFragCode, &g.fxBlurFrag))
-        return false;
     VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     si.magFilter = si.minFilter = VK_FILTER_LINEAR;
     si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
@@ -1132,8 +1419,173 @@ bool createFx(ModuleFn module) {
     VkFormatProperties fp{};
     vkGetPhysicalDeviceFormatProperties(vi::context()->physical, g.depthFormat, &fp);
     g.depthSampled = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) != 0;
+    g.createRenderPass2 = vi::context()->depthResolve
+        ? PFN_vkCreateRenderPass2KHR(vkGetDeviceProcAddr(g.device, "vkCreateRenderPass2KHR")) : nullptr;
     if (!g.depthSampled) log::print("vk_gs: the depth buffer cannot be sampled: FSBLUR's depth of field is left out");
     return true;
+}
+
+bool makeModule(std::span<const uint32_t> code, VkShaderModule* out) {
+    if (*out) return true;
+    VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    mi.codeSize = code.size_bytes();
+    mi.pCode = code.data();
+    return vkCreateShaderModule(g.device, &mi, nullptr, out) == VK_SUCCESS;
+}
+bool makeModules(int views) {
+#define CODE(name) static const uint32_t name[] =
+    CODE(vert) {
+#include "gs.vert.inc"
+    };
+    CODE(frag) {
+#include "gs.frag.inc"
+    };
+    CODE(meshVert) {
+#include "mesh.vert.inc"
+    };
+    CODE(fragMs) {
+#include "gs_ms.frag.inc"
+    };
+    CODE(remapVert) {
+#include "remap.vert.inc"
+    };
+    CODE(remapFrag) {
+#include "remap.frag.inc"
+    };
+    CODE(fxVert) {
+#include "fx.vert.inc"
+    };
+    CODE(fxFrag) {
+#include "fx.frag.inc"
+    };
+    CODE(fxPcFrag) {
+#include "fx_pc.frag.inc"
+    };
+    CODE(fxMsFrag) {
+#include "fx_ms.frag.inc"
+    };
+    CODE(fxBlurFrag) {
+#include "fx_blur.frag.inc"
+    };
+    CODE(vertBoth) {
+#include "gs_mv.vert.inc"
+    };
+    CODE(fragBoth) {
+#include "gs_mv.frag.inc"
+    };
+    CODE(meshVertBoth) {
+#include "mesh_mv.vert.inc"
+    };
+    CODE(fragMsBoth) {
+#include "gs_ms_mv.frag.inc"
+    };
+    CODE(remapFragBoth) {
+#include "remap_mv.frag.inc"
+    };
+    CODE(fxFragBoth) {
+#include "fx_mv.frag.inc"
+    };
+    CODE(fxPcFragBoth) {
+#include "fx_pc_mv.frag.inc"
+    };
+    CODE(fxBlurFragBoth) {
+#include "fx_blur_mv.frag.inc"
+    };
+    CODE(tileVert) {
+#include "mesh_tile.vert.inc"
+    };
+    CODE(tileVertBoth) {
+#include "mesh_tile_mv.vert.inc"
+    };
+    CODE(lightmapVert) {
+#include "mesh_lightmap.vert.inc"
+    };
+    CODE(lightmapVertBoth) {
+#include "mesh_lightmap_mv.vert.inc"
+    };
+    CODE(meshRows) {
+#include "mesh_rows.vert.inc"
+    };
+    CODE(meshRowsBoth) {
+#include "mesh_rows_mv.vert.inc"
+    };
+    CODE(tileRows) {
+#include "mesh_tile_rows.vert.inc"
+    };
+    CODE(tileRowsBoth) {
+#include "mesh_tile_rows_mv.vert.inc"
+    };
+    CODE(lightmapRows) {
+#include "mesh_lightmap_rows.vert.inc"
+    };
+    CODE(lightmapRowsBoth) {
+#include "mesh_lightmap_rows_mv.vert.inc"
+    };
+    CODE(tileFrag) {
+#include "tile.frag.inc"
+    };
+    CODE(tileFragMs) {
+#include "tile_ms.frag.inc"
+    };
+    CODE(lightmapFrag) {
+#include "tile_lightmap.frag.inc"
+    };
+    CODE(composeFrag) {
+#include "compose_mv.frag.inc"
+    };
+    CODE(propVert) {
+#include "prop.vert.inc"
+    };
+    CODE(propVertBoth) {
+#include "prop_mv.vert.inc"
+    };
+    CODE(propFrag) {
+#include "prop.frag.inc"
+    };
+    CODE(quadVert) {
+#include "quad.vert.inc"
+    };
+    CODE(quadVertBoth) {
+#include "quad_mv.vert.inc"
+    };
+    CODE(quadFrag) {
+#include "quad.frag.inc"
+    };
+#undef CODE
+    Modules& m = g.modules[views - 1];
+    const auto make = [&](std::span<const uint32_t> one, std::span<const uint32_t> both, VkShaderModule* out) {
+        return makeModule(views > 1 ? both : one, out);
+    };
+    return makeModule(remapVert, &g.remapVert) && makeModule(fxVert, &g.fxVert) && makeModule(fxMsFrag, &g.fxMsFrag) &&
+           make(vert, vertBoth, &m.vert) && make(frag, fragBoth, &m.frag) && make(meshVert, meshVertBoth, &m.mesh[0]) &&
+           make(fragMs, fragMsBoth, &m.fragMs) && make(remapFrag, remapFragBoth, &m.remapFrag) &&
+           make(fxFrag, fxFragBoth, &m.fxFrag) && make(fxPcFrag, fxPcFragBoth, &m.fxPcFrag) &&
+           make(fxBlurFrag, fxBlurFragBoth, &m.fxBlurFrag) &&
+           (!stereo::enabled || (make(propVert, propVertBoth, &m.propVert) && (g.propFrag || makeModule(propFrag, &g.propFrag)))) &&
+           (!quadPrograms || (make(quadVert, quadVertBoth, &m.quadVert) && makeModule(quadFrag, &g.quadFrag))) &&
+           (!uniformRows || (make(meshRows, meshRowsBoth, &m.rows[0]) && make(tileRows, tileRowsBoth, &m.rows[1]) &&
+                             make(lightmapRows, lightmapRowsBoth, &m.rows[2]))) &&
+           (!tilePrograms || (make(tileVert, tileVertBoth, &m.mesh[1]) && make(lightmapVert, lightmapVertBoth, &m.mesh[2]) &&
+                              makeModule(tileFrag, &g.tileFrag) && makeModule(tileFragMs, &g.tileFragMs) &&
+                              makeModule(lightmapFrag, &g.lightmapFrag) &&
+                              (views < 2 || makeModule(composeFrag, &g.composeFrag))));
+}
+bool makePasses(int views) {
+    Passes& p = g.passes[views - 1];
+    return makeFramePass(Pass::Clear, views, &p.clearPass) && makeFramePass(Pass::ClearDiscard, views, &p.clearOnlyPass) &&
+           makeFramePass(Pass::Begin, views, &p.pass) && makeFramePass(Pass::Resume, views, &p.passLoad) &&
+           makeFramePass(Pass::Effect, views, &p.passFx) && makeRemapPass(views) && makeRemapPipeline(views) &&
+           makeFxTargetPass(views);
+}
+
+// All that both eyes in one pass need besides the attachments
+bool makeBoth() {
+    VkImageViewCreateInfo vci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    vci.image = g.white.image;
+    vci.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+    vci.format = VK_FORMAT_R8G8B8A8_UNORM;
+    vci.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    return makeModules(2) && makePasses(2) && vkCreateImageView(g.device, &vci, nullptr, &g.whiteLayers) == VK_SUCCESS;
 }
 
 bool createObjects() {
@@ -1154,9 +1606,6 @@ bool createObjects() {
         log::print("vk_gs: depth format %d", int(g.depthFormat));
         if (!g.stencil) log::print("vk_gs: no D32 + stencil attachment: the stencil shadows are left out");
     }
-    if (!makeFramePass(Pass::Clear, &g.clearPass) || !makeFramePass(Pass::ClearDiscard, &g.clearOnlyPass)) return false;
-    if (!makeFramePass(Pass::Begin, &g.pass) || !makeFramePass(Pass::Resume, &g.passLoad) || !makeFramePass(Pass::Effect, &g.passFx)) return false;
-
     const VkDescriptorSetLayoutBinding b[] = {
         {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
         {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}};
@@ -1165,10 +1614,12 @@ bool createObjects() {
     dl.pBindings = b;
     if (vkCreateDescriptorSetLayout(g.device, &dl, nullptr, &g.setLayout) != VK_SUCCESS) return false;
     // set 1: the frame's mesh draw parameters and bone matrices (mesh.vert)
-    const VkDescriptorSetLayoutBinding mb[2] = {
+    const VkDescriptorSetLayoutBinding mb[4] = {
         {0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr},
-        {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr}};
-    dl.bindingCount = 2;
+        {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr},
+        {2, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr},
+        {3, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr}};
+    dl.bindingCount = 4;
     dl.pBindings = mb;
     if (vkCreateDescriptorSetLayout(g.device, &dl, nullptr, &g.meshSetLayout) != VK_SUCCESS) return false;
     const VkDescriptorSetLayout sets[3] = {g.setLayout, g.meshSetLayout, g.setLayout};
@@ -1179,92 +1630,53 @@ bool createObjects() {
     pl.pushConstantRangeCount = 1;
     pl.pPushConstantRanges = &pcr;
     if (vkCreatePipelineLayout(g.device, &pl, nullptr, &g.layout) != VK_SUCCESS) return false;
-    auto module = [](const uint32_t* code, size_t bytes, VkShaderModule* out) {
-        VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-        mi.codeSize = bytes;
-        mi.pCode = code;
-        return vkCreateShaderModule(g.device, &mi, nullptr, out) == VK_SUCCESS;
-    };
-    static const uint32_t vertCode[] = {
-#include "gs.vert.inc"
-    };
-    static const uint32_t fragCode[] = {
-#include "gs.frag.inc"
-    };
-    static const uint32_t meshCode[] = {
-#include "mesh.vert.inc"
-    };
-    static const uint32_t fragMsCode[] = {
-#include "gs_ms.frag.inc"
-    };
-    if (!module(vertCode, sizeof vertCode, &g.vert) || !module(fragCode, sizeof fragCode, &g.frag) ||
-        !module(meshCode, sizeof meshCode, &g.meshVert) || !module(fragMsCode, sizeof fragMsCode, &g.fragMs))
-        return false;
-    if (!createRemap(module) || !createFx(module)) return false;
-    return makeTexture(g.white, 1, 1, 1);
+    return createRemap() && createFx() && makeModules(1) && makePasses(1) && makeTexture(g.white, 1, 1, 1);
 }
 
 void releaseAll(bool deviceGoing) {
     if (!g.device) return;
     destroyFramebuffer();
     if (!deviceGoing) return;
-    savePipelineCache();
-    if (g.cache) vkDestroyPipelineCache(g.device, g.cache, nullptr);
-    g.cache = VK_NULL_HANDLE;
+    pipelines.Close(g.device);
     for (Frame& frame : g.frames) {
         for (auto& lane : frame.lanes)
             if (lane.pool) vkDestroyCommandPool(g.device, lane.pool, nullptr);
         for (auto& t : frame.deadTextures) freeTexture(t);
-        for (auto& m : frame.deadMeshes) freeMesh(m);
-        for (Buffer* b : {&frame.vertices, &frame.listIndices, &frame.staging, &frame.meshUniforms, &frame.meshStaging,
-                          &frame.bones, &frame.fxVertices})
+        for (Buffer* b : {&frame.vertices, &frame.listIndices, &frame.volumeVertices, &frame.volumeIndices, &frame.clothVertices,
+                          &frame.staging, &frame.meshUniforms, &frame.bones, &frame.fxVertices})
             freeBuffer(*b);
+        for (Commands& commands : frame.commands) freeBuffer(commands.buffer);
         if (frame.pool) vkDestroyDescriptorPool(g.device, frame.pool, nullptr);
         if (frame.fxPool) vkDestroyDescriptorPool(g.device, frame.fxPool, nullptr);
     }
-    for (auto& [k, p] : g.pipelines)
-        if (p) vkDestroyPipeline(g.device, p, nullptr);
-    g.pipelines.clear();
     for (auto& [k, smp] : g.samplers)
         if (smp) vkDestroySampler(g.device, smp, nullptr);
     g.samplers.clear();
     for (auto& t : g.textures) freeTexture(t);
     g.textures.clear();
-    for (auto& m : g.meshes) freeMesh(m);
-    g.meshes.clear();
+    g.meshes.release();
     freeTexture(g.white);
-    if (g.remapPipeline) vkDestroyPipeline(g.device, g.remapPipeline, nullptr);
-    if (g.remapLayout) vkDestroyPipelineLayout(g.device, g.remapLayout, nullptr);
-    if (g.remapPass) vkDestroyRenderPass(g.device, g.remapPass, nullptr);
-    if (g.remapVert) vkDestroyShaderModule(g.device, g.remapVert, nullptr);
-    if (g.remapFrag) vkDestroyShaderModule(g.device, g.remapFrag, nullptr);
-    if (g.remapSampler) vkDestroySampler(g.device, g.remapSampler, nullptr);
-    if (g.vert) vkDestroyShaderModule(g.device, g.vert, nullptr);
-    if (g.frag) vkDestroyShaderModule(g.device, g.frag, nullptr);
-    if (g.fragMs) vkDestroyShaderModule(g.device, g.fragMs, nullptr);
-    if (g.meshVert) vkDestroyShaderModule(g.device, g.meshVert, nullptr);
-    if (g.meshSetLayout) vkDestroyDescriptorSetLayout(g.device, g.meshSetLayout, nullptr);
-    if (g.layout) vkDestroyPipelineLayout(g.device, g.layout, nullptr);
-    if (g.setLayout) vkDestroyDescriptorSetLayout(g.device, g.setLayout, nullptr);
-    if (g.clearPass) vkDestroyRenderPass(g.device, g.clearPass, nullptr);
-    if (g.clearOnlyPass) vkDestroyRenderPass(g.device, g.clearOnlyPass, nullptr);
-    if (g.pass) vkDestroyRenderPass(g.device, g.pass, nullptr);
-    if (g.passLoad) vkDestroyRenderPass(g.device, g.passLoad, nullptr);
-    if (g.passFx) vkDestroyRenderPass(g.device, g.passFx, nullptr);
-    destroyMsPasses();
-    for (auto& [k, p] : g.fxPipelines)
+    if (g.whiteLayers) vkDestroyImageView(g.device, g.whiteLayers, nullptr);
+    for (VkPipeline p : g.remapPipelines)
         if (p) vkDestroyPipeline(g.device, p, nullptr);
-    if (g.fxLinear) vkDestroySampler(g.device, g.fxLinear, nullptr);
-    if (g.fxNearest) vkDestroySampler(g.device, g.fxNearest, nullptr);
-    if (g.fxVert) vkDestroyShaderModule(g.device, g.fxVert, nullptr);
-    if (g.fxPcFrag) vkDestroyShaderModule(g.device, g.fxPcFrag, nullptr);
-    if (g.fxFrag) vkDestroyShaderModule(g.device, g.fxFrag, nullptr);
-    if (g.fxMsFrag) vkDestroyShaderModule(g.device, g.fxMsFrag, nullptr);
-    if (g.fxBlurFrag) vkDestroyShaderModule(g.device, g.fxBlurFrag, nullptr);
-    if (g.fxLayout) vkDestroyPipelineLayout(g.device, g.fxLayout, nullptr);
-    if (g.fxBlurLayout) vkDestroyPipelineLayout(g.device, g.fxBlurLayout, nullptr);
-    if (g.fxSetLayout) vkDestroyDescriptorSetLayout(g.device, g.fxSetLayout, nullptr);
-    if (g.fxTargetPass) vkDestroyRenderPass(g.device, g.fxTargetPass, nullptr);
+    for (VkPipelineLayout l : {g.remapLayout, g.composeLayout, g.layout, g.fxLayout, g.fxBlurLayout})
+        if (l) vkDestroyPipelineLayout(g.device, l, nullptr);
+    for (VkDescriptorSetLayout l : {g.meshSetLayout, g.setLayout, g.fxSetLayout})
+        if (l) vkDestroyDescriptorSetLayout(g.device, l, nullptr);
+    for (VkSampler smp : {g.remapSampler, g.fxLinear, g.fxNearest})
+        if (smp) vkDestroySampler(g.device, smp, nullptr);
+    for (VkShaderModule m : {g.remapVert, g.fxVert, g.fxMsFrag, g.tileFrag, g.tileFragMs, g.lightmapFrag, g.composeFrag, g.quadFrag, g.propFrag})
+        if (m) vkDestroyShaderModule(g.device, m, nullptr);
+    for (const Modules& m : g.modules)
+        for (VkShaderModule x : {m.vert, m.frag, m.mesh[0], m.fragMs, m.fxFrag, m.fxPcFrag, m.fxBlurFrag, m.remapFrag,
+                                 m.mesh[1], m.mesh[2], m.quadVert, m.rows[0], m.rows[1], m.rows[2], m.propVert})
+            if (x) vkDestroyShaderModule(g.device, x, nullptr);
+    for (Passes& p : g.passes) {
+        destroyMsPasses(p);
+        for (VkRenderPass x : {p.pass, p.passLoad, p.passFx, p.clearPass, p.clearOnlyPass, p.remapPass, p.fxTargetPass,
+                               p.glowPass})
+            if (x) vkDestroyRenderPass(g.device, x, nullptr);
+    }
     g = State{};
     for (uint32_t i = 0; i < vi::kMaxFramesInFlight; ++i) g.frames[i].index = i;
     fr = &g.frames[0];
@@ -1276,7 +1688,7 @@ bool ensurePool(uint32_t sets) {
     if (fr->pool && sets <= fr->poolSets - fr->allocated) return true;
     fr->generation = ++g.generation;
     fr->allocated = 0;
-    fr->palette = fr->remapSet = VK_NULL_HANDLE;
+    fr->palette = fr->remapSet = fr->glowSet = VK_NULL_HANDLE;
     if (fr->pool && fr->poolSets >= sets) {
         vkResetDescriptorPool(g.device, fr->pool, 0);
         return true;
@@ -1284,11 +1696,12 @@ bool ensurePool(uint32_t sets) {
     if (fr->pool) vkDestroyDescriptorPool(g.device, fr->pool, nullptr);
     uint32_t n = 256;
     while (n < sets * 2) n <<= 1;
-    const VkDescriptorPoolSize size[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, n},
-                                          {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, n + 3}};
+    const VkDescriptorPoolSize size[3] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, n},
+                                          {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, n + 3},
+                                          {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 2}};
     VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pi.maxSets = n + 1;
-    pi.poolSizeCount = 2;
+    pi.poolSizeCount = 3;
     pi.pPoolSizes = size;
     if (vkCreateDescriptorPool(g.device, &pi, nullptr, &fr->pool) != VK_SUCCESS) {
         fr->pool = VK_NULL_HANDLE;
@@ -1305,19 +1718,104 @@ void retire(GpuTexture& t) {
     if (t.image || t.colours.buffer) fr->deadTextures.push_back(std::move(t));
     t = GpuTexture{};
 }
-void retire(GpuMesh& m) {
-    if (m.vertices || m.indices) fr->deadMeshes.push_back(m);
-    m = GpuMesh{};
-}
 
 // --- the hooks ---------------------------------------------------------------------------------------------------
+// The pictures drawn at once from here on: attachments with that many layers
+void setViews(int views) {
+    if (g.views == views) return;
+    waitIdle("one pass for both eyes, or one for each");  // the frame still in flight draws with the old ones
+    destroyFramebuffer();
+    g.views = views;
+}
+
+// Whether the shown frame can be drawn for both eyes in one pass: a finished picture of the world, whose samples are
+// resolved in tile memory (the effects then read single-sampled images)
+bool together() {
+    const DisplayList& list = GetDisplay().shown();
+    return g.whiteLayers && g.createRenderPass2 && g.stencil && list.output() == FrameOutput::Remap16 && !g.remapBypass &&
+           !list.split && !list.draws().empty();
+}
+
+// The visible part of what a draw of particles shows (CutQuads); null: drawn as it is
+const Cutout* cutoutFor(const Draw& d) {
+    const DrawState& s = d.state;
+    if (!d.quads || d.kind != DrawKind::Vertices || !s.texture || s.texture >= g.textures.size() || (vk::devSwitches & 0x400000))
+        return nullptr;
+    const bool tested = s.alphaTest == CompareOp::Greater || (s.alphaTest == CompareOp::GreaterOrEqual && s.alphaRef);
+    if (!tested || s.texFunc != TexFunc::Modulate || !s.texAlpha || s.combine != TextureCombine::Standard ||
+        PlanAlphaTest(s.alphaTest, s.alphaFail, s.depthWrite, (s.colourMask & 8) != 0).passes != 1)
+        return nullptr;
+    const GpuTexture& t = g.textures[s.texture];
+    return t.ready ? t.cutout.get() : nullptr;
+}
+
+Viewport viewFor(const DisplayList& list, const vi::Context& c, size_t index);
+bool inOneGo(const DisplayList& list, const FrameLayout& lay);
+
+// Cloth as it hangs in this picture, for the draws of its mesh (DisplayList::poseCloth); on a tick the mesh's own vertices do
+void uploadCloth(const DisplayList& list) {
+    constexpr uint32_t kStride = offsetof(MeshVertex, bones);  // (DeviceMeshes' for what has no bones)
+    g.cloth.clear();
+    if (list.cloth().empty() || !(poseFraction < 1)) return;
+    uint32_t vertices = 0, used = 0;
+    for (const auto& c : list.cloth()) vertices += c.count;
+    if (!ensureBuffer(fr->clothVertices, VkDeviceSize(vertices) * kStride, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT)) return;
+    for (const auto& c : list.cloth()) {
+        if (!list.poseCloth(c, GetDisplay().previous(), poseFraction, g.clothVertices)) continue;
+        g.cloth.push_back({c.geometry, used});
+        for (const MeshVertex& v : g.clothVertices) std::memcpy(static_cast<uint8_t*>(fr->clothVertices.mapped) + used, &v, kStride), used += kStride;
+    }
+}
+
+// The list's vertices as they are drawn (State::vertices), and after them the particles that were cut
+void uploadCut(const DisplayList& list) {
+    FrameLayout lay{};
+    g.cutVertices.clear();
+    const auto& draws = list.draws();
+    for (size_t i = 0; i < draws.size(); ++i) {
+        const Draw& d = draws[i];
+        if (i == 0 || i == list.secondStart || i == list.overlayStart) {
+            const Viewport view = viewFor(list, *vi::context(), i);
+            lay = ComputeFrameLayout(view.width, view.height);
+        }
+        const Cutout* cutout = cutoutFor(d);
+        if (!cutout || size_t(d.first) + d.count > g.vertices.size()) continue;
+        const size_t first = g.cutVertices.size();
+        if (CutQuads(g.vertices.data() + d.first, d.count, *cutout, d.state.alphaRef + (d.state.alphaTest == CompareOp::Greater),
+                     lay.scaleX, lay.scaleY, g.cutVertices))
+            fr->cuts.push_back({uint32_t(i), uint32_t(g.vertices.size() + first), uint32_t(g.cutVertices.size() - first)});
+    }
+    const size_t size = g.vertices.size() * sizeof(Vertex), more = g.cutVertices.size() * sizeof(Vertex);
+    if (!ensureBuffer(fr->vertices, size + more, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT)) return;
+    std::memcpy(fr->vertices.mapped, g.vertices.data(), size);
+    if (more) std::memcpy(static_cast<uint8_t*>(fr->vertices.mapped) + size, g.cutVertices.data(), more);
+}
+
+// The uniform rows that only hidden objects would read (State::unseen)
+void markUnseen(const DisplayList& list) {
+    g.unseen.assign(list.meshUniforms().size(), 0);
+    g.unseenDraws.assign(list.draws().size(), 0);
+    if (!walls.count()) return;
+    for (size_t i = 0; i < list.draws().size(); ++i) g.unseenDraws[i] = walls.hides(list.draws()[i].boxed);
+    const auto each = [&](bool hidden) {
+        for (const Draw& d : list.draws()) {
+            if (d.kind != DrawKind::Mesh) continue;
+            for (uint32_t i = 0; i < std::max(1u, d.mesh.objects); ++i) {
+                const uint32_t boxed = d.mesh.parts ? list.meshParts()[d.mesh.parts - 1 + i].boxed : d.mesh.boxed;
+                if (d.mesh.uniform + i < g.unseen.size() && walls.hides(boxed) == hidden) g.unseen[d.mesh.uniform + i] = hidden;
+            }
+        }
+    };
+    each(true), each(false);
+}
+
 void prepare(VkCommandBuffer cmd) {
     fr = &g.frames[vi::context()->slot];
+    collectPipelines();
+    setViews(vi::context()->views);
     // This slot's previous frame has finished (and with it every earlier one): what it retired can go.
     for (GpuTexture& t : fr->deadTextures) freeTexture(t);
     fr->deadTextures.clear();
-    for (GpuMesh& m : fr->deadMeshes) freeMesh(m);
-    fr->deadMeshes.clear();
     TextureStore& store = Textures();
     store.prepareUploads(video.anisotropy <= 1);
     // Release idle bulk transfer buffers while retaining scratch for recurring small updates.
@@ -1327,77 +1825,16 @@ void prepare(VkCommandBuffer cmd) {
             --g.liveTextures;
         }
     }
-    MeshStore& meshStore = Meshes();
-    for (MeshBufferId id : meshStore.takeDestroyed())
-        if (id < g.meshes.size()) retire(g.meshes[id]);
     const DisplayList& list = GetDisplay().shown();
-    // mesh buffers drawn for the first time: to the device
-    {
-        std::vector<MeshBufferId> todo;
-        VkDeviceSize mbytes = 0;
-        auto want = [&](MeshBufferId id) {
-            if (!id) return;
-            const MeshBuffer* mb = meshStore.get(id);
-            if (!mb) return;
-            if (id >= g.meshes.size()) g.meshes.resize(size_t(id) + 1);
-            GpuMesh& gm = g.meshes[id];
-            if (gm.ready) return;
-            if (std::find(todo.begin(), todo.end(), id) != todo.end()) return;
-            todo.push_back(id);
-            mbytes += VkDeviceSize(mb->vertices.size()) + VkDeviceSize(mb->indices.size()) * 4 + 16;
-        };
-        for (const Draw& d : list.draws())
-            if (d.kind == DrawKind::Mesh) want(d.mesh.geometry), want(d.mesh.colours);
-        if (!mbytes && fr->meshStaging.size > (1 << 16)) freeBuffer(fr->meshStaging);
-        if (mbytes && ensureBuffer(fr->meshStaging, mbytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT)) {
-            uint8_t* dst = static_cast<uint8_t*>(fr->meshStaging.mapped);
-            VkDeviceSize off = 0;
-            for (auto id : todo) {
-                auto* gm = &g.meshes[id];
-                const auto* mb = meshStore.get(id);
-                // Rigid meshes never read the last 12 bytes (bones and weights).
-                // Keep the two unused attributes within the shortened stride.
-                if (mb->vertices.size() % mb->stride) continue;
-                gm->rigid = mb->stride == sizeof(MeshVertex);
-                for (size_t i = 0; gm->rigid && i < mb->vertices.size(); i += mb->stride) {
-                    uint32_t flags;
-                    std::memcpy(&flags, mb->vertices.data() + i + offsetof(MeshVertex, flags), 4);
-                    if (flags & 0x300) gm->rigid = false;
-                }
-                const size_t stride = gm->rigid ? offsetof(MeshVertex, bones) : mb->stride;
-                const auto size = mb->vertices.size() / mb->stride * stride;
-                if (!makeDeviceBuffer(&gm->vertices, &gm->vertexMemory, size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT)) continue;
-                if (gm->rigid) {
-                    for (size_t i = 0; i < size / stride; ++i)
-                        std::memcpy(dst + off + i * stride, mb->vertices.data() + i * mb->stride, stride);
-                } else std::memcpy(dst + off, mb->vertices.data(), size);
-                VkBufferCopy c{off, 0, size};
-                vkCmdCopyBuffer(cmd, fr->meshStaging.buffer, gm->vertices, 1, &c);
-                off += (size + 15) & ~size_t(15);
-                if (!mb->indices.empty()) {
-                    const bool narrow = *std::max_element(mb->indices.begin(), mb->indices.end()) <= UINT16_MAX;
-                    gm->indexType = narrow ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
-                    const VkDeviceSize ib = (VkDeviceSize(mb->indices.size()) * (narrow ? 2 : 4) + 3) & ~VkDeviceSize(3);
-                    if (!makeDeviceBuffer(&gm->indices, &gm->indexMemory, ib, VK_BUFFER_USAGE_INDEX_BUFFER_BIT)) continue;
-                    if (narrow) {
-                        auto* indices = reinterpret_cast<uint16_t*>(dst + off);
-                        for (uint32_t i : mb->indices) *indices++ = uint16_t(i);
-                        if (mb->indices.size() & 1) *indices = 0;
-                    } else std::memcpy(dst + off, mb->indices.data(), size_t(ib));
-                    VkBufferCopy ci{off, 0, ib};
-                    vkCmdCopyBuffer(cmd, fr->meshStaging.buffer, gm->indices, 1, &ci);
-                    off += ib;
-                }
-                gm->ready = true;
-                meshStore.uploaded(id);
-            }
-            VkMemoryBarrier mbar{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-            mbar.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-            mbar.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT;
-            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, 0, 1, &mbar, 0,
-                                 nullptr, 0, nullptr);
-        }
-    }
+    if (const int percent = vi::context()->views > 1 ? vi::eyePercent() : 100;
+        percent < 100 && inOneGo(list, ComputeFrameLayout(vi::context()->targetW, vi::context()->targetH)))
+        vi::shrink(percent);
+    walls.finerRows = vk::devSwitches & 0x40000000 ? 1 : vk::devSwitches & 0x80000000 ? -1 : 0;
+    if (stereo::current && !(vk::devSwitches & 0x10000000)) walls.start(list, *stereo::current, stereo::second);
+    g.meshes.upload(cmd, list, fr->index, stereo::enabled);
+    for (Commands& commands : fr->commands)
+        if (const uint32_t last = std::exchange(commands.used, 0); last && vi::context()->indirect)
+            ensureBuffer(commands.buffer, VkDeviceSize(last) * sizeof(Commands::Command), VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT);
     // uploads: new textures and new versions of dynamic ones
     struct Pending {
         GpuTexture* tex;
@@ -1405,7 +1842,7 @@ void prepare(VkCommandBuffer cmd) {
         bool fresh;
         TextureId id;
         CompactTexture compact;
-        std::vector<uint32_t> expanded;  // expandTextures: the compact levels decoded, one after the other
+        bool expanded;  // expandTextures: the compact levels are decoded into the staging buffer
     };
     std::vector<Pending> pending;
     VkDeviceSize bytes = 0;
@@ -1424,25 +1861,26 @@ void prepare(VkCommandBuffer cmd) {
         if (!img->compact && (video.anisotropy <= 1 || img->levels.size() == 1)) compact.encode(*img);
         const auto& data = img->compact ? *img->compact : compact;
         const int levels = int(img->levels.size());
-        std::vector<uint32_t> expanded;
-        if (expandTextures && data.stride != 4) expanded = ExpandCompact(data, img->width, img->height, levels);
+        size_t expanded = 0;
+        if (data.stride != 4 && (expandTextures || (levels > 1 && video.anisotropy > 1)))
+            expanded = CompactTexels(data, img->width, img->height, levels);
         bool fresh = false;
         if (!t.image || t.width != img->width || t.height != img->height || t.levels != levels ||
-            t.stride != (expanded.empty() ? data.stride : 4u)) {
+            t.stride != (expanded ? 4u : data.stride)) {
             if (t.image) --g.liveTextures;
             retire(t);
-            if (!makeTexture(t, img->width, img->height, levels, expanded.empty() ? data : CompactTexture{})) {
+            if (!makeTexture(t, img->width, img->height, levels, expanded ? CompactTexture{} : data)) {
                 freeTexture(t);
                 continue;
             }
             ++g.liveTextures;
             fresh = true;
         }
-        if (!expanded.empty()) bytes += VkDeviceSize(expanded.size()) * 4;
+        if (expanded) bytes += VkDeviceSize(expanded) * 4;
         else bytes += data.bytes.size();
         if (data.stride == 4)
             for (const auto& l : img->levels) bytes += VkDeviceSize(l.size()) * 4;
-        pending.push_back({&t, img, fresh, id, std::move(compact), std::move(expanded)});
+        pending.push_back({&t, img, fresh, id, std::move(compact), expanded != 0});
     }
     if (!bytes && fr->staging.size > (1 << 16)) freeBuffer(fr->staging);
     if (bytes && ensureBuffer(fr->staging, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT)) {
@@ -1465,14 +1903,15 @@ void prepare(VkCommandBuffer cmd) {
                          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
             std::vector<VkBufferImageCopy> copies;
             const auto& data = p.img->compact ? *p.img->compact : p.compact;
+            if (p.expanded)
+                ExpandCompact(data, p.img->width, p.img->height, p.tex->levels, reinterpret_cast<uint32_t*>(dst + off));
             size_t src = 0;
             for (size_t l = 0; l < p.img->levels.size(); ++l) {
                 const auto& px = p.img->levels[l];
                 const size_t texels = size_t(std::max(1, p.img->width >> l)) * size_t(std::max(1, p.img->height >> l));
-                size_t length = !p.expanded.empty() ? texels * 4 : data.stride == 4 ? px.size() * 4 : data.lengths[l];
-                if (!p.expanded.empty()) std::memcpy(dst + off, p.expanded.data() + src / 4, length);
-                else if (data.stride == 4) std::memcpy(dst + off, px.data(), length);
-                else std::memcpy(dst + off, data.bytes.data() + src, length);
+                size_t length = p.expanded ? texels * 4 : data.stride == 4 ? px.size() * 4 : data.lengths[l];
+                if (data.stride == 4) std::memcpy(dst + off, px.data(), length);
+                else if (!p.expanded) std::memcpy(dst + off, data.bytes.data() + src, length);
                 src += length;
                 VkBufferImageCopy c{};
                 c.bufferOffset = off;
@@ -1486,50 +1925,90 @@ void prepare(VkCommandBuffer cmd) {
             imageBarrier(cmd, p.tex->image, p.tex->levels, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             p.tex->version = p.img->version;
             p.tex->minAlpha = lowestAlpha(*p.img, data);
+            p.tex->cutout = p.tex->minAlpha ? nullptr : cutoutOf(*p.img, data);
             p.tex->ready = true;
             store.uploaded(p.id);
         }
     }
     const VkDeviceSize vbytes = VkDeviceSize(list.vertices().size()) * sizeof(Vertex);
     Vertex* vertices = nullptr;
-    if (vbytes && ensureBuffer(fr->vertices, vbytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT)) {
+    // (particles are cut once they stand where they are drawn: a copy of our own, mapped memory is slow to read)
+    fr->cuts.clear();
+    const bool cut = std::ranges::any_of(list.draws(), cutoutFor);
+    if (cut) {
+        g.vertices.assign(list.vertices().begin(), list.vertices().end());
+        vertices = g.vertices.data();
+    } else if (vbytes && ensureBuffer(fr->vertices, vbytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT)) {
         std::memcpy(fr->vertices.mapped, list.vertices().data(), size_t(vbytes));
         vertices = static_cast<Vertex*>(fr->vertices.mapped);
     }
     const VkDeviceSize ibytes = VkDeviceSize(list.indices().size()) * sizeof(uint16_t);
     if (ibytes && ensureBuffer(fr->listIndices, ibytes, VK_BUFFER_USAGE_INDEX_BUFFER_BIT))
         std::memcpy(fr->listIndices.mapped, list.indices().data(), size_t(ibytes));
-    ensurePool(2 * uint32_t(list.draws().size()) + 2);
+    ensurePool(2 * uint32_t(list.draws().size()) + 3);
     // the frame's mesh draw parameters and bone matrices (set 1)
     fr->meshSet = VK_NULL_HANDLE;
-    if (!list.meshUniforms().empty() && fr->pool) {
+    walls.finish();
+    if (list.meshUniforms().empty()) {
+        if (render::blend::late.place) render::blend::late.place(poseFraction);
+        list.writePose(nullptr, nullptr, GetDisplay().previous(), poseFraction, vertices);
+    } else if (fr->pool) {
         const VkDeviceSize ub = VkDeviceSize(list.meshUniforms().size()) * sizeof(MeshUniforms);
         const VkDeviceSize bb = std::max<VkDeviceSize>(64, VkDeviceSize(list.boneMatrices().size()) * 4);
-        if (ensureBuffer(fr->meshUniforms, ub, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) &&
-            ensureBuffer(fr->bones, bb, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)) {
-            list.writePose(static_cast<MeshUniforms*>(fr->meshUniforms.mapped), static_cast<float*>(fr->bones.mapped),
-                           GetDisplay().previous(), poseFraction, vertices);
+        constexpr VkDeviceSize rowBytes = sizeof(MeshUniforms), boneBytes = kBoneWindow * 64;  // (a draw's bones never reach past the end)
+        constexpr auto usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+        if (ensureBuffer(fr->meshUniforms, ub, usage) && ensureBuffer(fr->bones, bb + boneBytes, usage)) {
+            if (render::blend::late.place) render::blend::late.place(poseFraction);
+            if (stereo::current) {
+                // Eye culling reads the transforms back; mapped memory is slow to read on mobile devices.
+                g.pose.resize(list.meshUniforms().size());
+                g.poseBones.resize(size_t(bb) / sizeof(float));
+                markUnseen(list);
+                list.writePose(g.pose.data(), g.poseBones.data(), GetDisplay().previous(), poseFraction, vertices, g.poseOf,
+                               g.unseen.data(), g.unseenDraws.data());
+                g.poseOf = list.contents();
+                auto* const rows = static_cast<MeshUniforms*>(fr->meshUniforms.mapped);
+                for (size_t from = 0, to; from < g.pose.size(); from = to) {
+                    for (to = from + 1; to < g.pose.size() && g.unseen[to] == g.unseen[from];) ++to;
+                    if (!g.unseen[from]) std::memcpy(rows + from, g.pose.data() + from, (to - from) * sizeof *rows);
+                }
+                std::memcpy(fr->bones.mapped, g.poseBones.data(), size_t(bb));
+            } else {
+                g.pose.clear();
+                g.poseOf = 0;
+                list.writePose(static_cast<MeshUniforms*>(fr->meshUniforms.mapped), static_cast<float*>(fr->bones.mapped),
+                               GetDisplay().previous(), poseFraction, vertices);
+            }
             VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
             ai.descriptorPool = fr->pool;
             ai.descriptorSetCount = 1;
             ai.pSetLayouts = &g.meshSetLayout;
             if (fr->palette || vkAllocateDescriptorSets(g.device, &ai, &fr->palette) == VK_SUCCESS) {
                 fr->meshSet = fr->palette;
-                const VkDescriptorBufferInfo bi[2] = {{fr->meshUniforms.buffer, 0, VK_WHOLE_SIZE}, {fr->bones.buffer, 0, VK_WHOLE_SIZE}};
-                VkWriteDescriptorSet w[2]{{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
-                for (int i = 0; i < 2; ++i) {
+                const VkDescriptorBufferInfo bi[4] = {{fr->meshUniforms.buffer, 0, VK_WHOLE_SIZE}, {fr->bones.buffer, 0, VK_WHOLE_SIZE},
+                                                      {fr->meshUniforms.buffer, 0, rowBytes}, {fr->bones.buffer, 0, boneBytes}};
+                VkWriteDescriptorSet w[4]{};
+                for (uint32_t i = 0; i < 4; ++i) {
+                    w[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
                     w[i].dstSet = fr->meshSet;
-                    w[i].dstBinding = uint32_t(i);
+                    w[i].dstBinding = i;
                     w[i].descriptorCount = 1;
-                    w[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                    w[i].descriptorType = i < 2 ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
                     w[i].pBufferInfo = &bi[i];
                 }
-                vkUpdateDescriptorSets(g.device, 2, w, 0, nullptr);
+                vkUpdateDescriptorSets(g.device, 4, w, 0, nullptr);
             } else {
                 fr->meshSet = VK_NULL_HANDLE;
             }
         }
     }
+    if (cut) uploadCut(list);
+    uploadCloth(list);
+    if (const auto& room = list.volumeRoom(); room.indices && (list.meshUniforms().empty() || fr->meshSet) &&
+        ensureBuffer(fr->volumeVertices, VkDeviceSize(room.vertices) * sizeof(Vertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT) &&
+        ensureBuffer(fr->volumeIndices, VkDeviceSize(room.indices) * sizeof(uint16_t), VK_BUFFER_USAGE_INDEX_BUFFER_BIT))
+        list.poseVolumes(GetDisplay().previous(), static_cast<Vertex*>(fr->volumeVertices.mapped),
+                         static_cast<uint16_t*>(fr->volumeIndices.mapped), stereo::current ? g.unseenDraws.data() : nullptr);
 }
 
 // --- full-screen effects (render/fs_effects.h) ----------------------------------------------------------------------
@@ -1543,27 +2022,52 @@ struct FxPipelineKey {
     bool copyIn = false; // MSAA: the picture into the multisampled colour (msCopyPass)
     int samples = 1;     // MSAA: the frame's samples (the multisampled depth sampled, frame passes drawn at it)
     bool blur = false;   // fx_blur.frag: one axis of the separable PC filter
+    bool eyes = false;   // both eyes in one pass
+    bool glow = false;   // drawn in glowPass, one triangle over the target
     uint32_t pack() const {
         return uint32_t(blend.enable) | uint32_t(blend.src) << 1 | uint32_t(blend.dst) << 4 | uint32_t(blend.op) << 7 |
                writeMask << 9 | uint32_t(depth) << 13 | uint32_t(frame) << 16 | uint32_t(unseen) << 17 |
                uint32_t(pcFilter) << 18 | uint32_t(copyIn) << 19 |
-               uint32_t(samples > 1 ? std::countr_zero(unsigned(samples)) : 0) << 20 | uint32_t(blur) << 24;
+               uint32_t(samples > 1 ? std::countr_zero(unsigned(samples)) : 0) << 20 | uint32_t(blur) << 24 |
+               uint32_t(eyes) << 25 | uint32_t(glow) << 26;
+    }
+    static FxPipelineKey unpack(uint32_t v) {
+        FxPipelineKey k;
+        k.blend.enable = v & 1;
+        k.blend.src = BlendFactor(v >> 1 & 7);
+        k.blend.dst = BlendFactor(v >> 4 & 7);
+        k.blend.op = BlendOp(v >> 7 & 3);
+        k.writeMask = v >> 9 & 15;
+        k.depth = CompareOp(v >> 13 & 7);
+        k.frame = v >> 16 & 1;
+        k.unseen = v >> 17 & 1;
+        k.pcFilter = v >> 18 & 1;
+        k.copyIn = v >> 19 & 1;
+        k.samples = 1 << (v >> 20 & 15);
+        k.blur = v >> 24 & 1;
+        k.eyes = v >> 25 & 1;
+        k.glow = v >> 26 & 1;
+        return k;
+    }
+    VkRenderPass pass() const {
+        const Passes& p = g.passes[eyes];
+        return glow ? p.glowPass : copyIn ? p.msCopyPass : !frame ? p.fxTargetPass : samples > 1 ? p.msPassFx : p.passFx;
     }
 };
+VkPipeline fxPipelineFor(const FxPipelineKey& k) { return pipelineOf(uint64_t(PipelineKind::Effect) << kKindAt | k.pack()); }
 
-VkPipeline fxPipelineFor(const FxPipelineKey& k) {
-    const uint32_t key = k.pack();
-    auto it = g.fxPipelines.find(key);
-    if (it != g.fxPipelines.end()) return it->second;
+VkPipeline makeFxPipeline(const FxPipelineKey& k) {
     VkPipelineShaderStageCreateInfo stages[2]{{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO},
                                               {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}};
     stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-    stages[0].module = g.fxVert;
+    stages[0].module = k.glow ? g.remapVert : g.fxVert;
     stages[0].pName = "main";
     stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-    stages[1].module = k.blur       ? g.fxBlurFrag
-                       : k.pcFilter ? g.fxPcFrag
-                       : k.samples > 1 && !k.copyIn ? g.fxMsFrag : g.fxFrag;
+    // (both eyes: the effects always follow a resolved world, no multisampled depth)
+    const Modules& code = g.modules[k.eyes];
+    stages[1].module = k.blur       ? code.fxBlurFrag
+                       : k.pcFilter ? code.fxPcFrag
+                       : k.samples > 1 && !k.copyIn ? g.fxMsFrag : code.fxFrag;
     stages[1].pName = "main";
     const VkVertexInputBindingDescription binding{0, sizeof(FxVertex), VK_VERTEX_INPUT_RATE_VERTEX};
     const VkVertexInputAttributeDescription attrs[2] = {{0, 0, VK_FORMAT_R32G32_SFLOAT, uint32_t(offsetof(FxVertex, x))},
@@ -1573,6 +2077,7 @@ VkPipeline fxPipelineFor(const FxPipelineKey& k) {
     vin.pVertexBindingDescriptions = &binding;
     vin.vertexAttributeDescriptionCount = 2;
     vin.pVertexAttributeDescriptions = attrs;
+    if (k.glow) vin.vertexBindingDescriptionCount = vin.vertexAttributeDescriptionCount = 0;
     VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
     ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
@@ -1628,37 +2133,108 @@ VkPipeline fxPipelineFor(const FxPipelineKey& k) {
     gp.pColorBlendState = &cb;
     gp.pDynamicState = &dy;
     gp.layout = k.blur ? g.fxBlurLayout : g.fxLayout;
-    gp.renderPass = k.copyIn ? g.msCopyPass : !k.frame ? g.fxTargetPass : k.samples > 1 ? g.msPassFx : g.passFx;
+    gp.renderPass = k.pass();
     VkPipeline p = VK_NULL_HANDLE;
-    if (vkCreateGraphicsPipelines(g.device, g.cache, 1, &gp, nullptr, &p) != VK_SUCCESS) {
-        log::print("vk_gs: fx pipeline 0x%x failed", key);
+    if (vkCreateGraphicsPipelines(g.device, pipelines.cache(), 1, &gp, nullptr, &p) != VK_SUCCESS) {
+        log::print("vk_gs: fx pipeline 0x%x failed", k.pack());
         p = VK_NULL_HANDLE;
     }
-    g.fxPipelines[key] = p;
     return p;
+}
+
+VkPipeline makePipeline(uint64_t key) {
+    switch (PipelineKind(key >> kKindAt)) {
+    case PipelineKind::Draw: return makeDrawPipeline(PipelineKey::unpack(key));
+    case PipelineKind::Effect: return makeFxPipeline(FxPipelineKey::unpack(uint32_t(key)));
+    case PipelineKind::Compose: return makeComposePipeline(int(key >> 1 & 3), key & 1);
+    }
+    return VK_NULL_HANDLE;
+}
+
+// A key with the samples and the colours that are drawn now: a `flat` picture has the options' samples for everything, an eye's
+// those of its passes for what has several. 0 when its passes or programs don't exist here.
+uint64_t keyHere(uint64_t key, bool flat) {
+    const auto samplesNow = [flat](int k, const Passes& p) { return flat ? samplesFor(video.msaa) : k > 1 ? p.samples : k; };
+    switch (PipelineKind(key >> kKindAt)) {
+    case PipelineKind::Draw: {
+        PipelineKey k = PipelineKey::unpack(key);
+        const Passes& p = g.passes[k.eyes];
+        const bool known = k.pack() == key;
+        k.samples = samplesNow(k.samples, p);
+        const bool many = k.samples > 1;
+        return known && p.pass && (!many || k.samples == p.samples) && (!many || !k.world || p.worldPass) && (!k.cover || (many && p.tilePass)) &&
+                       (!k.tile || (k.tile == 3 ? quadPrograms : tilePrograms)) && (!k.rows || uniformRows) &&
+                       (!k.prop || g.propFrag)
+                   ? k.pack() : 0;
+    }
+    case PipelineKind::Effect: {
+        FxPipelineKey k = FxPipelineKey::unpack(uint32_t(key));
+        const Passes& p = g.passes[k.eyes];
+        k.samples = samplesNow(k.samples, p);
+        const bool many = k.samples > 1, own = many && !k.copyIn && !k.blur && !k.pcFilter;
+        return k.pass() && (many ? k.samples == p.samples : !k.copyIn) && (!own || g.fxMsFrag)
+                   ? uint64_t(PipelineKind::Effect) << kKindAt | k.pack() : 0;
+    }
+    case PipelineKind::Compose:
+        return g.passes[1].remapPass && g.composeFrag ? uint64_t(PipelineKind::Compose) << kKindAt | uint32_t(video.tone) << 1 | (key & 1) : 0;
+    }
+    return 0;
+}
+
+// The pipelines that whole runs of the game drew on such a device (vk_pipeline_list.h), then those that this one had to wait
+// for; for the passes and options there are now.
+void makeAhead() {
+    pipelines.Stop();
+    const bool tiler = vi::context()->tiler;
+    const uint64_t here = stereo::enabled ? tiler ? kHeadset : kDesktopVr : tiler ? kPhone : kDesktop;
+    std::vector<uint64_t> keys;
+    std::set<uint64_t> seen;
+    const auto put = [&](uint64_t key) {
+        if (key && !pipelines.Find(key) && seen.insert(key).second) keys.push_back(key);
+    };
+    // A headset has flat pictures as well, its screen of the menus and films. Without anti-aliasing, as the list was recorded, they
+    // have one sample like some of an eye's draws
+    const auto maybeFlat = [](uint64_t key) {
+        const auto one = [](const auto& k) { return !k.eyes && k.samples == 1; };
+        return PipelineKind(key >> kKindAt) == PipelineKind::Draw ? one(PipelineKey::unpack(key)) : one(FxPipelineKey::unpack(uint32_t(key)));
+    };
+    // With it the world has a pass of its own on a headset's tile GPU, and such a list can't tell what is drawn there
+    const bool worldApart = here == kHeadset && samplesFor(video.msaa) > 1 && g.passes[0].worldPass;
+    const auto add = [&](uint64_t key) {
+        if (stereo::enabled) put(keyHere(key, false));
+        if (stereo::enabled && !maybeFlat(key)) return;
+        put(keyHere(key, true));
+        if (worldApart && PipelineKind(key >> kKindAt) == PipelineKind::Draw) {
+            PipelineKey k = PipelineKey::unpack(key);
+            k.world = true;
+            put(keyHere(k.pack(), true));
+        }
+    };
+    for (const uint64_t entry : kPipelineList)
+        if (entry & here && (video.ps2Picture || !(entry & kPs2Picture))) add(entry & kKeyBits);
+    for (const uint64_t key : pipelines.records()) add(key);
+    // (a flat page before the game can wait, a headset's pictures and a running game cannot)
+    pipelines.Ahead(std::move(keys), makePipeline, stereo::enabled || pipelines.ready());
+}
+
+// Once a picture: what the threads have made, and new work for them when an option asks for other pipelines
+void collectPipelines() {
+    const int flat = samplesFor(video.msaa), passes = g.passes[0].samples;
+    const int options = flat | passes << 4 | (video.ps2Picture ? 256 : 0) | video.tone << 9;
+    if (wantedAhead && options != g.aheadFor && (stereo::enabled || flat <= 1 || flat == passes)) {
+        g.aheadFor = options;
+        makeAhead();
+    }
+    pipelines.Collect();
 }
 
 bool ensureFxTarget(size_t slot, int w, int h) {
     if (g.fxTargets.size() <= slot) g.fxTargets.resize(slot + 1);
     FxTarget& t = g.fxTargets[slot];
     if (t.image && t.width == w && t.height == h) return true;
-    if (t.image) vkDeviceWaitIdle(g.device);  // the frame still in flight may use it
+    if (t.image) waitIdle("an effect's target of another size");  // the frame still in flight may use it
     freeFxTarget(t);
-    if (!makeImage(VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                   VK_IMAGE_ASPECT_COLOR_BIT, w, h, &t.image, &t.memory, &t.view))
-        return false;
-    VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
-    fi.renderPass = g.fxTargetPass;
-    fi.attachmentCount = 1;
-    fi.pAttachments = &t.view;
-    fi.width = uint32_t(w);
-    fi.height = uint32_t(h);
-    fi.layers = 1;
-    if (vkCreateFramebuffer(g.device, &fi, nullptr, &t.framebuffer) != VK_SUCCESS) return false;
-    t.width = w;
-    t.height = h;
-    t.layout = VK_IMAGE_LAYOUT_UNDEFINED;
-    return true;
+    return makeFxTarget(t, w, h, passes().fxTargetPass);
 }
 
 bool ensureFxPool(uint32_t sets) {
@@ -1840,6 +2416,7 @@ void drawEffect(VkCommandBuffer cmd, const vi::Context& c, const FrameLayout& la
         key.blur = axisPass;
         key.unseen = toFrame && p.unseenOnly && g.stencil;
         key.samples = g.fbSamples;
+        key.eyes = g.views > 1;
         const BlendDesc& b = p.blend;
         if (b.enable && b.op == BlendOp::Add && b.src == BlendFactor::Constant &&
             (b.dst == BlendFactor::Zero || b.dst == BlendFactor::One)) {
@@ -1866,10 +2443,11 @@ void drawEffect(VkCommandBuffer cmd, const vi::Context& c, const FrameLayout& la
         ai.pSetLayouts = &g.fxSetLayout;
         if (vkAllocateDescriptorSets(g.device, &ai, &set) != VK_SUCCESS) break;
         const VkSampler smp = p.linear || axisPass ? g.fxLinear : g.fxNearest;
+        const VkImageView white = g.views > 1 ? g.whiteLayers : g.white.view;
         VkDescriptorImageInfo ii[3] = {
-            {smp, g.white.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-            {smp, g.white.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-            {g.fxNearest, g.depthSampled ? g.depthSampleView : g.white.view,
+            {smp, white, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+            {smp, white, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+            {g.fxNearest, g.depthSampled ? g.depthSampleView : white,
              g.depthSampled ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
         if (srcT) ii[0].imageView = ii[1].imageView = srcT->view;
         if (p.source == FxSource::Frame) ii[0].imageView = g.frameView, ii[1].imageView = g.alphaSampleView;
@@ -1885,7 +2463,7 @@ void drawEffect(VkCommandBuffer cmd, const vi::Context& c, const FrameLayout& la
         vkUpdateDescriptorSets(g.device, 3, w, 0, nullptr);
         const FxSpace& dsp = spaces[size_t(p.target)];
         VkRenderPassBeginInfo rb{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-        rb.renderPass = toFrame ? (g.fbSamples > 1 ? g.msPassFx : g.passFx) : g.fxTargetPass;
+        rb.renderPass = !toFrame ? passes().fxTargetPass : g.fbSamples > 1 ? passes().msPassFx : passes().passFx;
         rb.framebuffer = toFrame ? g.frameFramebuffer : dstT->framebuffer;
         rb.renderArea.extent = {uint32_t(dsp.w), uint32_t(dsp.h)};
         vkCmdBeginRenderPass(cmd, &rb, VK_SUBPASS_CONTENTS_INLINE);
@@ -1990,7 +2568,7 @@ bool copyIn(VkCommandBuffer cmd, const vi::Context& c, Buffer& vbuf, VkDeviceSiz
     vkUpdateDescriptorSets(g.device, 3, w, 0, nullptr);
     imageBarrier(cmd, g.frame, 1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     VkRenderPassBeginInfo rb{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-    rb.renderPass = g.msCopyPass;
+    rb.renderPass = passes().msCopyPass;
     rb.framebuffer = g.msCopyFramebuffer;
     rb.renderArea.extent = {uint32_t(c.targetW), uint32_t(c.targetH)};
     vkCmdBeginRenderPass(cmd, &rb, VK_SUBPASS_CONTENTS_INLINE);
@@ -2011,6 +2589,21 @@ bool copyIn(VkCommandBuffer cmd, const vi::Context& c, Buffer& vbuf, VkDeviceSiz
     vkCmdEndRenderPass(cmd);
     imageBarrier(cmd, g.frame, 1, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     return true;
+}
+
+// The remap pass on the target, one framebuffer for each image that a headset's runtime hands out
+VkFramebuffer remapFramebuffer(const vi::Context& c) {
+    VkFramebuffer& out = g.remapFramebuffers[{c.targetView, c.targetW}];
+    if (out) return out;
+    VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+    fi.renderPass = passes().remapPass;
+    fi.attachmentCount = 1;
+    fi.pAttachments = &c.targetView;
+    fi.width = uint32_t(c.targetW);
+    fi.height = uint32_t(c.targetH);
+    fi.layers = 1;
+    if (vkCreateFramebuffer(g.device, &fi, nullptr, &out) != VK_SUCCESS) out = VK_NULL_HANDLE;
+    return out;
 }
 
 // RGBREMAP::DoRemap: the frame through the 16-bit dithered display buffer onto the target.
@@ -2042,14 +2635,15 @@ void drawRemap(VkCommandBuffer cmd, const vi::Context& c, const FrameLayout& lay
     w.pImageInfo = &ii;
     vkUpdateDescriptorSets(g.device, 1, &w, 0, nullptr);
     VkRenderPassBeginInfo rb{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-    rb.renderPass = g.remapPass;
-    rb.framebuffer = g.remapFramebuffer;
+    rb.renderPass = passes().remapPass;
+    rb.framebuffer = remapFramebuffer(c);
+    if (!rb.framebuffer) return;
     rb.renderArea.extent = {uint32_t(c.targetW), uint32_t(c.targetH)};
     vkCmdBeginRenderPass(cmd, &rb, VK_SUBPASS_CONTENTS_INLINE);
     const VkViewport viewport{0, 0, float(c.targetW), float(c.targetH), 0, 1};
     vkCmdSetViewport(cmd, 0, 1, &viewport);
     vkCmdSetScissor(cmd, 0, 1, &rb.renderArea);
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g.remapPipeline);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g.remapPipelines[g.views - 1]);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g.remapLayout, 0, 1, &set, 0, nullptr);
     RemapConstants rc{};
     rc.rect[0] = int32_t(std::lround(lay.rectX));
@@ -2070,6 +2664,10 @@ void drawRemap(VkCommandBuffer cmd, const vi::Context& c, const FrameLayout& lay
     rc.controls[1] = (video.tone == 1 ? 1 : 0) | (video.tone == 2 ? 32 : 0) | (video.fsr ? 4 : 0) |
                      (video.ps2Picture ? 8 : 0) |
                      (video.internalHeight && !video.fsr && !video.dynamic && !g.remapBypass ? 16 : 0);
+    if (stereo::current) {
+        rc.controls[1] &= ~(4 | 16); // Native sampling, no flat-screen scaler
+        rc.controls[1] |= int(stereo::current->vignette * 255) << 8;
+    }
     rc.display[0] = kDisplayWidth;
     rc.display[1] = kDisplayHeight;
     for (int y = 0; y < 4; ++y) {
@@ -2089,20 +2687,57 @@ Viewport viewFor(const DisplayList& list, const vi::Context& c, size_t index) {
     return SplitViewport(c.targetW, c.targetH, list.splitLayout, index >= list.secondStart);
 }
 
+// Whether draws i and i + 1 are one shadow volume's two stencil passes: the same triangles, first those that face the
+// eye, then the others
+bool VolumePair(const DisplayList& list, size_t i) {
+    const auto& draws = list.draws();
+    if (i + 1 >= draws.size() || i + 1 == list.secondStart || i + 1 == list.overlayStart) return false;
+    const Draw &a = draws[i], &b = draws[i + 1];
+    if (a.state.stencil != StencilMode::Increment || b.state.stencil != StencilMode::Decrement || a.kind != b.kind ||
+        a.state.cull != CullMode::Back || b.state.cull != CullMode::Front || a.topology != b.topology) return false;
+    if (a.kind == DrawKind::Mesh)
+        return a.mesh.geometry == b.mesh.geometry && a.mesh.firstIndex == b.mesh.firstIndex &&
+               a.mesh.indexCount == b.mesh.indexCount && a.mesh.objects == b.mesh.objects && a.mesh.parts == b.mesh.parts;
+    return (a.kind == DrawKind::Vertices || a.kind == DrawKind::Volume) && a.first == b.first && a.count == b.count &&
+           a.firstIndex == b.firstIndex && a.indexCount == b.indexCount;
+}
+// Development (FSW_DEV_AB): a renderer variant that leaves out the draws of one kind, for what they cost on a device
+bool leftOut(const DisplayList& list, const Draw& d) {
+    const DrawState& s = d.state;
+    const bool mesh = d.kind == DrawKind::Mesh && d.mesh.uniform < list.meshUniforms().size();
+    const uint32_t kind = s.stencil == StencilMode::TestShadow                                ? 0x8040  // shadows: the darkening
+                          : s.stencil != StencilMode::Off && mesh                             ? 0x84040   // their volumes: rigid ones,
+                          : s.stencil != StencilMode::Off                                     ? 0x104040  // skinned ones
+                          : mesh && list.meshUniforms()[d.mesh.uniform].mode[0] == kMeshLightmap ? 0x80  // lightmapped
+                          : mesh && !g.meshes.rigid(d.mesh.geometry)                          ? 0x100   // skinned
+                          : s.blend.enable && !LightmapReplaceBlend(s.blend)                  ? 0x200   // blended
+                          : AlphaTestCanFail(s.alphaTest, s.alphaRef, 0)                      ? 0x400   // with holes
+                                                                                              : 0x800;  // the rest
+    return vk::devSwitches & kind;
+}
+
 // Secondary commands can only read the caches. A newly visible material
 // sends the pass through the inline path, populating the cache for next time.
 bool recordRange(VkCommandBuffer cmd, const vi::Context* c, const DisplayList& list, size_t first, size_t end,
-                 bool cachedOnly, Stats& st) {
+                 bool cachedOnly, Stats& st, Commands& commands) {
     Viewport view{0, 0, c->targetW, c->targetH};
     VkViewport viewport{};
     FrameLayout lay{};
     const VkDeviceSize zero = 0;
-    bool meshBound = false;
     VkDescriptorSet bound[3]{};
+    // Set 1: the frame's rows and bones; what FSW_ROWS sees of them begins at these places (bytes)
+    uint32_t rowsAt[2] = {UINT32_MAX, UINT32_MAX};
+    const auto bindRows = [&](uint32_t row, uint32_t bone) {
+        const uint32_t at[2] = {row * uint32_t(sizeof(MeshUniforms)), bone * 64};
+        if (at[0] == rowsAt[0] && at[1] == rowsAt[1]) return;
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g.layout, 1, 1, &fr->meshSet, 2, at);
+        rowsAt[0] = at[0], rowsAt[1] = at[1];
+    };
     VkPipeline boundPipeline = VK_NULL_HANDLE;
     VkRect2D lastScissor{};
     float lastBlend = 0;
-    VkBuffer lastVertices = VK_NULL_HANDLE, lastColours = VK_NULL_HANDLE, lastIndices = VK_NULL_HANDLE;
+    constexpr uint32_t kNone = UINT32_MAX, kOfList = kNone - 1, kOfVolumes = kNone - 2;  // (else one of DeviceMeshes')
+    uint32_t lastVertices = kNone, lastIndices = kNone;
     auto bindTexture = [&](unsigned slot, GpuTexture& texture, const SamplerDesc& desc) {
         const VkSampler sampler = samplerFor(desc, texture.levels, cachedOnly, texture.stride != 4);
         if (cachedOnly && !sampler) return false;
@@ -2146,38 +2781,93 @@ bool recordRange(VkCommandBuffer cmd, const vi::Context* c, const DisplayList& l
         }
         return true;
     };
+    // What a mesh draw consists of: its objects, and what of them can be seen
+    struct Object { DeviceMeshes::Spot at; uint32_t first, count, row, boxed; const State::Cloth* cloth; };
+    struct Visible { const Object* object; uint32_t first, count; };
+    thread_local MeshSpans spans;
+    thread_local std::vector<Object> objects;
+    thread_local std::vector<Visible> visible;
+    const bool eyes = g.views > 1, indirect = c->indirect && c->joined != bool(vk::devSwitches & 0x200000);
+    const stereo::EyeStep oneEye;
+    const auto clothOf = [](MeshBufferId geometry, const DeviceMeshes::Spot& at) -> const State::Cloth* {
+        const auto c = std::ranges::find(g.cloth, geometry, &State::Cloth::geometry);
+        return c == g.cloth.end() || !at.rigid ? nullptr : &*c;
+    };
     for (size_t index = first; index < end; ++index) {
         const Draw& d = list.draws()[index];
         if (index == first || index == list.secondStart || index == list.overlayStart) {
             view = viewFor(list, *c, index);
             lay = ComputeFrameLayout(view.width, view.height);
             const int inset = video.ps2Picture ? 0 : SideBarWidth(lay);
-            viewport = {float(view.x + inset), float(view.y), float(view.width - 2 * inset), float(view.height), 0, 1};
+            viewport = {float(view.x + inset), float(view.y), float(view.width - 2 * inset), float(view.height), 0,
+                        g.behind ? 0.f : 1.f};
             vkCmdSetViewport(cmd, 0, 1, &viewport);
         }
-        if (d.kind == DrawKind::Effect) continue;
+        if (d.kind == DrawKind::Effect || (vk::devSwitches && leftOut(list, d))) continue;
         const DrawState& s = d.state;
-        const GpuMesh* gm = nullptr;
-        const GpuMesh* gc = nullptr;
-        if (d.kind == DrawKind::Mesh) {
-            if (d.mesh.geometry >= g.meshes.size() || d.mesh.colours >= g.meshes.size()) continue;
-            gm = &g.meshes[d.mesh.geometry];
-            gc = &g.meshes[d.mesh.colours];
-            if (!gm->ready || !gm->indices || !gc->ready || !fr->meshSet) continue;
-        } else if (!fr->vertices.buffer || d.count == 0 ||
+        // The lightmap shading's three passes where one gives the same picture
+        const Draw* layers = nullptr;
+        if (tilePrograms && d.kind == DrawKind::Mesh && !(vk::devSwitches & 12)) {
+            size_t left = end - index;
+            for (size_t edge : {list.secondStart, list.overlayStart})
+                if (edge > index) left = std::min(left, edge - index);
+            const auto& rows = list.meshUniforms();
+            const auto usable = [](const DrawState& x) {
+                return x.texture < g.textures.size() && g.textures[x.texture].ready && g.textures[x.texture].stride == 4;
+            };
+            if (d.mesh.uniform < rows.size() && rows[d.mesh.uniform].mode[0] == kMeshLightmap &&
+                LightmapPassesWhy(&d, left, rows.data(), rows.size()) == 0 && usable(s) && usable((&d)[1].state) &&
+                g.textures[(&d)[1].state.texture].levels == 1)  // (a single level: always the sampler's mag filter)
+                layers = &d;
+        }
+        const bool mesh = d.kind == DrawKind::Mesh, volume = d.kind == DrawKind::Volume;
+        if (mesh) {
+            if (!fr->meshSet) continue;
+            objects.clear();
+            const MeshPart only{d.mesh.geometry, d.mesh.colours, d.mesh.firstIndex, d.mesh.indexCount, d.mesh.boxed};
+            const std::span parts = d.mesh.parts ? std::span(list.meshParts()).subspan(d.mesh.parts - 1, d.mesh.objects)
+                                                 : std::span(&only, 1);
+            for (uint32_t i = 0; i < parts.size(); ++i) {
+                if (walls.hides(parts[i].boxed)) continue;
+                if (const auto at = g.meshes.find(parts[i].geometry, parts[i].colours))
+                    objects.push_back({at, parts[i].firstIndex, parts[i].indexCount, i, parts[i].boxed, clothOf(parts[i].geometry, at)});
+            }
+            if (objects.empty()) continue;
+        } else if (volume) {
+            if (walls.hides(d.boxed) || !list.posed(d).indexCount) continue;
+        } else if (!fr->vertices.buffer || d.count == 0 || walls.hides(d.boxed) ||
                    (d.indexCount && (!fr->listIndices.buffer || d.firstIndex + d.indexCount > list.indices().size()))) {
             continue;
         }
+        const Frame::Cut* cut = nullptr;
+        if (d.quads && !fr->cuts.empty()) {
+            const auto at = std::ranges::lower_bound(fr->cuts, uint32_t(index), {}, &Frame::Cut::draw);
+            if (at != fr->cuts.end() && at->draw == index) cut = &*at;
+            if (cut && !cut->count) continue;
+        }
         PipelineKey key;
-        key.blend = s.blend;
-        key.depth = s.depthTest;
+        key.blend = LightmapReplaceBlend(s.blend) ? BlendDesc{} : s.blend;  // (tile GPUs cull behind opaque draws only)
+        key.blend.exact = s.blend.exact;
+        key.depth = g.behind ? CompareOp::GreaterOrEqual : s.depthTest;  // (the sky: only where nothing was drawn)
         key.topology = d.topology;
-        key.rigid = gm && gm->rigid;
-        key.mesh = d.kind == DrawKind::Mesh;
+        key.rigid = mesh && objects.front().at.rigid;
+        key.mesh = mesh;
         key.cull = s.cull;
         key.stencil = s.stencil;
         key.samples = g.fbSamples;
+        key.world = g.inWorldPass;
+        key.cover = g.cover < 0 ? 0 : key.blend.enable && g.cover == 0 ? 2 : 1;
+        key.eyes = g.views > 1;
         if (s.stencil != StencilMode::Off && !g.stencil) continue;
+        const bool pair = !(vk::devSwitches & 0x2000) && index + 1 < end && VolumePair(list, index);
+        if (pair) {
+            key.cull = CullMode::None;
+            key.volume = true;
+        }
+        if (g.stencilCleared && s.stencil == StencilMode::Set) {
+            g.stencilCleared = false;
+            continue;
+        }
         const bool wr = (s.colourMask & 1) != 0, wg = (s.colourMask & 2) != 0, wb = (s.colourMask & 4) != 0,
                    wa = (s.colourMask & 8) != 0;
         const AlphaTestPlan plan = PlanAlphaTest(s.alphaTest, s.alphaFail, s.depthWrite, wa);
@@ -2194,31 +2884,17 @@ bool recordRange(VkCommandBuffer cmd, const vi::Context* c, const DisplayList& l
         const SamplerDesc& sd = s.sampler;
         if (!bindTexture(0, *tex, sd)) return false;
         // Set 2 must be valid even when this draw only samples set 0.
-        if (s.secondTexture) {
+        if (layers) {
+            if (!bindTexture(2, g.textures[layers[1].state.texture], layers[1].state.sampler)) return false;
+        } else if (s.secondTexture) {
             if (s.secondTexture >= g.textures.size() || !g.textures[s.secondTexture].ready) continue;
             if (!bindTexture(2, g.textures[s.secondTexture], sd)) return false;
         } else if (!bound[2] && !bindTexture(2, *tex, sd)) return false;
-        if (gm) {
-            if (!meshBound) {
-                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g.layout, 1, 1, &fr->meshSet, 0, nullptr);
-                meshBound = true;
-            }
-            const VkBuffer vbs[2] = {gm->vertices, gc->vertices};
-            const VkDeviceSize offs[2] = {0, 0};
-            if (lastVertices != gm->vertices || lastColours != gc->vertices)
-                vkCmdBindVertexBuffers(cmd, 0, 2, vbs, offs);
-            if (lastIndices != gm->indices)
-                vkCmdBindIndexBuffer(cmd, gm->indices, 0, gm->indexType);
-            lastIndices = gm->indices;
-            lastVertices = gm->vertices;
-            lastColours = gc->vertices;
-        } else if (lastVertices != fr->vertices.buffer) {
-            lastVertices = fr->vertices.buffer;
-            vkCmdBindVertexBuffers(cmd, 0, 1, &fr->vertices.buffer, &zero);
-        }
-        if (!gm && d.indexCount && lastIndices != fr->listIndices.buffer) {
-            lastIndices = fr->listIndices.buffer;
-            vkCmdBindIndexBuffer(cmd, fr->listIndices.buffer, 0, VK_INDEX_TYPE_UINT16);
+        if (const uint32_t from = volume ? kOfVolumes : kOfList; !mesh) {
+            if (std::exchange(lastVertices, from) != from)
+                vkCmdBindVertexBuffers(cmd, 0, 1, volume ? &fr->volumeVertices.buffer : &fr->vertices.buffer, &zero);
+            if ((volume || d.indexCount) && std::exchange(lastIndices, from) != from)
+                vkCmdBindIndexBuffer(cmd, volume ? fr->volumeIndices.buffer : fr->listIndices.buffer, 0, VK_INDEX_TYPE_UINT16);
         }
         // frame -> output mapping (+ half a pixel: pixel centres sit at integer frame coordinates)
         PushConstants pc{};
@@ -2230,6 +2906,7 @@ bool recordRange(VkCommandBuffer cmd, const vi::Context* c, const DisplayList& l
         pc.fogcol[0] = float(s.fogColour[0]);
         pc.fogcol[1] = float(s.fogColour[1]);
         pc.fogcol[2] = float(s.fogColour[2]);
+        pc.fogcol[3] = g.cover;
         for (int i = 0; i < 4; ++i) pc.region[i] = s.region[i];
         pc.texSize[0] = float(tex->width);
         pc.texSize[1] = float(tex->height);
@@ -2275,23 +2952,81 @@ bool recordRange(VkCommandBuffer cmd, const vi::Context* c, const DisplayList& l
         pc.atst = int32_t(s.alphaTest);
         pc.aref = int32_t(s.alphaRef);
         pc.mesh = int32_t(d.mesh.uniform);
+        const stereo::EyeStep& step = eyes ? list.eyeStep(d) : oneEye;
+        if (eyes)
+            for (int i = 0; i < 2; ++i) {
+                pc.eyeScale[i] = step.scale[i];
+                pc.eyeScale[2 + i] = step.lean[i] * pc.map[i] + pc.map[2 + i] * (1 - step.scale[i]);
+                pc.eyeShift[i] = step.shift[i] * pc.map[i];
+                pc.eyeShift[2 + i] = step.move[i];
+            }
+        key.prop = s.combine == TextureCombine::Prop;
         // gs.frag's variant: the whole pixel pipeline only for what needs it
         key.general = (flags & (F_REGION_U | F_REGION_V)) || pc.sampling || pc.tfx > 3;
         // The lowest alpha the draw's pixels can reach (gs.frag's texture function on the lowest vertex and texel
-        // alpha; mesh colours are lit in mesh.vert: 0), so that a test which passes it needs no discard.
+        // alpha), so that a test which passes it needs no discard: tile GPUs then drop hidden pixels before shading.
         unsigned lowAlpha = 0;
         if (plan.pass[0].test && AlphaTestCanFail(s.alphaTest, s.alphaRef, 0) &&
             !AlphaTestCanFail(s.alphaTest, s.alphaRef, 255)) {
-            unsigned colour = 0;
-            if (!gm) {
-                colour = 255;
+            unsigned colour = 255;
+            if (mesh) {
+                for (const Object& o : objects) colour = std::min<unsigned>(colour, o.at.minAlpha);
+                colour = vk::devSwitches & 2 ? 0 : LowestMeshAlpha({list.meshUniforms().data() + d.mesh.uniform, d.mesh.objects},
+                                                                   int32_t(d.mesh.layer), colour);
+            } else if (!volume) {
                 const Vertex* v = list.vertices().data() + d.first;
                 for (uint32_t i = 0; i < d.count && colour; ++i) colour = std::min<unsigned>(colour, v[i].a);
             }
-            lowAlpha = LowestPixelAlpha((flags & F_TEXTURED) != 0, s.combine != TextureCombine::Standard, s.texFunc,
-                                        s.texAlpha, colour, tex->minAlpha);
+            // (the lightmap combine keeps the first layer's alpha, MODULATE's)
+            const bool plain = s.combine == TextureCombine::Standard || s.combine == TextureCombine::Lightmap;
+            lowAlpha = LowestPixelAlpha((flags & F_TEXTURED) != 0, !plain, s.texFunc, s.texAlpha, colour, tex->minAlpha);
         }
-        const float bc[4] = {key.blend.constant, key.blend.constant, key.blend.constant, key.blend.constant};
+        const bool canFail = AlphaTestCanFail(s.alphaTest, s.alphaRef, lowAlpha);
+        const bool ordered = s.alphaTest == CompareOp::Less || s.alphaTest == CompareOp::LessOrEqual ||
+                             s.alphaTest == CompareOp::GreaterOrEqual || s.alphaTest == CompareOp::Greater;
+        // The short pixel programs (tile.frag) where the picture is a texture or none, the vertex colour, fog and a test
+        TileConstants tile;
+        if (tilePrograms && mesh && !(vk::devSwitches & 4) && !key.general && (pc.tfx == 0 || !(flags & F_TEXTURED)) &&
+            (!canFail || (ordered && plan.passes == 1))) {
+            const bool textured = (flags & F_TEXTURED) != 0;
+            const DrawState& last = layers ? layers[2].state : s;  // (the lightmap shading's fog and written alpha)
+            key.tile = layers ? 2 : 1;
+            key.general = true;
+            key.sampling = flags & F_GRADIENTS ? 2 : (flags & F_MIP_NEAREST) && (flags & F_MIPMAP) ? 1 : 0;
+            std::copy_n(pc.map, 4, tile.map);
+            for (int i = 0; i < 3; ++i) tile.fog[i] = float(last.fogColour[i]) / 256;
+            tile.fog[3] = last.fog ? 255.f / 256 : 1;
+            tile.factor[0] = textured ? 255.f / 128 : 1;
+            tile.factor[1] = textured && last.texAlpha ? 255.f / 128 : 0;
+            tile.factor[2] = textured && last.texAlpha ? 0.f : 1.f;
+            tile.factor[3] = textured || last.fog ? -.499f / 255 : 0;
+            tile.lod[0] = lod.k;
+            tile.lod[1] = lod.fixed ? 0 : lod.lScale;
+            tile.lod[2] = flags & F_MIPMAP ? std::max(pc.lod[2], 1.f / 4096) : 1.f / 4096;
+            tile.lod[3] = last.fog ? 0.f : 1.f;
+            tile.light[0] = layers && layers[1].state.texAlpha ? 255.f * 255 / (128 * 128) : 0;
+            tile.light[1] = layers && layers[1].state.texAlpha ? 0.f : 255.f / 128;
+            tile.add = layers ? LightmapAddScale(last.blend) : 1;
+            tile.samples = float(g.fbSamples);
+            // The whole number the test compares is the alpha's floor; a tenth for the short program's precision
+            const bool above = s.alphaTest == CompareOp::GreaterOrEqual || s.alphaTest == CompareOp::Greater;
+            const float edge = float(s.alphaRef) +
+                               (s.alphaTest == CompareOp::Greater || s.alphaTest == CompareOp::LessOrEqual ? .9f : -.1f);
+            tile.test[0] = above ? 1.f : -1.f;
+            tile.test[1] = above ? -edge : edge;
+            tile.mesh = pc.mesh;
+            tile.cover = g.cover;
+            std::copy_n(pc.eyeScale, 8, tile.eyeScale);
+            if (layers) key.blend = {};
+        } else layers = nullptr;
+        if (quadPrograms && d.quads && !(vk::devSwitches & 0x800000) && !key.general && pc.tfx == 0 && (flags & F_TEXTURED) && s.texAlpha &&
+            plan.passes == 1 && (!canFail || s.alphaTest == CompareOp::Greater || s.alphaTest == CompareOp::GreaterOrEqual)) {
+            key.tile = 3;
+            key.general = true;
+            key.sampling = flags & F_GRADIENTS ? 2 : 0;
+        }
+        const float bc[4] = {key.blend.constant, key.blend.constant, key.blend.constant,
+                             key.cover ? 252.f / 255 : key.blend.constant};
         if (!boundPipeline || lastBlend != bc[0]) {
             vkCmdSetBlendConstants(cmd, bc);
             lastBlend = bc[0];
@@ -2312,14 +3047,53 @@ bool recordRange(VkCommandBuffer cmd, const vi::Context* c, const DisplayList& l
         }
         sc.offset.x += view.x;
         sc.offset.y += view.y;
+        if (vk::devSwitches & 0x1000) sc.extent = {};  // (the vertices' part of the cost)
         if (!boundPipeline || sc.offset.x != lastScissor.offset.x || sc.offset.y != lastScissor.offset.y ||
             sc.extent.width != lastScissor.extent.width || sc.extent.height != lastScissor.extent.height) {
             vkCmdSetScissor(cmd, 0, 1, &sc);
             lastScissor = sc;
         }
+        visible.clear();
+        if (mesh) for (const Object& o : objects) {
+            const size_t row = d.mesh.uniform + o.row;
+            if (row >= g.pose.size() || o.cloth || !VisibleSpans(*o.at.pieces, o.first, o.count, g.pose[row], pc.map, spans, step.stereo ? &step : nullptr))
+                visible.push_back({&o, o.first, o.count});
+            else for (const auto& [from, count] : spans) visible.push_back({&o, from, count});
+        }
+        if (mesh && visible.empty()) {
+            if (layers) index += 2;
+            index += pair;
+            continue;
+        }
+        // Tile GPUs: each object's calls see its own row and bones only
+        if (mesh && uniformRows && !key.prop && !(vk::devSwitches & 0x4000000)) {
+            if (!(list.meshUniforms()[d.mesh.uniform].mode[2] & kMeshSkinned)) key.rows = 1;
+            else if (std::ranges::all_of(visible, [&](const Visible& v) {
+                         return list.paletteSize(d.mesh.uniform + v.object->row) - 1 < kBoneWindow;
+                     })) key.rows = 2;
+        }
+        if (mesh && !key.rows) bindRows(0, 0);
+        // Shadow volumes count the faces behind what is seen, which is right wherever the eye is. Where it is outside, those
+        // in front of it give the same number (the other way round), and what walls and ground hide costs next to nothing.
+        auto part = visible.cbegin(), partEnd = visible.cend();
+        bool inFront = false;
+        if ((s.stencil == StencilMode::Increment || s.stencil == StencilMode::Decrement) && !(vk::devSwitches & 0x8000000)) {
+            if (mesh) partEnd = std::partition(visible.begin(), visible.end(), [&](const Visible& v) { return !list.outside(v.object->boxed); });
+            inFront = mesh ? part == partEnd : list.outside(d.boxed);
+            if (s.stencil == StencilMode::Increment) {
+                st.volumes += mesh ? uint32_t(visible.size()) : 1;
+                st.volumesBehind += mesh ? uint32_t(partEnd - part) : !inFront;
+            }
+            if (inFront) partEnd = visible.cend();
+        }
         for (int p = 0; p < plan.passes; ++p) {
             const AlphaTestPass& ap = plan.pass[p];
+            if (ap.invert && !canFail) continue;  // no pixel fails the test
             PipelineKey k = key;
+            if (inFront) {
+                k.stencil = s.stencil == StencilMode::Increment ? StencilMode::Decrement : StencilMode::Increment;
+                k.depth = CompareOp::Greater;
+            }
             k.writeMask = (ap.writeRGB && wr ? 1u : 0u) | (ap.writeRGB && wg ? 2u : 0u) | (ap.writeRGB && wb ? 4u : 0u) |
                           (ap.writeA && wa ? 8u : 0u);
             k.depthWrite = ap.writeZ;
@@ -2327,33 +3101,66 @@ bool recordRange(VkCommandBuffer cmd, const vi::Context* c, const DisplayList& l
             // MSAA: a single-pass alpha test on a mesh texture's alpha (foliage, fences, wire) spreads its edge over
             // the pixel's samples (gs.frag alpha to coverage); the alpha-fail passes and the 2D / sprite draws (the
             // loading noise, HUD, particles) keep the plain test
-            const bool ordered = s.alphaTest == CompareOp::Less || s.alphaTest == CompareOp::LessOrEqual ||
-                                 s.alphaTest == CompareOp::GreaterOrEqual || s.alphaTest == CompareOp::Greater;
-            if (g.fbSamples > 1 && gm && plan.passes == 1 && ap.test && !ap.invert && ordered && (flags & F_TEXTURED))
+            if (g.fbSamples > 1 && mesh && plan.passes == 1 && ap.test && canFail && ordered && (flags & F_TEXTURED))
                 pc.flags |= F_COVERAGE | g.fbSamples << F_SAMPLES_SHIFT;
-            k.test = (pc.flags & F_COVERAGE) || (ap.test && (ap.invert ? AlphaTestCanPass(s.alphaTest, s.alphaRef)
-                                                                   : AlphaTestCanFail(s.alphaTest, s.alphaRef, lowAlpha)));
+            k.test = (pc.flags & F_COVERAGE) || (ap.test && (ap.invert ? AlphaTestCanPass(s.alphaTest, s.alphaRef) : canFail));
             st.discardDraws += k.test;
-            const VkPipeline pipe = pipelineFor(k, cachedOnly);
+            const VkPipeline pipe = pipelineOf(k.pack(), cachedOnly);
             if (!pipe && cachedOnly) return false;
             if (!pipe) continue;
             if (boundPipeline != pipe) {
                 vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
                 boundPipeline = pipe;
             }
-            vkCmdPushConstants(cmd, g.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, &pc);
-            if (gm) vkCmdDrawIndexed(cmd, d.mesh.indexCount, 1, d.mesh.firstIndex, 0, 0);
-            else if (d.indexCount) vkCmdDrawIndexed(cmd, d.indexCount, 1, d.firstIndex, int32_t(d.first), 0);
+            vkCmdPushConstants(cmd, g.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                               eyes ? uint32_t(sizeof pc) : kFlatConstants,
+                               key.tile && key.tile != 3 ? static_cast<const void*>(&tile) : &pc);
+            for (auto from = part; from != partEnd;) {
+                const auto& at = from->object->at;
+                if (lastIndices != at.indices.chunk) g.meshes.bindIndices(cmd, lastIndices = at.indices.chunk);
+                const auto* cloth = from->object->cloth;
+                if (cloth) g.meshes.bindVertices(cmd, at, fr->clothVertices.buffer, cloth->bytes), lastVertices = kNone;
+                else if (lastVertices != at.chunk) g.meshes.bindVertices(cmd, lastVertices = at.chunk);
+                const uint32_t own = key.rows ? from->object->row : 0;
+                const auto to = std::find_if(from, partEnd, [&](const Visible& v) {
+                    return v.object->at.chunk != at.chunk || v.object->at.indices.chunk != at.indices.chunk ||
+                           v.object->cloth != cloth || (key.rows && v.object->row != own);
+                });
+                if (key.rows) bindRows(d.mesh.uniform + own, key.rows == 2 ? uint32_t(list.meshUniforms()[d.mesh.uniform + own].mode[3]) : 0);
+                const auto count = uint32_t(to - from);
+                uint32_t place = 0;
+                if (auto* out = count > 1 && indirect && !cloth ? commands.take(count, place) : nullptr) {
+                    for (; from != to; ++from)
+                        *out++ = {from->count, 1, from->object->at.indices.first + from->first, from->object->at.firstVertex, from->object->row - own};
+                    vkCmdDrawIndexedIndirect(cmd, commands.buffer.buffer, VkDeviceSize(place) * sizeof *out, count, sizeof *out);
+                } else for (; from != to; ++from) {
+                    vkCmdDrawIndexed(cmd, from->count, 1, from->object->at.indices.first + from->first, cloth ? 0 : from->object->at.firstVertex, from->object->row - own);
+                }
+            }
+            if (mesh) {
+                // (a volume's draw has a single pass: the others of its volumes, those counted in front)
+                if (partEnd != visible.cend()) part = partEnd, partEnd = visible.cend(), inFront = true, --p;
+                continue;
+            }
+            if (volume) {
+                const auto& now = list.posed(d);
+                vkCmdDrawIndexed(cmd, now.indexCount, 1, now.firstIndex, int32_t(now.firstVertex), 0);
+            } else if (d.indexCount) vkCmdDrawIndexed(cmd, d.indexCount, 1, d.firstIndex, int32_t(d.first), 0);
+            else if (cut) vkCmdDraw(cmd, cut->count, 1, cut->first, 0);
             else vkCmdDraw(cmd, d.count, 1, d.first, 0);
         }
+        if (layers) index += 2;
+        index += pair;
         ++st.draws;
-        st.vertices += gm ? d.mesh.indexCount : d.indexCount ? d.indexCount : d.count;
+        st.objects += uint32_t(visible.size());
+        for (const Visible& v : visible) st.vertices += v.count;
+        if (!mesh) st.vertices += volume ? list.posed(d).indexCount : d.indexCount ? d.indexCount : d.count;
     }
     return true;
 }
 
 bool recordLane(Lane& lane, const vi::Context& c, const VkRenderPassBeginInfo& pass,
-                const DisplayList& list, size_t first, size_t end) {
+                const DisplayList& list, size_t first, size_t end, Commands& commands) {
     if (!lane.pool) {
         VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         pool.queueFamilyIndex = c.queueFamily;
@@ -2376,28 +3183,261 @@ bool recordLane(Lane& lane, const vi::Context& c, const VkRenderPassBeginInfo& p
     begin.pInheritanceInfo = &inherit;
     if (vkBeginCommandBuffer(lane.buffer, &begin) != VK_SUCCESS) return false;
     lane.stats = {};
-    const bool ok = recordRange(lane.buffer, &c, list, first, end, true, lane.stats);
+    const bool ok = recordRange(lane.buffer, &c, list, first, end, true, lane.stats, commands);
     return vkEndCommandBuffer(lane.buffer) == VK_SUCCESS && ok;
 }
 
 // Copy the resolved attachment once per view, before its first refractive draw. Keep depth, stencil and
-// multisample colour live across this break just as for the postprocessing passes.
+// multisample colour live across this break just as for the postprocessing passes. (Both eyes: side by side.)
 void copyScene(VkCommandBuffer cmd, VkImage source, const vi::Context& c, Viewport view) {
     auto& t = g.sceneColour;
-    if (!t.image && !makeTexture(t, c.targetW, c.targetH, 1)) {
+    if (!t.image && !makeTexture(t, c.targetW * g.views, c.targetH, 1)) {
         freeTexture(t);
         return;
     }
     imageBarrier(cmd, source, 1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     imageBarrier(cmd, t.image, 1, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    VkImageCopy copy{};
-    copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    copy.srcOffset = copy.dstOffset = {view.x, view.y, 0};
-    copy.extent = {uint32_t(view.width), uint32_t(view.height), 1};
+    VkImageCopy copies[2]{};
+    for (int i = 0; i < g.views; ++i) {
+        VkImageCopy& copy = copies[i];
+        copy.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, uint32_t(i), 1};
+        copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copy.srcOffset = {view.x, view.y, 0};
+        copy.dstOffset = {view.x + i * c.targetW, view.y, 0};
+        copy.extent = {uint32_t(view.width), uint32_t(view.height), 1};
+    }
     vkCmdCopyImage(cmd, source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, t.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                   1, &copy);
+                   uint32_t(g.views), copies);
     imageBarrier(cmd, t.image, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     imageBarrier(cmd, source, 1, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+}
+
+// Whether a headset's frame can be drawn in one go: nothing reads it while it is drawn but the glow of the sky, which
+// compose.frag can add at the end.
+bool inOneGo(const DisplayList& list, const FrameLayout& lay) {
+    if (g.views < 2 || !g.tileFramebuffer || video.ps2Picture || !video.separable || !video.halfBloom ||
+        (vk::devSwitches & 16))
+        return false;
+    const Viewport world = WorldViewport(lay);
+    if (world.x || world.y || world.width != lay.outW || world.height != lay.outH) return false;
+    if (std::min(list.sceneCopyAt(), list.sceneCopyAt(true)) < list.draws().size()) return false;
+    const auto readsAlpha = [](BlendFactor f) { return f == BlendFactor::DstAlpha || f == BlendFactor::OneMinusDstAlpha; };
+    int effects = 0;
+    for (const Draw& d : list.draws()) {
+        if (d.kind == DrawKind::Effect) {
+            if (d.effect >= list.effects().size()) continue;
+            const FxSetup& fx = list.effects()[d.effect];
+            if (fx.effect != FsEffect::Bloom || !pcFilterChain(fx) || ++effects > 1) return false;
+        } else if (d.state.blend.enable && (readsAlpha(d.state.blend.src) || readsAlpha(d.state.blend.dst))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The list starts with the sky, drawn without depth, and goes on with the solid world. A tile GPU shades less when the
+// sky comes after that, where nothing was drawn: `sky` its draws, `solid` the end of those that only cover it.
+void skyLast(const DisplayList& list, size_t end, size_t* sky, size_t* solid) {
+    const auto& draws = list.draws();
+    const auto nearer = [](CompareOp c) { return c == CompareOp::GreaterOrEqual || c == CompareOp::Greater; };
+    size_t i = 0;
+    for (; i < end; ++i) {
+        const DrawState& s = draws[i].state;
+        if (draws[i].kind == DrawKind::Effect || s.depthWrite || s.stencil != StencilMode::Off ||
+            !(nearer(s.depthTest) || s.depthTest == CompareOp::Always))
+            break;
+    }
+    *sky = i;
+    bool whole = false;  // the last solid draw had no holes
+    for (; i < end; ++i) {
+        const Draw& d = draws[i];
+        const DrawState& s = d.state;
+        if (d.kind != DrawKind::Mesh || !s.depthWrite || !nearer(s.depthTest) || s.stencil != StencilMode::Off ||
+            s.colourMask != 0xf || s.alphaFail != AlphaFail::Keep)
+            break;
+        if (LightmapReplaceBlend(s.blend)) {
+            whole = !AlphaTestCanFail(s.alphaTest, s.alphaRef, 0);
+            continue;
+        }
+        // another layer on the same triangles
+        const auto &a = draws[i - 1].mesh, &b = d.mesh;
+        if (i == *sky || !whole || a.geometry != b.geometry || a.firstIndex != b.firstIndex ||
+            a.indexCount != b.indexCount || a.objects != b.objects)
+            break;
+    }
+    *solid = i;
+    if (*solid == *sky) *sky = *solid = 0;
+}
+
+void setImages(VkDescriptorSet set, std::initializer_list<VkDescriptorImageInfo> images) {
+    VkWriteDescriptorSet w[3];
+    uint32_t n = 0;
+    for (const VkDescriptorImageInfo& image : images) {
+        w[n] = VkWriteDescriptorSet{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        w[n].dstSet = set;
+        w[n].dstBinding = n;
+        w[n].descriptorCount = 1;
+        w[n].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        w[n].pImageInfo = &image;
+        ++n;
+    }
+    vkUpdateDescriptorSets(g.device, n, w, 0, nullptr);
+}
+VkDescriptorSet newSet(VkDescriptorPool pool, VkDescriptorSetLayout layout) {
+    VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    ai.descriptorPool = pool;
+    ai.descriptorSetCount = 1;
+    ai.pSetLayouts = &layout;
+    VkDescriptorSet set = VK_NULL_HANDLE;
+    return vkAllocateDescriptorSets(g.device, &ai, &set) == VK_SUCCESS ? set : VK_NULL_HANDLE;
+}
+void beginWhole(VkCommandBuffer cmd, VkRenderPass pass, VkFramebuffer framebuffer, int w, int h) {
+    VkRenderPassBeginInfo rb{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+    rb.renderPass = pass;
+    rb.framebuffer = framebuffer;
+    rb.renderArea.extent = {uint32_t(w), uint32_t(h)};
+    vkCmdBeginRenderPass(cmd, &rb, VK_SUBPASS_CONTENTS_INLINE);
+    const VkViewport viewport{0, 0, float(w), float(h), 0, 1};
+    vkCmdSetViewport(cmd, 0, 1, &viewport);
+    vkCmdSetScissor(cmd, 0, 1, &rb.renderArea);
+}
+
+// The framebuffers for eyes that are drawn smaller
+const State::SmallEyes* smallEyes(const vi::Context& c) {
+    auto [at, fresh] = g.smallEyes.try_emplace(c.targetW);
+    State::SmallEyes& small = at->second;
+    if (fresh) {
+        const VkImageView tile[3] = {g.msColourView, g.depthView, g.frameView};
+        VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+        fi.renderPass = passes().tilePass;
+        fi.attachmentCount = 3;
+        fi.pAttachments = tile;
+        fi.width = uint32_t(c.targetW);
+        fi.height = uint32_t(c.targetH);
+        fi.layers = 1;
+        if (vkCreateFramebuffer(g.device, &fi, nullptr, &small.tile) != VK_SUCCESS) small.tile = VK_NULL_HANDLE;
+        fi.renderPass = passes().glowPass;
+        fi.attachmentCount = 1;
+        fi.width = uint32_t(c.targetW + 1) / 2;
+        fi.height = uint32_t(c.targetH + 1) / 2;
+        for (int i = 0; i < 2; ++i) {
+            fi.pAttachments = &g.glow[i].view;
+            if (vkCreateFramebuffer(g.device, &fi, nullptr, &small.glow[i]) != VK_SUCCESS) small.glow[i] = VK_NULL_HANDLE;
+        }
+    }
+    return small.tile && small.glow[0] && small.glow[1] ? &small : nullptr;
+}
+
+// The glow of the sky (pcFilterChain's bloom) at half size, blurred in both directions, into glow[0]
+bool drawGlow(VkCommandBuffer cmd, const vi::Context& c, const State::SmallEyes* small, const FxSetup& fx) {
+    const int width = (c.targetW + 1) / 2, height = (c.targetH + 1) / 2;
+    if (!ensureFxPool(3)) return false;
+    vkResetDescriptorPool(g.device, fr->fxPool, 0);
+    const auto kernel = render::BlurKernel::make(int(fx.passes.size()) - 2, 1.04f).halfSize();
+    for (int i = 0; i < 3; ++i) {
+        FxTarget& to = g.glow[i & 1];
+        FxPipelineKey key;
+        key.glow = key.eyes = true;
+        key.pcFilter = i == 0;
+        key.blur = i > 0;
+        const VkPipeline pipe = fxPipelineFor(key);
+        const VkDescriptorSet set = newSet(fr->fxPool, g.fxSetLayout);
+        if (!pipe || !set) return false;
+        constexpr auto read = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        if (i == 0) setImages(set, {{g.fxNearest, g.frameView, read}, {g.fxNearest, g.coverView, read}});
+        else setImages(set, {{g.fxLinear, g.glow[1 - (i & 1)].view, read}});
+        beginWhole(cmd, passes().glowPass, small ? small->glow[i & 1] : to.framebuffer, width, height);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+        const VkPipelineLayout layout = i ? g.fxBlurLayout : g.fxLayout;
+        constexpr auto stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &set, 0, nullptr);
+        if (i == 0) {
+            FxConstants pc{};
+            pc.mode[0] = int32_t(FxMode::BloomMask);
+            pc.mode[1] = FX_HALF;
+            vkCmdPushConstants(cmd, layout, stages, 0, sizeof pc, &pc);
+        } else {
+            BlurConstants pc{};
+            pc.rect[0] = pc.rect[1] = .5f;
+            pc.rect[2] = float(width) - .5f;
+            pc.rect[3] = float(height) - .5f;
+            pc.axis[i - 1] = .5f * float(c.targetW) / float(c.imageW);  // (kernel offsets are in pixels of the whole frame)
+            pc.axis[2] = 1;
+            pc.axis[3] = i == 2 ? 10.f : 0.f;
+            pc.weights[0] = kernel.weight[0];
+            pc.weights[1] = i == 2 ? kernel.gain : 1.f;
+            for (unsigned t = 0; t < 4 && 1 + 2 * t < kernel.taps; ++t) {
+                pc.pairWeights[t] = kernel.weight[1 + 2 * t];
+                pc.pairOffsets[t] = kernel.offset[1 + 2 * t];
+            }
+            vkCmdPushConstants(cmd, layout, stages, 0, sizeof pc, &pc);
+        }
+        vkCmdDraw(cmd, 3, 1, 0, 0);
+        vkCmdEndRenderPass(cmd);
+        vi::endPass(cmd, vi::Pass::Effect);
+    }
+    return true;
+}
+
+constexpr float kWorldCover = 127.f / 255;
+// A headset's frame in one go: everything in one pass at full samples, resolved out of tile memory once. What the
+// original draws after the glow (the hands, the texts) then keeps its smooth edges too, and the glow, brightness,
+// vignette and tone go onto the picture together on its way into the headset's image (compose.frag).
+void drawTileFrame(VkCommandBuffer cmd, const vi::Context& c, const DisplayList& list, Stats& st) {
+    const auto& draws = list.draws();
+    size_t fxAt = 0;
+    while (fxAt < draws.size() && (draws[fxAt].kind != DrawKind::Effect || draws[fxAt].effect >= list.effects().size())) ++fxAt;
+    size_t sky = 0, solid = 0;
+    if (!(vk::devSwitches & 32)) skyLast(list, fxAt, &sky, &solid);
+    VkClearValue clears[2]{};
+    clears[0].color.float32[3] = kWorldCover;
+    g.stencilCleared = !(vk::devSwitches & 0x2000);
+    if (g.stencilCleared) clears[1].depthStencil.stencil = 15;
+    const State::SmallEyes* small = c.targetW < c.imageW ? smallEyes(c) : nullptr;
+    VkRenderPassBeginInfo rb{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+    rb.renderPass = passes().tilePass;
+    rb.framebuffer = small ? small->tile : g.tileFramebuffer;
+    rb.renderArea.extent = {uint32_t(c.targetW), uint32_t(c.targetH)};
+    rb.clearValueCount = 2;
+    rb.pClearValues = clears;
+    vkCmdBeginRenderPass(cmd, &rb, VK_SUBPASS_CONTENTS_INLINE);
+    g.cover = kWorldCover;
+    recordRange(cmd, &c, list, sky, solid, false, st, fr->commands[0]);
+    g.behind = solid != 0;
+    recordRange(cmd, &c, list, 0, sky, false, st, fr->commands[0]);
+    g.behind = false;
+    recordRange(cmd, &c, list, solid, fxAt, false, st, fr->commands[0]);
+    g.cover = 0;
+    recordRange(cmd, &c, list, std::min(fxAt + 1, draws.size()), draws.size(), false, st, fr->commands[0]);
+    g.cover = -1;
+    vkCmdEndRenderPass(cmd);
+    vi::endPass(cmd, vi::Pass::Scene);
+    const bool glow = fxAt < draws.size() && drawGlow(cmd, c, small, list.effects()[draws[fxAt].effect]);
+    st.effects += glow;
+
+    const VkPipeline pipe = pipelineOf(uint64_t(PipelineKind::Compose) << kKindAt | uint32_t(video.tone) << 1 | uint32_t(glow));
+    const VkFramebuffer framebuffer = remapFramebuffer(c);
+    if (!fr->remapSet) fr->remapSet = newSet(fr->pool, g.setLayout);
+    if (!fr->glowSet) fr->glowSet = newSet(fr->pool, g.setLayout);
+    if (!pipe || !framebuffer || !fr->remapSet || !fr->glowSet) return;
+    constexpr auto read = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    setImages(fr->remapSet, {{g.remapSampler, g.frameView, read}});
+    setImages(fr->glowSet, {{g.fxLinear, glow ? g.glow[0].view : g.whiteLayers, read}});
+    beginWhole(cmd, passes().remapPass, framebuffer, c.targetW, c.targetH);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+    const VkDescriptorSet sets[2] = {fr->remapSet, fr->glowSet};
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g.composeLayout, 0, 2, sets, 0, nullptr);
+    ComposeConstants pc{};
+    pc.glow[0] = .5f / float(g.glow[0].width);
+    pc.glow[1] = .5f / float(g.glow[0].height);
+    pc.centre[0] = 2.f / float(c.targetW);
+    pc.centre[1] = 2.f / float(c.targetH);
+    pc.brightness = float(video.brightness) * .01f;
+    pc.vignette = stereo::current ? float(int(stereo::current->vignette * 255)) / 255 : 0;
+    vkCmdPushConstants(cmd, g.composeLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, &pc);
+    vkCmdDraw(cmd, 3, 1, 0, 0);
+    vkCmdEndRenderPass(cmd);
+    vi::endPass(cmd, vi::Pass::Remap);
 }
 
 void draw(VkCommandBuffer cmd) {
@@ -2405,11 +3445,13 @@ void draw(VkCommandBuffer cmd) {
     if (c) fr = &g.frames[c->slot];
     const DisplayList& list = GetDisplay().shown();
     Stats st;
-    st.pipelines = uint32_t(g.pipelines.size());
+    st.pipelines = uint32_t(pipelines.count());
+    st.hidden = walls.count(), st.finer = walls.finer();
+    st.hiddenMs = walls.took();
     const bool remap = list.output() == FrameOutput::Remap16;
     const auto* output = c;
     vi::Context scaled{};
-    const bool fixed = c && remap && !g.remapBypass && video.internalHeight && !video.fsr && !video.dynamic;
+    const bool fixed = !stereo::enabled && c && remap && !g.remapBypass && video.internalHeight && !video.fsr && !video.dynamic;
     if (fixed) {
         // Fit a single picture into the output at presentation. Split views
         // instead share the full canvas, including their common overlay.
@@ -2420,7 +3462,7 @@ void draw(VkCommandBuffer cmd) {
         scaled.targetH = std::max(1, video.internalHeight * std::clamp(video.renderScale, 25, 100) / 100);
         scaled.targetW = std::max(1, int(std::lround(ratio * scaled.targetH)));
         c = &scaled;
-    } else if (c && remap && !g.remapBypass && renderPercent < 100) {
+    } else if (!stereo::enabled && c && remap && !g.remapBypass && renderPercent < 100) {
         scaled = *c;
         scaled.targetW = std::max(1, scaled.targetW * renderPercent / 100);
         scaled.targetH = std::max(1, scaled.targetH * renderPercent / 100);
@@ -2440,9 +3482,8 @@ void draw(VkCommandBuffer cmd) {
         }
     }
     // MSAA: the samples asked for, at most what the device supports
-    int samples = 1;
-    while (samples * 2 <= std::min(video.msaa, sampleLimit)) samples *= 2;
-    if (c && samples > 1 && !ensureMsPasses(samples)) {
+    int samples = samplesFor(stereo::current ? std::max(4, video.msaa) : video.msaa);
+    if (c && samples > 1 && !ensureMsPasses(g.views, samples)) {
         log::print("vk_gs: no %dx MSAA passes", samples);
         samples = 1;
     }
@@ -2450,9 +3491,23 @@ void draw(VkCommandBuffer cmd) {
         g.stats = st;
         return;
     }
+    if (stereo::current) {
+        static int loggedSamples=0;
+        if (samples!=loggedSamples) {
+            log::print("OpenXR: eye target %dx%d, %dx MSAA, tone %d",c->targetW,c->targetH,samples,video.tone);
+            loggedSamples=samples;
+        }
+    }
     const bool ms = samples > 1;
     const auto sourceLayout = ComputeFrameLayout(c->targetW, c->targetH);
     FrameLayout lay = sourceLayout;
+    if (remap && !g.remapBypass && !c->picture && inOneGo(list, lay)) {
+        drawTileFrame(cmd, *c, list, st);
+        st.pipelines = uint32_t(pipelines.count());
+        st.textures = g.liveTextures;
+        g.stats = st;
+        return;
+    }
     // (MSAA: the picture goes through `frame` into the multisampled colour, copyIn)
     if ((remap || ms) && c->picture) {
         // the target's current picture into the PSMCT32 frame (what the GS draws land on)
@@ -2509,8 +3564,28 @@ void draw(VkCommandBuffer cmd) {
         else vkResetDescriptorPool(g.device, fr->fxPool, 0);
     }
     const bool picture = c->picture && (!ms || (copy && copyIn(cmd, *c, fr->fxVertices, fxUsed)));
-    const VkRenderPass beginPass = ms ? g.msPass : g.pass, loadPass = ms ? g.msPassLoad : g.passLoad;
-    const VkRenderPass clearPass = ms ? g.msClearPass : g.clearPass, clearOnlyPass = ms ? g.msClearOnlyPass : g.clearOnlyPass;
+    // The world in tile memory: up to the first effect or copy of the scene. Nothing after that may count shadows (it
+    // would find sample 0's count; both eyes in one pass have no other way).
+    bool worldInTile = ms && remap && !picture && g.worldFramebuffer;
+    if (worldInTile) {
+        const auto& all = list.draws();
+        const size_t copy = std::min(list.sceneCopyAt(), list.sceneCopyAt(true));
+        const auto next = std::find_if(all.begin(), all.begin() + std::min(copy, all.size()), [&](const Draw& d) {
+            return fxSets && d.kind == DrawKind::Effect && d.effect < list.effects().size();
+        });
+        worldInTile = next != all.end() && (g.views > 1 || std::none_of(next, all.end(), [](const Draw& d) {
+                          return d.state.stencil != StencilMode::Off;
+                      }));
+    }
+    const auto useSingle = [&] {
+        std::swap(g.depth, g.singleDepth);
+        std::swap(g.depthView, g.singleDepthView);
+        std::swap(g.depthSampleView, g.singleDepthSampleView);
+        std::swap(g.frameFramebuffer, g.singleFramebuffer);
+    };
+    const Passes& now = passes();
+    const VkRenderPass beginPass = ms ? now.msPass : now.pass, loadPass = ms && !worldInTile ? now.msPassLoad : now.passLoad;
+    const VkRenderPass clearPass = ms ? now.msClearPass : now.clearPass, clearOnlyPass = ms ? now.msClearOnlyPass : now.clearOnlyPass;
     VkClearValue clears[3]{};
     clears[0].color.float32[3] = 1;
     clears[2].depthStencil = {0.0f, 0};
@@ -2518,7 +3593,9 @@ void draw(VkCommandBuffer cmd) {
     const auto& draws = list.draws();
     size_t sceneCopy = std::min(list.sceneCopyAt(), list.sceneCopyAt(true));
     rb.renderPass = picture ? beginPass : (fxSets || sceneCopy < draws.size() ? clearPass : clearOnlyPass);
-    rb.framebuffer = remap ? g.frameFramebuffer : g.framebuffer;
+    g.inWorldPass = worldInTile;
+    if (worldInTile) rb.renderPass = now.worldPass;
+    rb.framebuffer = worldInTile ? g.worldFramebuffer : remap ? g.frameFramebuffer : g.framebuffer;
     rb.renderArea.extent = {uint32_t(c->targetW), uint32_t(c->targetH)};
     rb.clearValueCount = 3;
     rb.pClearValues = clears;
@@ -2538,7 +3615,7 @@ void draw(VkCommandBuffer cmd) {
         if (count > 1) {
             parallel(count, [&](unsigned i) {
                 auto& lane = fr->lanes[i];
-                lane.ok = recordLane(lane, *c, rb, list, end * i / count, end * (i + 1) / count);
+                lane.ok = recordLane(lane, *c, rb, list, end * i / count, end * (i + 1) / count, fr->commands[i]);
             });
             VkCommandBuffer buffers[maxThreads];
             recorded = true;
@@ -2557,16 +3634,24 @@ void draw(VkCommandBuffer cmd) {
                     st.inexactBlends += part.inexactBlends;
                     st.alphaTestPasses2 += part.alphaTestPasses2;
                     st.discardDraws += part.discardDraws;
+                    st.objects += part.objects;
+                    st.volumes += part.volumes, st.volumesBehind += part.volumesBehind;
                 }
             }
         }
         if (!recorded) {
             vkCmdBeginRenderPass(cmd, &rb, VK_SUBPASS_CONTENTS_INLINE);
-            recordRange(cmd, c, list, first, end, false, st);
+            recordRange(cmd, c, list, first, end, false, st, fr->commands[0]);
         }
         if (end == draws.size()) break;
         vkCmdEndRenderPass(cmd);
         vi::endPass(cmd, vi::Pass::Scene);
+        if (worldInTile && first == 0) {
+            useSingle();
+            g.inWorldPass = false;
+            g.fbSamples = 1;
+            rb.framebuffer = g.frameFramebuffer;
+        }
         const auto& d = draws[end];
         if (end == sceneCopy) {
             copyScene(cmd, remap ? g.frame : c->targetImage, *c, viewFor(list, *c, end));
@@ -2606,6 +3691,10 @@ void draw(VkCommandBuffer cmd) {
     }
     vkCmdEndRenderPass(cmd);
     vi::endPass(cmd, vi::Pass::Scene);
+    if (worldInTile) {
+        useSingle();
+        g.fbSamples = samples;
+    }
     if (remap) {
         // Filter in source pixels, which can differ from the output under dynamic resolution.
         // Split views share a final overlay and have no single world rectangle.
@@ -2616,33 +3705,24 @@ void draw(VkCommandBuffer cmd) {
         const auto dest = ComputeFrameLayout(output->targetW, output->targetH);
         drawRemap(cmd, *output, dest, bounds(sourceLayout), bounds(dest));
     }
-    st.pipelines = uint32_t(g.pipelines.size());
+    st.pipelines = uint32_t(pipelines.count());
     st.textures = g.liveTextures;
     g.stats = st;
 }
 }  // namespace
 
-void setPoseFraction(float fraction) { poseFraction = fraction; }
+void setPoseFraction(float fraction) { poseFraction = stereo::between = fraction; }
 
 void configure(VideoOptions options) {
     video = options;
     renderPercent = video.fsr ? 67 : std::clamp(video.renderScale, 25, 100);
     if (video.dynamic) renderPercent = std::max(renderPercent, video.minimum);
-    samples = 0;
-    renderSeconds = 0;
+    dynamicScale.Begin(renderPercent);
 }
 
 bool dynamicResolution() { return video.dynamic; }
 
-void recordRenderTime(float seconds) {
-    renderSeconds += seconds;
-    if (++samples < 30) return;
-    const float load = renderSeconds * video.target / samples;
-    const int step = load > 1 ? -5 : load < 0.85f ? 5 : 0;
-    renderPercent = std::clamp(renderPercent + step, video.minimum, 100);
-    renderSeconds = 0;
-    samples = 0;
-}
+void recordRenderTime(float seconds) { dynamicScale.Record(seconds, video.target, video.minimum); }
 
 bool init() {
     const vi::Context* c = vi::context();
@@ -2658,8 +3738,17 @@ bool init() {
     maxAnisotropy = features.samplerAnisotropy ? properties.limits.maxSamplerAnisotropy : 1;
     expandTextures = c->tiler;
     if (const char* value = std::getenv("FSW_VK_EXPAND")) expandTextures = std::strcmp(value, "0") != 0;
-    log::print("vk_gs: textures %s", expandTextures ? "expanded to RGBA" : "compact where lossless");
-    loadPipelineCache(properties);
+    tilePrograms = c->tiler && stereo::enabled;
+    shortVolumes = true;
+    volumesApart = c->tiler || stereo::enabled;
+    posedVolumes = !(vk::devStart & 0x20000);
+    if (const char* value = std::getenv("FSW_VK_TILE")) tilePrograms = std::strcmp(value, "0") != 0;
+    quadPrograms = c->tiler;
+    uniformRows = c->tiler && sizeof(MeshUniforms) % properties.limits.minUniformBufferOffsetAlignment == 0 &&
+                  64 % properties.limits.minUniformBufferOffsetAlignment == 0;
+    log::print("vk_gs: textures %s%s", expandTextures ? "expanded to RGBA" : "compact where lossless",
+               tilePrograms ? ", short pixel programs" : "");
+    pipelines.Open(*c);
     if (!createObjects()) {
         log::print("vk_gs: cannot create the renderer objects");
         releaseAll(true);
@@ -2689,32 +3778,27 @@ bool init() {
         while (sampleLimit < 8 && (counts & VkSampleCountFlags(sampleLimit * 2))) sampleLimit *= 2;
         log::print("vk_gs: MSAA up to %dx", sampleLimit);
     }
-    // The pipelines earlier runs drew (single-sample; MSAA ones are made when that pass exists)
-    {
-        const auto start = std::chrono::steady_clock::now();
-        unsigned made = 0;
-        for (uint64_t key : savedKeys) {
-            const PipelineKey k = PipelineKey::unpack(key);
-            if (k.samples == 1 && k.pack() == key && pipelineFor(k, false)) ++made;
-        }
-        if (made)
-            log::print("vk_gs: %u pipelines created ahead in %.1f ms", made,
-                       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
-        pipelinesUnsaved = 0;  // all of them already in the file
+    // A headset's frames have their samples from the start (draw()).
+    if (stereo::enabled && sampleLimit > 1) {
+        const int samples = std::min(4, sampleLimit);
+        if (!ensureMsPasses(1, samples) || (c->multiview && !(makeBoth() && ensureMsPasses(2, samples))))
+            log::print("vk_gs: no passes for a headset's eyes");
     }
     vi::Hooks h;
     h.clearsColour = [] { return g.frames[vi::context()->slot].pool && !GetDisplay().shown().draws().empty(); };
     h.prepare = prepare;
     h.draw = draw;
     h.release = releaseAll;
+    h.together = together;
     vi::setHooks(h);
     g.registered = true;
     indexedMeshTransforms = true;
+    weldMeshes = !(vk::devSwitches & 0x20000000);
     return true;
 }
 
 void shutdown() {
-    indexedMeshTransforms = false;
+    indexedMeshTransforms = weldMeshes = false;
     if (!g.registered) return;
     vkDeviceWaitIdle(g.device);  // the last submitted frames still own their attachments and draw resources
     vi::setHooks(vi::Hooks{});
@@ -2722,13 +3806,20 @@ void shutdown() {
 }
 
 Stats lastFrameStats() { return g.stats; }
-void setPipelineCache(const std::filesystem::path& file) { cacheFile = file; }
+void setPipelineCache(const std::filesystem::path& file) { pipelines.SetFile(file); }
 
-bool flushPipelineCache() {
-    if (!pipelinesUnsaved || !g.device) return false;
-    savePipelineCache();
+bool pipelinesReady(std::chrono::milliseconds most) {
+    if (!g.registered) return true;
+    if (!std::exchange(wantedAhead, true) && !stereo::enabled)
+        if (const int samples = samplesFor(video.msaa); samples > 1) ensureMsPasses(1, samples);  // (else with the first picture)
+    collectPipelines();
+    if (!pipelines.Ready(most)) return false;
+    collectPipelines();
     return true;
 }
+float pipelinesDone() { return pipelines.Done(); }
+int latePipelines() { return pipelines.late(); }
+bool flushPipelineCache() { return g.device && pipelines.Save(); }
 void setRemapBypass(int mode) { g.remapBypass = mode; }
 
 }  // namespace fsw::vkgs

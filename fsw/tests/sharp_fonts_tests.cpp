@@ -3,6 +3,7 @@
 // them, the original textures back when the option is off, and the glyph cache of a Japanese / Korean language
 // (grows only when one frame needs more cells, otherwise reuses the least recently used ones).
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -158,6 +159,26 @@ int main() {
     CHECK(sf::GetStats().fonts == 3);
     FreeLevel();
     CHECK(sf::GetStats().fonts == 0);
+
+    // The PC version's own menu fonts (cpg12 / cpg14: the pause menu), and characters that resemble themselves turned
+    // round (OCR-A's '5', Console's '1' and 'J') are drawn from outlines, in every font of a mission.
+    if (const char* pc = std::getenv("FSW_TEST_PC_INSTALL"); pc && *pc) {
+        MMI::SetBOLTPath(pc);
+        ResetFSWFileSystem();
+        CHECK(SetupLanguage(kLanguageEnglish));
+        GameState mission;
+        CHECK(LoadLevel("D:\\Chapters\\Chapter1_2.pak", mission));
+        InitLevel();
+        int menus = 0;
+        for (auto& f : CurrentLevel()->fonts) {
+            menus += std::string(f.font.path()).find("cpg") != std::string::npos;
+            for (int c = '!'; c <= '~'; ++c)
+                if (std::isalnum(c) || c == '.' || c == ',' || c == '?' || c == '!' || c == '-' || c == ':' || c == '_') CHECK(sf::DrawnFromOutline(&f.font, c));
+            for (int c : {0xc4, 0xd6, 0xdc, 0xe4, 0xf6, 0xfc, 0xe0, 0xe8, 0xe9, 0xea, 0xe7, 0xf1, 0xf3, 0xf9}) CHECK(sf::DrawnFromOutline(&f.font, c));
+        }
+        CHECK(menus == 2 && sf::GetStats().fonts == int(CurrentLevel()->fonts.size()));
+        FreeLevel();
+    }
     std::printf("sharp_fonts_tests: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures;
 }

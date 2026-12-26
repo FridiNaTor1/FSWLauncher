@@ -37,6 +37,7 @@
 #include "scene/mesh_shading.h"
 #include "scene/anim.h"
 #include "platform/sha256.h"
+#include "shadow_holes.h"
 
 int TextTests(int* checks);      // text_tests.cpp
 int TextDataTests(int* checks);  // text_tests.cpp
@@ -188,6 +189,27 @@ static void testReplayPause() {
     CHECK(reader.ReadFrame(20, random) == Result::Frame && reader.PlaybackInput().buttons[0x100]);
     CHECK(reader.ReadFrame(40, random) == Result::End);
 
+    // Falling men with one step a tick (game::CRagdoll::longFalls) rest at other places, so a recording says which
+    // steps it had. Whoever plays it back takes those, also after jumping in.
+    CHECK(!live.LongFalls() && !resumed.LongFalls());
+    for (bool longFalls : {false, true}) {
+        CReplayManager mission, viewer;
+        mission.StartRecording(random, false, longFalls);
+        CHECK(mission.LongFalls() == longFalls);
+        CHECK(mission.UpdateRecord(33, 33, random) && mission.RecordInput(pad, true, true));
+        mission.Freeze();
+        auto file = mission.Save(33);
+        CHECK(viewer.StartPlayback(file, random) && viewer.LongFalls() == longFalls);
+        CHECK(viewer.ReadFrame(0, random) == Result::Frame && viewer.ReadFrame(33, random) == Result::End);
+        CHECK(viewer.ContinueRecording() && viewer.LongFalls() == longFalls);
+        CHECK(viewer.UpdateRecord(33, 66, random) && viewer.RecordInput(pad, true, true));
+        viewer.Freeze();
+        CHECK(mission.StartPlayback(viewer.Save(66), random) && mission.LongFalls() == longFalls);
+        CHECK(!viewer.StartPlayback(std::vector<uint8_t>(file.size()), random));
+        viewer.Abort();
+        CHECK(!viewer.LongFalls());
+    }
+
     // Changed input has its own terminator. The first trailer tag
     // fits in this byte but the second needs the following byte.
     CHECK(offset % 8 == 3);
@@ -334,7 +356,7 @@ static void testReplayClock() {
     CRandomManager restored;
     restored.ResetSeeds(99);
     auto bad = bytes;
-    bad[3] ^= 1;
+    bad[3] ^= 2;  // (22: neither of the two versions)
     CHECK(!reader.StartPlayback(bad, restored));
     bad = bytes;
     bad[4] |= 0x80;
@@ -1175,6 +1197,18 @@ static void sceneDataTests() {
     std::printf("%s%s\n", err.empty() ? "" : " ", err.c_str());
 }
 
+static void shadowDataTests() {
+    using namespace fsw;
+    ShadowHoles holes;
+    for (const std::string& name : ListFSWPaks()) {
+        PakView pak;
+        scene::Scene sc;
+        if (pak.Load(ReadFSWFile(name.c_str())) && BuildScene(pak, &sc, false, true).ok) holes.add(sc, name.c_str());
+    }
+    holes.print("fsw_tests --data");
+    CHECK(holes.good());
+}
+
 // Skinned meshes: every type-1 "PDMA" record of every level pak through PS2SkinMesh (identity bones) with 0 failures,
 // every type-2 shadow volume through the importer's decoder (1,402 together; no packet whose triangle count differs
 // from what its commands emit); Train1's AnimationSets (7, the soldier set 616 animations x 35
@@ -1515,6 +1549,7 @@ static int dataTests() {
                 g_failures);
     sceneDataTests();
     skinDataTests();
+    shadowDataTests();
     materialNameTests();
     meshImportDataTests(std::getenv("FSW_TEST_ALL_PAKS") != nullptr);
     ResetFSWFileSystem();

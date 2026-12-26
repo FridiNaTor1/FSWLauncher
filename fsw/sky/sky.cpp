@@ -416,6 +416,7 @@ void BuildDome() {
         sc->nodes.emplace_back();
     } else {
         sc->materials[size_t(d.material)] = sm;
+        sc->TablesChanged();
     }
     prim.material = d.material;
     scene::Mesh& mesh = sc->meshes[size_t(d.mesh)];
@@ -461,6 +462,7 @@ void BuildFlat() {  // SkyFlat::Build 0x312498: the layers' textures, the materi
         f.node = f.mesh = -1;
     } else {
         sc->materials[size_t(f.material)] = sm;
+        sc->TablesChanged();
     }
 }
 

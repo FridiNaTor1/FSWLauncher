@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <cstring>
+#include <new>
 
 #include "bolt/bolt.h"
 #include "bolt/mmifile.h"
@@ -20,6 +21,7 @@
 #include "mmi/controller.h"
 #include "mmi/system.h"
 #include "network/session.h"
+#include "platform/heap_use.h"
 #ifdef __vita__
 #include "platform/vita_platform.h"
 #include "platform/vita_video.h"
@@ -70,8 +72,30 @@ const char* GetDLLToLoad(int level, char* buffer) {
 void PreConstructorInit() {
     MMI::BootLog("PreConstructorInit: BOLTmemInit: pools 0 (0x18b000) and 1 (0x169b800) of the PS2's 32 MiB are the "
                  "platform heap in the port");
-    if (ApplyProgramDefaults()) MMI::BootLog("PreConstructorInit: FSW.BLT of the PAL retail program: its defaults (subtitles on)");
+    if (ApplyProgramDefaults()) MMI::BootLog("PreConstructorInit: FSW.BLT of a retail program from 2005-04-21 on: its defaults (subtitles on)");
 }
+
+namespace {
+// A mission that does not fit in memory (a handheld, a mod's large level) ends in the menu with a message there, not
+// with the program: what was saved stays and every other level can still be played. What the load had made goes as
+// after a mission.
+BootResult RunLevelOrLeave(const char* launchData, const char* rebootPath = nullptr, int rebootReason = 0) {
+    try {
+        return RunLevel(launchData, rebootPath, rebootReason);
+    } catch (const std::bad_alloc&) {
+        if (CSettings::Get()->inShell) throw;
+    }
+    MMI::BootLog("RunLevel: %s: out of memory (%zu KiB of the heap in use), back to the menu", CSettings::Get()->pakPath,
+                 fsw::HeapInUse() / 1024);
+    fsw::coop::Finish();
+    MissionHandler::Exit();
+    LeaveMission("menu.port.NoMemory");
+    BootResult r;
+    char next[0x800];
+    if (TakeRebootRequest(next, sizeof next, &r.rebootReason)) r.rebootPath = next;
+    return r;
+}
+}  // namespace
 
 // 0x16e380
 BootResult FswMain(const char* launchData) {
@@ -108,20 +132,23 @@ BootResult FswMain(const char* launchData) {
     // the level loop: OpenBOLTLib, RunLevel, FreeLevel, forever
     if (!MMI::mmivideo_Ptr && !fsw::pc::installed()) {
         // mmivideo_Procs 0x4fed80 includes the three MapZoom AudioSample members.
-        const auto us = MMI::MakePlatformFilePath("Bolt/mmividus.blt");
-        const auto path = fsw::assets::IsFile(us) ? us : MMI::MakePlatformFilePath(kMmiVideoPath);
+        // Each release has the archive under its region's name.
+        auto path = MMI::MakePlatformFilePath(kMmiVideoPath);
+        for (const char* name : {"Bolt/mmividus.blt", "Bolt/mmividjp.blt", "Bolt/mmividkr.blt"})
+            if (const auto other = MMI::MakePlatformFilePath(name); fsw::assets::IsFile(other)) path = other;
         if (MMI::OpenBOLTLib(&MMI::mmivideo_Ptr, MMI::AudioBOLTProcs(), path.string()))
             MMI::BootLog("MMI::OpenBOLTLib(%s): %u groups", path.string().c_str(), unsigned(MMI::mmivideo_Ptr->groups.size()));
         else
             MMI::BootLog("MMI::OpenBOLTLib(%s): failed", path.string().c_str());
     }
-    BootResult r = RunLevel(launchData);
+    BootResult r = RunLevelOrLeave(launchData);
     while (!r.reachedSeam && !r.quit && !r.rebootPath.empty()) {
         CSoundEngine::Get()->ResetForLevel();
         FreeLevel();
         ResetUIForLevel();  // (FreeLevel's .data / .bss reload: the UI singletons start over)
+        if (const size_t bytes = fsw::HeapInUse()) MMI::BootLog("between levels: %zu KiB of the heap in use", bytes / 1024);
         const std::string path = r.rebootPath;
-        r = RunLevel(nullptr, path.c_str(), r.rebootReason);
+        r = RunLevelOrLeave(nullptr, path.c_str(), r.rebootReason);
     }
     return r;
 }

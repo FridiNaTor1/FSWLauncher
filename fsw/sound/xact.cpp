@@ -56,9 +56,8 @@ bool Track::update(unsigned ms, std::array<float,2> gains) {
             const int member = int(event.waves->entries.front().index);
             if (member <= 0) break;
             const unsigned passes = event.repeats == 65535 ? ~0u : event.repeats;
-#ifdef __vita__
             // a long wave streams from the wave bank (the handheld's heap cannot hold a decoded music track)
-            if (pc::levelAudio().streamed(uint32_t(member))) {
+            if (MMI::ReadsSoundsLate() && pc::levelAudio().streamed(uint32_t(member))) {
                 if (event.kind == Event::PlayVariation) {
                     volume.base = std::clamp(volume.base + event.volume.draw(roll()),-6400,0);
                     pitch.base = std::clamp(pitch.base + event.pitch.draw(roll()),-8192,8192);
@@ -78,9 +77,11 @@ bool Track::update(unsigned ms, std::array<float,2> gains) {
                 if (voice.handle < 0) voices.pop_back();
                 break;
             }
-#endif
-            auto data = pc::levelAudio().wave(member,passes);
-            if (!data) break;
+            auto& bank = pc::levelAudio();
+            const auto* mixer = MMI::AudioMixer();
+            auto [data, loader] = mixer && mixer->HasReader() ? bank.request(uint32_t(member), passes) : pc::Audio::Request{};
+            if (!data && !loader) data = bank.wave(member,passes);
+            if (!data && !loader) break;
             if (event.kind == Event::PlayVariation) {
                 volume.base = std::clamp(volume.base + event.volume.draw(roll()),-6400,0);
                 pitch.base = std::clamp(pitch.base + event.pitch.draw(roll()),-8192,8192);
@@ -88,11 +89,12 @@ bool Track::update(unsigned ms, std::array<float,2> gains) {
             auto& voice = voices.emplace_back();
             auto& sample = voice.sample;
             sample.sound = data;
-            sample.info.rate = uint16_t(data->rate);
-            if (data->channels.size() == 2) sample.info.flags = MMI::kAudioStereo;
+            sample.loader = std::move(loader);
+            sample.info.rate = uint16_t(bank.waveRate(uint32_t(member)));
+            if (bank.waveChannels(uint32_t(member)) == 2) sample.info.flags = MMI::kAudioStereo;
             // Xbox stores the repeated part separately. A one-shot key-on
             // would enter silence instead of playing that part.
-            const int flags = passes == ~0u && data->channels.front().endRepeats ? 8 : 0;
+            const int flags = passes == ~0u && bank.repeatsPart(passes) ? 8 : 0;
             voice.handle = MMI::PlaySampleWithFlagsVolumeRatePriChain(&sample,flags,0,0,0,1,nullptr);
             if (voice.handle < 0) voices.pop_back();
             break;
@@ -126,10 +128,13 @@ bool Track::update(unsigned ms, std::array<float,2> gains) {
         }
     }
     if (!voices.empty()) {
-        const float level = gain(std::clamp(volume.value(),-6400,0)) * (boost ? 2 : 1);
+        // The PC game's mixer (0x102f6450) doubles a flagged sound and lets it be twice as loud as full volume; only
+        // the sum of all sounds is limited to 16 bits.
+        const float level = gain(std::clamp(volume.value(),-6400,0));
         for (unsigned i = 0; i < 2; ++i) gains[i] = std::min(1.f,gains[i]*level*gain(sends[i]));
         const float factor = std::exp2(float(std::clamp(pitch.value(),-8192,8192))/4096);
         for (auto& voice : voices) {
+            MMI::SetSampleBoost(voice.handle,boost ? 2.f : 1.f);
             MMI::SetSampleAtten(voice.handle,gains[0],gains[1]);
             MMI::SetSampleRate(voice.handle,unsigned(std::lround(voice.sample.info.rate*factor)));
         }

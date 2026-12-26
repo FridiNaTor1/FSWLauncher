@@ -18,6 +18,7 @@
 
 #include "main/level.h"
 #include "scene/scene_math.h"
+#include "scene/scene.h"
 #include "scene/viewport.h"
 
 namespace fsw::render {
@@ -37,6 +38,7 @@ struct GPSCanvas {
     render::DisplayList* list = nullptr;
     scene::ViewportState vp;
     scene::Mat4 mat;
+    float size=1;
 };
 
 // CHUDGPSIconInfo (0x10): an extra map icon (CHUDGPSManager +0x1e4, count +0x2e4)
@@ -61,12 +63,16 @@ public:
     void View(const scene::Vec3& p);
     void SetWorldViewDims(float w, float h);
     void HandleAxes(CHUDCmd& h, int axes, float x, float y, float dt);
+    void Drag(scene::Vec3 way);  // a headset's finger takes the map along: metres on the device, to the right and up
 
     // the picture
     void Submit(GPSCanvas& c, const CHUDGPSPanels& p, const scene::Mat4& locator, const CHUDGPSIconInfo* icons,
                 unsigned iconCount, uint32_t title, int index);
     void SubmitMap(GPSCanvas& c, const CHUDGPSPanels& p, const scene::Mat4& locator, const CHUDGPSIconInfo* icons,
                    unsigned iconCount, int index);
+    void Look(GPSCanvas& c, const scene::Mat4& locator);  // SubmitMap's first part: which part of the area, and where
+    // the map alone, its upper `part` (vr_gpsboot.h)
+    void Unroll(GPSCanvas& c, const CHUDGPSPanels& p, const scene::Mat4& locator, float part);
     void SubmitObjectivesText(GPSCanvas& c, const CHUDGPSPanels& p, const scene::Mat4& locator, uint32_t title);
     void SubmitHelp(GPSCanvas& c, const CHUDGPSPanels& p, const scene::Mat4& locator);
     void SubmitPressYForHelp(GPSCanvas& c, const CHUDGPSPanels& p, const scene::Mat4& locator);

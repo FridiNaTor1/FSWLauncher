@@ -95,6 +95,98 @@ private:
     unsigned count_ = 0;
 };
 
+// A button on the front screen. Its size and place are the same in both games: 52 pixels (about 6 mm on the
+// handheld's screen), 6 pixels from the edges, in the corners outside the 4:3 HUD.
+struct TouchIcon {
+    static constexpr float kScreenW = 960, kScreenH = 544;
+    static constexpr float kRadius = 26, kMargin = 6;
+    bool shown = false;
+    bool pressed = false;  // a finger holds it (or a quick tap's highlight still shows)
+    bool lit = false;      // its state is on
+    uint16_t bit = 0;
+    float x = 0, y = 0, r = 0;  // screen pixels
+};
+
+// A finger that goes down on an icon holds its button until it lifts, as the pad's button would; the icon lights
+// while pressed and for a moment after a quick tap.
+template <size_t N>
+class TouchIcons {
+public:
+    static constexpr float kHitScale = 1.25f;  // a finger may land a little outside the drawn disc
+    static constexpr uint32_t kFlashMs = 150;  // a quick tap's highlight
+
+    // One poll at `nowMs` with the icons where they are now. Returns the held buttons' bits.
+    uint16_t update(const std::array<TouchIcon, N>& placed, const Panel& front, uint32_t nowMs) {
+        uint16_t bits = 0;
+        for (size_t i = 0; i < N; ++i) {
+            TouchIcon& icon = icons_[i];
+            const bool was = finger_[i] >= 0;
+            icon = placed[i];
+            int holder = -1;
+            for (unsigned c = 0; icon.shown && c < front.count; ++c) {
+                const Contact& t = front.contact[c];
+                if (t.id != finger_[i] && seen(t.id)) continue;  // only a finger that went down here
+                const float dx = t.x * TouchIcon::kScreenW - icon.x, dy = t.y * TouchIcon::kScreenH - icon.y;
+                // a held finger keeps the icon while it stays near (twice the radius); a new one must land on it
+                const float reach = icon.r * (t.id == finger_[i] ? 2.0f : kHitScale);
+                if (dx * dx + dy * dy <= reach * reach) {
+                    holder = t.id;
+                    break;
+                }
+            }
+            finger_[i] = holder;
+            if (was && holder < 0) releasedMs_[i] = nowMs, flash_[i] = true;
+            if (!icon.shown || (flash_[i] && nowMs - releasedMs_[i] > kFlashMs)) flash_[i] = false;
+            icon.pressed = holder >= 0 || flash_[i];
+            if (holder >= 0) bits |= icon.bit;
+        }
+        seenCount_ = 0;
+        for (unsigned c = 0; c < front.count; ++c) seen_[seenCount_++] = front.contact[c].id;
+        return bits;
+    }
+    void reset() {
+        finger_ = none();
+        flash_ = {};
+        seenCount_ = 0;
+        for (TouchIcon& icon : icons_) icon.pressed = false;
+    }
+    const std::array<TouchIcon, N>& icons() const { return icons_; }
+
+private:
+    static std::array<int, N> none() {
+        std::array<int, N> out;
+        out.fill(-1);
+        return out;
+    }
+    bool seen(int id) const {
+        for (unsigned i = 0; i < seenCount_; ++i)
+            if (seen_[i] == id) return true;
+        return false;
+    }
+    std::array<TouchIcon, N> icons_{};
+    std::array<int, N> finger_ = none();       // the contact holding each icon
+    std::array<uint32_t, N> releasedMs_{};     // its last release (the tap highlight)
+    std::array<bool, N> flash_{};
+    std::array<int, Panel::kMax> seen_{};      // last poll's contacts (new ones may press)
+    unsigned seenCount_ = 0;
+};
+
+// A rear tap as a button's press and release
+class RearButton {
+public:
+    static constexpr int kPulseFrames = 2;  // it is held for this many polls
+    bool update(const Panel& rear, uint32_t nowMs, bool armed) {
+        if (tap_.update(rear, nowMs, armed)) pulse_ = kPulseFrames;
+        if (!armed) pulse_ = 0;
+        return pulse_ > 0 && pulse_--;
+    }
+    void reset() { tap_.reset(), pulse_ = 0; }
+
+private:
+    RearTap tap_;
+    int pulse_ = 0;
+};
+
 // Where the handheld puts a pad button that it does not have: the rear panel (L3), the GPS icon (R2), the REPORT
 // icon (L2); None for the others (and for a stand-in the player switched off).
 enum class TouchPlace { None, Rear, Gps, Report };

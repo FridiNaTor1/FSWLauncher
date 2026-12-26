@@ -19,7 +19,7 @@ struct ThreadSlot {
     const char* name = "";
     uint64_t lastRun = 0;    // runClocks (microseconds) at the previous perf2 line, main thread only
 };
-inline constexpr unsigned maxThreads = 8;
+inline constexpr unsigned maxThreads = 10;
 inline ThreadSlot threads[maxThreads];
 inline std::atomic<unsigned> threadSlots{0};
 

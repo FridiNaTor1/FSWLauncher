@@ -1,11 +1,12 @@
-"""Each mission gets fresh engine singletons. Compare ordered records including duplicates."""
+"""The gameplay records of every level on every install named by FSW_TEST_INSTALL, FSW_TEST_PC_INSTALL,
+FSW_TEST_PS2_<X>_INSTALL and FSW_TEST_XBOX<X>_INSTALL must be the same. Each mission gets fresh engine singletons. Compare ordered records including duplicates."""
 import os
 import subprocess
 import sys
 
 installs = {key: value for key, value in os.environ.items() if value and
-            (key in ('FSW_TEST_INSTALL', 'FSW_TEST_PC_INSTALL', 'FSW_TEST_PS2_USA_INSTALL')
-             or key.startswith('FSW_TEST_XBOX') and key.endswith('_INSTALL'))}
+            (key in ('FSW_TEST_INSTALL', 'FSW_TEST_PC_INSTALL')
+             or key.startswith(('FSW_TEST_PS2_', 'FSW_TEST_XBOX')) and key.endswith('_INSTALL'))}
 if not installs:
     sys.exit(77)
 

@@ -39,8 +39,12 @@ bool atlas(input::ControllerFamily family, std::vector<uint8_t>* rgba, int* widt
     case Family::Vita: encoded = fsw_prompts_vita; length = sizeof fsw_prompts_vita; break;
     default: return false;
     }
+    return decode(encoded, length, rgba, width, height);
+}
+
+bool decode(const unsigned char* png, int size, std::vector<uint8_t>* rgba, int* width, int* height) {
     int channels = 0;
-    unsigned char* p = stbi_load_from_memory(encoded, length, width, height, &channels, 4);
+    unsigned char* p = stbi_load_from_memory(png, size, width, height, &channels, 4);
     if (!p) return false;
     rgba->assign(p, p + size_t(*width) * size_t(*height) * 4);
     stbi_image_free(p);

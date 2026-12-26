@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <thread>
+#include <utility>
 
 namespace fsw::vita {
 namespace {
@@ -52,6 +53,12 @@ void play(int port) {
         std::fprintf(stderr, "audio thread priority refused (0x%08x)\n", unsigned(rc));
     perf::registerThread("audio");
     AudioQueue queue;
+    if (!queue.ready()) {
+        std::fprintf(stderr, "audio queue unavailable\n");
+        running.store(false);
+        sceAudioOutReleasePort(port);
+        return;
+    }
     std::thread mixer;
     try {
         mixer = std::thread([&] {
@@ -173,6 +180,7 @@ void resumeIfNeeded() {
     const bool transition = resumed && !foreground;
     foreground = resumed;
     if (!transition) return;
+    ++returns;
     std::fprintf(stderr, "Vita foreground restored\n");
     stop();
     start(callback);
@@ -222,7 +230,14 @@ void wait() {
     } else lag = unsigned(now - deadline);
 }
 
+bool isDue(unsigned within) { return rate && sceKernelGetProcessTimeWide() + within >= nextDeadline(); }
+
 unsigned lagUs() { return lag; }
+
+void giveUp(unsigned us) {
+    base += us;
+    lag -= std::min(lag, us);
+}
 
 AudioCounts audioCounts() {
     return {submitted.load(), empty.load()};
@@ -238,5 +253,14 @@ void stop() {
     }
     for (int i = 0; i < SCE_TOUCH_PORT_MAX_NUM; ++i)
         sceTouchSetSamplingState(i, SCE_TOUCH_SAMPLING_STATE_STOP);
+}
+
+// (statvfs asks the card's driver, which doesn't answer every app)
+uint64_t freeBytes() {
+    uint64_t size = 0, left = 0;
+    const int status = sceAppMgrGetDevInfo("ux0:", &size, &left);
+    if (static bool told; !std::exchange(told, true))
+        std::fprintf(stderr, "memory card: %u of %u MiB free (status 0x%x)\n", unsigned(left >> 20), unsigned(size >> 20), unsigned(status));
+    return status < 0 ? ~uint64_t(0) : left;
 }
 }

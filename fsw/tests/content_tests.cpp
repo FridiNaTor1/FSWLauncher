@@ -10,6 +10,7 @@
 #include "main/settings.h"
 #include "game/cinematic.h"
 #include "mmi/system.h"
+#include <filesystem>
 #include <bit>
 #include <cstring>
 #include <iostream>
@@ -182,8 +183,9 @@ int main(int argc, char** argv) {
     }
     const auto records = GameplayRecords(data, cinema);
     if (!UnifyContent(name, data) || records != GameplayRecords(data, cinema)) return 1;
-    // GetTRI is the independent reference, even on a build that patches PAL itself.
-    if (!CurrentLevel()->pak.Pc()) {
+    // GetTRI is the independent reference, even on a build that patches PAL itself. (The discs of Japan and Korea have
+    // another collision mesh in Chapter 2 and unused vertices with other values: theirs is not the reference.)
+    if (!CurrentLevel()->pak.Pc() && std::filesystem::exists(std::filesystem::path(argv[1]) / "SLES_531.14")) {
         LevelCollision original;
         const auto& mesh = data.collision;
         auto equal = [](const auto& a, const auto& b) {

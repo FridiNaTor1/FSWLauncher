@@ -32,6 +32,11 @@ constexpr size_t kMaxEntries = 200000;
 constexpr int kMaxDepth = 32;
 }  // namespace
 
+#ifdef __ANDROID__
+int (*openDocument)(const char*) = nullptr;
+bool isDocument(const std::filesystem::path& path) { return path.native().starts_with("content:"); }
+#endif
+
 ImageFile::ImageFile() = default;
 
 #ifdef __vita__
@@ -102,6 +107,15 @@ bool ImageFile::open(const std::filesystem::path& path, std::string* error) {
         m_virtual = std::move(file);
         return true;
     }
+#ifdef __ANDROID__
+    if (isDocument(path)) {
+        const int fd = openDocument ? openDocument(path.c_str()) : -1;
+        m_file = fd < 0 ? nullptr : fdopen(fd, "rb");
+        if (!m_file || fseeko(m_file, 0, SEEK_END) != 0) return fail(error, "cannot open the chosen file");
+        m_size = uint64_t(ftello(m_file));
+        return true;
+    }
+#endif
 #ifdef _WIN32
     m_file = _wfopen(path.c_str(), L"rb");
 #else

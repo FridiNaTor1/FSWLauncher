@@ -8,7 +8,7 @@ namespace fsw::game {
 // (0x2e1eb8). Leave script flags alone so switching off restores mission rules.
 inline bool soldiersCantDie = false;
 
-// Shared by the settings loader, F1 and mission triggers. Leave
+// Shared by the settings loader, the debug menu and mission triggers. Leave
 // authored end-game actions independent of the squad casualty rule.
 inline bool infiniteDowns = false;
 

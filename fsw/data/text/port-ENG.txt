@@ -34,8 +34,16 @@ menu.warnings.FormatFailedB	Do you want to retry resetting the save data? Choose
 menu.Globals.DontTurnOffConsole	Please don't switch off or quit the game.
 menu.ingame.loseoption2	Mission failed!  Press {OK} to restart the mission.
 menu.ingame.loseoption3	Mission failed!  Press {OK} to load from the last save point.
+menu.ingame.loseoption@touch	Mission failed!  Tap to restart the mission.
+menu.ingame.loseoption2@touch	Mission failed!  Tap to restart the mission.
+menu.ingame.loseoption3@touch	Mission failed!  Tap to load from the last save point.
+menu.ingame.loseoption@hands	Mission failed!  Pinch to restart the mission.
+menu.ingame.loseoption2@hands	Mission failed!  Pinch to restart the mission.
+menu.ingame.loseoption3@hands	Mission failed!  Pinch to load from the last save point.
 menu.Intro.StartMenu.PressStartBegin	Press {START} to Begin
 menu.Intro.StartMenu.PressStartBegin@touch	Touch the Screen to Begin
+menu.Intro.StartMenu.PressStartBegin@vr	Pull the Trigger to Begin
+menu.Intro.StartMenu.PressStartBegin@hands	Pinch Thumb and Index Finger to Begin
 menu.Profile.NoMore	Only one profile can be kept without enough free space for save data (%1KB). If you create a new profile now, you will lose your current profile.
 menu.Shell.Memcard.Checking	Checking save data.
 menu.warnings.Autosave	Full Spectrum Warrior uses an Autosave feature. While the save icon is shown, please don't switch off or quit the game.
@@ -83,6 +91,31 @@ port.key.enter	Enter
 port.key.escape	Esc
 menu.port.adhoc.Unavailable	Ad hoc mode could not be started. Check that Wi-Fi is turned on and airplane mode is off, then try again.
 menu.port.friends.SignIn	Sign in to WarriorSpy with an account to use the friends list.
+menu.port.friends.NewInvite	%1 invites you to a game.
+menu.port.friends.NewRequest	%1 wants to be your friend.
+menu.port.friends.WhereMenu	Multiplayer, Online, Friends List
+menu.port.friends.WherePause	{START}: Friends List
+menu.port.friends.WherePause@touch	Pause Menu: Friends List
+# The Accounts page and the sign-in that goes by itself (ui/online_menu.cpp); %1: a name
+menu.port.accounts.Title	Accounts
+menu.port.accounts.Header	ACCOUNTS
+menu.port.accounts.Add	Add an Account
+menu.port.accounts.New	New Account
+menu.port.accounts.AutomaticOn	Sign In Automatically: On
+menu.port.accounts.AutomaticOff	Sign In Automatically: Off
+menu.port.accounts.Remove	Remove
+menu.port.accounts.ConfirmRemove	Remove %1 from this device? The account itself stays.
+menu.port.accounts.SignedIn	signed in
+menu.port.accounts.LastUsed	last used
+menu.port.accounts.NeedsPassword	password needed
+menu.port.accounts.As	Signed in as %1
+menu.port.accounts.SigningIn	Signing in as %1...
+menu.port.accounts.NoServer	WarriorSpy cannot be reached. Trying again...
+menu.port.accounts.Password	Enter the password of %1 again.
+menu.port.accounts.InUse	%1 is in use on another device.
+menu.port.accounts.Elsewhere	%1 was signed in again on this device.
+menu.port.accounts.Update	Update the game to play online.
+menu.port.accounts.Unreachable	The accounts cannot be opened now. None is lost.
 menu.port.adhoc.Lost	The ad hoc connection was lost.
 menu.port.adhoc.NoAnswer	The host did not answer. Keep both systems close together and try again.
 menu.port.adhoc.Full	This game is full.
@@ -135,14 +168,15 @@ port.key.wheeldown	the mouse wheel (down)
 port.key.space	Space
 # Lesson objectives and hints that name buttons (owner 2026-12-15: the device in use, the same on every
 # install): PS2 PAL wording, `@kbm` rows the PC's steps for keyboard and mouse; `0x` keys: CRCs the levels name
-script.training1_0.L1_OBJ_FaceEast	Use {RS} to rotate the camera to face east, then press {A} to change Alpha's facing.
-script.training1_0.L1_OBJ_Short_FaceEast	Face east then press {A}.
-script.training1_0.L1_OBJ_FaceNorth	Use {RS} to rotate the camera to face north, then press {A} to change Alpha's facing.
-script.training1_0.L1_OBJ_Short_FaceNorth	Face north then press {A}.
-script.training1_0.L1_OBJ_FaceWest	Use {RS} to rotate the camera to face west, then press {A} to change Alpha's facing.
-script.training1_0.L1_OBJ_Short_FaceWest	Face west then press {A}.
-script.training1_0.L1_OBJ_FaceSouth	Use {RS} to rotate the camera to face south, then press {A} to change Alpha's facing.
-script.training1_0.L1_OBJ_Short_FaceSouth	Face south then press {A}.
+script.training1_0.L1_OBJ_FaceEast	Use {RS} to rotate the camera to face east, then press {FACE} to change Alpha's facing.
+script.training1_0.L1_OBJ_Short_FaceEast	Face east then press {FACE}.
+script.training1_0.L1_OBJ_FaceNorth	Use {RS} to rotate the camera to face north, then press {FACE} to change Alpha's facing.
+script.training1_0.L1_OBJ_Short_FaceNorth	Face north then press {FACE}.
+script.training1_0.L1_OBJ_FaceWest	Use {RS} to rotate the camera to face west, then press {FACE} to change Alpha's facing.
+script.training1_0.L1_OBJ_Short_FaceWest	Face west then press {FACE}.
+script.training1_0.L1_OBJ_FaceSouth	Use {RS} to rotate the camera to face south, then press {FACE} to change Alpha's facing.
+script.training1_0.L1_OBJ_Short_FaceSouth	Face south then press {FACE}.
+script.training1_0.L1_OBJ_WP@kbm	Move Alpha to the objective, where they will assume the wedge formation in open ground. Press {FACING} and move the mouse to choose where they face.
 script.training1_0.L1_OBJ_MoveCancel	Move Alpha to the objective. Press {B} to cancel their move before they arrive.
 script.training1_0.L1_OBJ_Short_MoveCancel	Move Alpha but press {B} to cancel.
 script.training1_1.L2_OBJ_FireSector	Press {X}, move {LS} to put the cursor over the OPFOR, then press {A} to confirm the order.
@@ -186,6 +220,7 @@ menu.port.cloud.Downloaded	Profile %1 was downloaded from WarriorSpy.
 menu.port.cloud.Empty	No profile is saved on WarriorSpy for this account.
 menu.port.cloud.Denied	Wrong username or password.
 menu.port.online.PasswordLength	Your password is too short. Passwords must be 8 to 16 characters long.
+menu.port.online.NameRule	A new name needs 3 to 16 letters and digits and starts with a letter.
 menu.port.online.ShowPassword	Show password
 menu.port.online.HidePassword	Hide password
 menu.port.cloud.Limited	Too many requests. Wait a while and try again.
@@ -196,5 +231,193 @@ menu.port.cloud.Failed	The profile could not be transferred. Check the network c
 menu.port.cloud.Damaged	The profile on WarriorSpy is damaged and was not installed.
 menu.port.cloud.NoRoom	There is no room for another profile. Delete a profile and try again.
 menu.port.replay.Full	There is no room for another replay in this profile. Delete a replay or save over one with the same name.
+menu.port.NoMemory	There was not enough free memory for this level, so the game went back to the menu. Your saved games are still there.
 # the Online menu's Discord screen (ui/discord_menu.h): Open Link failed
 port.discord.openFailed	Could not open the link.
+# Options > Controls: the two mapping tables (ui/bind_menu.h), and the names of the keys there
+menu.port.bind.titlekeys	KEYBOARD AND MOUSE
+menu.port.bind.titlepad	CONTROLLER
+menu.port.bind.command	Command
+menu.port.bind.key	Key %1
+menu.port.bind.group.mouse	Mouse
+menu.port.bind.group.team	Team
+menu.port.bind.group.weapons	Weapons
+menu.port.bind.group.radio	Map and radio
+menu.port.bind.group.menus	Menus
+menu.port.bind.cameraspeed	Camera sensitivity
+menu.port.bind.cursorspeed	Cursor sensitivity
+menu.port.bind.invert	Invert mouse Y
+menu.port.bind.useprofile	Use profile
+menu.port.bind.ar	Auto Rifleman
+menu.port.bind.viewup	View up
+menu.port.bind.viewdown	View down
+menu.port.bind.viewleft	View left
+menu.port.bind.viewright	View right
+menu.port.bind.zoomin	Zoom in
+menu.port.bind.zoomout	Zoom out
+menu.port.bind.target	Target cursor
+menu.port.bind.formation	Formation turn
+menu.port.bind.select	Select
+menu.port.bind.clear	Clear
+menu.port.bind.defaults	Defaults
+menu.port.bind.waiting	Press...
+menu.port.bind.presskey	%1: press a key or mouse button.
+menu.port.bind.pressbutton	%1: press a controller button.
+menu.port.bind.timeout	Cancels in %1 s
+menu.port.bind.hintkeys	Choose a cell to change its key.
+menu.port.bind.hintpad	Choose a cell to change its button.
+menu.port.bind.hintvalue	Left and right change the value.
+menu.port.bind.taken	%1 was bound to %2.
+menu.port.bind.now	%1 now has %2.
+menu.port.bind.nokey	%1 has no key.
+menu.port.bind.shared	%1 is also bound to %2.
+menu.port.bind.cleared	%1: key cleared.
+menu.port.bind.restored	Defaults restored.
+menu.port.bind.resetkeys	Restore the default keys and mouse settings?
+menu.port.bind.resetpad1	Restore the default buttons of player 1?
+menu.port.bind.resetpad2	Restore the default buttons of player 2?
+menu.port.key.LMOUSE	Left mouse
+menu.port.key.MMOUSE	Middle mouse
+menu.port.key.RMOUSE	Right mouse
+menu.port.key.mouse	Mouse %1
+menu.port.key.WHEELUP	Wheel up
+menu.port.key.WHEELDOWN	Wheel down
+menu.port.key.short.left	Left
+menu.port.key.short.middle	Middle
+menu.port.key.short.right	Right
+menu.port.key.short.up	Up
+menu.port.key.short.down	Down
+menu.port.key.SPACE	Space
+menu.port.key.ENTER	Enter
+menu.port.key.LSHIFT	Left Shift
+menu.port.key.RSHIFT	Right Shift
+menu.port.key.LCTRL	Left Ctrl
+menu.port.key.RCTRL	Right Ctrl
+menu.port.key.LALT	Left Alt
+menu.port.key.RALT	Right Alt
+menu.port.key.INSERT	Insert
+menu.port.key.DEL	Delete
+menu.port.key.HOME	Home
+menu.port.key.END	End
+menu.port.key.PAGEUP	Page Up
+menu.port.key.PAGEDOWN	Page Down
+menu.port.key.CAPSLOCK	Caps Lock
+menu.port.key.UP	Up arrow
+menu.port.key.DOWN	Down arrow
+menu.port.key.LEFT	Left arrow
+menu.port.key.RIGHT	Right arrow
+menu.port.key.num	Num %1
+# The touch screen's hints in the lessons (ui/touch_hints.h). [NAME]: the picture of a button without letters
+touch.hint.move	Tap MOVE to send the team.
+touch.hint.place	Put your finger on the marker.
+touch.hint.edge	Drag your finger to the edge of the screen to turn the view.
+touch.hint.drag	Drag your finger from here onto the marker.
+touch.hint.way	Something is in the way: drag your finger here first.
+touch.hint.go	Tap GO to give the order.
+touch.hint.bound	Hold GO/BOUND to move one pair at a time.
+touch.hint.aim	Tap AIM to set a fire sector.
+touch.hint.sight	Swipe to bring the sight onto the target.
+touch.hint.fire	Tap [FIRE] to give the order.
+touch.hint.suppress	Hold [FIRE] to suppress.
+touch.hint.face	Tap [FACE] to turn the team this way.
+touch.hint.facingoff	Tap [FACING] again to place the cursor.
+touch.hint.look	Swipe to look that way.
+touch.hint.zoom	Tap [ZOOM] to zoom in.
+touch.hint.zoomoff	Tap [ZOOM] again for the normal view.
+touch.hint.soldier	Tap [SOLDIER] to look through one soldier's eyes.
+touch.hint.soldieroff	Tap [SOLDIER] again to go back to the team.
+touch.hint.gps	Tap GPS.
+touch.hint.gpsoff	Tap [BACK] to put the GPS away.
+touch.hint.page	Tap OBJ to see the objectives.
+touch.hint.report	Tap [REPORT] to report in.
+touch.hint.team	Tap [TEAM] for the other team.
+touch.hint.third	Hold [TEAM] for the third team.
+touch.hint.stop	Tap [STOP] to cancel the order.
+touch.hint.cover	Hold [STOP] until the team takes cover.
+touch.hint.specials	Tap SPECIALS.
+touch.hint.man	Tap here to pick this soldier.
+touch.hint.frag	Tap here to pick the frag grenade.
+touch.hint.smoke	Tap here to pick the smoke grenade.
+touch.hint.launcher	Tap here to pick the grenade launcher.
+touch.hint.support	Tap here to call for support.
+touch.hint.aimitem	Swipe to aim.
+touch.hint.throw	Tap [THROW] to throw.
+touch.hint.launch	Tap FIRE to launch the grenade.
+touch.hint.call	Tap FIRE to call the strike.
+touch.hint.back	Tap [BACK] first.
+# Lesson text on the touch screen: the buttons' own names
+script.training1_0.L1_OBJ_FaceEast@touch	Swipe to turn the camera east, then turn Alpha that way.
+script.training1_0.L1_OBJ_Short_FaceEast@touch	Face east.
+script.training1_0.L1_OBJ_FaceNorth@touch	Swipe to turn the camera north, then turn Alpha that way.
+script.training1_0.L1_OBJ_Short_FaceNorth@touch	Face north.
+script.training1_0.L1_OBJ_FaceWest@touch	Swipe to turn the camera west, then turn Alpha that way.
+script.training1_0.L1_OBJ_Short_FaceWest@touch	Face west.
+script.training1_0.L1_OBJ_FaceSouth@touch	Swipe to turn the camera south, then turn Alpha that way.
+script.training1_0.L1_OBJ_Short_FaceSouth@touch	Face south.
+script.training1_0.L1_OBJ_MoveCancel@touch	Move Alpha to the objective. Cancel their move before they arrive.
+script.training1_0.L1_OBJ_Short_MoveCancel@touch	Move Alpha, then cancel the order.
+script.training1_1.L2_OBJ_FireSector@touch	Tap AIM, swipe to put the cursor over the OPFOR, then tap the fire button to confirm the order.
+script.training1_3.L4_OBJ_BoundWall@touch	Bound Bravo to the objective. Put your finger on the location, then hold GO/BOUND. Set the fire sector south and tap the fire button.
+script.training1_3.L4_OBJ_BoundCorner@touch	Bound Alpha to the objective. Put your finger on the location, then hold GO/BOUND. Set the fire sector west and tap the fire button.
+script.training1_3.L4_OBJ_FireSectorEast@touch	Place a fire sector to cover the east: tap AIM, swipe to move the sector, then tap the fire button to confirm the location.
+script.training1_3.L4_OBJ_FireSector@touch	Place a fire sector to cover the north: tap AIM, swipe to move the sector, then tap the fire button to confirm the location.
+script.training1_3.L4_OBJ_Suppress@touch	Suppress the OPFOR by placing the fire sector on them, then hold the fire button.
+script.training1_4.L5_OBJ_Mortar@touch	Call in a mortar strike on the armor. Tap SPECIALS and the top of the cross, put your finger on the armor, then tap FIRE.
+script.trainingAll.OBJ_ZoomHere@touch	Zoom in on the location at the objective marker.
+0x75f92a91@touch	Put your finger on the objective for Bravo, hold GO/BOUND, move the fire sector over the objective, then hold the fire button.
+0x80b1b352@touch	Tap AIM to display the fire sector cursor.
+0xb2a18a2f@touch	Move the team carrying the wounded soldier to the CASEVAC. Make sure you see the cross icon at the bottom right of your screen, then tap GO.
+0xfafee1cc@touch	Swipe to aim it into the blurry area, then tap the big button.
+0xbb26e6b2@touch	First, go to the soldier view.
+0x1e65f063@touch	Swipe to pivot your view around the corner\nto scan for enemies.
+0xafebfa3e@touch	Swipe to look around \nthe corner.
+0x204e90c4@touch	Tapping GPS brings up your GPS mini-map.\nOBJ toggles between map and mission objective mode.
+0xfd2ec9bc@touch	Whenever you see the flashing red light on the squawk, tap\nthe radio to report in and receive new orders.
+0x77345530@touch	Next, tap a soldier's position on the cross.
+code.info.pressAndHoldA@touch	Remember to keep your finger on the button.
+code.info.pressAndHoldB@touch	Remember to keep your finger on the button.
+code.info.pressAndHoldY@touch	Remember to keep your finger on the button.
+code.info.pressAndHoldX@touch	Remember to tap SPECIALS.
+# Lesson text for bare hands in the headset: the signs
+script.training1_0.L1_OBJ_FaceEast@hands	Look east and stretch your arm out that way, hand flat. Hold it until Alpha turns.
+script.training1_0.L1_OBJ_Short_FaceEast@hands	Look east, arm out that way.
+script.training1_0.L1_OBJ_FaceNorth@hands	Look north and stretch your arm out that way, hand flat. Hold it until Alpha turns.
+script.training1_0.L1_OBJ_Short_FaceNorth@hands	Look north, arm out that way.
+script.training1_0.L1_OBJ_FaceWest@hands	Look west and stretch your arm out that way, hand flat. Hold it until Alpha turns.
+script.training1_0.L1_OBJ_Short_FaceWest@hands	Look west, arm out that way.
+script.training1_0.L1_OBJ_FaceSouth@hands	Look south and stretch your arm out that way, hand flat. Hold it until Alpha turns.
+script.training1_0.L1_OBJ_Short_FaceSouth@hands	Look south, arm out that way.
+script.training1_0.L1_OBJ_MoveCancel@hands	Send Alpha to the objective. Raise your open hand to halt them before they arrive.
+script.training1_0.L1_OBJ_Short_MoveCancel@hands	Send Alpha, then halt them with your open hand.
+script.training1_1.L2_OBJ_FireSector@hands	Point at the OPFOR and pinch, then hold your arm out level and sweep it from side to side to order fire.
+script.training1_0.L1_OBJ_ZoomSniper@hands	Follow the objective marker to find the sniper, then raise the binoculars from your chest to your eyes and look at him. Hint: he may be on a roof!
+script.training1_0.L1_OBJ_Short_ZoomSniper@hands	Find the sniper, then raise the binoculars.
+script.training1_0.L1_OBJ_WPCorner@hands	Move Alpha to the objective at the corner. Match the formation circles exactly, and watch for the corner symbol above the place.
+script.training1_0.L1_OBJ_CornerIcon@hands	Point at the corner and look for the corner symbol above the place.
+script.training1_0.L1_OBJ_Short_CornerIcon@hands	Point at the corner and look for the corner symbol above the place.
+script.trainingAll.OBJ_ZoomHere@hands	Raise the binoculars from your chest to your eyes and look at the objective marker.
+script.trainingAll.OBJ_Short_ZoomHere@hands	Look at the objective marker through the binoculars.
+0x80b1b352@hands	Point at the OPFOR and pinch.
+0xbb26e6b2@hands	First, poke ONE on your wrist.
+0x1e65f063@hands	Turn your head to look around the corner\nand scan for enemies.
+0xafebfa3e@hands	Turn your head to look around \nthe corner.
+0x204e90c4@hands	Lift the GPS from your left hip.\nPoke PAGE to switch between the map and the objectives.
+0xfd2ec9bc@hands	Whenever you see the flashing red light on the squawk, hold\nyour left fist to your ear to report in and receive new orders.
+0x77345530@hands	Next, poke a soldier's key on your wrist.
+code.info.pressAndHoldB@hands	Remember: arm high at your side, then swing it down.
+# Controls > View Controls on the touch screen
+menu.port.touchhints	Touch hints
+touch.page.look	Drag: look around
+touch.page.move	Move, then put your finger down
+touch.page.go	Go (hold: bound)
+touch.page.aim	Fire sector
+touch.page.fire	Fire (hold: suppress)
+touch.page.specials	Grenades, support
+touch.page.stop	Stop (hold: take cover)
+touch.page.team	Other team (hold: third)
+touch.page.face	Turn the team
+touch.page.soldier	Soldier view on / off
+touch.page.zoom	Zoom on / off
+touch.page.gps	GPS map
+touch.page.report	Report in
+page.shaders	Preparing shaders

@@ -40,7 +40,10 @@ int ApplyDevOrders(GameSimWorld& sim, const std::vector<DevOrder>& orders, int t
 //     ko       the named soldier is knocked out (QueueDamageState(4)); kill: dead (QueueDamageState(6))
 //     fire     TICK:fire:TEAM:TYPE:X,Y,Z a fire order (TYPE 0 fire point, 1 suppress) at the point, aimed from the
 //              team leader (CAIManager::HandleFireOrder, as the HUD's targeting sends it)
-//     ammo     TICK:ammo:TEAM:N sets the team's rounds (CInvenManager's team inventory, item 0)
+//     ammo     TICK:ammo:TEAM:N[:ITEM] sets the team's rounds (CInvenManager's team inventory, item 0), or with ITEM its
+//              frag (1), smoke (2) or launcher (4) grenades
+//     launch   TICK:launch:TEAM:X,Y,Z the grenadier fires his launcher at the point, aimed from his eyes (the grenade
+//              cursor's M203: CAIManager::HandleSoldierFireOrder)
 //     set      TICK:set:NAME sets the scripts' manual triggers of that name (CScriptManager::SetManualTrigger)
 //     warp     TICK:warp:TEAM:X,Y,Z puts the team's soldiers at the point, 1 m apart along x (SetCurrPosition, as a
 //              checkpoint load places them): a fast way to a scripted moment far from the start
@@ -52,6 +55,7 @@ int ApplyDevOrders(GameSimWorld& sim, const std::vector<DevOrder>& orders, int t
 //              in InflictDamage; CVehicleDamageTrigger sees it)
 //     where    the log gets every US soldier's name, team and position
 //     cancel   TICK:cancel:TEAM: the HUD's cancel press for the team
+//     view     TICK:view:TEAM: the HUD changes to the team (Triangle), and the camera with it
 //     cover    TICK:cover:TEAM: the team's Take Cover order (Circle held; MTakeCoverOrder)
 //     fallback TICK:fallback:TEAM:X,Y,Z: the fallback order along the direction (MFallbackOrder, the network
 //              command 14 the PS2 only receives)
@@ -69,12 +73,12 @@ int ApplyDevOrders(GameSimWorld& sim, const std::vector<DevOrder>& orders, int t
 struct DevTeamOrder {
     int tick = 0;
     enum Kind { Move, Pickup, KnockOut, Ammo, Fire, Where, Cancel, Who, Cam, Cover, Fallback, Set, Warp, Grenade, Support,
-                VehicleKill, VehicleHit, Bound } kind = Move;
+                VehicleKill, VehicleHit, Bound, View, Launch } kind = Move;
     int count = 0;
     int team = 1;
     scene::Vec3 pos, target;
     std::string name;
-    int role = 0;
+    int role = 0;  // of the thrower; the item of ammo
     float yaw = 0, power = .7f;
 };
 bool ParseDevTeamOrders(const char* spec, std::vector<DevTeamOrder>* out);

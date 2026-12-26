@@ -35,6 +35,8 @@ public:
     Result poll(uint32_t gameMs, uint32_t hash, Orders& due, Clock::time_point now = Clock::now(),
                 Handshake* control = nullptr, std::vector<CommandSet>* received = nullptr,
                 const std::function<bool(std::string_view)>& other = {});
+    // How long the partner's orders for this turn have been missing.
+    Clock::duration stalled(Clock::time_point now) const { return blocked ? now - *blocked : Clock::duration::zero(); }
     // CNetManager::UpdateGameSync 0x22a428: false while the oldest pair of
     // hashes that both sides sent for the same turn disagrees.
     bool synced() { return sync.update(); }

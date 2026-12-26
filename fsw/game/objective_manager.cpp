@@ -47,7 +47,7 @@ void CObjectiveManager::SubmitIndicators(ZeroWorld& world, render::DisplayList& 
         transform.m[3][1] = position.y + 1.6f;
         transform.m[3][2] = position.z;
         world.SetLocal(m_indicator, transform);
-        world.Scene().RenderNow(m_indicator, list, stats);
+        world.Scene().RenderNow(m_indicator, list, stats, 0xf, nullptr, 0xffffffffu, i + 1);
     }
 }
 

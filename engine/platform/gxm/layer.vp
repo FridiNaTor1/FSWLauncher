@@ -1,0 +1,23 @@
+// Display-list draws for layer.fp, layertest.fp and layerflat.fp: the colour scale, fog
+// and biases are linear in the vertex values, so they are folded here and
+// the pixel program is texel x mul + add (gxm_slim.h LayerParams).
+//   f[0] rgb: the colour scale, w: the alpha scale
+//   f[1] rgb: fog colour, w: the fog factor's scale (0 without fog)
+//   f[2] x: the colour bias, y: the alpha bias, z: 1 without a texture
+//        (the pixel is `add`), w: the fog factor's offset (1 without fog)
+void main(float3 pos : POSITION, float4 rgba : COLOR0, float3 stqIn : TEXCOORD0,
+          float fog : TEXCOORD1, float w : TEXCOORD2, uniform float4 mapping, uniform float4 f[3],
+          out float4 position : POSITION, out float4 mul : TEXCOORD0,
+          out float2 uv : TEXCOORD1, out float4 add : TEXCOORD2) {
+    position = float4(pos.xy * mapping.xy + mapping.zw * w, pos.z, w);
+    float4 c = rgba * f[0];
+    c.rgb = c.rgb * (fog * f[1].w + f[2].w);
+    mul = c;
+    uv = stqIn.xy;
+    add = float4(f[1].rgb * (1 - fog) + f[2].x, f[2].y);
+    if (f[2].z > 0) {
+        // A = 255 is the bloom mask's marker (fast.fp.in)
+        c.a = c.a >= 254.5 / 128 ? 1 : min(c.a, 254.0 / 255);
+        add = float4(add.rgb + c.rgb, c.a);
+    }
+}

@@ -12,7 +12,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 from release_manifest import PACKAGES
 
 ROOT = Path(__file__).resolve().parents[2]
-PROGRAMS = ('fsw-launcher', 'fsw', 'ffmpeg')
+PROGRAMS = ('fsw-launcher', 'fsw', 'fswth', 'ffmpeg')
 
 
 def output(*args):
@@ -79,7 +79,7 @@ def bundle_code(contents, build, deps, molten, loader, xz):
         if not list(libs.glob(prefix + '*.dylib')):
             raise SystemExit(f'Missing library: {prefix}')
     # Sign after the last load-command edit, nested code first.
-    for path in [*libs.iterdir(), binaries / 'fsw', binaries / 'ffmpeg']:
+    for path in [*libs.iterdir(), *(binaries / name for name in PROGRAMS[1:])]:
         run('codesign', '--force', '--sign', '-', path)
 
 

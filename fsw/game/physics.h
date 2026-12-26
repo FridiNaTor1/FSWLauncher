@@ -48,6 +48,7 @@
 #include <vector>
 
 #include "game/level_data.h"
+#include "scene/float4.h"
 #include "scene/scene_math.h"
 
 namespace fsw::game {
@@ -79,8 +80,34 @@ struct BodyHull {
 // point's rounding `pad` added to the primitive (and a convex piece's own radius 0.05): a box's face it enters (or the
 // shallowest when inside), a sphere it ends inside, the shallowest plane of a convex piece it ends inside. The normal
 // points out of the primitive; the separation is negative on overlap.
+// `limb`: where the jointed body that the point belongs to is held (CRagdoll::Part::hold). A limb leaves a solid
+// through the shallowest face on that side, never through the opposite one: the parts of an arm that has gone through a
+// board would be pushed out on both sides for ever. It may also come back from the far side.
 bool PrimitiveContact(const BodyHull::Primitive& primitive, const scene::Mat4& world, scene::Vec3 point,
-                      scene::Vec3 step, float pad, scene::Vec3* normal, float* separation);
+                      scene::Vec3 step, float pad, scene::Vec3* normal, float* separation,
+                      const scene::Vec3* limb = nullptr);
+
+// A primitive in its place in the world, for the vertices of a whole hull (PrimitiveContact: a single point)
+class PlacedPrimitive {
+public:
+    PlacedPrimitive(const BodyHull::Primitive& primitive, const scene::Mat4& world);
+    // No point within `reach` of `centre`, its rounding and its step included, touches the primitive.
+    bool Apart(const scene::Vec3& centre, float reach) const;
+    bool Contact(const scene::Vec3& point, const scene::Vec3& step, float pad, scene::Vec3* normal, float* separation,
+                 const scene::Vec3* limb = nullptr) const;
+
+private:
+    const BodyHull::Primitive& primitive;
+    scene::Vec3 axes[3], origin;
+    float stretch;  // the longest axis
+};
+
+// A hull's vertices in the world, each with its offset from the centre of mass and its speed
+struct MovingVertex {
+    scene::Vec3 position, offset, velocity;
+};
+void MoveVertices(const BodyHull& hull, const scene::Mat4& world, scene::Vec3 localCentre, scene::Vec3 linear,
+                  scene::Vec3 angular, std::vector<MovingVertex>* out);
 
 // One hull vertex against a box expanded by the rounding radius, in the box's axes (`from` relative to its centre,
 // `move` the vertex's step): the face axis it meets (-1: none) and the separation (negative inside).
@@ -145,6 +172,45 @@ private:
     scene::Mat4 placedBody{};
     float placedSteer = 0;
     bool placed = false;
+};
+
+// Boxes on the ground plan by index, to find those that a box touches without a look at each of them: groups of sixteen
+// and in them four boxes at a time.
+class PlanBoxes {
+public:
+    void Clear() { m_boxes.clear(), m_groups.clear(); }
+    // An index that has no box yet, or a box of nothing but infinities the wrong way round, touches nothing.
+    void Set(size_t index, const scene::Vec3& lo, const scene::Vec3& hi);
+    // `visit(index)` in the order of the indices
+    template <class Visit>
+    void Touching(const scene::Vec3& lo, const scene::Vec3& hi, Visit&& visit) const {
+        using scene::F4;
+        const F4 lx = F4::all(lo.x), lz = F4::all(lo.z), hx = F4::all(hi.x), hz = F4::all(hi.z);
+        const auto apart = [&](const float* four, float* gaps) {
+            const F4 gap = Max(Max(F4::load(four) - hx, F4::load(four + 4) - hz),
+                               Max(lx - F4::load(four + 8), lz - F4::load(four + 12)));
+            if (gap.least() > 0) return true;
+            gap.store(gaps);
+            return false;
+        };
+        float group[4], box[4];
+        for (size_t g = 0; g < m_groups.size(); g += kFour) {
+            if (apart(m_groups.data() + g, group)) continue;
+            for (size_t k = 0; k < 4; ++k) {
+                if (group[k] > 0) continue;
+                const size_t first = (g / kFour * 4 + k) * kGroup;
+                for (size_t i = first; i < first + kGroup; i += 4) {
+                    if (apart(m_boxes.data() + i / 4 * kFour, box)) continue;
+                    for (size_t j = 0; j < 4; ++j)
+                        if (!(box[j] > 0)) visit(i + j);
+                }
+            }
+        }
+    }
+
+private:
+    static constexpr size_t kGroup = 16, kFour = 16;  // boxes in a group; floats of four boxes
+    std::vector<float> m_boxes, m_groups;  // of every four the least x, least z, greatest x, greatest z
 };
 
 class CHavokManager {
@@ -221,6 +287,19 @@ public:
     // hkRayCastCallback::castPrimitive 0x3807f0 has no filter: every collidable with a shape answers, so the cast
     // also meets the solvers' bodies (CRagdoll::CastSolvers) and the character boxes
     bool CastWorld(const scene::Vec3& from, const scene::Vec3& to, RayHit* hit, int ignore = -1) const;
+    // What CastWorld can meet inside a box besides the level's mesh, for many short segments there: a cloud's particles.
+    struct Nearby {
+        scene::Vec3 lo, hi;
+        std::array<uint16_t, 32> bodies;
+        unsigned count = 0;
+        bool known = false, others = false;  // others: a character box or a solver
+
+        bool Holds(const scene::Vec3& p) const {
+            return p.x >= lo.x && p.y >= lo.y && p.z >= lo.z && p.x <= hi.x && p.y <= hi.y && p.z <= hi.z;
+        }
+    };
+    void Gather(const scene::Vec3& lo, const scene::Vec3& hi, Nearby* near) const;
+    bool CastWorld(const scene::Vec3& from, const scene::Vec3& to, RayHit* hit, int ignore, const Nearby* near) const;
     // one body's primitives at `world` (CastBody's test); a nearer hit than `best` replaces it
     static bool CastHull(const std::vector<BodyHull::Primitive>& primitives, const scene::Mat4& world,
                          const scene::Vec3& from, const scene::Vec3& to, RayHit* best);
@@ -245,11 +324,48 @@ public:
         int body = -1;        // SweepFixedBodies: the Bodies() index met
         scene::Vec3 velocity{};  // the surface's velocity at the contact (a key-framed body's; 0 for the others)
     };
+    // What lies around a solver during one of its steps, found once for all its parts and vertices: copies of the
+    // level triangles that touch a box, in the order the box queries visit them, and the ghost walls and fixed bodies
+    // that a sphere can reach.
+    struct Surroundings {
+        struct Triangle {
+            scene::Vec3 a, b, c, face;
+        };
+        std::vector<Triangle> triangles;
+        std::vector<float> boxes;  // of every four triangles the least x, y, z and the greatest x, y, z
+        std::vector<uint32_t> walls, bodies;
+        bool mesh = false;  // false: too many triangles
+        // Those that touch a smaller box, in the same order
+        struct Near {
+            const Triangle* triangles[64];
+            unsigned count = 0;
+            bool known = false;  // false: too many, the queries search the level themselves
+            bool Nothing() const { return known && count == 0; }
+            // `to`, or a point on the way there from `from` if a triangle is in between: in front of the first one
+            scene::Vec3 Reach(const scene::Vec3& from, const scene::Vec3& to) const;
+        };
+        void Find(const scene::Vec3& lo, const scene::Vec3& hi, Near* near) const;
+    };
+    void GatherMesh(const scene::Vec3& lo, const scene::Vec3& hi, Surroundings* out) const;
+    // the sphere holds every part on its way through the step (CRagdoll::Step)
+    void GatherObstacles(const scene::Vec3& centre, float radius, float dt, Surroundings* out) const;
     // Test the transformed hull vertices against the rounded level surface.
-    bool OverlapsBody(const BodyHull& hull, const scene::Mat4& world, float extraMargin = 0) const;
+    // `near` (here and below): the level's triangles at every place the query can test, found before.
+    bool OverlapsBody(const BodyHull& hull, const scene::Mat4& world, float extraMargin = 0,
+                      const Surroundings::Near* near = nullptr) const;
+    // A vertex that has gone through the surface between two poses: in front of a triangle, or in its rounding, at
+    // `from` and behind it at `to`. Such a body need not overlap anything at `to`. False when there is none, otherwise
+    // the deepest one's triangle and how far the body has to go back along its face to lie in the rounding again.
+    // (The level's triangles face the side people walk on. The way out from behind stays open.)
+    bool PassesSurface(const BodyHull& hull, const scene::Mat4& from, const scene::Mat4& to,
+                       const Surroundings::Near& near, scene::Vec3* face, float* depth) const;
     // Append contacts for one primitive over a step. Linear velocity is at the centre of mass.
+    // `limb` (here and below): where a jointed body is held, which its joints can press through a surface or over an
+    // edge. With `near`, a vertex behind a surface in front of which the limb is held goes back up when the surface
+    // lies over it. If not, the limb hangs over an edge and rests where it crosses it.
     void SweepBody(const BodyHull& hull, const scene::Mat4& world, scene::Vec3 localCentre, scene::Vec3 linear,
-                   scene::Vec3 angular, float dt, std::vector<BodyContact>& contacts) const;
+                   scene::Vec3 angular, float dt, std::vector<BodyContact>& contacts,
+                   const Surroundings::Near* near = nullptr, const scene::Vec3* limb = nullptr) const;
     // Visit level triangles in BVH leaves overlapping the query box. A false return ends the query.
     void VisitStaticTriangles(const scene::Vec3& lo, const scene::Vec3& hi,
         const std::function<bool(const scene::Vec3&, const scene::Vec3&, const scene::Vec3&)>& visit) const;
@@ -318,14 +434,16 @@ public:
     uint32_t DescriptorFilter(int group, float mass);
     // The ghost walls' contacts with one primitive over a step (as SweepCharacterBoxes does for the soldiers' boxes).
     void SweepGhostWalls(const BodyHull& hull, const scene::Mat4& world, scene::Vec3 localCentre, scene::Vec3 linear,
-                         scene::Vec3 angular, float dt, std::vector<BodyContact>& contacts) const;
+                         scene::Vec3 angular, float dt, std::vector<BodyContact>& contacts,
+                         const Surroundings* around = nullptr, const scene::Vec3* limb = nullptr) const;
     // The fixed descriptor bodies (CreateHKFromDescriptor with mass 0: the props' static parts, outside the level
     // mesh) and the key-framed bodies (vehicles) whose filters let a body of `filter` touch them, as SweepGhostWalls
     // does for the walls: a vertex meets a box's face, a sphere's surface or the shallowest plane of a convex piece
     // (its 0.05 radius outside). A key-framed body's own motion counts in the vertex's step (relative), and the
     // contact carries the body's velocity at the vertex.
     void SweepFixedBodies(const BodyHull& hull, const scene::Mat4& world, scene::Vec3 localCentre, scene::Vec3 linear,
-                          scene::Vec3 angular, float dt, uint32_t filter, std::vector<BodyContact>& contacts) const;
+                          scene::Vec3 angular, float dt, uint32_t filter, std::vector<BodyContact>& contacts,
+                          const Surroundings* around = nullptr, const scene::Vec3* limb = nullptr) const;
     // The vehicles' chassis bodies (CFSWTechnicalVehicle 0x1424f0, CFSWHavokTank 0x140460, CFSWHavokTruck,
     // CFSWHavokTrain 0x144910): a list shape of two translated boxes (or the descriptor body CreateHKFromObject made
     // for the vehicle), a rigid body at the vehicle's world matrix in the vehicles' group on layer 5 (+0xc0 << 16 | 5:
@@ -354,6 +472,10 @@ public:
     // of every ragdoll; the port's ragdolls run the rays in their own update, so the frame's result lives here
     // (AdvanceWorld starts it again).
     float& DeathShapeFraction() { return m_deathShapeFraction; }
+    // whether a point lies behind a level triangle's plane
+    bool Behind(int triangle, const scene::Vec3& p) const {
+        return scene::Dot(p - m_verts[m_tris[size_t(triangle)].v[0]], m_faces[size_t(triangle)]) < 0;
+    }
     uint16_t Material(int triangle) const;  // +0x2c table, the u16 at +6
     // the friction of what a ray hit (the collidable's material +0x38): the level body's 0.8 (Setup), a vehicle's 0.8,
     // a prop box's 0.001, a descriptor body's 0.3
@@ -361,15 +483,25 @@ public:
     void ResolveObjectTable(const LevelCollision& collision, const ZeroWorld& world, int root);
     int GetOrderedObject(uint32_t material) const;
     size_t TriangleCount() const { return m_tris.size(); }
+    // Whether a place is far below everything the level's mesh has.
+    bool FarBelow(const scene::Vec3& at) const { return !m_nodes.empty() && at.y < m_nodes.front().lo.y - 50; }
 
 private:
     // AddShapeObjectToLut 0x187708: the body's object goes to the next table slot; its index into the user data
     void AddShapeObjectToLut(Body& b);
     struct Node {
         scene::Vec3 lo, hi;
-        int left = -1, right = -1;  // children (inner node) or -1
+        int left = -1, right = -1;  // children (inner node), or -1 and the place in m_leaves
         int first = 0, count = 0;   // leaf: m_order[first .. first + count)
     };
+    // A leaf's triangles side by side, for a look at all of them at once (LeafRay)
+    struct Leaf {
+        float v[36];  // of all four x, y and z of the first corner, then of the two edges from it
+        float reach;  // no edge is longer
+        int node, first, count;
+    };
+    std::vector<Leaf> m_leaves;  // in the order of m_order
+    void BuildLeaves();
     int Build(int first, int count, int depth);
     // The tree's leaves over a grid in x and z, for queries that fit in one cell (shell cases, wheels, the bodies'
     // sweeps). A cell lists every leaf whose box comes within kGridMargin of it, in m_order position order: the
@@ -379,13 +511,33 @@ private:
     struct LeafGrid {
         float x0 = 0, z0 = 0, inverseCell = 0;
         int nx = 0, nz = 0;
-        std::vector<int> start, leaves;
+        std::vector<int> start, leaves;  // (every cell's list filled up to a multiple of four)
+        std::vector<float> boxes;        // of every four leaves the least x, y, z and the greatest x, y, z
     } m_grid;
     void BuildGrid();
-    // The cell holding the box lo..hi with the margin, or nullptr (outside the grid or across cells: use the tree)
-    const int* GridCell(const scene::Vec3& lo, const scene::Vec3& hi, int* count) const;
+    // The tree once more with up to four subtrees in a node, in their order. A query asks for four boxes at once and
+    // comes to the same leaves in the same order.
+    struct Wide {
+        float boxes[24];  // the least x, y, z of the four and their greatest
+        int next[4];      // a Wide, or ~ a leaf in m_leaves
+    };
+    std::vector<Wide> m_wide;
+    int Widen(int node);
+    struct GridCell {
+        const int* leaves = nullptr;
+        const float* boxes = nullptr;
+        int count = 0;
+    };
+    // The cell holding the box lo..hi with the margin, or none (outside the grid or across cells: use the tree)
+    GridCell CellOf(const scene::Vec3& lo, const scene::Vec3& hi) const;
     template<class Visitor> void VisitLeaves(const scene::Vec3& lo, const scene::Vec3& hi, Visitor visit) const;
+    struct RayMemory;
+    // Whether a short step lo..hi has no triangle about it
+    bool InTheAir(const scene::Vec3& lo, const scene::Vec3& hi, RayMemory* memory) const;
+    bool EmptyCube(const scene::Vec3& centre, float half) const;
     bool HitTriangle(int t, const scene::Vec3& from, const scene::Vec3& d, RayHit* best) const;
+    static bool HitTriangle(const scene::Vec3& a, const scene::Vec3& b, const scene::Vec3& c, int index,
+                            const scene::Vec3& from, const scene::Vec3& d, RayHit* best);
 
     bool CastBody(const Body& b, const scene::Vec3& from, const scene::Vec3& to, RayHit* best) const;
     const std::vector<LevelHavokBody>* m_bodyDescs = nullptr;
@@ -403,6 +555,7 @@ private:
         float reach = 0;  // zero when a primitive has no enclosing sphere
     };
     std::vector<RayBound> m_rayBounds;
+    PlanBoxes m_plan;  // around them, with the way of a moving body in a step
     int AppendBody(Body&& body);
     void UpdateRayBound(size_t index);
     struct CharacterBox {
@@ -427,7 +580,8 @@ private:
 namespace CHavokUtils {
 // 0x18fac0
 bool CastRay(const scene::Vec3& from, const scene::Vec3& to, uint32_t* material, scene::Vec3* hit,
-             scene::Vec3* normal, float* fraction, int flags, int* body = nullptr, bool* object = nullptr);
+             scene::Vec3* normal, float* fraction, int flags, int* body = nullptr, bool* object = nullptr,
+             const CHavokManager::Nearby* near = nullptr);
 }  // namespace CHavokUtils
 
 // CFSWCollisionListener (CHavokManager's contact listener). A shape's user data (CreateHKFromDescriptor /

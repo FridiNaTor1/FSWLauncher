@@ -124,9 +124,6 @@ Your teammate left. This chapter is locked at this difficulty. You can continue 
 # controller / keyboard page: player selector and status lines
 Player 1	Giocatore 1
 Player 2	Giocatore 2
-Player 1 controller defaults restored	Controller giocatore 1: impostazioni predefinite
-Player 2 controller defaults restored	Controller giocatore 2: impostazioni predefinite
-Keyboard and mouse defaults restored	Tastiera e mouse: impostazioni predefinite
 Ad Hoc	Ad hoc
 Disconnect	Disconnetti
 # LAN co-op (network/lan.h)
@@ -136,6 +133,8 @@ PC EXTRAS	EXTRA PC
 PC extras	Extra PC
 Stressed voices	Voci sotto stress
 Lasting bullet holes	Fori di proiettile persistenti
+Start-up film	Filmato iniziale
+New	Nuovo
 Visible flies	Mosche visibili
 Burning buildings	Edifici in fiamme
 Faster AI awareness	IA più reattiva
@@ -144,5 +143,325 @@ Field of view	Campo visivo
 PC art	Grafica PC
 Auto	Auto
 # the Online menu's Discord screen (ui/discord_menu.h)
-Join our Discord!	Unisciti al nostro Discord!
+Join our Discord!	Unisciti su Discord!
 Open Link	Apri link
+# the Controls pages and the level options
+Level fog	Nebbia del livello
+Draw distance	Distanza visiva
+Keyboard / mouse	Tastiera / mouse
+Controller	Controller
+VR hand signals	Segnali a mano VR
+VR controllers	Controller VR
+VR HAND SIGNALS	SEGNALI A MANO VR
+VR CONTROLLERS	CONTROLLER VR
+# online pages, voice chat and mission buttons
+Co-op voice: Off	Voce co-op: no
+Co-op voice: Open mic	Voce co-op: microfono aperto
+Co-op voice: Push to talk	Voce co-op: premi per parlare
+L2  Report	L2  Rapporto
+L3  Formation	L3  Formazione
+R1 (unused)	R1 (non usato)
+Browse games	Cerca partite
+Host game	Crea partita
+Sign out	Esci
+Message	Messaggio
+You	Tu
+Mission version mismatch	Versioni della missione diverse
+Checkpoint unavailable	Punto di controllo non disponibile
+Ready	Pronto
+Unready	Non pronto
+   Ready	   Pronto
+Alpha	Alpha
+Bravo	Bravo
+Connection: LAN	Connessione: LAN
+The host left the game.	L'host ha lasciato la partita.
+The host removed you from the game.	L'host ti ha escluso dalla partita.
+Please wait...	Attendere...
+OK	OK
+Zoom	Zoom
+Pause	Pausa
+Select	Seleziona
+Take cover	Al riparo
+Frag grenade	Granata a frammentazione
+Smoke grenade	Granata fumogena
+VERIFY PASSWORD	VERIFICA PASSWORD
+The connection may be slow. Join anyway?	La connessione può essere lenta. Entrare comunque?
+Wrong username or password.	Nome utente o password errati.
+That username is taken or looks like another one.	Questo nome è già in uso o somiglia troppo a un altro.
+Too many attempts. Wait ten minutes and try again.	Troppi tentativi. Attendi dieci minuti.
+WarriorSpy is not taking new accounts right now.	Nuovi account non disponibili ora.
+Online play is disabled.	Il gioco online è disattivato.
+This account is disabled.	Questo account è disattivato.
+WarriorSpy is under maintenance.	WarriorSpy è in manutenzione.
+Connection failed. Go back and retry.	Connessione non riuscita. Riprova.
+Connection lost. Sign in again.	Connessione persa. Accedi di nuovo.
+# the VR headset's own page (VIDEO OPTIONS)
+Headset	Visore
+HEADSET	VISORE
+Refresh rate	Frequenza schermo
+Less sharp, down to 75%, while the headset	Meno nitido (fino al 75%) finché il visore
+cannot keep up or gets too warm.	non tiene il passo o si scalda troppo.
+Posture	Postura
+Standing	In piedi
+Seated	Seduto
+Under-fire warning	Avviso sotto il fuoco
+Light	Leggero
+Strong	Forte
+Turning	Rotazione
+Snap	A scatti
+Smooth	Fluida
+# the VR pages of hand signs and controllers: what a row is for, what it does, the gesture or the button (ui/vr_reference.h, game/lesson_vr.h)
+Team or soldier	Squadra o soldato
+Open a fire sector	Apri un settore di fuoco
+Order or cursor	Ordine o cursore
+Stop or cancel	Ferma o annulla
+Move cursor	Cursore di movimento
+Sustain covering fire	Fuoco di copertura continuo
+Team view	Vista squadra
+Get behind cover	Vai al riparo
+Advance in pairs	Avanza a coppie
+Rotate formation	Ruota la formazione
+Open item keys	Apri i tasti oggetti
+Face the view	Orienta verso la vista
+Hold to magnify	Tieni per ingrandire
+Ground, door, man	Terreno, porta, soldato
+Open and move cursor	Apri e muovi il cursore
+Cursor or enemy	Cursore o nemico
+Go, interact or fire	Vai, interagisci o spara
+Far spot	Punto lontano
+Enemy or fire sector	Nemico o settore di fuoco
+While pointing	Mentre punti
+Close without an order	Chiudi senza ordine
+Turn command camera	Ruota la visuale
+Target or grenade	Bersaglio o granata
+Adjust aim	Regola la mira
+Report ready	Rapporto pronto
+Hear the report	Ascolta il rapporto
+Binoculars / chest	Binocolo / petto
+Raise to eyes	Porta agli occhi
+Binoculars / lower	Binocolo / abbassa
+Open hand to stow	Apri la mano per riporre
+After dialogue	Dopo il dialogo
+Lift GPS or stow it	Prendi o riponi il GPS
+GPS / X and Y	GPS / X e Y
+Twist to pan	Gira per scorrere
+GPS / ZOOM	GPS / ZOOM
+Clockwise zooms in	Senso orario: ingrandisci
+GPS / PAGE or HELP	GPS / PAGE o HELP
+Objectives or help	Obiettivi o aiuto
+GPS / REQUEST RECON	GPS / REQUEST RECON
+Request a pass	Richiedi un sorvolo
+GPS / EXIT	GPS / EXIT
+Close GPS	Chiudi il GPS
+GPS / free hand	GPS / mano libera
+Scroll the map	Scorri la mappa
+Zoom the map	Ingrandisci la mappa
+Map or objectives	Mappa o obiettivi
+Toggle help	Mostra o nascondi l'aiuto
+Wrist / team view	Polso / vista squadra
+Change teams	Cambia squadra
+Asset available	Unità disponibile
+Select Charlie	Seleziona Charlie
+Team leader	Caposquadra
+Automatic rifleman	Fuciliere automatico
+Grenadier	Granatiere
+Rifleman	Fuciliere
+Aim as one soldier	Mira con un solo soldato
+Wrist / items	Polso / oggetti
+Grenade launcher	Lanciagranate
+Request support	Richiedi supporto
+Wrist / mission	Polso / missione
+Open pause menu	Apri il menu di pausa
+Open fire sector	Apri un settore di fuoco
+Accept or reorient	Conferma o riorienta
+Aim from shoulder	Mira dalla spalla
+Rifle raised	Fucile puntato
+A round with each pull	Un colpo a ogni pressione
+Rifle / manual	Fucile / manuale
+Discard and refill	Cambia caricatore
+Menus	Menu
+Navigate options	Scorri le opzioni
+Select option	Seleziona l'opzione
+Go back	Torna indietro
+Hold right trigger	Tieni il grilletto destro
+Poke Charlie	Tocca Charlie
+Hold Y	Tieni Y
+Hold A	Tieni A
+Right trigger	Grilletto destro
+Fist to left ear	Pugno all'orecchio sinistro
+Squeeze at left ear	Stringi all'orecchio sinistro
+Grab at left hip, lift	Afferra al fianco sinistro, alza
+Squeeze at left hip	Stringi al fianco sinistro
+Poke other team	Tocca l'altra squadra
+Tap Y	Premi Y
+Hold B	Tieni B
+Poke G	Tocca G
+Poke R	Tocca R
+Poke AR	Tocca AR
+Poke TL	Tocca TL
+Left trigger	Grilletto sinistro
+Hold X	Tieni X
+Right stick	Levetta destra
+Point at the ground	Punta a terra
+Left stick	Levetta sinistra
+Right stick / north	Levetta destra / nord
+Right stick / south	Levetta destra / sud
+Right stick / east	Levetta destra / est
+Right stick / west	Levetta destra / ovest
+Point to aim	Punta per mirare
+Left stick to aim	Levetta sinistra per mirare
+B to close	B per chiudere
+Poke FRAG	Tocca FRAG
+Poke SMOKE	Tocca SMOKE
+Poke M203	Tocca M203
+Poke SUPPORT	Tocca SUPPORT
+Click right stick	Premi la levetta destra
+Drag the map	Trascina la mappa
+Free stick	Levetta libera
+Tap the map	Tocca la mappa
+Left trigger / squeeze	Grilletto sinistro / stringi
+Poke II	Tocca II
+Menu / both sticks	Menu / entrambe le levette
+Poke the center	Tocca il centro
+Poke OK	Tocca OK
+Point either index	Punta con un indice
+Pinch or drag	Pizzica o trascina
+Pinch Back	Pizzica Indietro
+Raise right grip	Alza l'impugnatura destra
+Curl right index	Piega l'indice destro
+Right A	A destro
+Pinch and twist	Pizzica e gira
+Grip and twist	Stringi e gira
+Poke a key	Tocca un tasto
+Touch with tip	Tocca con la punta
+Left grip at belt	Stringi la sinistra, cintura
+Point	Punta
+Thumb on right stick	Pollice sulla levetta destra
+Pinch, turn the hand	Pizzica, gira la mano
+Hold trigger and turn	Tieni il grilletto e gira
+Make a fist	Chiudi il pugno
+Tap left B	Premi B sinistro
+Hold left B	Tieni B sinistro
+Hold left A	Tieni A sinistro
+Hold right A	Tieni A destro
+Left B	B sinistro
+Click both sticks	Premi entrambe le levette
+Hold right B	Tieni B destro
+Right B	B destro
+MOVE OUT	AVANTI
+COVER MY MOVE	A SBALZI
+FIRE	FUOCO
+THROW	LANCIO
+CEASE FIRE	CESSATE IL FUOCO
+HALT	ALT
+TAKE COVER	AL RIPARO
+FACE THAT WAY	GUARDATE DI LÀ
+CANCEL	ANNULLA
+SUPPRESS	SOPPRESSIONE
+Arm higher	Braccio più in alto
+Arm out straight	Braccio ben teso
+Flat hand	Mano piatta
+Hand higher	Mano più in alto
+Palm ahead	Palmo in avanti
+Start higher	Parti più in alto
+All the way down	Fino in basso
+Down again	Ancora giù
+Tap twice	Tocca due volte
+Not seen, once more	Non visto, ripeti
+Mark a place first	Prima segna un punto
+Mark a target first	Prima segna un bersaglio
+BUSY	OCCUPATI
+Too far, mark nearer	Troppo lontano, più vicino
+Too close, mark farther	Troppo vicino, più lontano
+Something is in the way	C'è un ostacolo
+Mark the waypoint	Segna il punto indicato
+Not here	Non qui
+Not that way	Non di là
+Nothing is marked	Non c'è alcun segno
+Not now	Non ora
+Magazine is full	Caricatore pieno
+No magazines left	Caricatori finiti
+LEFT HAND TO THE BELT	MANO SINISTRA ALLA CINTURA
+RIGHT HAND TO THE BELT	MANO DESTRA ALLA CINTURA
+GRIP AT THE BELT	AFFERRA ALLA CINTURA
+MARKED	SEGNATO
+TARGET MARKED	BERSAGLIO SEGNATO
+MARK REMOVED	SEGNO TOLTO
+REMOVE	TOGLI
+TARGET	BERSAGLIO
+PINCH: MARK	PIZZICA: SEGNA
+PINCH: FIRE	PIZZICA: FUOCO
+FACING	DIREZIONE
+BOUND	A SBALZI
+SUPPORT CALLED	SUPPORTO CHIAMATO
+CASUALTY	FERITO
+MOVING	IN MOVIMENTO
+SMOKE OUT	FUMOGENO
+FRAG OUT	GRANATA
+SUPPRESSING	FUOCO DI SOPPRESSIONE
+FIRING	FUOCO IN CORSO
+RELOAD	RICARICA
+Quick orders	Ordini rapidi
+Rifle at the left	Fucile a sinistra
+Pinch to mark	Pizzica per segnare
+Tap your helmet twice	Tocca due volte l'elmetto
+Hold the center key	Tieni premuto il tasto centrale
+Arm up, swing it forward	Braccio in alto, poi in avanti
+Raise your open hand	Alza la mano aperta
+Arm high aside, swing it down	Braccio alto di lato, poi giù
+Point at them, then pinch	Punta il nemico, poi pizzica
+Binoculars to your eyes	Binocolo agli occhi
+Poke ONE	Tocca ONE
+Look round	Guardati intorno
+Look north, arm out that way	Guarda a nord, braccio teso
+Look south, arm out that way	Guarda a sud, braccio teso
+Look east, arm out that way	Guarda a est, braccio teso
+Look west, arm out that way	Guarda a ovest, braccio teso
+Point there, then pinch	Punta il luogo, poi pizzica
+Arm out that way, hand flat	Braccio teso di là, mano piatta
+Arm level, sweep it	Braccio teso, da lato a lato
+Arm back, then throw	Braccio indietro, poi lancia
+Go on sweeping your arm	Continua a muovere il braccio
+Hand before your face, up and down	Mano davanti al viso, su e giù
+Cross your wrists	Incrocia i polsi
+Poke PAGE	Tocca PAGE
+Poke EXIT	Tocca EXIT
+Poke HELP	Tocca HELP
+Poke RECON	Tocca RECON
+Hold it at your shoulder	Tienilo alla spalla
+Both hands ahead, as on a rifle	Mani avanti, come su un fucile
+Left hand to the belt and back	Mano sinistra alla cintura e su
+Grab at the chest	Afferra sul petto
+Ground, door, man down	Terreno, porta, ferito
+Stays until the order	Resta fino all'ordine
+An enemy you see	Un nemico in vista
+A marked place	Un punto segnato
+The team goes there	La squadra ci va
+Grenade or smoke	Granata o fumogeno
+It lands at the mark	Cade sul segno
+Marked, or looked at	Segnato o guardato
+The team opens fire	La squadra apre il fuoco
+While they fire	Mentre sparano
+Stop firing	Smettono di sparare
+The mark is gone	Il segno sparisce
+The camera follows	La telecamera segue
+Both hands ahead	Entrambe le mani avanti
+# (end of the VR pages)
+How often the display shows a new picture.	Quante immagini al secondo mostra lo schermo.
+Default leaves that to the headset.	Predefinito: decide il visore.
+Seated: your eyes are as high as your	Seduto: gli occhi sono all'altezza di quelli
+soldier's, your equipment hangs higher.	del soldato, l'equipaggiamento è più in alto.
+What the right stick does. Snap: 30 degrees	Levetta destra: a scatti di 30 gradi, oppure
+at a time. Smooth: as long as you hold it.	fluida finché la tieni inclinata.
+Warns you while your head is above the cover.	Avvisa quando la testa sporge dal riparo.
+Strong darkens the view even if you stand.	Forte oscura la vista anche in piedi.
+Hands out of view	Mani fuori vista
+Keeps your hands when the cameras can't see	Mantiene le mani quando le telecamere non le
+them. Uses body tracking, stores nothing.	vedono (body tracking, nulla viene salvato).
+The headset did not allow body tracking.	Il visore non ha consentito il body tracking.
+Its settings for this app can change that.	Si cambia nelle sue impostazioni per l'app.
+Not allowed	Non consentito
+# the held GPS while it starts up (game/vr_gpsboot.cpp)
+Self test	Autodiagnosi
+Searching for satellites	Ricerca satelliti
+Position found	Posizione trovata

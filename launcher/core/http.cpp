@@ -17,7 +17,7 @@
 
 #ifdef _WIN32
 #include <winhttp.h>
-#else
+#elif !defined(__ANDROID__)
 #include <csignal>
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -117,6 +117,38 @@ void winGet(const Request& r) {
     }
     if (total && done != total) fail("The download was interrupted");
     if (out && std::fflush(out) != 0) fail("Cannot write the download", pathToUtf8(r.file));
+}
+#elif defined(__ANDROID__)
+[[noreturn]] void connectionFail(int reason) {
+    if (reason == Connection::kTimedOut) fail("The connection timed out");
+    if (reason == Connection::kInterrupted) fail("The download was interrupted");
+    if (reason < 0) fail("Cannot reach the update server");
+    fail("The update server refused the request", "HTTP " + std::to_string(reason));
+}
+
+void systemGet(const Request& r) {
+    const auto connection = connect ? connect(r) : nullptr;
+    if (!connection || connection->status != 200) connectionFail(connection ? connection->status : Connection::kNoConnection);
+    std::unique_ptr<FILE, int (*)(FILE*)> out(r.file.empty() ? nullptr : std::fopen(r.file.c_str(), "wb"),
+                                              [](FILE* f) { return f ? std::fclose(f) : 0; });
+    if (!r.file.empty() && !out) fail("Cannot write the download", pathToUtf8(r.file));
+    const uint64_t total = uint64_t(std::max<int64_t>(connection->length, 0));
+    uint64_t done = 0;
+    std::vector<char> buffer(64 << 10);
+    while (const int n = connection->read(buffer.data(), int(buffer.size()))) {
+        if (cancelled(r)) fail("Cancelled");
+        if (n < 0) connectionFail(n);
+        done += uint64_t(n);
+        if (out) {
+            if (std::fwrite(buffer.data(), 1, size_t(n), out.get()) != size_t(n)) fail("Cannot write the download", pathToUtf8(r.file));
+        } else if (r.body) {
+            if (r.body->size() + size_t(n) > r.maxBody) fail("The update server's answer is too large");
+            r.body->append(buffer.data(), size_t(n));
+        }
+        if (r.progress) r.progress(done, total);
+    }
+    if (total && done != total) fail("The download was interrupted");
+    if (out && std::fflush(out.get()) != 0) fail("Cannot write the download", pathToUtf8(r.file));
 }
 #else
 // libcurl through dlopen: only its stable C ABI (option numbers from curl.h, unchanged since 7.x).
@@ -305,6 +337,10 @@ void programGet(const Request& r) {
 #endif
 }  // namespace
 
+#ifdef __ANDROID__
+std::unique_ptr<Connection> (*connect)(const Request&) = nullptr;
+#endif
+
 std::string userAgent() { return std::string("FSWLauncher/") + VersionString(); }
 
 void get(const Request& r) {
@@ -312,6 +348,8 @@ void get(const Request& r) {
     if (cancelled(r)) fail("Cancelled");
 #ifdef _WIN32
     winGet(r);
+#elif defined(__ANDROID__)
+    systemGet(r);
 #else
     Curl& c = Curl::get();
     if (c.ok) libcurlGet(r, c);

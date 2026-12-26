@@ -3,8 +3,8 @@
 
 #include "network/socket.h"
 #include "network/warriorspy.h"
+#include "platform/file_time.h"
 
-#include <ctime>
 #include <exception>
 
 namespace fsw::crosssave {
@@ -61,17 +61,5 @@ Result Download(const std::string& nick, const std::string& password) {
     return Run(ws::CloudOp::Download, nick, password);
 }
 
-std::string FormatTime(int64_t unixSeconds) {
-    if (unixSeconds <= 0) return "-";
-    const std::time_t t = std::time_t(unixSeconds);
-    std::tm tm{};
-#ifdef _WIN32
-    localtime_s(&tm, &t);
-#else
-    localtime_r(&t, &tm);
-#endif
-    char out[32];
-    std::strftime(out, sizeof out, "%Y-%m-%d %H:%M", &tm);
-    return out;
-}
+std::string FormatTime(int64_t unixSeconds) { return fsw::formatTime(unixSeconds); }
 }

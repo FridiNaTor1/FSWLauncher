@@ -34,7 +34,7 @@ x86_64-w64-mingw32-dlltool -d vulkan-1.def -D vulkan-1.dll -l "$prefix/lib/libvu
 build_lib() {
     local src=$1
     shift
-    cmake -S "$src" -B "$src-out" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$tool" \
+    CFLAGS="${CFLAGS:-} -fmacro-prefix-map=$PWD/=" cmake -S "$src" -B "$src-out" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$tool" \
         -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" "$@"
     cmake --build "$src-out" -j4 --target install
 }
@@ -45,12 +45,13 @@ build_lib SDL-release-2.32.10 -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TEST=OFF
 build_lib opus-1.5.2 -DBUILD_SHARED_LIBS=OFF -DOPUS_BUILD_PROGRAMS=OFF -DOPUS_BUILD_TESTING=OFF \
     -DOPUS_FORTIFY_SOURCE=OFF -DOPUS_STACK_PROTECTOR=OFF
 
+# (No openssl.cnf is read by itself: its folder is compiled in, and anybody could make one of that name on a PC. Not the
+# folder of this build either.)
 (
     cd openssl-openssl-3.5.5
     CC=clang AR=ar RANLIB=ranlib perl Configure mingw64 \
         --cross-compile-prefix=x86_64-w64-mingw32- no-shared no-tests no-apps no-docs no-module no-asm \
-        --prefix="$prefix" \
-        --libdir=lib
+        no-autoload-config --prefix=/usr/local --libdir=lib
     make -j4 build_generated
     make -j4 libcrypto.a
     mkdir -p "$prefix/lib" "$prefix/include"
@@ -87,5 +88,6 @@ build_lib opus-1.5.2 -DBUILD_SHARED_LIBS=OFF -DOPUS_BUILD_PROGRAMS=OFF -DOPUS_BU
         --ranlib=llvm-ranlib \
         --nm=llvm-nm \
         --strip=llvm-strip
+    sed -i.bak -E '/_(CONFIGURATION|DATADIR) /s#(["= ])/[^" ]*/#\1#g' config.h  # no folders of the build machine in the library
     make -j4 install
 )

@@ -911,11 +911,12 @@ const CAIThreat* CAIThreatTracker::ChooseThreatFromPool(const CAISoldier& observ
 }
 
 const CAIThreat* CAIThreatTracker::ChooseThreatInArcFromPool(float cosine, const CAISoldier& observer,
-                                                             bool fallback, const Vec3* direction) const {
+                                                             bool fallback, const Vec3* direction,
+                                                             const Vec3* origin) const {
     if (const auto* contact = AssignedContact(observer)) return contact;
     if (observer.ActiveTeam() && observer.ActiveTeam()->GetSoldierCount(false) < 2) fallback = true;
     if (!fallback) return nullptr;
-    return direction ? ChooseThreatInArc(cosine, *direction, observer.GetWorldPos())
+    return direction ? ChooseThreatInArc(cosine, *direction, origin ? *origin : observer.GetWorldPos())
                      : ChooseThreatInArc(cosine, observer);
 }
 

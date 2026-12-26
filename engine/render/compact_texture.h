@@ -78,26 +78,42 @@ struct CompactTexture {
     }
 };
 
+// How many texels `levels` levels of a compact texture hold: 0 for direct colour and for data that is too short.
+inline size_t CompactTexels(const CompactTexture& data, int width, int height, int levels) {
+    if (data.stride != 1 && data.stride != 2) return 0;
+    size_t at = 0, count = 0;
+    for (int l = 0; l < levels && size_t(l) < data.lengths.size(); ++l) {
+        const size_t texels = size_t(std::max(1, width >> l)) * size_t(std::max(1, height >> l));
+        if (at + texels * data.stride > data.bytes.size()) return 0;
+        at += data.lengths[l];
+        count += texels;
+    }
+    return count;
+}
+
 // The RGBA texels a compact texture stands for (every level, one after the other): the palette entries, or the
 // 16-bit colour's 5-bit channels (<< 3) and alpha bit (0x80). Exactly the colours encode() was given.
-inline std::vector<uint32_t> ExpandCompact(const CompactTexture& data, int width, int height, int levels) {
-    std::vector<uint32_t> out;
-    if (data.stride != 1 && data.stride != 2) return out;
+// `out` holds CompactTexels() texels (it may be mapped upload memory: written once, in order, never read).
+inline void ExpandCompact(const CompactTexture& data, int width, int height, int levels, uint32_t* out) {
+    if (!CompactTexels(data, width, height, levels)) return;
     size_t at = 0;
     for (int l = 0; l < levels && size_t(l) < data.lengths.size(); ++l) {
         const size_t texels = size_t(std::max(1, width >> l)) * size_t(std::max(1, height >> l));
-        if (at + texels * data.stride > data.bytes.size()) return {};
-        for (size_t i = 0; i < texels; ++i) {
-            if (data.stride == 1) {
-                const uint8_t index = data.bytes[at + i];
-                out.push_back(index < data.palette.size() ? data.palette[index] : 0);
-            } else {
-                const unsigned v = data.bytes[at + 2 * i] | unsigned(data.bytes[at + 2 * i + 1]) << 8;
-                out.push_back((v & 31) << 3 | ((v >> 5) & 31) << 11 | ((v >> 10) & 31) << 19 | (v >> 15) << 31);
+        const uint8_t* in = data.bytes.data() + at;
+        if (data.stride == 1) {
+            for (size_t i = 0; i < texels; ++i) *out++ = in[i] < data.palette.size() ? data.palette[in[i]] : 0;
+        } else {
+            for (size_t i = 0; i < texels; ++i) {
+                const unsigned v = in[2 * i] | unsigned(in[2 * i + 1]) << 8;
+                *out++ = (v & 31) << 3 | ((v >> 5) & 31) << 11 | ((v >> 10) & 31) << 19 | (v >> 15) << 31;
             }
         }
         at += data.lengths[l];
     }
+}
+inline std::vector<uint32_t> ExpandCompact(const CompactTexture& data, int width, int height, int levels) {
+    std::vector<uint32_t> out(CompactTexels(data, width, height, levels));
+    ExpandCompact(data, width, height, levels, out.data());
     return out;
 }
 

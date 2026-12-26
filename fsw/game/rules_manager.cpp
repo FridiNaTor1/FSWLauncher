@@ -1,3 +1,4 @@
+#include "dev_switch.h"
 #include "managers/cheat_code_manager.h"
 #include "game/dev_protection.h"
 #include "game/rules_manager.h"
@@ -212,9 +213,10 @@ void CRulesManager::Read(ZeroFile* f) {
     }
 }
 
+CRulesCache CRulesCache::s_caches[2];
+
 CRulesCache* CRulesCache::Get() {
-    static CRulesCache cache;
-    return &cache;
+    return &s_caches[s_pictures > 0];
 }
 
 bool CRulesCache::CoverCacheQuery(const Vec3& from, const Vec3& target, const CAISoldier* s, CCoverZone** zone,
@@ -247,7 +249,8 @@ void CRulesCache::CacheCoverCalculation(const Vec3& from, const Vec3& target, co
 }
 
 void CRulesCache::Flush() {
-    for (Entry& e : m_cover) e.valid = false;
+    for (CRulesCache& cache : s_caches)
+        for (Entry& e : cache.m_cover) e.valid = false;
 }
 
 int CRulesCache::ValidEntries() const {
@@ -403,7 +406,7 @@ CRulesManager::CharacterRound CRulesManager::RollRoundAtVehicle(const CAISoldier
     // 0x137fb4: a target that takes no fire from the shooter still takes a suppressing round (bullet type 2) while
     // g_AIUSFriendlyFire (0x70efc3, 1 in the image, never written) is set
     const bool hostile = target.side != 2 && shooter.side != 2 && target.side != shooter.side;
-    static const bool devRounds = std::getenv("FSW_DEV_ROUNDS") != nullptr;  // dev only: each round's rolls
+    static const bool devRounds = fsw::DevSwitch("FSW_DEV_ROUNDS") != nullptr;  // dev only: each round's rolls
     const unsigned roll = random.GetRand() % 101u;
     if (float(roll) > hitChance || (!hostile && bulletType != 2)) {
         if (devRounds)
@@ -480,7 +483,7 @@ CRulesManager::CharacterRound CRulesManager::RollCharacterRound(const CAISoldier
     if (coverHit) *coverHit = nullptr;
     if (hitZone) *hitZone = nullptr;
     const float hitChance = GetHitProbability(shooter, &target, conditions);
-    static const bool devRounds = std::getenv("FSW_DEV_ROUNDS") != nullptr;  // dev only: each round's rolls
+    static const bool devRounds = fsw::DevSwitch("FSW_DEV_ROUNDS") != nullptr;  // dev only: each round's rolls
     // 0x137fb4: g_AIUSFriendlyFire (0x70efc3, 1 in the image, never written) lets a suppressing round (bullet type
     // 2) through to a target that takes no fire from the shooter
     if (float(random.GetRand() % 101u) > hitChance ||

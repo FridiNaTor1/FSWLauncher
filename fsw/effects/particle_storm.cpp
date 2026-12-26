@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "dev_switch.h"
 #include "game/players.h"
 #include "main/level.h"
 #include "mmi/system.h"
@@ -192,7 +193,7 @@ void CParticleStorm::Advance(const scene::Mat4& camera, float step) {
     // Dev only, kept apart: FSW_DEV_STORM=trace logs each step (to compare with PCSX2's 0x4fe9d0 / 0x4fe9d8 /
     // 0x70f1a0 and the singleton's +0x1c)
     static const bool trace = [] {
-        const char* e = std::getenv("FSW_DEV_STORM");
+        const char* e = fsw::DevSwitch("FSW_DEV_STORM");
         return e && std::strcmp(e, "trace") == 0;
     }();
     if (trace)
@@ -208,7 +209,7 @@ void CParticleStorm::Advance(const scene::Mat4& camera, float step) {
 void CParticleStorm::Draw(render::DisplayList& list, const render::FrameLayout& layout, uint32_t fogColour) const {
     // Dev only, kept apart: FSW_DEV_STORM=0 leaves the quad out (g_ParticleStorm stays: as poking +8 to 0 in PCSX2)
     static const bool hidden = [] {
-        const char* e = std::getenv("FSW_DEV_STORM");
+        const char* e = fsw::DevSwitch("FSW_DEV_STORM");
         return e && *e == '0';
     }();
     if (!m_enabled || hidden) return;

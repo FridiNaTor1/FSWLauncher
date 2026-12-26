@@ -39,7 +39,7 @@
 //     SwitchViewTo 0x239fd8     the flyby to another soldier: within _CutDist a fly (3), slide (6), pan (2) or
 //                               fly reverse (4) by PickFlyby's table; the states end in the team state (1)
 //
-// Not ported yet: the nudge message, the indoor / breach / blend / replay / debug cameras.
+// Not ported: the indoor, breach, replay and debug cameras.
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -78,6 +78,7 @@ struct CCamAngControl {
     float factor = 4, maxAccel = 50, maxDecel = 200, maxVel = 10;  // +4 .. +0x10
     float value = 0, vel = 0, lastTarget = 0;                    // +0x14, +0x18, +0x1c
     void Update(float dt);  // 0x233cb0
+    void Hold();            // at the target, at rest (the PC version's camera behind the team, 0x101fb800)
     void Read(ZeroFile& f);
 };
 
@@ -95,7 +96,11 @@ struct CCameraPhysics {
     CCamAngControl azimuth, inclination;       // +0x5c, +0x7c
     scene::Vec3 prevTarget{}, velocity{};      // +0x9c, +0xa8
     scene::Mat4 matrix;                        // +0xc0 (row 3: the position)
-    void Update(float dt, bool still);                              // 0x2344d8
+    float shaken[2]{};                         // the last update's shake (azimuth, inclination)
+    // `direct`: the PC version's camera behind the team (FSW.dll 0x101fc520 / 0x101fb800): the position is the target
+    // and the angles are the look-at's, without the spring, the walls' push and the angle controllers
+    void Update(float dt, bool still, bool direct = false);         // 0x2344d8
+    void Follow(float dt, bool still);                              // (its first half: the position)
     void ProcessExclusionZone(scene::Vec3& v) const;                // 0x234b80
     void ProcessWallAvoidance(scene::Vec3& v) const;                // 0x2350e0
     void LimitVelocity(scene::Vec3& v, const scene::Vec3& targetVel) const;  // 0x235500
@@ -127,6 +132,16 @@ struct CImpactCamFX {  // +0x190 (0xc)
     void Update(float dt);         // 0x236650
     void Begin(float scale);       // 0x2366b0
     void Read(ZeroFile& f);        // 0x2366d8
+};
+
+// The values the camera behind the team is a function of while it stands at its target (CMainCamera::Direct)
+struct OrbitPose {
+    scene::Vec3 reference{}, viewed{}, offset{};  // the filtered soldiers, the steadycam + running offsets
+    float radius = 0, vertical = 0, lookHeight = 0, side = 0, lookSide = 0;
+    float azimuth = 0, inclination = 0, minInclination = 0, maxInclination = 0;
+    float azimuthOffset = 0, inclOffset = 0, lookatDist = 0, lookatDist2 = 0;
+    float shake[2]{};
+    scene::Mat4 Matrix() const;  // as UpdateMotion and CCameraPhysics::Update make it
 };
 
 // What the main camera reads from the HUD's cursors and options (CMovementCursor +0xd8 state / +0xa0 position,
@@ -235,7 +250,7 @@ public:
     CMainCamera();
     void PreUpdate(float dt) override;   // 0x2379c8
     void Update(float dt) override;      // 0x237f68
-    void PostUpdate() override { stick = 0; pcAxes = false; }  // 0x2382f8
+    void PostUpdate() override { stick = 0; }  // 0x2382f8
     const scene::Mat4& GetWorldMatrix() const override { return physics.matrix; }
     void SetWorldMatrix(const scene::Mat4& m) override { physics.SetWorldMatrix(m); }
     void Read(ZeroFile& f) override;
@@ -263,8 +278,15 @@ public:
     void SetState(int state);                                  // 0x237948
     void HandleAxes(float x, float y, float dt);               // 0x2389a0 (the right stick, -1..1)
     // QoL (keyboard / mouse): the PC version's CMainCamera::HandleAxes (FSW.dll 0x101ffe50), which the PC's mouse
-    // and arrow-key camera axes reach (game/kbm_input.cpp HudTick): x the turn (the stick), y an inclination step
+    // and arrow-key camera axes reach (game/kbm_input.cpp CameraTick): x the turn, y an inclination step
     void HandlePcAxes(float x, float y);
+    // What x and y change the azimuth and the inclination by (before its limits)
+    void PcTurn(float x, float y, float* turn, float* tilt) const;
+    OrbitPose Orbit() const;
+    // The PC's zoom switch (FSW.dll 0x101fff40): with the movement cursor out the camera faces it
+    void SetPcZoom(bool on);
+    // The keyboard and mouse have this camera and it stands behind the team outside a cinematic
+    bool Direct() const;
     void HandleNudge(float azimuth, float incl, float dt);     // HandleMsg(MNudgeCamera) 0x239f58
     void UpdateMotion(float dt, bool still);                   // 0x238300
     void UpdateAngularMotion(float dt);                        // 0x23aad0
@@ -310,7 +332,7 @@ public:
     scene::Vec3 viewPoint{}, viewPrev{}, viewVel{};   // +0x2d0, +0x2dc, +0x2e8 (the viewed object's)
     scene::Vec3 refFiltered{}, viewFiltered{};        // +0x2f4, +0x300
     CamInfo info;                        // +0x30c (PreUpdate's CalcTargetInfo)
-    bool pcAxes = false;                 // this update has relative mouse counts
+    bool mouse = false;                  // this update follows the PC version's keyboard / mouse camera
     float stick = 0;                     // +0x330 HandleAxes' x, cleared by PostUpdate
     float zoom = 1, cineZoom = 0, cineZoomRate = 0;   // +0x33c, +0x340, +0x344
     float hudShake = 0, hudShakeTarget = 0, hudShakeRate = 0;  // +0x354 .. +0x35c (HUDLinearUpdate)
@@ -333,6 +355,7 @@ public:
 
 private:
     scene::Vec3 NodePos(int node) const;
+    float LiveAutolook() const;
     ZeroWorld* m_world = nullptr;
     bool m_lookatOverride = false;
     float m_savedLookatHeight = 0.0f, m_savedTilt = 0.0f;
@@ -381,6 +404,7 @@ public:
                         float zoom, float zoomTime, bool checkObstruction);
     void BlendCamBackToMain();
     int Active() const { return m_active; }
+    bool GPSFlyin() const { return m_active == kCamBlend && m_flyin; }  // (a headset's picture doesn't follow it)
     int Viewed() const { return m_viewed; }
     // SendMsg<MExplosionEffect> to the manager: HandleMsg 0x232e90 passes it to the active camera (+0xa0)
     void ExplosionEffect(float scale) {
@@ -397,6 +421,7 @@ private:
     CBlendCam m_blend;
     std::array<CCamera*, kCamCount> m_slots{};
     int m_active = -1, m_viewed = -1, m_input = -1;
+    bool m_flyin = false;
     std::array<int, 7> m_stack{};  // +0xac
     int m_stackCount = 0;          // +0xcc
     float m_rest = 0;  // gp-0x6ea4: the time SimUpdate carries to the next tick

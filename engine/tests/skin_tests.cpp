@@ -2,9 +2,12 @@
 // synthetic record, the animation tracks (CAnimTrack::GetRotation / GetPosition), Interpolate, CAnimObject::Update's
 // bone matrix, the base-layer pose (CSoldier::Tick), s_LODBones, and the ZeroSkinMesh bones / matrices
 // (Scene::BindSkin, ZeroBaseNode::Find, ZeroSkinMesh::Render).
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <map>
+#include <random>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -18,6 +21,7 @@
 #include "scene/mesh_data.h"
 #include "scene/mesh_shading.h"
 #include "scene/scene.h"
+#include "scene/shadow_floor.h"
 #include "scene/shadow_volume.h"
 
 using namespace fsw::scene;
@@ -412,6 +416,125 @@ static void ShadowVolumes() {
     CHECK(!BuildShadowVolume(one, two, 1, {0, 0, -1}, &corners));
     CHECK(BuildShadowVolume(one, two, 2, {0, 0, -1}, &corners));
     CHECK(near(corners[1].x, 1.0f, 1e-6f) && near(corners[1].y, 3.0f, 1e-6f));
+
+    using Stream = fsw::render::VolumeStream;
+    std::vector<Stream::Row> rows;
+    CHECK(!ShadowVolumeRows(one, two, 1, {0, 0, -1}, view, projection, rows));
+    CHECK(ShadowVolumeRows(one, two, 2, {0, 0, -1}, view, projection, rows));
+    CHECK(rows.size() == 12 && rows[3][0] == 5 && rows[6][3] == -1 && rows[8][2] == -1);
+    for (size_t i = 0; i < corners.size(); ++i) {
+        const auto& row = rows[Stream::firstPoint + i];
+        CHECK(row[0] == corners[i].x && row[1] == corners[i].y && row[2] == corners[i].z && row[3] == 1);
+    }
+    one.vertices.resize(Stream::capacity - Stream::firstPoint);
+    CHECK(ShadowVolumeRows(one, two, 2, {}, view, projection, rows) && rows.size() == Stream::capacity);
+    one.vertices.emplace_back();
+    CHECK(!ShadowVolumeRows(one, two, 2, {}, view, projection, rows));
+}
+
+// A volume that ends below the ground shadows the same points as one of 50 units (scene/shadow_floor.h)
+static void ShortShadows() {
+    ShadowFloor floor;
+    const Vec3 slope{.8f, .6f, 0};  // the light 37 degrees over the horizon, the shadows fall towards -x
+    CHECK(floor.reach({0, 0, 0}, {1, 1.8f, 1}, slope, 50) == 50);  // nothing known
+    floor.add({-100, 0, -100}, {100, 0, 100});
+    CHECK(near(floor.reach({0, 0, 0}, {1, 1.8f, 1}, slope, 50), 1.85f / .6f, 1e-4f));
+    CHECK(floor.reach({0, -3, 0}, {1, -2, 1}, slope, 50) == 0);
+    CHECK(floor.reach({0, 0, 0}, {1, 1.8f, 1}, {1, 0, 0}, 50) == 50 && floor.reach({0, 0, 0}, {1, 1.8f, 1}, {.8f, -.6f, 0}, 50) == 50);
+    CHECK(floor.reach({500, 0, 0}, {600, 1, 1}, slope, 50) == 50);  // past the grid
+    floor.add({-30, -5, -4}, {-20, -5, 4});  // a pit too far away for this shadow, but not for a higher one
+    CHECK(near(floor.reach({0, 0, 0}, {1, 1.8f, 1}, slope, 50), 1.85f / .6f, 1e-4f));
+    CHECK(near(floor.reach({0, 14, 0}, {1, 16, 1}, slope, 50), 21.05f / .6f, 1e-3f));
+
+    std::mt19937 rng(20051214);
+    const auto pick = [&](float lo, float hi) { return std::uniform_real_distribution<float>(lo, hi)(rng); };
+    // How often a volume's surface goes round the point (the signed crossings of a ray), -99: too near to say
+    const auto around = [](const std::vector<Vec3>& corners, const Vec3& p, const Vec3& way) {
+        int sum = 0;
+        for (size_t i = 0; i + 2 < corners.size(); i += 3) {
+            const auto from = [&](const Vec3& a, const Vec3& b) { return std::array{double(b.x) - a.x, double(b.y) - a.y, double(b.z) - a.z}; };
+            const auto cross = [](const auto& a, const auto& b) { return std::array{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; };
+            const auto dot = [](const auto& a, const auto& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+            const auto e1 = from(corners[i], corners[i + 1]), e2 = from(corners[i], corners[i + 2]), to = from(corners[i], p);
+            const std::array ray{double(way.x), double(way.y), double(way.z)};
+            const auto h = cross(ray, e2), q = cross(to, e1);
+            const double det = dot(e1, h);
+            if (std::fabs(det) < 1e-12) continue;
+            const double u = dot(to, h) / det, v = dot(ray, q) / det, t = dot(e2, q) / det;
+            if (u < 0 || v < 0 || u + v > 1) continue;
+            if (std::fabs(t) < 1e-3) return -99;
+            if (t > 0) sum += det > 0 ? 1 : -1;
+        }
+        return sum;
+    };
+    size_t shadowed = 0, checked = 0, shorter = 0;
+    for (int run = 0; run < 60; ++run) {
+        constexpr int side = 24;
+        constexpr float width = 3, edge = side * width / 2;
+        float heights[side][side];
+        ShadowFloor ground;
+        for (auto& row : heights)
+            for (float& h : row) h = pick(0, 1) < .7f ? 0.f : pick(-3, 3);
+        std::vector<std::array<Vec3, 2>> receivers;  // the tops of columns and the walls between them
+        for (int x = 0; x < side; ++x)
+            for (int z = 0; z < side; ++z) {
+                const float x0 = float(x) * width - edge, z0 = float(z) * width - edge, h = heights[x][z];
+                receivers.push_back({Vec3{x0, h, z0}, Vec3{x0 + width, h, z0 + width}});
+                if (x + 1 < side) receivers.push_back({Vec3{x0 + width, std::min(h, heights[x + 1][z]), z0}, Vec3{x0 + width, std::max(h, heights[x + 1][z]), z0 + width}});
+                if (z + 1 < side) receivers.push_back({Vec3{x0, std::min(h, heights[x][z + 1]), z0 + width}, Vec3{x0 + width, std::max(h, heights[x][z + 1]), z0 + width}});
+            }
+        for (const auto& r : receivers) ground.add(r[0], r[1]);
+        // what casts: a crooked box as the original's volumes describe it, its faces and an edge quad between each two
+        ShadowVolumeGeometry g;
+        g.boneCount = 1;
+        const float x = pick(-20, 20), z = pick(-20, 20);
+        const float under = heights[int((x + edge) / width)][int((z + edge) / width)];
+        for (int i = 0; i < 8; ++i) {
+            ShadowVertex v;
+            v.pos[0] = x + (i & 1 ? 1.f : 0.f) + pick(-.3f, .3f);
+            v.pos[1] = under + (i & 2 ? pick(1.5f, 2.5f) : pick(.1f, .5f));
+            v.pos[2] = z + (i & 4 ? 1.f : 0.f) + pick(-.3f, .3f);
+            g.vertices.push_back(v);
+        }
+        const uint32_t quads[6][4] = {{0, 2, 3, 1}, {4, 5, 7, 6}, {0, 1, 5, 4}, {2, 6, 7, 3}, {0, 4, 6, 2}, {1, 3, 7, 5}};
+        std::map<std::pair<uint32_t, uint32_t>, uint32_t> edges;
+        for (const auto& q : quads)
+            for (int half = 0; half < 2; ++half) {
+                const uint32_t t[3] = {q[0], q[1 + half], q[2 + half]}, f = uint32_t(g.faces.size());
+                g.faces.push_back({t[0], t[1], t[2]});
+                g.triangles.push_back({{t[0], t[1], t[2]}, {f, f, f}});
+                for (int k = 0; k < 3; ++k) edges[{t[k], t[(k + 1) % 3]}] = f;
+            }
+        for (const auto& [ends, f] : edges) {
+            const auto [a, b] = ends;
+            if (a > b) continue;
+            const uint32_t n = edges.at({b, a});
+            g.triangles.push_back({{a, a, b}, {f, n, n}});
+            g.triangles.push_back({{b, b, a}, {n, f, f}});
+        }
+        const float up = pick(.15f, .95f), turn = pick(0, 6.28f), flat = std::sqrt(1 - up * up);
+        const Vec3 light{flat * std::cos(turn), up, flat * std::sin(turn)};
+        const Mat4 bone;
+        std::vector<Vec3> whole, ended;
+        CHECK(BuildShadowVolume(g, &bone, 1, light, &whole) && BuildShadowVolume(g, &bone, 1, light, &ended, &ground));
+        CHECK(whole.size() == ended.size());
+        float far = 0, end = 0;
+        for (size_t i = 0; i < whole.size() && i < ended.size(); ++i) {
+            const Vec3 a = whole[i] - whole[0], b = ended[i] - ended[0];
+            far = std::max(far, std::sqrt(Dot(a, a))), end = std::max(end, std::sqrt(Dot(b, b)));
+        }
+        shorter += end < far * .6f;
+        for (int i = 0; i < 4000; ++i) {
+            const auto& r = receivers[size_t(pick(0, float(receivers.size()) - .01f))];
+            const Vec3 p{pick(r[0].x, r[1].x), pick(r[0].y, r[1].y), pick(r[0].z, r[1].z)}, way{pick(-1, 1), pick(-1, 1), pick(-1, 1)};
+            const int a = around(whole, p, way), b = around(ended, p, way);
+            if (a == -99 || b == -99) continue;
+            CHECK(a == b);
+            shadowed += a != 0;
+            ++checked;
+        }
+    }
+    CHECK(checked > 200000 && shadowed > 200 && shorter > 40);
 }
 
 int main() {
@@ -421,6 +544,7 @@ int main() {
     Pose();
     Bones();
     ShadowVolumes();
+    ShortShadows();
     if (g_failures) {
         std::fprintf(stderr, "skin_tests: %d failures\n", g_failures);
         return 1;

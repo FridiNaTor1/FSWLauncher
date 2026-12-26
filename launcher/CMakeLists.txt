@@ -2,14 +2,16 @@
 # launcher/core: no GUI (install, verify, settings); used by the GUI, the headless command line and the tests.
 add_library(fsw_launcher_core STATIC
   core/install.cpp
+  core/prepare.cpp
+  core/prepare_th.cpp
   core/assets.cpp
   core/epilogue3.cpp
   core/upgrade.cpp
+  core/upgrade_th.cpp
   core/languages.cpp
   core/gog.cpp
   core/settings.cpp
   ${PROJECT_SOURCE_DIR}/fsw/game/pc_options.cpp  # the game's [graphics] keys (the Display page)
-  ${PROJECT_SOURCE_DIR}/fsw/sound/mma.cpp  # the PS2 sound banks (the level import's FSWAUDIO.BLT members)
 )
 add_dependencies(fsw_launcher_core fsw_russian_text)
 target_include_directories(fsw_launcher_core PRIVATE ${PROJECT_BINARY_DIR}/fsw)
@@ -17,17 +19,27 @@ target_include_directories(fsw_launcher_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/
 if(NOT TARGET LibLZMA::LibLZMA)
   find_package(LibLZMA REQUIRED)
 endif()
-target_link_libraries(fsw_launcher_core PUBLIC fsw_engine LibLZMA::LibLZMA)
+target_link_libraries(fsw_launcher_core PUBLIC fsw_engine LibLZMA::LibLZMA PRIVATE fsw_game fswth_import)
 
 if(FSW_BUILD_TESTS)
   add_executable(xbox_install_tests tests/xbox_install_tests.cpp)
   target_link_libraries(xbox_install_tests PRIVATE fsw_launcher_core)
   add_test(NAME xbox_install_data COMMAND xbox_install_tests)
   set_tests_properties(xbox_install_data PROPERTIES SKIP_RETURN_CODE 77)
+  # One test per disc release: its image in FSW_TEST_IMAGES against the manifest.
+  add_executable(release_image_tests tests/release_image_tests.cpp)
+  target_link_libraries(release_image_tests PRIVATE fsw_launcher_core)
+  foreach(release ps2-eu ps2-eu-retail ps2-usa ps2-japan ps2-korea xbox-eu10 xbox-eu11 xbox-usa xbox-asia)
+    add_test(NAME release_image_${release} COMMAND release_image_tests ${release})
+    set_tests_properties(release_image_${release} PROPERTIES SKIP_RETURN_CODE 77)
+  endforeach()
   add_executable(pc_install_tests tests/pc_install_tests.cpp)
   target_link_libraries(pc_install_tests PRIVATE fsw_launcher_core)
   add_test(NAME pc_install_data COMMAND pc_install_tests)
   set_tests_properties(pc_install_data PROPERTIES SKIP_RETURN_CODE 77)
+  add_executable(th_install_tests tests/th_install_tests.cpp)
+  target_link_libraries(th_install_tests PRIVATE fsw_launcher_core)
+  add_test(NAME th_install_tests COMMAND th_install_tests)
   add_executable(gog_tests tests/gog_tests.cpp)
   target_link_libraries(gog_tests PRIVATE fsw_launcher_core)
   add_test(NAME gog_data COMMAND gog_tests)
@@ -52,7 +64,18 @@ endif()
 
 if(ANDROID)
   add_library(installer SHARED ${PROJECT_SOURCE_DIR}/android/installer.cpp)
+  if(FSW_RELEASE_BUILD)
+    target_sources(installer PRIVATE ${PROJECT_SOURCE_DIR}/engine/dev_switch_off.cpp)
+  endif()
   target_link_libraries(installer PRIVATE fsw_launcher_core)
+  # Only the JNI entry point belongs to the installer ABI. Keep the static
+  # importers private and let the linker discard unreferenced game code.
+  target_link_options(installer PRIVATE "LINKER:--exclude-libs,ALL")
+  # The launcher's window (android/build.py builds it for phones and tablets, the installer for the Quest)
+  include(${PROJECT_SOURCE_DIR}/cmake/launcher_ui.cmake)
+  include(${PROJECT_SOURCE_DIR}/cmake/vita_pack.cmake)
+  fsw_vita_pack_version(launcher)  # (core/vita.h; its functions are not in the APK)
+  target_sources(fsw_launcher_core PRIVATE core/http.cpp core/json.cpp core/zip.cpp core/update.cpp)
 endif()
 
 if(NOT ANDROID AND (FSW_BUILD_LAUNCHER OR FSW_BUILD_TESTS))
@@ -68,8 +91,7 @@ if(NOT ANDROID AND (FSW_BUILD_LAUNCHER OR FSW_BUILD_TESTS))
   endforeach()
   file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/vita_levels.inc" CONTENT "${levels}")
   target_include_directories(fsw_launcher_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-  target_sources(fsw_launcher_core PRIVATE core/vita.cpp core/vita_textures.cpp core/vita_pc.cpp core/vita_scene.cpp core/vita_movie.cpp core/vita_encoder.cpp)
-  target_link_libraries(fsw_launcher_core PRIVATE fsw_game)
+  target_sources(fsw_launcher_core PRIVATE core/prepare_gxm.cpp core/vita.cpp core/vita_stage.cpp core/vita_th.cpp core/vita_textures.cpp core/vita_pc.cpp core/vita_scene.cpp core/vita_occlusion.cpp core/vita_movie.cpp core/vita_encoder.cpp)
   # the VPK download and the launcher's self-update (core/update.h): HTTP through the system's libcurl, loaded at run
   # time (or the curl program), WinHTTP on Windows; zip.cpp unpacks the Windows update package
   target_sources(fsw_launcher_core PRIVATE core/vpk.cpp core/http.cpp core/json.cpp core/zip.cpp core/update.cpp)
@@ -116,6 +138,10 @@ if(NOT ANDROID AND (FSW_BUILD_LAUNCHER OR FSW_BUILD_TESTS))
     add_executable(vita_tests tests/vita_tests.cpp)
     target_link_libraries(vita_tests PRIVATE fsw_launcher_core)
     add_test(NAME vita_tests COMMAND vita_tests)
+    add_executable(gxm_data_tests tests/gxm_data_tests.cpp)
+    target_link_libraries(gxm_data_tests PRIVATE fsw_launcher_core)
+    add_test(NAME prepared_gxm_data COMMAND gxm_data_tests)
+    set_tests_properties(prepared_gxm_data PROPERTIES SKIP_RETURN_CODE 77)
     add_executable(vita_data_tests tests/vita_data_tests.cpp)
     target_link_libraries(vita_data_tests PRIVATE fsw_launcher_core)
     add_test(NAME vita_data COMMAND vita_data_tests)

@@ -21,6 +21,9 @@
 #include "assets.h"
 #include "assets/writer.h"
 #include "epilogue3.h"
+#include "prepare.h"
+#include "prepared_set.h"
+#include "prepared/container.h"
 #include "upgrade.h"
 #include "languages.h"
 #include "assets/languages.h"
@@ -490,6 +493,78 @@ void testInstall(const fs::path& work, const fs::path& isoPath, const install::M
 #endif
 }
 
+void testPrepared(const fs::path& work) {
+    using namespace fsw;
+    const auto root = work / "prepared-test", dir = root / "prepared";
+    fs::create_directories(dir);
+    const prepared::Buffer marker{65};
+    std::ofstream(root / install::kMarkerName) << "A";
+    auto inventory = [&](unsigned version) {
+        std::ofstream(dir / "levels.txt") << "FSWL " << version << " " << prepared::identify(marker).checksum
+            << "\ndisc-test.pak.fswl 3\nimages.fswl 4\nend\n";
+    };
+    inventory(prepared::version);
+    CHECK(!install::preparedCurrent(root));
+    std::ofstream(dir / "disc-test.pak.fswl") << "pak";
+    std::ofstream(dir / "images.fswl") << "bank";
+    CHECK(install::preparedCurrent(root));
+    const auto mark = "FSWL " + std::to_string(prepared::version) + " " +
+                      std::to_string(prepared::identify(marker).checksum) + "\n";
+    std::ofstream(dir / "levels.txt") << mark << "images.fswl 4\nend\n";
+    CHECK(!install::preparedCurrent(root));
+    std::ofstream(dir / "levels.txt") << mark << "disc-test.pak.fswl 3\ndisc-test.pak.fswl 3\nend\n";
+    CHECK(!install::preparedCurrent(root));
+    // An earlier failed import could leave only PC levels in a mixed
+    // inventory. Retry even if every remaining file has the stated size.
+    fs::create_directory(root / install::kPs2ImportDir);
+    const auto importMarker = root / install::kPs2ImportDir / install::kPs2ImportMarker;
+    std::ofstream(importMarker) << "[import]\nlevels = Epilogue3\n";
+    std::ofstream(dir / "direct-shell.pak.fswl") << "pak";
+    std::ofstream(dir / "disc-shell.pak.fswl") << "pak";
+    std::ofstream(dir / "disc-dl3.pak.fswl") << "pak";
+    std::ofstream(dir / "levels.txt") << mark << "direct-shell.pak.fswl 3\nend\n";
+    CHECK(!install::preparedCurrent(root));
+    std::ofstream(dir / "levels.txt") << mark << "disc-shell.pak.fswl 3\ndirect-shell.pak.fswl 3\nend\n";
+    CHECK(!install::preparedCurrent(root));
+    std::ofstream(dir / "levels.txt") << mark << "disc-shell.pak.fswl 3\ndisc-dl3.pak.fswl 3\nend\n";
+    CHECK(!install::preparedCurrent(root));
+    std::ofstream(dir / "levels.txt") << mark << "disc-shell.pak.fswl 3\ndisc-dl3.pak.fswl 3\ndirect-shell.pak.fswl 3\nend\n";
+    CHECK(install::preparedCurrent(root));
+    std::ofstream(importMarker) << "[import]\nlevels = Epilogue2,Epilogue3\n";
+    CHECK(!install::preparedCurrent(root));
+    std::ofstream(importMarker) << "[import]\nlevel = Epilogue3\n";
+    CHECK(install::preparedCurrent(root));
+    std::ofstream(importMarker) << "[import]\nlevels = unknown\n";
+    CHECK(!install::preparedCurrent(root));
+    fs::remove(importMarker);
+    inventory(prepared::version - 1);
+    CHECK(!install::preparedCurrent(root));
+    inventory(prepared::version);
+    std::ofstream(root / install::kUpgradeRecord) << "new";
+    CHECK(!install::preparedCurrent(root));
+    std::ofstream(dir / "mine.txt") << "keep";
+    CHECK(install::removePrepared(root, nullptr));
+    CHECK(fs::exists(dir / "mine.txt") && !fs::exists(dir / "disc-test.pak.fswl") &&
+          !fs::exists(dir / "levels.txt") && !fs::exists(dir / "images.fswl"));
+
+    // Ten Hammers' levels have the names of its paks, and its own revision counts
+    std::string th = "[install]\ngame = fswth\n";
+    std::ofstream(root / install::kMarkerName) << th;
+    fs::remove(root / install::kUpgradeRecord);
+    CHECK(install::holdsTh(root));
+    th = "FSWL " + std::to_string(prepared::version) + " TH" + install::thPreparedVersion() + " " +
+         std::to_string(prepared::identify({reinterpret_cast<const uint8_t*>(th.data()), th.size()}).checksum) + "\n";
+    std::ofstream(dir / "br_bridge.pak.fswl") << "pak";
+    std::ofstream(dir / "levels.txt") << th << "br_bridge.pak.fswl 3\nend\n";
+    CHECK(install::preparedCurrent(root));
+    std::ofstream(dir / "levels.txt") << mark << "br_bridge.pak.fswl 3\nend\n";
+    CHECK(!install::preparedCurrent(root));
+    std::ofstream(dir / "levels.txt") << th << "mine.pak.fswl 3\nend\n";
+    std::ofstream(dir / "mine.pak.fswl") << "pak";
+    CHECK(!install::preparedCurrent(root));
+    CHECK(install::removePrepared(root, nullptr) && !fs::exists(dir / "br_bridge.pak.fswl") && fs::exists(dir / "mine.pak.fswl"));
+}
+
 // The pack step that ends an install (assets.h installPacked / finishPacked) and the install format the launcher's
 // UPGRADE button reads. The synthetic disc's install is not one pack() accepts (its manifest is the test's own), so
 // this covers the paths around it: keep plain, a failed pack step leaves a good plain install, a failed install is
@@ -556,7 +631,7 @@ void testSettings(const fs::path& work) {
     CHECK(saveLauncherSettings(back, li));
     CHECK(readFile(li).find("thing = 1") != std::string::npos);
     // the launcher's own language: "system" (the system's, English when none of the five), else a game language code
-    CHECK(defaults.language == "system" && launcherLanguage(defaults) == systemLauncherLanguage());
+    CHECK(defaults.language == "system" && launcherLanguage(defaults) == systemGameLanguage());
     {
         LauncherSettings l = back;
         l.language = "GER";
@@ -594,6 +669,18 @@ void testSettings(const fs::path& work) {
         CHECK(args.size() == 4 && args[0] == "--data" && args[1] == pathToUtf8(expected) &&
               args[2] == "--settings" && args[3] == pathToUtf8(gi));
     };
+    {
+        auto vr = back;
+        vr.vrInput = 1;
+        vr.vrSmooth = vr.vrSeated = true;
+        CHECK(runtimeArguments(s.installDir, gi, &vr).size()==4);
+        vr.vrView = 2;
+        CHECK(saveLauncherSettings(vr,li));
+        auto loaded = loadLauncherSettings(li);
+        auto args = runtimeArguments(s.installDir, gi, &loaded);
+        CHECK(args.size()==9 && args[4]=="--vr" && args[5]=="--vr-chase" && args[6]=="--vr-hands" &&
+              args[7]=="--vr-seated" && args[8]=="--vr-smooth");
+    }
     // one install (upgrade.h): every release plays from the install folder itself
     for (const auto& release : install::kXboxReleases) checkPlay(release.manifest, s.installDir);
     checkPlay(install::ps2UsaManifest(), s.installDir);
@@ -616,10 +703,47 @@ void testSettings(const fs::path& work) {
     CHECK(&install::installedManifest(usaFolder) == &install::ps2PalManifest());
     CHECK(install::uninstall(usaFolder, nullptr, install::ps2PalManifest()));
     CHECK(&install::installedManifest(usaFolder) == &install::defaultManifest());
+    CHECK(install::ps2Releases().size() == 4 && install::ps2JapanManifest().files.size() == 28 &&
+          install::ps2KoreaManifest().files.size() == 28);
+    for (const auto& [folder, manifest] : install::ps2Releases()) {
+        checkPlay(*manifest, s.installDir);
+        fs::create_directories(usaFolder);
+        std::ofstream(usaFolder / (std::string(folder) + ".partial")) << manifest->disc.serial;
+        CHECK(&install::installedManifest(usaFolder) == manifest);
+        CHECK(install::uninstall(usaFolder, nullptr, *manifest));
+        const auto* release = install::releaseOf(*manifest);
+        CHECK(release && std::string(release->id) == folder);
+    }
+    {
+        // settings of launchers before the one key for every PS2 release
+        writeFile(li, "[launcher]\nps2_usa = 1\n");
+        CHECK(&selectedManifest(loadLauncherSettings(li)) == &install::ps2UsaManifest());
+        writeFile(li, "[launcher]\nps2_pal_retail = 1\n");
+        CHECK(&selectedManifest(loadLauncherSettings(li)) == &install::ps2PalManifest());
+    }
     checkPlay(install::defaultManifest(), s.installDir);
     checkPlay(install::pcManifest(), s.installDir);
     CHECK(installDir(LauncherSettings{}) == defaultInstallDir());
 
+    {   // Ten Hammers: its choices; the rest of the file stays
+        const fs::path th = gi.parent_path() / "fswth.ini";
+        CHECK(loadThFrameRate(th) == 0);
+        writeFile(th, "[display]\nwindow_mode = windowed\n");
+        for (int rate = int(std::size(display::rates)) - 1; rate >= 0; --rate) {
+            CHECK(saveThFrameRate(rate, th) && loadThFrameRate(th) == rate);
+            const auto doc = fsw::ini::parse(readFile(th));
+            CHECK(doc.find("display", "window_mode") && *doc.find("display", "window_mode") == "windowed");
+        }
+        writeFile(th, "[display]\nfps_limit = 100\n");  // edited by hand: the nearest one
+        CHECK(display::rates[loadThFrameRate(th)].fps == 120);
+        for (const auto film : {fsw::StartFilm::Off, fsw::StartFilm::Original, fsw::StartFilm::New}) {
+            CHECK(saveThStartFilm(film, th));
+            const auto doc = fsw::ini::parse(readFile(th));
+            CHECK(doc.find("extras", "start_film") && fsw::StartFilmFrom(*doc.find("extras", "start_film")) == film);
+        }
+        CHECK(display::rates[loadThFrameRate(th)].fps == 120);
+        fs::remove(th);
+    }
     GameSettings g = loadGameSettings(gi);
     CHECK(g.language == "system" && g.width == 0 && g.windowMode == WindowMode::Borderless && g.vsync);
     g.language = "GER";
@@ -631,6 +755,8 @@ void testSettings(const fs::path& work) {
     g.fpsLimit = 50;
     g.smoothMotion = false;
     g.colours = 1;
+    CHECK(g.prepared);
+    g.prepared = false;
     g.simHz = 50;
     g.prompts = PromptStyle::Nintendo;
     g.vsync = false;
@@ -644,6 +770,7 @@ void testSettings(const fs::path& work) {
     CHECK(gb.language == "GER" && gb.width == 3440 && gb.height == 1440 && gb.windowMode == WindowMode::Fullscreen && !gb.vsync);
     CHECK(gb.internalHeight == 720 && gb.aspect == 4 && gb.dynamic && gb.fsr);
     CHECK(gb.fpsLimit == 50 && !gb.smoothMotion && gb.colours == 1);
+    CHECK(!gb.prepared);
     CHECK(gb.simHz == 50 && gb.prompts == PromptStyle::Nintendo);
     CHECK(gb.effectiveLanguage() == "GER");
     // the game's PC options ([graphics], fsw/game/pc_options.h): PS2 defaults, the PC values round trip
@@ -663,6 +790,7 @@ void testSettings(const fs::path& work) {
     gb.graphics.fasterAiAwareness = true;
     gb.graphics.bodyLimit = true;
     gb.graphics.pcArt = game::PcArt::Off;
+    gb.graphics.startFilm = fsw::StartFilm::Off;
     CHECK(saveGameSettings(gb, gi));
     CHECK(loadGameSettings(gi).graphics == gb.graphics);
     CHECK(readFile(gi).find("draw_distance = pc") != std::string::npos);
@@ -747,6 +875,21 @@ int discTests() {
         auto old = vita::manifest(std::string(64, '0') + " fsw_install.ini\n");
         std::ofstream(index) << old;
         CHECK(vita::prepare(installEnv, dest).status == install::Status::Busy);
+        // A single-digit predecessor, a future version and malformed numbers.
+        for (auto revision : {"0", "08", "x", "9x", "99", "100", ""}) {
+            auto bad = old;
+            bad.replace(9, bad.find('-', 9) - 9, revision);
+            std::ofstream(index) << bad;
+            CHECK(vita::prepare(installEnv, dest).status == install::Status::Busy);
+        }
+        auto previous = old;
+        previous.replace(0, sizeof(vita::version) - 1, vita::textureVersion);
+        std::ofstream(index) << previous;
+        CHECK(vita::prepare(installEnv, dest, [](const auto&) { return false; }).status == install::Status::Cancelled);
+        previous = old;
+        previous.replace(0, sizeof(vita::version) - 1, vita::coordinateVersion);
+        std::ofstream(index) << previous;
+        CHECK(vita::prepare(installEnv, dest, [](const auto&) { return false; }).status == install::Status::Cancelled);
         old.replace(0, sizeof(vita::version) - 1, vita::discVersion);
         auto malformed = old;
         malformed[11] = '?';
@@ -797,6 +940,30 @@ void testRawBoltKeep(const fs::path& work) {
     CHECK(list && list->count == 3 && std::string(list->str[2]) == "DL3.pak");
     lib->refCount = 0;
     MMI::CloseBOLTLib(&lib);
+    // The upgraded archive still names the removed chapter. Only
+    // the kept chapter and the PC shell should count towards progress.
+    const auto root = work / "mixed-prepare";
+    fs::create_directories(root / "Chapters");
+    fs::create_directory(root / "PS2");
+    std::ofstream(root / install::kMarkerName) << "mixed";
+    std::ofstream(root / "Chapters/Shell.pak") << "synthetic";
+    const auto archive = root / "PS2/FSW.BLT";
+    fs::copy_file(work / "OUT.BLT", archive);
+    install::Progress first;
+    auto stop = [&](const install::Progress& progress) { first = progress; return false; };
+    CHECK(install::prepare(root, stop).status == install::Status::Cancelled);
+    CHECK(first.file == "DL3.pak" && first.fileCount == 2);
+    // A name without a directory entry is damage, even in a reduced archive.
+    groups[0].pop_back();
+    CHECK(bolttest::writeFile(archive, buildArchive(groups)));
+    CHECK(install::prepare(root, stop).status == install::Status::BadData);
+    std::ofstream(archive) << "broken";
+    CHECK(install::prepare(root, stop).status == install::Status::BadData);
+    fs::remove(archive);
+    std::ofstream(root / install::kPs2ImportDir / install::kPs2ImportMarker) << "import";
+    CHECK(install::prepare(root, stop).status == install::Status::BadData);
+    CHECK(!fs::exists(root / "prepared/levels.txt"));
+
     // the import refuses what is not a verified PS2 install / a PC or Xbox install
     CHECK(fsw::install::importEpilogue3(work / "none", work / "none2").status == fsw::install::Status::DiscRejected);
     CHECK(!fsw::install::hasEpilogue3(work));
@@ -870,6 +1037,60 @@ void testEpilogue3Packed(const fs::path& work) {
     fs::remove_all(dest);
 }
 
+// Ten Hammers' upgrades: which release gives the levels, what stays or comes in beside it, and the lines the page shows.
+void testUpgradeTh() {
+    namespace in = fsw::install;
+    const auto release = [](const char* id) {
+        const in::Release* r = in::releaseById(id);
+        CHECK(r && r->th());
+        return r;
+    };
+    const in::Release *xbox = release("fswth"), *steam = release("th-pc-steam"), *gog = release("th-pc-gog"),
+                      *usa = release("th-ps2-usa"), *europe = release("th-ps2-europe");
+    if (!xbox || !steam || !gog || !usa || !europe) return;
+    const auto state = [](const in::Release* primary, std::vector<in::ExtraFile> extras = {}) {
+        in::InstallState s;
+        s.primary = s.base = primary;
+        s.extras = std::move(extras);
+        return s;
+    };
+    const auto lines = [](const in::UpgradePlan& p) { return in::describeGains(p, "ENG"); };
+    using Lines = std::vector<std::string>;
+    // the PC's pictures and films; the Xbox's attract films stay
+    auto p = in::planUpgrade(state(xbox), *steam);
+    CHECK(p.switchPrimary && p.extras.size() == 2 && p.extras[0].from == xbox && p.extras[0].path == "video/attract1.bik");
+    CHECK(lines(p) == Lines({"Higher-resolution textures (2800)", "Movies from PC (29)", "Keeps movies from Xbox (2)"}));
+    // GOG's damaged wave bank: the Xbox's stays in its place, or comes from Steam's
+    p = in::planUpgrade(state(xbox), *gog);
+    CHECK(p.switchPrimary && p.extras.size() == 3 && p.extras[2].path == "audio/speechCommon-hd.xwb" && p.extras[2].from == xbox);
+    CHECK(lines(p).size() == 3);
+    p = in::planUpgrade(state(gog), *steam);
+    CHECK(!p.switchPrimary && p.extras.size() == 1 && lines(p) == Lines({"Undamaged recordings of the soldiers' calls (54)"}));
+    CHECK(!in::planUpgrade(state(gog, p.extras), *steam).worthwhile() && in::planUpgrade(state(gog, p.extras), *steam).extras.size() == 1);
+    p = in::planUpgrade(state(gog, p.extras), *xbox);  // the calls are there already
+    CHECK(!p.switchPrimary && p.extras.size() == 3 && lines(p) == Lines({"Movies from Xbox (2)"}));
+    // the PS2's own attract film
+    p = in::planUpgrade(state(steam), *usa);
+    CHECK(!p.switchPrimary && p.extras.size() == 1 && lines(p) == Lines({"Movies from PS2 (1)"}));
+    CHECK(!in::planUpgrade(state(steam, p.extras), *europe).worthwhile());
+    p = in::planUpgrade(state(usa), *xbox);
+    CHECK(p.switchPrimary && p.extras.size() == 1 && p.extras[0].from == usa);
+    CHECK(lines(p) == Lines({"Higher-resolution textures (5433)", "Better models (20 levels, 38% more triangles)",
+                             "Higher-quality audio (22.05 kHz instead of 12 kHz)", "Languages: French, German, Italian",
+                             "Movies from Xbox (31)", "Keeps movies from PS2 (1)"}));
+    p = in::planUpgrade(state(xbox, p.extras), *steam);  // and then the PC
+    CHECK(p.switchPrimary && p.extras.size() == 3 && lines(p).back() == "Keeps movies from PS2 (1)");
+    // between PS2 releases the one with more languages
+    p = in::planUpgrade(state(usa), *europe);
+    CHECK(p.switchPrimary && p.extras.empty() && lines(p) == Lines({"Languages: French, German, Italian"}));
+    for (auto [from, to] : {std::pair{xbox, release("th-xbox-europe")}, {steam, gog}, {steam, steam}, {europe, usa}}) {
+        p = in::planUpgrade(state(from), *to);
+        CHECK(!p.worthwhile() && !p.switchPrimary && p.extras.empty() && !p.blocked.empty());
+    }
+    // not across the games
+    CHECK(!in::planUpgrade(state(xbox), *in::releaseById("pc")).worthwhile() && !in::planUpgrade(state(in::releaseById("pc")), *xbox).worthwhile());
+}
+
 // One install upgraded with other releases (upgrade.h): the releases' levels and languages, the merge rule's plans
 // for every pair the owner named, the gains in two languages, trimming a PS2 import, the old per-release folders.
 void testUpgrade(const fs::path& work) {
@@ -880,7 +1101,7 @@ void testUpgrade(const fs::path& work) {
     const in::Release* xbox = in::releaseById("xbox-eu11");
     const in::Release* xboxUsa = in::releaseById("xbox-usa");
     const in::Release* pal = in::releaseById("ps2-eu-retail");
-    CHECK(ps2 && usa && pc && xbox && xboxUsa && pal && in::releases().size() == 7);
+    CHECK(ps2 && usa && pc && xbox && xboxUsa && pal && std::ranges::count_if(in::releases(), [](const auto& r) { return !r.th(); }) == 10);
     if (!ps2 || !usa || !pc || !xbox || !xboxUsa || !pal) return;
     CHECK(in::releaseOf(in::ps2PalManifest()) == pal && in::levelsOf(*pal) == in::levelsOf(*ps2));
     CHECK(in::languagesOf(*pal) == in::languagesOf(*ps2));
@@ -894,6 +1115,18 @@ void testUpgrade(const fs::path& work) {
     CHECK(in::languagesOf(*pc).size() == 7);  // (no Chinese / Portuguese: placeholders)
     CHECK(in::languagesOf(*xbox).size() == 5 && in::languagesOf(*xboxUsa) == std::vector<std::string>{"English"});
     CHECK(in::moviesOf(*pc) == 12 && in::moviesOf(*xbox) == 13);
+    // the Asian releases: one language each on the PS2, three on the Xbox, every level of their family
+    const in::Release* japan = in::releaseById("ps2-japan");
+    const in::Release* korea = in::releaseById("ps2-korea");
+    const in::Release* asia = in::releaseById("xbox-asia");
+    CHECK(japan && korea && asia);
+    if (!japan || !korea || !asia) return;
+    CHECK(in::levelsOf(*japan) == all && in::levelsOf(*korea) == all && in::levelsOf(*asia) == in::levelsOf(*xbox));
+    CHECK(in::languagesOf(*japan) == std::vector<std::string>{"Japanese"});
+    CHECK(in::languagesOf(*korea) == std::vector<std::string>{"Korean"});
+    CHECK(in::languagesOf(*asia) == std::vector<std::string>({"English", "Japanese", "Korean"}));
+    for (const auto* r : {japan, korea, asia})
+        for (const auto& l : in::releaseLanguages(r->manifest())) CHECK(l.font.empty() == (l.folder == "English"));
 
     auto state = [&](const in::Release* primary, const in::Release* imported = nullptr, in::LevelSet importedLevels = 0) {
         in::InstallState s;
@@ -958,6 +1191,22 @@ void testUpgrade(const fs::path& work) {
           has(p, in::Gain::Kind::LanguageMovies)->count == 5);
     p = in::planUpgrade(state(usa), *ps2);  // the same levels, four more languages
     CHECK(p.worthwhile() && p.switchPrimary && !p.keepImported && has(p, in::Gain::Kind::Languages)->count == 4);
+    // the Asian releases as base and as source: languages in both directions, the epilogues for the Xbox
+    p = in::planUpgrade(state(ps2), *japan);
+    CHECK(has(p, in::Gain::Kind::Languages) && has(p, in::Gain::Kind::Languages)->names == std::vector<std::string>{"Japanese"});
+    CHECK(p.worthwhile() && !p.switchPrimary && p.addLanguages.size() == 1 && !has(p, in::Gain::Kind::Levels));
+    p = in::planUpgrade(state(japan), *korea);
+    CHECK(p.worthwhile() && !p.switchPrimary && has(p, in::Gain::Kind::Languages)->names == std::vector<std::string>{"Korean"});
+    p = in::planUpgrade(state(japan), *usa);
+    CHECK(p.worthwhile() && p.switchPrimary && has(p, in::Gain::Kind::KeptText)->names == std::vector<std::string>{"Japanese"});
+    p = in::planUpgrade(state(japan), *ps2);
+    CHECK(p.worthwhile() && p.switchPrimary && has(p, in::Gain::Kind::Languages)->count == 5);
+    p = in::planUpgrade(state(asia), *korea);
+    CHECK(p.worthwhile() && !p.switchPrimary && p.importFromSource == (e1 | e2 | e3) && !has(p, in::Gain::Kind::Languages));
+    p = in::planUpgrade(state(korea), *asia);
+    CHECK(p.worthwhile() && p.switchPrimary && p.keepImported == (e1 | e2 | e3) && has(p, in::Gain::Kind::Languages)->count == 2);
+    p = in::planUpgrade(state(japan), *pc);
+    CHECK(p.worthwhile() && p.switchPrimary && p.keepImported == e3);
     CHECK(!in::planUpgrade(in::InstallState{}, *pc).worthwhile());
     // the gains as the launcher shows them
     const auto en = in::describeGains(in::planUpgrade(state(pc), *ps2), "ENG");
@@ -969,7 +1218,7 @@ void testUpgrade(const fs::path& work) {
     CHECK(de.size() == 7 && std::find(de.begin(), de.end(), "Bessere Tonqualit\xC3\xA4t (44,1 kHz statt 12 kHz)") != de.end());
     CHECK(std::find(de.begin(), de.end(), "Bessere Sprachausgabe auf Englisch (44,1 kHz statt 12 kHz)") != de.end());
     const auto keep = in::describeGains(in::planUpgrade(state(ps2), *xboxUsa), "ENG");
-    CHECK(std::find(keep.begin(), keep.end(), "Keeps text in French, German, Italian, Spanish (from PS2 Europe (review build))") != keep.end());
+    CHECK(std::find(keep.begin(), keep.end(), "Keeps text in French, German, Italian, Spanish (from PS2 Europe (review build)); its subtitles are not kept") != keep.end());
     CHECK(std::find(keep.begin(), keep.end(), "Higher-quality English speech (44.1 kHz instead of 12 kHz)") != keep.end());
     CHECK(in::nothingToGainText("SPA").find("Nada que ganar") == 0 && in::nothingToGainText("xx").find("Nothing") == 0);
 
@@ -986,7 +1235,7 @@ void testUpgrade(const fs::path& work) {
         groups[0].push_back({0x00, MMI::BOLT_LoadFile, {'M', 'M', 'A', '1', 0, 0, 0, 0, 12, 0, 0, 0}, 0});  // no cues
         groups[0].push_back({0x00, MMI::BOLT_LoadFile, sampleData(5000, 2), 0});
         groups[0].push_back({0x00, MMI::BOLT_LoadFile, sampleData(4000, 3), 0});
-        // a Music bank (fsw/sound/mma.h): Epilogue 1's world music plays FSWAUDIO members 2:0 and 2:1, Epilogue 3's
+        // a Music bank (engine/import/ps2/mma.h): Epilogue 1's world music plays FSWAUDIO members 2:0 and 2:1, Epilogue 3's
         // 2:1 and 2:2, a stinger 2:3 (sorted by CRC: 0x2d73be4a, 0xd612b379, 0xfaa1efba)
         {
             const std::pair<uint32_t, std::vector<uint32_t>> cues[] = {
@@ -1218,11 +1467,13 @@ int main(int argc, char** argv) {
     CHECK(m->files.size() == 4 + 2 + 2 + 65 + 2);  // root, BOLT, CINEMATI, LANGUAGE, VIDEO
     testDiscCheck(work, isoPath, m->manifest);
     testInstall(work, isoPath, m->manifest);
+    testPrepared(work);
     testPackStep(work, isoPath, m->manifest);
     testSettings(work);
     testRawBoltKeep(work);
     testEpilogue3Packed(work);
     testUpgrade(work);
+    testUpgradeTh();
     testLanguages(work);
     using namespace fsw::install;
     const auto pc = work / "PC";

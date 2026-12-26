@@ -2,13 +2,12 @@
 #include "scene/det_math.h"
 
 #include "game/camera.h"
-#include "game/hud_widgets.h"
-
 #include <algorithm>
 #include <cmath>
 
 #include "game/hud_cmd.h"
 #include "game/hud_widgets.h"
+#include "game/kbm_input.h"
 #include "game/movement_cursor.h"
 #include "game/pc_options.h"
 #include "game/physics.h"
@@ -157,6 +156,12 @@ void CCamAngControl::Update(float dt) {
     lastTarget = target;
 }
 
+void CCamAngControl::Hold() {
+    CFCamMisc::RenormAng(&target);
+    value = lastTarget = target;
+    vel = 0;
+}
+
 void CCamAngControl::Read(ZeroFile& f) {
     f.ReadToken("_Controller_Factor", " = %f", &factor);
     f.ReadToken("_Controller_MaxAccel", " = %f", &maxAccel);
@@ -207,8 +212,51 @@ void CCameraPhysics::Read(ZeroFile& f) {
 // shaped by the exclusion zone, the wall avoidance and the velocity limit (unless `still`), limited in acceleration;
 // the angles look from the position at the look-at point plus the autolook / tilt offsets, through the angle
 // controllers, with the camera shake (two GetRandCentered of the camera generator every update)
-void CCameraPhysics::Update(float dt, bool still) {
+void CCameraPhysics::Update(float dt, bool still, bool direct) {
     if (dt <= 1e-06f) return;
+    if (direct) {
+        matrix.m[3][0] = target.x, matrix.m[3][1] = target.y, matrix.m[3][2] = target.z;
+        velocity = {};
+    } else {
+        Follow(dt, still);
+    }
+    prevTarget = target;
+    const scene::Vec3 pos = matrix.Translation();
+    const scene::Vec3 a = lookat - pos;
+    const float dist = std::sqrt(scene::Dot(a, a));
+    if (1e-06f < dist) {
+        if (direct) {
+            // PC Zero_atan2 0x103ebed0 is the exact atan2f. The PS2's approximation (up to 0.3 degrees off) would turn
+            // the view up to a tenth faster or slower than the mouse, by the compass point it looks at.
+            azimuth.target = scene::det::Atan2(a.z, a.x);
+            inclination.target = scene::det::Atan2(a.y, std::sqrt(a.x * a.x + a.z * a.z));
+        } else {
+            CFCamMisc::CalcAnglesFromLookat(pos, lookat, &azimuth.target, &inclination.target);
+        }
+    }
+    if (lookatDist < 1e-06f) lookatDist = 1e-06f;
+    if (lookatDist2 < 1e-06f) lookatDist2 = 1e-06f;
+    float off = azimuthOffset;
+    if (lookatDist < dist) off *= lookatDist / dist;
+    azimuth.target += off;
+    off = inclinOffset;
+    if (lookatDist2 < dist) off *= lookatDist2 / dist;
+    inclination.target += off;
+    if (direct) {
+        azimuth.Hold();
+        inclination.Hold();
+    } else {
+        azimuth.Update(dt);
+        inclination.Update(dt);
+    }
+    ZeroRandom* r = CRandomManager::Get()->GetCameraRand();
+    const float r1 = r->GetRandFloat() * 2.0f - 1.0f;
+    const float r2 = r->GetRandFloat() * 2.0f - 1.0f;
+    shaken[0] = shake * r1, shaken[1] = shake * r2;
+    CFCamMisc::CalcOrient(azimuth.value + shaken[0], inclination.value + shaken[1], &matrix);
+}
+
+void CCameraPhysics::Follow(float dt, bool still) {
     const float inv = dt == 0.0f ? 0.0f : 1.0f / dt;
     scene::Vec3 tv = (target - prevTarget) * inv;
     if (30.0f < std::sqrt(scene::Dot(tv, tv))) tv = {};
@@ -230,25 +278,6 @@ void CCameraPhysics::Update(float dt, bool still) {
     }
     const scene::Vec3 move = velocity * dt;
     matrix.m[3][0] += move.x, matrix.m[3][1] += move.y, matrix.m[3][2] += move.z;
-    prevTarget = target;
-    const scene::Vec3 pos = matrix.Translation();
-    const scene::Vec3 a = lookat - pos;
-    const float dist = std::sqrt(scene::Dot(a, a));
-    if (1e-06f < dist) CFCamMisc::CalcAnglesFromLookat(pos, lookat, &azimuth.target, &inclination.target);
-    if (lookatDist < 1e-06f) lookatDist = 1e-06f;
-    if (lookatDist2 < 1e-06f) lookatDist2 = 1e-06f;
-    float off = azimuthOffset;
-    if (lookatDist < dist) off *= lookatDist / dist;
-    azimuth.target += off;
-    off = inclinOffset;
-    if (lookatDist2 < dist) off *= lookatDist2 / dist;
-    inclination.target += off;
-    azimuth.Update(dt);
-    inclination.Update(dt);
-    ZeroRandom* r = CRandomManager::Get()->GetCameraRand();
-    const float r1 = r->GetRandFloat() * 2.0f - 1.0f;
-    const float r2 = r->GetRandFloat() * 2.0f - 1.0f;
-    CFCamMisc::CalcOrient(azimuth.value + shake * r1, inclination.value + shake * r2, &matrix);
 }
 
 // 0x234b80: when the target lies beyond the look-at point (seen from the camera) and the wanted velocity points
@@ -495,8 +524,11 @@ void CMainCamera::SetVerticalOffset(float target, float duration) {
     }
 }
 
+bool CMainCamera::Direct() const { return mouse && state == 1 && !(CHUDCmd::Get()->flags & 0x1000); }
+
 void CMainCamera::PreUpdate(float dt) {
     time = 0;
+    mouse = kbm::MouseCamera();
     if (!(1e-06f <= dt && (flags & 1) && reference >= 0 && viewed >= 0)) return;
     if (follow >= 0) {
         const scene::Vec3 f = NodePos(follow);
@@ -510,7 +542,7 @@ void CMainCamera::PreUpdate(float dt) {
         if (1e+06f < scene::Dot(point, point)) point = NodePos(object);
         const float inv = dt == 0.0f ? 0.0f : 1.0f / dt;
         vel = (point - prev) * inv;
-        if (100.0f < scene::Dot(vel, vel)) {
+        if ((mouse ? 2500.0f : 100.0f) < scene::Dot(vel, vel)) {  // PC 0x10202c30: 50 m/s, PS2: 10 m/s
             vel = {};
             filtered = point;
         }
@@ -567,19 +599,17 @@ void CMainCamera::Update(float dt) {
 }
 
 void CMainCamera::UpdateAngularMotion(float dt) {
+    // PC 0x10200450: behind the team the mouse has turned the camera already (HandlePcAxes), nothing runs on
+    if (Direct()) {
+        azimuthVel = inclVel = stick = 0;
+        return;
+    }
     float pan = 0.0f;
     const float resist = azimuthResist[size_t(view)];
     float r = resist;
     const CameraInputState& in = CameraInput();
-    // PC FUN_10200450: in team follow outside a cinematic, +0x334 is displacement.
-    // The pad path below integrates acceleration instead and would scale counts by dt twice.
-    if (pcAxes && state == 1 && !(CHUDCmd::Get()->flags & 0x1000)) {
-        azimuth += ((in.camFlags >> 3) & 1 ? -0.75f : 0.75f) * stick;
-        CFCamMisc::RenormAng(&azimuth);
-        stick = 0;
-        return;
-    }
-    if (!in.uiOpt1 && in.movementCursorState != 0) {
+    // (the PC's camera has no pull towards the movement cursor)
+    if (!mouse && !in.uiOpt1 && in.movementCursorState != 0) {
         // the movement cursor pulls the camera round (_FollowCursorFactor / _FollowCursorResist)
         const float az = Zero_atan2(in.movementCursorPos.z - refFiltered.z, in.movementCursorPos.x - refFiltered.x);
         r = resist + followCursorResist;
@@ -622,6 +652,7 @@ void CMainCamera::UpdateMotion(float dt, bool still) {
     CamInfo i = info;
     inclination = i.incl;
     float k = alLimit * dt;
+    if (mouse) k *= 3.030303f;  // PC 0x10200fb0
     if (1.0f < k) k = 1.0f;
     physics.azimuthOffset += (i.autolook - physics.azimuthOffset) * k;
     physics.inclinOffset = tiltOffset[size_t(view)];
@@ -649,7 +680,7 @@ void CMainCamera::UpdateMotion(float dt, bool still) {
                          running.GetOffsetVec();
     }
     physics.shake = (running.IsOff() ? 0.0f : running.shake) + impact.level + hudShake;
-    physics.Update(dt, still);
+    physics.Update(dt, still, Direct());
 }
 
 // HandleMsg(MNudgeCamera) 0x239f58: the azimuth and the inclination (clamped to the limits) pushed by the message's
@@ -662,7 +693,8 @@ void CMainCamera::HandleNudge(float az, float incl, float dt) {
 
 // FSW PC 0x101ffe50: no dead zone and no square-up; the movement cursor follows the turn as in 0x2389a0; the zoom
 // halves the turn (DAT_106daca4 = 0.5, s_ZoomRotSpeed); y moves the inclination by 0.4 x y per call (no dt) in the
-// team follow state, clamped to the limits.
+// team follow state, clamped to the limits. x is a displacement there too, 0.75 x x (DAT_106dc784) added by the
+// frame's 0x10200450; added here, so the frame that brings the counts shows them.
 void CMainCamera::HandlePcAxes(float x, float y) {
     CMovementCursor* mc = CMovementCursor::Get();
     if (x == 0.0f) {
@@ -670,14 +702,70 @@ void CMainCamera::HandlePcAxes(float x, float y) {
     } else if (mc->state != CMovementCursor::kStateOff) {
         mc->SetActiveState(CMovementCursor::kStateCamera, mc->GetSoldierPos());
     }
-    if ((flags >> 3) & 1) x *= 0.5f;
-    stick = x;
-    pcAxes = true;
     if (state == 1) {
-        const float inv = (CameraInput().camFlags >> 1) & 1 ? -1.0f : 1.0f;
-        const float v = inclination - inv * y * 0.4f;
+        float turn, tilt;
+        PcTurn(x, y, &turn, &tilt);
+        azimuth += turn;
+        CFCamMisc::RenormAng(&azimuth);
+        const float v = inclination + tilt;
         inclination = v < minInclination ? minInclination : maxInclination < v ? maxInclination : v;
     }
+}
+
+void CMainCamera::PcTurn(float x, float y, float* turn, float* tilt) const {
+    const uint32_t f = CameraInput().camFlags;
+    if ((flags >> 3) & 1) x *= 0.5f;
+    *turn = ((f >> 3) & 1 ? -0.75f : 0.75f) * x;
+    *tilt = ((f >> 1) & 1 ? 0.4f : -0.4f) * y;
+}
+
+OrbitPose CMainCamera::Orbit() const {
+    OrbitPose p;
+    p.reference = refFiltered, p.viewed = viewFiltered;
+    p.offset = steady.offset + running.GetOffsetVec();
+    p.radius = radius, p.vertical = info.vert, p.lookHeight = lookatVertOffset[size_t(view)];
+    p.side = info.side;
+    p.lookSide = nudgeSide == 0 ? sideOffset[size_t(view)] : float(nudgeSide) * nudgeGrenOffset;
+    p.azimuth = info.azimuth, p.inclination = info.incl;
+    p.minInclination = minInclination, p.maxInclination = maxInclination;
+    p.azimuthOffset = physics.azimuthOffset, p.inclOffset = physics.inclinOffset;
+    p.lookatDist = physics.lookatDist, p.lookatDist2 = physics.lookatDist2;
+    p.shake[0] = physics.shaken[0], p.shake[1] = physics.shaken[1];
+    return p;
+}
+
+scene::Mat4 OrbitPose::Matrix() const {
+    const scene::Vec3 f = CFCamMisc::CalcFrontVec(azimuth, inclination), s = CFCamMisc::SideVec(f);
+    const scene::Vec3 pos = reference + offset + scene::Vec3{0, vertical, 0} - f * radius + s * side;
+    const scene::Vec3 a = viewed + offset + scene::Vec3{0, lookHeight, 0} + s * lookSide - pos;
+    const float dist = std::sqrt(scene::Dot(a, a));
+    float az = scene::det::Atan2(a.z, a.x), incl = scene::det::Atan2(a.y, std::sqrt(a.x * a.x + a.z * a.z));
+    az += azimuthOffset * (lookatDist < dist ? lookatDist / dist : 1.0f);
+    incl += inclOffset * (lookatDist2 < dist ? lookatDist2 / dist : 1.0f);
+    scene::Mat4 m;
+    CFCamMisc::CalcOrient(az + shake[0], incl + shake[1], &m);
+    m.m[3][0] = pos.x, m.m[3][1] = pos.y, m.m[3][2] = pos.z, m.m[3][3] = 1;
+    return m;
+}
+
+float CMainCamera::LiveAutolook() const {
+    CamInfo i = info;
+    return CalcAutolook(i) ? i.autolook : 0.0f;
+}
+
+// Both switches turn the camera to the movement cursor (from the reference soldier, less the walls' autolook), look at
+// it from where the camera is, and centre the pointer.
+void CMainCamera::SetPcZoom(bool on) {
+    flags = on ? flags | 8u : flags & ~8u;
+    const CMovementCursor* mc = CMovementCursor::Get();
+    if (mc->state == CMovementCursor::kStateOff || reference < 0) return;
+    const scene::Vec3 ref = NodePos(referenceTarget >= 0 ? referenceTarget : reference), at = mc->loc.pos;
+    azimuth = scene::det::Atan2(at.z - ref.z, at.x - ref.x) - LiveAutolook();
+    CFCamMisc::RenormAng(&azimuth);
+    const scene::Vec3 d = at - physics.matrix.Translation();
+    const float v = scene::det::Atan2(d.y, scene::det::Hypot(d.x, d.z)) - tiltOffset[size_t(view)];
+    inclination = v < minInclination ? minInclination : maxInclination < v ? maxInclination : v;
+    kbm::CentrePointer();
 }
 
 void CMainCamera::HandleAxes(float x, float y, float dt) {
@@ -692,7 +780,6 @@ void CMainCamera::HandleAxes(float x, float y, float dt) {
         mc->SetActiveState(CMovementCursor::kStateCamera, mc->GetSoldierPos());
     }
     if ((flags >> 3) & 1) sx *= 0.5f;  // s_ZoomRotSpeed 0x70e6b8
-    pcAxes = false;
     stick = sx;
     if (state == 1) {
         const float inv = (in.camFlags >> 1) & 1 ? -1.0f : 1.0f;
@@ -733,7 +820,7 @@ void CMainCamera::CalcTargetInfo(CamInfo& i) {
         i.autolook = s_autolook;
     }
     const CameraInputState& in = CameraInput();
-    if (!in.uiOpt1 && in.movementCursorState != 0) {
+    if (!mouse && !in.uiOpt1 && in.movementCursorState != 0) {  // (not in the PC's 0x10202bb0)
         i.azimuth -= followCursorPanMult * i.autolook;
         CalcCollision(i);
     }
@@ -1329,6 +1416,7 @@ void CCameraManager::BeginGPSFlyin(ZeroWorld* w, int humanNode, bool isGpsSoldie
     m_blend.BeginBlend(m_slots[size_t(m_active)]->GetWorldMatrix(), w, bone, 12.0f, 25.0f, true);
     m_blend.BeginZoom(1.0f, 2.0f, 2.0f);
     SetActiveCamera(kCamBlend);
+    m_flyin = true;
 }
 
 // 0x231b58. Consecutive fixed shots blend from the viewed camera's current pose.
@@ -1353,6 +1441,7 @@ void CCameraManager::BlendCamMoveTo(const scene::Vec3& position, const scene::Ve
     m_blend.BeginBlend(from, target, rate, 50.0f);
     if (zoom > 1e-06f) m_blend.BeginZoom(m_blend.GetZoom(), zoom, zoomTime);
     SetActiveCamera(kCamBlend);
+    m_flyin = false;
 }
 
 void CCameraManager::BlendCamBackToMain() {

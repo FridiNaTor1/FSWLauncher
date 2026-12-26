@@ -8,6 +8,7 @@
 
 #include "game/ai.h"
 #include "game/ai_actions.h"
+#include "game/ai_fire.h"
 #include "game/camera.h"
 #include "game/cinematic.h"
 #include "game/movement_cursor.h"
@@ -21,6 +22,7 @@
 #include "network/session.h"
 #include "network/team_order.h"
 #include "mmi/system.h"
+#include "scene/det_math.h"
 #include "script/script.h"
 
 namespace fsw::game {
@@ -145,14 +147,20 @@ bool ParseDevTeamOrders(const char* spec, std::vector<DevTeamOrder>* out) {
             d.kind = DevTeamOrder::KnockOut;
             d.count = f[1] == "kill" ? 6 : 4;
             d.name = f[2];
-        } else if (f[1] == "ammo" && f.size() == 4 && Int(f[2], &d.team) && Int(f[3], &d.count)) {
+        } else if (f[1] == "ammo" && (f.size() == 4 || (f.size() == 5 && Int(f[4], &d.role))) && Int(f[2], &d.team) &&
+                   Int(f[3], &d.count)) {
             d.kind = DevTeamOrder::Ammo;
         } else if (f[1] == "fire" && f.size() == 5 && Int(f[2], &d.team) && Int(f[3], &d.count) &&
                    Floats(f[4], p, 3)) {
             d.kind = DevTeamOrder::Fire;
             d.pos = {p[0], p[1], p[2]};
+        } else if (f[1] == "launch" && f.size() == 4 && Int(f[2], &d.team) && Floats(f[3], p, 3)) {
+            d.kind = DevTeamOrder::Launch;
+            d.pos = {p[0], p[1], p[2]};
         } else if (f[1] == "cancel" && f.size() == 3 && Int(f[2], &d.team)) {
             d.kind = DevTeamOrder::Cancel;
+        } else if (f[1] == "view" && f.size() == 3 && Int(f[2], &d.team)) {
+            d.kind = DevTeamOrder::View;
         } else if (f[1] == "cover" && f.size() == 3 && Int(f[2], &d.team)) {
             d.kind = DevTeamOrder::Cover;
         } else if (f[1] == "fallback" && f.size() == 4 && Int(f[2], &d.team) && Floats(f[3], p, 3)) {
@@ -197,14 +205,23 @@ bool ParseDevTeamOrders(const char* spec, std::vector<DevTeamOrder>* out) {
 }
 
 namespace {
-// the targeting box the HUD's cursor gives, aimed from the team leader at the point
-CTargetBoxInfo DevAimBox(CAITeam& team, scene::Vec3 at) {
-    CTargetBoxInfo box;
-    const auto from = team.leader->GetWorldPos();
-    box.pos = box.viewerPos = box.cameraPos = from;
-    box.dir = scene::Normalize(at - from);
-    for (auto& c : box.corners) c = box.dir;
-    return box;
+// The targeting box the HUD's cursor gives (its origin beside the leader's head, the cone of its kind: 0 fire, 2 a
+// bounding move's target, 7 the launcher), aimed at the point. The cone is the fire sector: without one a team fires
+// at everybody it sees, also at friends behind it.
+CTargetBoxInfo DevAimBox(const CAISoldier& viewer, scene::Vec3 at, int kind) {
+    CTargetCursor cursor;
+    cursor.kind = kind;
+    cursor.eye = cursor.origin = SoldierEyePos(&viewer);
+    for (int pass = 0; pass < 2; ++pass) {
+        const auto to = at - cursor.origin;
+        cursor.yaw = scene::det::Atan2(to.z, to.x);
+        cursor.pitch = scene::det::Atan2(to.y, scene::det::Hypot(to.x, to.z));
+        if (!pass) cursor.DetermineSideOffset();
+        cursor.UpdateMat();
+    }
+    cursor.UpdateTargetBoxInfo();
+    cursor.box.viewerPos = viewer.GetWorldPos();
+    return cursor.box;
 }
 
 // In a co-op session the HUD queues its orders (coop::Queue) for the turn both machines run them in; a team the
@@ -250,8 +267,8 @@ void ApplyDevTeamOrders(const std::vector<DevTeamOrder>& orders, int tick) {
             MMI::BootLog("FSW_DEV_TEAMORDERS: t=%d %s %s", tick, d.count == 6 ? "kill" : "knock out", d.name.c_str());
             break;
         case DevTeamOrder::Ammo:
-            if (auto* inven = CInvenManager::Get()->GetTeamInven(d.team)) inven->SetQuantity(0, d.count);
-            MMI::BootLog("FSW_DEV_TEAMORDERS: t=%d team %d rounds %d", tick, d.team, d.count);
+            if (auto* inven = CInvenManager::Get()->GetTeamInven(d.team)) inven->SetQuantity(d.role, d.count);
+            if (!d.role) MMI::BootLog("FSW_DEV_TEAMORDERS: t=%d team %d rounds %d", tick, d.team, d.count);
             break;
         case DevTeamOrder::Fire: {
             auto* team = ai->GetTeamFromUI(d.team);
@@ -259,11 +276,31 @@ void ApplyDevTeamOrders(const std::vector<DevTeamOrder>& orders, int tick) {
             MFireOrder m;
             m.type = d.count;
             m.team = d.team;
-            m.box = DevAimBox(*team, d.pos);
+            m.box = DevAimBox(*team->leader, d.pos, 0);
             if (!DevQueued(tick, d.team)) ai->HandleFireOrder(m);
             else if (coop::CanCommand(d.team)) coop::Queue(coop::Encode(m));
             MMI::BootLog("FSW_DEV_TEAMORDERS: t=%d fire type %d team %d at %.2f %.2f %.2f", tick, m.type, d.team,
                          d.pos.x, d.pos.y, d.pos.z);
+            break;
+        }
+        case DevTeamOrder::Launch: {
+            // CHUDGrenadeState::HandleButton, the confirmed M203 aim
+            auto* team = ai->GetTeamFromUI(d.team);
+            CAISoldier* shooter = nullptr;
+            if (team)
+                for (auto* s : team->soldiers)
+                    if (s->role == 2 && !s->IsDeadOrKnockedOut()) shooter = s;
+            if (!shooter || !CInvenManager::Get()->GetTeamInven(d.team)->GetQuantity(4)) {
+                MMI::BootLog("FSW_DEV_TEAMORDERS: t=%d launch team %d: no grenadier or no grenade", tick, d.team);
+                break;
+            }
+            const auto box = DevAimBox(*shooter, d.pos, 7);
+            const auto point = GenerateTargetPointFromRay(box.pos, box.dir, nullptr, true, true, 100.0f);
+            bool given = true;
+            if (!DevQueued(tick, d.team)) given = ai->HandleSoldierFireOrder(*shooter, point, box.cosine);
+            else if (coop::CanCommand(d.team)) coop::Queue(coop::Encode(coop::SoldierOrder::Special, shooter->name, box));
+            MMI::BootLog("FSW_DEV_TEAMORDERS: t=%d launch team %d at %.2f %.2f %.2f%s", tick, d.team, point.x, point.y,
+                         point.z, given ? "" : ", refused");
             break;
         }
         case DevTeamOrder::Cancel:
@@ -275,6 +312,9 @@ void ApplyDevTeamOrders(const std::vector<DevTeamOrder>& orders, int tick) {
                 hud->state->HandleButton(*hud, 1, 10);
             }
             break;
+        case DevTeamOrder::View:
+            if (auto* hud = CHUDCmd::Get(); hud && hud->state && hud->GetCurrTeam() != d.team) hud->SwitchTeams(d.team, true);
+            break;
         case DevTeamOrder::Bound: {
             // the movement cursor with the target cursor's box (CHUDCmd::SendMoveOrder's bound case)
             auto* team = ai->GetTeamFromUI(d.team);
@@ -283,7 +323,7 @@ void ApplyDevTeamOrders(const std::vector<DevTeamOrder>& orders, int tick) {
             m.team = d.team;
             m.fast = false;
             m.pos = d.pos;
-            m.target = {DevAimBox(*team, d.target), d.count == 1};
+            m.target = {DevAimBox(*team->leader, d.target, 2), d.count == 1};
             if (!DevQueued(tick, d.team)) ai->HandleCommandOrder(m);
             else if (coop::CanCommand(d.team)) coop::Queue(coop::Encode(m));
             MMI::BootLog("FSW_DEV_TEAMORDERS: t=%d bound team %d to %.2f %.2f %.2f %s %.2f %.2f %.2f", tick, d.team,
@@ -311,6 +351,12 @@ void ApplyDevTeamOrders(const std::vector<DevTeamOrder>& orders, int tick) {
                     if (s->role == d.role) thrower = s;
             if (!thrower || !thrower->human) {
                 MMI::BootLog("FSW_DEV_TEAMORDERS: t=%d grenade team %d role %d: no thrower", tick, d.team, d.role);
+                break;
+            }
+            // (CHUDCmd::IsOKToOpenGrenadeCursor 0x1f6820: no order while a man of the team is ducking from a grenade. The
+            // order's handler does not look, and a thrower who is ducking himself would then wait for ever.)
+            if (ai->IsBusyAtomic(*team)) {
+                MMI::BootLog("FSW_DEV_TEAMORDERS: t=%d grenade team %d role %d: the team is busy", tick, d.team, d.role);
                 break;
             }
             CGrenadeCursor cursor;
