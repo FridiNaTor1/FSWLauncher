@@ -135,6 +135,16 @@ ui.port.net.denied.noanswer	Der Host antwortet nicht.
 ui.port.net.new	NEUES SPIEL
 ui.port.net.saved	SPIELSTAND
 ui.port.net.wants	%1 möchte mitspielen: SPIEL BEENDEN führt in die Lobby mit dem letzten Spielstand
+ui.port.news.newer	Version %1 ist da. Aktualisieren Sie das Spiel innerhalb von %2 Minuten, um weiter online zu spielen.
+ui.port.news.newerone	Version %1 ist da. Aktualisieren Sie das Spiel innerhalb von 1 Minute, um weiter online zu spielen.
+ui.port.news.newernow	Version %1 ist da. Aktualisieren Sie das Spiel, um online zu spielen.
+ui.port.news.own	Dies ist Version %1 des Spiels.
+ui.port.news.needed	WarriorSpy verlangt Version %1.
+ui.port.news.launcher	Aktualisieren Sie das Spiel im Launcher.
+ui.port.news.github	Laden Sie die neue Version von GitHub herunter.
+ui.port.news.restart	Der Server startet in %1 Minuten neu
+ui.port.news.restartone	Der Server startet in 1 Minute neu
+ui.port.news.restartnow	Der Server startet jetzt neu
 ui.port.leaderboards.noserver	Die Tabellen sind nicht erreichbar. Verbindung prüfen und noch einmal versuchen.
 ui.port.leaderboards.none	WarriorSpy hat zurzeit keine Tabellen.
 ui.port.save.older	Dieser Spielstand stammt aus einer älteren Version des Spiels und kann nicht geladen werden.

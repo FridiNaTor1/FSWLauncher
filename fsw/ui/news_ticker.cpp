@@ -3,7 +3,9 @@
 #include "main/level.h"
 #include "mmi/system.h"
 #include "main/location.h"
+#include "network/account.h"
 #include "network/news.h"
+#include "network/ticker.h"
 #include "ui/ui_core.h"
 
 #include <cmath>
@@ -22,42 +24,49 @@ uint32_t WithAlpha(uint32_t colour, float a) {
 }
 }
 
-std::u16string TickerText(std::string_view s, const std::function<bool(char16_t)>& has) {
-    std::u16string out;
-    const char16_t unknown = has(u'?') ? u'?' : u' ';
-    for (size_t i = 0; i < s.size();) {
-        const auto c = uint8_t(s[i]);
-        uint32_t cp = 0;
-        size_t n = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : (c >> 3) == 30 ? 4 : 0;
-        bool valid = n != 0 && i + n <= s.size();
-        if (valid) {
-            cp = n == 1 ? c : c & (0xff >> (n + 1));
-            for (size_t k = 1; k < n; ++k) {
-                const auto d = uint8_t(s[i + k]);
-                if ((d & 0xc0) != 0x80) valid = false;
-                cp = cp << 6 | (d & 0x3f);
-            }
-            static constexpr uint32_t least[] = {0, 0, 0x80, 0x800, 0x10000};
-            if (cp < least[n] || (cp >= 0xd800 && cp <= 0xdfff)) valid = false;
-        }
-        i += valid ? n : 1;
-        if (!valid || cp > 0xffff) out += unknown;
-        else if (cp < 0x20 || cp == 0x7f || (cp >= 0x80 && cp < 0xa0) || cp == 0xa0) out += u' ';
-        else out += has(char16_t(cp)) ? char16_t(cp) : unknown;
-    }
-    return out;
+namespace {
+CountdownLine Countdown(int seconds, const char* now, const char* one, const char* more) {
+    const int minutes = fsw::warriorspy::MinutesLeft(seconds);
+    return {minutes == 0 ? now : minutes == 1 ? one : more, minutes};
+}
+std::u16string Plain(std::string_view text) { return {text.begin(), text.end()}; }
+std::u16string PortText(const char* key, const std::u16string& first = {}, const std::u16string& second = {}) {
+    const auto crc = CalcStrCRC(key);
+    if (!LocationStringExists(crc)) return {};
+    const char16_t* args[] = {first.c_str(), second.c_str()};
+    char16_t text[400] = {};
+    return LocationFormatStringArray(text, 400, LocationGetString(crc), args, 2) ? text : LocationGetString(crc);
+}
+std::u16string WhereToUpdate() {
+    return PortText(fsw::warriorspy::WhereToUpdate() == fsw::warriorspy::UpdateFrom::GitHub ? "menu.port.online.UpdateGitHub"
+                                                                                         : "menu.port.online.UpdateLauncher");
+}
 }
 
-float TickerPosition(uint32_t elapsedMs, float textWidth, float bandWidth) {
-    const float cycle = bandWidth + textWidth;
-    if (cycle <= 0) return bandWidth;
-    return bandWidth - std::fmod(float(elapsedMs) * kTickerSpeed / 1000.0f, cycle);
+CountdownLine RestartText(int seconds) {
+    return Countdown(seconds, "menu.port.online.RestartNow", "menu.port.online.RestartOne", "menu.port.online.Restart");
+}
+CountdownLine UpdateText(int seconds) {
+    return Countdown(seconds, "menu.port.online.NewerNow", "menu.port.online.NewerOne", "menu.port.online.Newer");
 }
 
-RestartLine RestartText(int seconds) {
-    if (seconds <= 0) return {"menu.port.online.RestartNow", 0};
-    const int minutes = (seconds + 59) / 60;
-    return {minutes <= 1 ? "menu.port.online.RestartOne" : "menu.port.online.Restart", minutes};
+std::u16string UpdateLine() {
+    const auto release = fsw::warriorspy::AnnouncedRelease();
+    if (!release || !release->seconds) return {};
+    const auto line = UpdateText(*release->seconds);
+    return PortText(line.key, Plain(release->version), Plain(std::to_string(line.minutes)));
+}
+
+std::u16string UpdateNotice() {
+    const auto line = UpdateLine();
+    return line.empty() ? line : line + u" " + WhereToUpdate();
+}
+
+std::u16string UpdateRequired() {
+    const auto release = fsw::warriorspy::AnnouncedRelease();
+    if (!release) return PortText("menu.port.accounts.Update");
+    return PortText("menu.port.online.UpdateRequired", Plain(fsw::warriorspy::clientVersion()), Plain(release->version)) +
+           u" " + WhereToUpdate();
 }
 
 NewsTicker::NewsTicker(std::shared_ptr<fsw::warriorspy::NewsFeed> f) : CUIControl(0), feed(std::move(f)) {
@@ -76,39 +85,26 @@ void NewsTicker::Render() {
     const auto has = [&](char16_t c) { return f.font->hasGlyph(c); };
     if (auto text = feed->text(); text != message) {
         message = std::move(text);
-        shown = TickerText(message, has);
+        shown = fsw::ticker::Text(message, has);
         while (!shown.empty() && shown.back() == u' ') shown.pop_back();
         start = SysClock();
     }
     std::u16string restart;
     if (const auto left = feed->restartSeconds()) {
         const auto line = RestartText(*left);
-        const auto key = CalcStrCRC(line.key);
-        const std::u16string minutes = [&] {
-            std::u16string out;
-            for (char c : std::to_string(line.minutes)) out += char16_t(c);
-            return out;
-        }();
-        const char16_t* args[] = {minutes.c_str()};
-        char16_t text[256] = {};
-        if (LocationStringExists(key) && LocationFormatStringArray(text, 256, LocationGetString(key), args, 1))
-            restart = text;
-        else
-            restart = u"Server will restart in " + minutes + u" minutes";
-        // Through the font's glyph check like the message (a language whose font lacks a character).
-        std::string utf8;
-        for (char16_t c : restart) {
-            if (c < 0x80) utf8 += char(c);
-            else if (c < 0x800) utf8 += char(0xc0 | c >> 6), utf8 += char(0x80 | (c & 0x3f));
-            else utf8 += char(0xe0 | c >> 12), utf8 += char(0x80 | ((c >> 6) & 0x3f)), utf8 += char(0x80 | (c & 0x3f));
-        }
-        restart = TickerText(utf8, has);
+        restart = PortText(line.key, Plain(std::to_string(line.minutes)));
+        if (restart.empty()) restart = u"Server will restart in " + Plain(std::to_string(line.minutes)) + u" minutes";
     }
-    // The countdown changes the text every minute; it keeps scrolling from where it is.
-    if (restart.empty()) restartShown.clear();
-    else if (restartShown.empty()) restartStart = SysClock();
-    if (!restart.empty()) restartShown = std::move(restart);
-    if (shown.empty() && restartShown.empty()) return;
+    // The countdowns change the texts every minute; they keep scrolling from where they are.
+    const auto show = [&](std::u16string& on, uint32_t& since, std::u16string text) {
+        for (char16_t& c : text)
+            if (!has(c)) c = has(u'?') ? u'?' : u' ';
+        if (on.empty()) since = SysClock();
+        on = std::move(text);
+    };
+    show(restartShown, restartStart, std::move(restart));
+    show(updateShown, updateStart, UpdateLine());
+    if (shown.empty() && restartShown.empty() && updateShown.empty()) return;
     // The band spans the frame's top edge (the menu plane is wider and taller than the frame: the UI camera's
     // overscan), so it fits every output aspect: the shell stays 4:3 inside its pillar box.
     const Vec2 topLeft = UnprojectUi(0, 0), bottomRight = UnprojectUi(fsw::render::kFrameWidth, 0);
@@ -120,7 +116,7 @@ void NewsTicker::Render() {
         DrawQuad(nullptr, band, kBand);
         const float textW = float(TextWidth(*f.font, line.c_str())) * xs;
         const float y = bandTop + (kBandHeight - float(f.font->headerByte(5)) * ys) * 0.5f;
-        float x = left + TickerPosition(SysClock() - since, textW, right - left);
+        float x = left + fsw::ticker::Position(SysClock() - since, textW, right - left);
         // Glyphs inside the band, fading at its ends; runs of fully visible ones in one draw.
         size_t run = 0;
         float runX = x;
@@ -145,7 +141,11 @@ void NewsTicker::Render() {
         draw(shown, row, start, kText);
         row += kBandHeight;
     }
-    if (!restartShown.empty()) draw(restartShown, row, restartStart, kRestartText);
+    if (!restartShown.empty()) {
+        draw(restartShown, row, restartStart, kRestartText);
+        row += kBandHeight;
+    }
+    if (!updateShown.empty()) draw(updateShown, row, updateStart, kRestartText);
 }
 
 void AddNewsTicker(CUIMenu& menu, std::shared_ptr<fsw::warriorspy::NewsFeed> feed) {

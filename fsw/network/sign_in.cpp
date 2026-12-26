@@ -274,6 +274,9 @@ void SignIn::hold(bool on) { held = on; }
 void SignIn::hurry() {
     accountStore().again();
     attempt = 0;
+    // An administrator or a release that was taken back may let this build in again.
+    if (phase == Phase::UpdateRequired)
+        if (auto stored = accountStore().find(host, account); stored && !stored->key.empty()) target = std::move(stored);
     if (target) next = {};
 }
 

@@ -169,7 +169,7 @@ option(FSW_WARRIORSPY_DEV_SERVER "Development: let FSW_WARRIORSPY_HOST / fsw.ini
 # WarriorSpy online (every platform; the Vita's sockets are newlib's on sceNet, network/vita_net.cpp).
 # Ten Hammers uses the same accounts and the same ways to the other players: a library of its own.
 add_library(fsw_network STATIC network/warriorspy.cpp network/where.cpp network/peer.cpp network/friends.cpp network/account.cpp
-                               network/account_store.cpp network/sign_in.cpp network/news.cpp network/nat.cpp
+                               network/account_store.cpp network/sign_in.cpp network/news.cpp network/ticker.cpp network/nat.cpp
                                network/link.cpp network/upnp.cpp network/way.cpp network/icmp.cpp network/browser.cpp network/lan.cpp
                                network/voice.cpp network/adhoc_radio.cpp)
 target_include_directories(fsw_network PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -990,10 +990,8 @@ if(FSW_LEVEL_CYCLER)
   endforeach()
 endif()
 
-# boot.log perf2: file read time and bytes on the console (the level probe above wraps the same calls itself)
+# (the level probe above has calls of its own in the place of these)
 if(VITA)
-  target_sources(fsw PRIVATE runtime/vita_io_stats.cpp)
-  foreach(call sceIoRead sceIoPread)
-    target_link_options(fsw PRIVATE "LINKER:--wrap=${call}")
-  endforeach()
+  include(${PROJECT_SOURCE_DIR}/cmake/vita_open_files.cmake)
+  fsw_vita_open_files(fsw)
 endif()

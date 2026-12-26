@@ -397,6 +397,10 @@ void stepTests(const fs::path& work) {
         TCHECK(d.triesBetween(3s, 3s, Phase::UpdateRequired));
         for (int i = 0; i < 50; ++i) d.service.tick(d.now += 60s), std::this_thread::sleep_for(1ms);
         TCHECK(d.script->tries == 1 && accountStore().automaticAccount(host));
+        // The online pages are opened again, and the server takes this version after all.
+        answer(d, Script::Answer::Ok);
+        d.service.hurry();
+        TCHECK(d.reaches(Phase::Online) && d.script->tries == 2);
         d.service.end();
     }
     {   // Two accounts; the player's own choices.

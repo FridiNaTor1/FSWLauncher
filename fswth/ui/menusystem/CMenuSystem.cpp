@@ -1,4 +1,5 @@
 #include "fswth/ui/menusystem/CMenuSystem.h"
+#include "fswth/ui/menusystem/NewsTicker.h"
 #include "fswth/ui/menusystem/PortMenus.h"
 
 #include "fswth/camera/CameraDebugVehicle.h"
@@ -188,6 +189,7 @@ void CMenuSystem::Render(ZeroCamera *pCam) {
         _bBkgdIsAnimating = !drawn;
         if (drawn)
             CUIMenuManager::Get().Render(pCam);
+        news_ticker::Render();
     }
     pVideo->ClearOverride(ZERO_RENDERSTATE_ZENABLE);
 }

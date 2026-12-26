@@ -13,6 +13,8 @@ target_link_libraries(fswth PRIVATE fswth_game fsw_network SceDisplay_stub SceGx
 target_link_options(fswth PRIVATE
   -Wl,--defsym=__sce_headroom=0x10000,--gc-sections,--undefined=sceUserMainThreadStackSize,--undefined=getentropy)
 set_target_properties(fswth PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+include(${PROJECT_SOURCE_DIR}/cmake/vita_open_files.cmake)
+fsw_vita_open_files(fswth)
 
 set(art "${PROJECT_SOURCE_DIR}/tools/vita")
 set(pictures "${art}/livearea-th")  # tools/brand/render.py

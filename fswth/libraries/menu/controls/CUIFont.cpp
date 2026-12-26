@@ -181,6 +181,11 @@ const CUIFont::FontChar *CUIFont::FindChar(wchar code) {
     return pChar ? pChar : _chars;
 }
 
+bool CUIFont::HasChar(wchar code) {
+    const FontChar *const pChar = FindChar(code);
+    return pChar && pChar->code == code;
+}
+
 int CUIFont::GetWidth(wchar code, bool scale) {
     if (code == '\n')
         return 0;

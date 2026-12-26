@@ -1311,6 +1311,8 @@ void CNetManager::UpdateRequestJoin() {
             return;
         _bWaitForWay = false;
         _state = MULTIPLAYER_GAME_STATE_NONE;
+        if (live_service::WasOutdated())
+            _denied = CNetHandshakeDenyJoin::OUTDATED;
         if (result != live_service::Result::Done)
             return;
         // The service's list has no players: until the host answers with the game, all that is known is where they are.

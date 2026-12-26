@@ -74,6 +74,7 @@ ANDROID_ONLY = {
     'engine/render/workers.h': (2, 'how many cores'),
     'fsw/CMakeLists.txt': (5, 'a library instead of a program; the level driver, a program of its own'),
     'fsw/network/account.cpp': (3, "the device's name"),
+    'fsw/network/news.cpp': (1, 'where a newer version comes from: GitHub for the headset, the launcher for a phone'),
     'fsw/runtime/main.cpp': (5, "the panel's rate, touches, the window, the network's lock"),
     'fsw/runtime/map_pack.cpp': (1, "the package's files"),
     'fsw/ui/cross_save.cpp': (1, "the device's name"),

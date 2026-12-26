@@ -5,6 +5,7 @@
 #include "network/socket.h"
 #include "network/browser.h"
 #include "network/nat.h"
+#include "network/news.h"
 #include "network/way.h"
 #include "network/where.h"
 #include <openssl/evp.h>
@@ -296,6 +297,11 @@ struct Peer::State {
                 (line.from == nick && !line.args.empty() && line.args[0] == departing))) return line;
             if (line.command == "433")
                 throw coop::SignInRefused(coop::SignInRefused::Why::InUse, "This account is playing on another device.");
+            // "465 NAME NEWEST OLDEST :Update required": a room, or a guest's name
+            if (line.command == "465" && line.args.size() >= 3) {
+                NoteRefused(line.args[1], line.args[2]);
+                throw coop::SignInRefused(coop::SignInRefused::Why::UpdateRequired, coop::updateRequiredKey);
+            }
             require(line.command < "400" || line.command >= "600" || line.command == "434", "WarriorSpy request rejected");
             dispatch(line);
         }
@@ -324,13 +330,21 @@ const std::vector<std::string>& Peer::players() const { return state->members; }
 // sent nick, a derived email and the password in clear text on TCP 29901.
 // The native client sends the same nick and password through the encrypted
 // account channel on that port instead (network/account.h).
+namespace {
+void refuseOutdated(const AccountReply& reply) {
+    if (reply.status != AccountStatus::UpdateRequired) return;
+    NoteRefused(reply.newerVersion, reply.minimumVersion);
+    throw coop::SignInRefused(coop::SignInRefused::Why::UpdateRequired, coop::updateRequiredKey);
+}
+}
+
 int Peer::createAccount(const std::string& nick, const std::string& password) {
     credentials(nick, password);
     auto& s = *state;
     s.resolve();
     s.checkAvailability();
     const auto reply = accountRequest(s.server, s.address, AccountOp::Create, s.game, nick, password);
-    require(reply.status != AccountStatus::UpdateRequired, coop::updateRequiredKey);
+    refuseOutdated(reply);
     require(reply.status == AccountStatus::Ok, accountMessage(reply.status));
     return reply.id;
 }
@@ -350,8 +364,7 @@ AccountReply proveAccount(const std::string& server, const std::string& host, co
                                key.empty() ? password : key);
     using Why = coop::SignInRefused::Why;
     if (reply.status == AccountStatus::Denied && !key.empty()) accountStore().keyEnded(host, key);
-    if (reply.status == AccountStatus::UpdateRequired)
-        throw coop::SignInRefused(Why::UpdateRequired, coop::updateRequiredKey);
+    refuseOutdated(reply);
     if (reply.status != AccountStatus::Ok)
         throw coop::SignInRefused(reply.status == AccountStatus::Denied ? Why::Denied : Why::Other,
                                   accountMessage(reply.status));
@@ -426,6 +439,8 @@ void Peer::signIn(const std::string& name, const std::string& password, const st
         }();
         s.send("USER X" + mangle(s.publicIp, false) + "X|" + std::to_string(s.id) +
                " 127.0.0.1 " + s.address + " :" + identity);
+        // An account's sign-in told the version. Servers from before this line ignore it.
+        if (guest) s.send("VERSION " + clientBuild());
         s.send("NICK " + nick);
         s.wait("001");
         if (appearOnline) {

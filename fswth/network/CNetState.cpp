@@ -754,6 +754,10 @@ void CNetState::CreatingMatchUpdate(const enetstateevent Event, const uint32_t, 
         _Flow->_Status = NETSTATESTATUS_INTERRUPTED;
     } else if (!manager.CreateMatchUpdate()) {
         _Flow->_Status = NETSTATESTATUS_FAILED;
+        if (!_bLAN && live_service::WasOutdated()) {
+            manager._denied = CNetHandshakeDenyJoin::OUTDATED;
+            _Flow->_Status = NETSTATESTATUS_SUCCESS1;
+        }
     } else if ((manager._state == MULTIPLAYER_GAME_STATE_IN_LOBBY || manager._state == MULTIPLAYER_GAME_STATE_IN_GAME)
             && _Flow->_Timer.IsFinished()) {
         _Flow->_Status = NETSTATESTATUS_SUCCESS;

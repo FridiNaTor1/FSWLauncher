@@ -49,8 +49,9 @@ static bool g_bTest;  // there is an options.txt: the log is shown by a debugger
 static void OpenLog() {
     std::error_code ec;
     std::filesystem::create_directories(ROOT, ec);
-    if (!std::freopen((std::string(ROOT) + "/boot.log").c_str(), "w", stderr))
-        return;
+    for (const char *mode : {"w", "a"})  // emptied, and then only added to: so it goes on after a return (platform/vita_open_files.h)
+        if (!std::freopen((std::string(ROOT) + "/boot.log").c_str(), mode, stderr))
+            return;
     static int s_File;
     s_File = stderr->_file;
     g_pLog = new fsw::LogWriter([](const char *text, size_t length) {

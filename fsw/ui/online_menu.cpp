@@ -1179,10 +1179,12 @@ struct OnlinePanel final : CUIControl {
 
     const bool adhoc;
     std::string shownError;
+    std::shared_ptr<fsw::warriorspy::NewsFeed> news;  // WarriorSpy's (none on LAN and ad hoc)
     explicit OnlinePanel(std::shared_ptr<OnlineSession> fresh) : CUIControl(0), connection(returning ?
         std::exchange(returning, {}) : std::move(fresh)), session(*connection), adhoc(connection->adhoc()) {
         if (!returningNick.empty()) nick = std::exchange(returningNick, {});
         localSession = adhoc ? connection : nullptr;
+        if (!adhoc) news = fsw::warriorspy::SharedNewsFeed();
         ++panels;
         friends::SetBackend(&friendsService);
     }
@@ -1209,19 +1211,25 @@ struct OnlinePanel final : CUIControl {
             if (fatal) MenuManager()->GoBackToOneOf(CalcStrCRC("MultiplayerMenu"), 0, 0, 0);
         });
     }
-    // WarriorSpy's version check: a newer release exists; this one may still play (one OK box).
+    // WarriorSpy's version check: a newer release exists (one OK box). This one may still play, perhaps only for a
+    // while.
     void newerNotice(const std::string& version) {
-        const auto key = CalcStrCRC("menu.port.online.NewerVersion");
-        UIMessageBox(0, key, 1);
-        auto* text = MenuManager()->GetCurrMenu()->FindControl(CalcStrCRC("TheText"));
-        if (!text) return;
-        const auto wide = Wide(version);
-        const char16_t* args[] = {wide.c_str()};
-        char16_t message[256] = {};
-        if (LocationStringExists(key)) LocationFormatStringArray(message, 256, LocationGetString(key), args, 1);
-        const auto fallback = u"A newer version (" + wide + u") is available.";
-        text->SetPropertyW(CalcStrCRC("Text"), *message ? message : fallback.c_str());
+        auto message = UpdateNotice();
+        if (message.empty()) message = PortText("menu.port.online.NewerVersion", Wide(version));
+        if (message.empty()) message = u"A newer version (" + Wide(version) + u") is available.";
+        UIMessageBox(0, CalcStrCRC("menu.port.online.NewerVersion"), 1);
+        if (auto* text = MenuManager()->GetCurrMenu()->FindControl(CalcStrCRC("TheText")))
+            text->SetPropertyW(CalcStrCRC("Text"), message.c_str());
     }
+    // It did not take this build any more: a sign-in, or a game to host or join.
+    void updateRequired() {
+        refusals = fsw::warriorspy::Refusals();
+        const auto key = CalcStrCRC(fsw::coop::updateRequiredKey);
+        UIMessageBox(CalcStrCRC("menu.warnings.networkerror"), key, 1);
+        if (auto* text = MenuManager()->GetCurrMenu()->FindControl(CalcStrCRC("TheText")))
+            text->SetPropertyW(CalcStrCRC("Text"), UpdateRequired().c_str());
+    }
+    unsigned refusals = fsw::warriorspy::Refusals();  // those the player has read of
     // A live connection cannot be copied into a control template.
     std::unique_ptr<CUIControl> Clone() const override { return {}; }
     void show(View next) {
@@ -1592,12 +1600,20 @@ struct OnlinePanel final : CUIControl {
         } else if (MenuManager()->GetCurrMenu() == menu) {
             // Update required / the server restarted: the translated text in the network error box; the account
             // menu stays open for the next sign-in.
+            const auto account = service.view();
+            if (fsw::warriorspy::Refusals() != refusals &&
+                (s.status == fsw::coop::updateRequiredKey ||
+                 (account.phase == SignIn::Phase::UpdateRequired && account.chosen))) {
+                shownError = s.status;
+                return updateRequired();
+            }
             if (OnlineKeyError(s.status) && s.status != shownError) {
                 shownError = s.status;
                 return adhocError(s.status, false);
             }
             if (!OnlineKeyError(s.status)) shownError.clear();
-            if (s.connected && !s.newer.empty() && s.newer != newerShown) {
+            // (the news know for how long this build may go on)
+            if (s.connected && !s.newer.empty() && s.newer != newerShown && (!news || news->answers() || !news->error().empty())) {
                 newerShown = s.newer;
                 return newerNotice(s.newer);
             }

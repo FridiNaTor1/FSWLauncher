@@ -3,6 +3,7 @@
 #include "network/warriorspy.h"
 #include "network/where.h"
 #include "platform/sha256.h"
+#include "version.h"
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <openssl/kdf.h>
@@ -14,6 +15,7 @@
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <sstream>
 #include <vector>
 
 namespace fsw::warriorspy {
@@ -183,6 +185,12 @@ bool acceptServerKey(std::string_view host, const Key& key) {
 const std::string& clientVersion() {
     static const std::string built = FSW_VERSION_STRING;
     return clientVersionOverride.empty() ? built : clientVersionOverride;
+}
+
+std::string clientBuild() {
+    const std::string commit = clientVersionOverride.empty() ? BuildCommit() : "";
+    const std::string whole = clientVersion() + (commit.empty() ? "" : "+" + commit);
+    return whole.size() <= 32 ? whole : clientVersion();
 }
 
 const char* clientPlatform() {
@@ -362,7 +370,7 @@ AccountReply accountRequest(const std::string& server, std::string_view host, Ac
     for (const bool versioned : {true, false}) {
         auto request = credentialsRequest(uint8_t(op), game, nick, password);
         if (versioned) {
-            field(request, clientVersion());
+            field(request, clientBuild());
             field(request, clientPlatform());
         }
         if (op == AccountOp::Key) field(request, clientDevice());
@@ -625,29 +633,46 @@ BoardReply boardRead(const std::string& server, std::string_view host, std::stri
 }
 
 std::optional<News> newsRequest(const std::string& server, std::string_view host, std::string_view game) {
-    // With the version (the server tells builds from before the version check to update in their ticker); a server
-    // from before the check answers BadRequest to it, one from before the ticker to both: no ticker.
-    for (const bool versioned : {true, false}) {
+    // With the version and the platform, for the fields below; a server from before them answers BadRequest. Then with
+    // the version alone, for the restart, and at last without: one from before the version check. One from before the
+    // ticker refuses all three.
+    for (int extra = 2; extra >= 0; --extra) {
         Channel channel = Channel::open(server, host, game, 10s);
         std::string request(1, char(AccountOp::News));
         field(request, game);
-        if (versioned) field(request, clientVersion());
+        if (extra > 0) field(request, clientBuild());
+        if (extra > 1) field(request, clientPlatform());
         channel.send(std::move(request));
         const std::string reply = channel.receive(1024);
         require(!reply.empty(), "Invalid WarriorSpy reply");
-        if (versioned && AccountStatus(reply[0]) == AccountStatus::BadRequest) continue;
+        if (extra && AccountStatus(reply[0]) == AccountStatus::BadRequest) continue;
         if (AccountStatus(reply[0]) != AccountStatus::Ok) return std::nullopt;
         News news;
-        if (!versioned) {
+        if (!extra) {
             news.text = reply.substr(1);
             return news;
         }
-        // status, the restart field (seconds left, empty: none), then the text
         require(reply.size() >= 2 && reply.size() >= 2 + size_t(uint8_t(reply[1])), "Invalid WarriorSpy reply");
-        const std::string left = reply.substr(2, uint8_t(reply[1]));
-        require(left.empty() || digits(left, 7), "Invalid WarriorSpy reply");
-        news.restartSeconds = left.empty() ? -1 : std::stoi(left);
-        news.text = reply.substr(2 + left.size());
+        const std::string first = reply.substr(2, uint8_t(reply[1]));
+        news.text = reply.substr(2 + first.size());
+        const auto seconds = [](const std::string& text) {
+            require(digits(text, 7), "Invalid WarriorSpy reply");
+            return std::stoi(text);
+        };
+        if (extra == 1) {  // the seconds until the restart, or nothing
+            if (!first.empty()) news.restartSeconds = seconds(first);
+            return news;
+        }
+        // NAME=VALUE words; later servers may have others
+        std::istringstream words(first);
+        for (std::string word; words >> word;) {
+            if (word.starts_with("restart=")) news.restartSeconds = seconds(word.substr(8));
+            else if (word.starts_with("update=")) news.updateSeconds = seconds(word.substr(7));
+            else if (word.starts_with("newest=")) {
+                news.newest = word.substr(7);
+                require(versionText(news.newest), "Invalid WarriorSpy reply");
+            }
+        }
         return news;
     }
     return std::nullopt;

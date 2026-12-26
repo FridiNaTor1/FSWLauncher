@@ -134,6 +134,16 @@ ui.port.net.denied.noanswer	The host does not answer.
 ui.port.net.new	NEW GAME
 ui.port.net.saved	SAVED GAME
 ui.port.net.wants	%1 wants to join: END GAME leads to the lobby with the last save
+ui.port.news.newer	Version %1 is out. Update within %2 minutes to keep playing online.
+ui.port.news.newerone	Version %1 is out. Update within 1 minute to keep playing online.
+ui.port.news.newernow	Version %1 is out. Update the game to play online.
+ui.port.news.own	This is version %1 of the game.
+ui.port.news.needed	WarriorSpy needs version %1.
+ui.port.news.launcher	Update it in the launcher.
+ui.port.news.github	Download it from GitHub.
+ui.port.news.restart	Server will restart in %1 minutes
+ui.port.news.restartone	Server will restart in 1 minute
+ui.port.news.restartnow	Server is restarting now
 ui.port.leaderboards.noserver	The leaderboards can't be reached. Check the connection and try again.
 ui.port.leaderboards.none	WarriorSpy has no leaderboards at present.
 ui.port.save.older	This save was made with an older version of the game and can't be loaded.

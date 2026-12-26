@@ -134,6 +134,16 @@ ui.port.net.denied.noanswer	L'host non risponde.
 ui.port.net.new	NUOVA PARTITA
 ui.port.net.saved	PARTITA SALVATA
 ui.port.net.wants	%1 vuole unirsi: terminando la partita si torna nella lobby con l'ultimo salvataggio
+ui.port.news.newer	È uscita la versione %1. Aggiorna il gioco entro %2 minuti per continuare a giocare online.
+ui.port.news.newerone	È uscita la versione %1. Aggiorna il gioco entro 1 minuto per continuare a giocare online.
+ui.port.news.newernow	È uscita la versione %1. Aggiorna il gioco per giocare online.
+ui.port.news.own	Questa è la versione %1 del gioco.
+ui.port.news.needed	WarriorSpy richiede la versione %1.
+ui.port.news.launcher	Aggiorna il gioco dal launcher.
+ui.port.news.github	Scarica la nuova versione da GitHub.
+ui.port.news.restart	Il server si riavvierà tra %1 minuti
+ui.port.news.restartone	Il server si riavvierà tra 1 minuto
+ui.port.news.restartnow	Il server si sta riavviando
 ui.port.leaderboards.noserver	Le classifiche non sono raggiungibili. Controlla la connessione e riprova.
 ui.port.leaderboards.none	WarriorSpy al momento non ha classifiche.
 ui.port.save.older	Questo salvataggio è di una versione precedente del gioco e non può essere caricato.

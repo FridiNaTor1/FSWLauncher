@@ -34,6 +34,7 @@
 #include "fswth/ui/menusystem/HostGameMenu.h"
 #include "fswth/ui/menusystem/LeaderboardMenu.h"
 #include "fswth/ui/menusystem/MissionShells.h"
+#include "fswth/ui/menusystem/NewsTicker.h"
 #include "fswth/ui/menusystem/SplitScreenMenu.h"
 #include "fswth/ui/menusystem/UIGlobals.h"
 #include "fswth/ui/menusystem/UpdateFunctionRepository.h"
@@ -368,6 +369,12 @@ static void AddVoice() {
     pSwitch->GetChild(1)->GetChild(2)->SetVisibleCallback(IsVoiceOn);
 }
 
+static const wchar *OutdatedText(CRC) {
+    static wchar text[256];
+    str::Copy(text, news_ticker::UpdateRequired().c_str(), 256);
+    return text;
+}
+
 // Why the chosen game could not be joined; the original only said that it could not.
 static void JoinDeniedUpdate(unsigned int, CUIControl *pControl, bool, unsigned int times) {
     if (times != 0)
@@ -387,13 +394,27 @@ static void JoinDeniedUpdate(unsigned int, CUIControl *pControl, bool, unsigned 
         default: return "ui.port.net.denied.noanswer";
         }
     };
-    port_menus::AsText(pControl)->SetKeyCRC(CRC(key()));
+    CUIStaticTextControl *const pText = port_menus::AsText(pControl);
+    const bool bOutdated = CNetManager::Get()._denied == CNetHandshakeDenyJoin::OUTDATED;
+    pText->SetTextCallback(bOutdated ? OutdatedText : nullptr);
+    if (!bOutdated)
+        pText->SetKeyCRC(CRC(key()));
+}
+
+// "Unable to join the selected game", which a game that couldn't be hosted wasn't
+static bool IsNotOutdated(unsigned int, CUIControl *) {
+    return CNetManager::Get()._denied != CNetHandshakeDenyJoin::OUTDATED;
 }
 
 static void AddJoinDenied() {
     CUIMenu *pMenu = FindMenu(CRC("MPJoinDeniedUI"));
     if (!pMenu)
         return;
+    CUIControl *const pPicture = pMenu->GetChild(0);
+    if (CUIControl *const pOwn = pPicture ? pPicture->GetChild(0) : nullptr) {
+        pOwn->SetVisibleCallback(IsNotOutdated);
+        pOwn->SetVisibleFlag(1);
+    }
     CUIStaticTextControl *pText = port_menus::MakeText(CRC("text"));
     pText->SetUpdateCallback(JoinDeniedUpdate);
     pText->SetTextWrapFlag(true);

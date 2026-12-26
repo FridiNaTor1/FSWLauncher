@@ -37,6 +37,9 @@ enum class AccountStatus : uint8_t {
 // request as BadRequest; the client then asks again without them.
 const std::string& clientVersion();
 inline std::string clientVersionOverride;  // tests only: the version sent instead of FSW_VERSION_STRING
+// The version for the server's log, with the build's commit when it is known ("0.5.0+1a2b3c4d"). Servers compare only
+// the number.
+std::string clientBuild();
 const char* clientPlatform();              // "Linux", "Windows", "Android", "PS Vita", "macOS"
 // What the player's list of devices on the website calls this one: the kind of machine ("Steam Deck", "Windows PC",
 // a phone's model), never a name someone gave it.
@@ -61,11 +64,15 @@ AccountReply accountRequest(const std::string& server, std::string_view host, Ac
 
 // The online menus' news ticker text (UTF-8; empty: no ticker) on a fresh channel, checked against the pinned key
 // like a sign-in, and a restart the server announced (restartSeconds: seconds left, 0 when due; -1: none or a
-// server from before the announcement); nullopt when the server does not offer news. Throws std::runtime_error on
-// connection, key or protocol failures.
+// server from before the announcement); nullopt when the server does not offer news. newest: a release newer than this
+// build, and the seconds until the server refuses this one (0: it does; -1: it does not). A server that does not know
+// these fields puts the news about a release into the text. Throws std::runtime_error on connection, key or protocol
+// failures.
 struct News {
     std::string text;
     int restartSeconds = -1;
+    std::string newest;
+    int updateSeconds = -1;
 };
 std::optional<News> newsRequest(const std::string& server, std::string_view host, std::string_view game);
 

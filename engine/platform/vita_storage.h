@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <filesystem>
 #include <vector>
 #ifdef __vita__
@@ -12,6 +13,10 @@ namespace fs = std::filesystem;
 // Vita newlib removes an existing destination before rename. Keep the
 // previous complete file under a separate name until the new one is safe.
 inline fs::path previous(fs::path file) { return file += ".fsw-prev"; }
+
+// Since the program's start: how often a file was found lost because the program had been in the background, how many were
+// opened again, and how long that last had to wait for the card (vita_open_files.h)
+inline std::atomic<unsigned> filesLost{0}, filesOpenedAgain{0}, cardWaitMs{0};
 
 inline bool recover(const fs::path& file) {
     std::error_code ec;

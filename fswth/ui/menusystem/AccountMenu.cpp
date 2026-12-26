@@ -14,6 +14,7 @@
 #include "fswth/libraries/menu/menu/CUIMenuManager.h"
 #include "fswth/network/live_service.h"
 #include "fswth/runtime/strings.h"
+#include "fswth/ui/menusystem/NewsTicker.h"
 #include "fswth/ui/menusystem/PortMenus.h"
 #include "fswth/utility/LocationStrings.h"
 
@@ -84,7 +85,9 @@ const wchar *StatusText(CRC) {
         return message;
     case SignIn::NoServer: return LocationGetString("ui.nwerrors.xonline_e_logon_cannot_access_service");
     case SignIn::InUse: return LocationGetString("ui.port.account.inuse");
-    case SignIn::UpdateRequired: return LocationGetString("ui.nwerrors.xonline_e_logon_update_required");
+    case SignIn::UpdateRequired:
+        str::Copy(message, news_ticker::UpdateRequired(u' ').c_str(), 256);
+        return message;
     default: return live_service::AreAccountsReachable() ? u"" : LocationGetString("ui.port.account.unreachable");
     }
 }
@@ -211,6 +214,8 @@ static void AddAccountPage(CUIMenu *pFrom, CUIControl *pLine) {
     AsText(pBack->GetChild(0))->SetKeyCRC(CRC("ui.port.account.heading"));
     CUIStaticTextControl *pStatus = AsText(Copy(pLine));
     pStatus->SetTextCallback(StatusText);
+    pStatus->SetTextWrapFlag(true);
+    pStatus->SetMaxPixelsOnALine(600);
     Place(pStatus, 320.0f, 275.0f);
     pBack->AddChild(pStatus);
 

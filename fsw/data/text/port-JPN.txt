@@ -135,8 +135,13 @@ menu.port.lan.Version	ホストは異なるバージョンのゲームを使用�
 menu.port.lan.NoResponse	相手のプレイヤーが応答しませんでした。
 menu.port.online.Version	相手のプレイヤーは異なるバージョンのゲームを使用しています。協力プレイには同じバージョンが必要です。
 menu.port.online.Content	相手のプレイヤーのミッションデータまたはゲームプレイ設定があなたのものと異なります。同じ版とバージョンのゲームが必要です。
-menu.port.online.UpdateRequired	このバージョンのゲームではWarriorSpyに接続できません。オンラインでプレイするには、ゲームを最新バージョンに更新してください。
+menu.port.online.UpdateRequired	このゲームはバージョン%1です。WarriorSpyにはバージョン%2が必要です。
 menu.port.online.NewerVersion	新しいバージョンのゲーム(%1)があります。このままオンラインでプレイできます。都合のよいときに更新してください。
+menu.port.online.Newer	バージョン%1が公開されました。オンラインでプレイを続けるには、%2分以内にゲームを更新してください。
+menu.port.online.NewerOne	バージョン%1が公開されました。オンラインでプレイを続けるには、1分以内にゲームを更新してください。
+menu.port.online.NewerNow	バージョン%1が公開されました。オンラインでプレイするにはゲームを更新してください。
+menu.port.online.UpdateLauncher	ランチャーで更新してください。
+menu.port.online.UpdateGitHub	GitHubから新しいバージョンをダウンロードしてください。
 menu.port.online.Restart	サーバーはあと%1分で再起動します
 menu.port.online.RestartOne	サーバーはあと1分で再起動します
 menu.port.online.RestartNow	サーバーを再起動しています

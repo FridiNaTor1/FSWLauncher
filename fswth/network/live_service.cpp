@@ -16,6 +16,7 @@
 #include "engine/once.h"
 #include "fswth/network/wire.h"
 #include "network/account_store.h"
+#include "network/news.h"
 #include "network/online_session.h"
 #include "network/sign_in.h"
 #include "network/socket.h"
@@ -120,15 +121,17 @@ struct Request {
     Result result = Result::Working;
     std::vector<spy::Game> list;
     uint32_t machine = 0;
+    bool bOutdated = false;
 };
 
 struct State {
     bool bRunning = false;
+    std::shared_ptr<spy::NewsFeed> news;
     SignInState signIn;
     bool bEntering = false;
     unsigned signIns = 0;
     std::deque<std::function<bool()>> waiting;  // what the connection had no time for yet
-    std::shared_ptr<Request> search, host, join;
+    std::shared_ptr<Request> search, host, join, asked;  // asked: the last of `host` and `join`
     std::shared_ptr<Box> box;
     std::vector<Game> games;
     std::string shown, password;
@@ -185,6 +188,14 @@ void Ask(std::shared_ptr<Request> request, std::function<void(Room &, Request &,
             try {
                 work(static_cast<Room &>(lobby), to, menus);
                 Finish(to, Result::Done);
+            } catch (const fsw::coop::SignInRefused &refused) {
+                const bool bOutdated = refused.why == fsw::coop::SignInRefused::Why::UpdateRequired;
+                std::printf("WarriorSpy: %s\n", bOutdated ? "a newer version is needed" : refused.what());
+                {
+                    std::lock_guard lock(to.mutex);
+                    to.bOutdated = bOutdated;
+                }
+                Finish(to, Result::Failed);
             } catch (const fsw::coop::SignedInElsewhere &) {
                 Finish(to, Result::Failed);
                 throw;
@@ -342,12 +353,17 @@ bool UseDevelopmentServer(const std::filesystem::path &folder) {
 void Begin(const std::filesystem::path &accounts) {
     State &s = Get();
     s.bRunning = true;
+    s.news = spy::SharedNewsFeed(kTitle);
     // At once: the page before the main menu waits a moment for it.
     spy::SignIn::get().begin(accounts, [address = spy::host] { return std::make_unique<Room>(address); }, {});
 }
 
 bool IsRunning() {
     return Get().bRunning;
+}
+
+spy::NewsFeed *GetNews() {
+    return Get().news.get();
 }
 
 void Update() {
@@ -519,7 +535,7 @@ spy::Quality GetQuality(uint32_t machine) {
 
 static void HostRoom() {
     State &s = Get();
-    s.host = std::make_shared<Request>();
+    s.host = s.asked = std::make_shared<Request>();
     if (const auto connection = spy::SignIn::get().current())
         s.hostedOn = connection->signInView().signIns;
     Ask(s.host, [map = s.shown, password = s.password, box = s.box](Room &room, Request &, Menus &menus) {
@@ -575,7 +591,7 @@ static void JoinWith(std::function<const spy::Game *(const std::vector<spy::Game
     s.box = std::make_shared<Box>();
     s.bJoined = false;
     s.joinedMachine = 0;
-    s.join = std::make_shared<Request>();
+    s.join = s.asked = std::make_shared<Request>();
     Ask(s.join, [find = std::move(find), password = std::move(password), box = s.box](Room &room, Request &request, Menus &menus) {
         // The list anew: the player may have looked at the old one for long, and the request goes out on its connection.
         const auto list = room.list();
@@ -616,7 +632,7 @@ void JoinFriend(int account, const std::string &name, bool bInvited) {
     }
     State &s = Get();
     CloseGame();
-    s.join = std::make_shared<Request>();
+    s.join = s.asked = std::make_shared<Request>();
     s.inviting = account;
     s.ticketUntil = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     FriendCommand(fsw::friends::AnswerCommand(account, true));
@@ -626,6 +642,14 @@ Result GetJoinResult() {
     const State &s = Get();
     const Result result = ResultOf(s.join);
     return result == Result::Done && !s.bJoined ? Result::Working : result;
+}
+
+bool WasOutdated() {
+    const auto &asked = Get().asked;
+    if (!asked)
+        return false;
+    std::lock_guard lock(asked->mutex);
+    return asked->bOutdated;
 }
 
 uint32_t GetJoinedMachine() {

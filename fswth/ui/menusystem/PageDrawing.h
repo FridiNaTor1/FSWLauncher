@@ -19,6 +19,8 @@ void Line(float x0, float y0, float x1, float y1, float thickness, uint32_t colo
 void Picture(ZeroTexGroup *pTexture, float x, float y, float width, float height, uint32_t color = WHITE);
 // `y`: the middle of the line; wider than `room` it is drawn narrower
 void Text(const std::u16string &text, float x, float y, float room, Side side, uint32_t color, float scale = 1.0f);
+CUIFont *GetFont();
+float GetWide();  // the display's width, in 640s
 float GetTextWidth(const std::u16string &text, float scale = 1.0f);
 
 // A text of the tables, "%1" and "%2" replaced

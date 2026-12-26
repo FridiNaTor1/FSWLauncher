@@ -26,6 +26,7 @@
 #include "game/players.h"
 #include "ui/ui_kbm.h"
 #include "ui/ui_menu.h"
+#include "network/ticker.h"
 #include "ui/news_ticker.h"
 #include "ui/touch_hints.h"
 #include "ui/touch_ui.h"
@@ -1222,21 +1223,21 @@ static void testAudioOptions() {
 // The online menus' news ticker: the message as the font draws it, and its time-based scroll position.
 static void testNewsTicker() {
     const auto latin1 = [](char16_t c) { return c < 0x100; };
-    UCHECK(ui::TickerText("Hello", latin1) == u"Hello");
-    UCHECK(ui::TickerText("T\xc3\xb3rshavn \xc3\x86", latin1) == u"T\u00f3rshavn \u00c6");  // accents
-    UCHECK(ui::TickerText("a\tb\nc\x7f", latin1) == u"a b c ");                            // controls -> spaces
-    UCHECK(ui::TickerText("\xe2\x82\xac" "1", latin1) == u"?1");                              // no glyph
-    UCHECK(ui::TickerText("\xf0\x9f\x98\x80!", [](char16_t) { return true; }) == u"?!");  // beyond the BMP
-    UCHECK(ui::TickerText("\xc3x\xe2\x82", latin1) == u"?x??");                            // malformed / cut off
-    UCHECK(ui::TickerText("\xc0\x80", latin1) == u"??");                                    // overlong
-    UCHECK(ui::TickerText("\xe2\x82\xac", [](char16_t c) { return c != u'?' && c < 0x100; }) == u" ");
+    UCHECK(fsw::ticker::Text("Hello", latin1) == u"Hello");
+    UCHECK(fsw::ticker::Text("T\xc3\xb3rshavn \xc3\x86", latin1) == u"T\u00f3rshavn \u00c6");  // accents
+    UCHECK(fsw::ticker::Text("a\tb\nc\x7f", latin1) == u"a b c ");                            // controls -> spaces
+    UCHECK(fsw::ticker::Text("\xe2\x82\xac" "1", latin1) == u"?1");                              // no glyph
+    UCHECK(fsw::ticker::Text("\xf0\x9f\x98\x80!", [](char16_t) { return true; }) == u"?!");  // beyond the BMP
+    UCHECK(fsw::ticker::Text("\xc3x\xe2\x82", latin1) == u"?x??");                            // malformed / cut off
+    UCHECK(fsw::ticker::Text("\xc0\x80", latin1) == u"??");                                    // overlong
+    UCHECK(fsw::ticker::Text("\xe2\x82\xac", [](char16_t c) { return c != u'?' && c < 0x100; }) == u" ");
     // 60 UI units per second whatever the frame rate: enters at the right edge, leaves at the left, wraps.
-    UCHECK(near(ui::TickerPosition(0, 100, 640), 640, 1e-4f));
-    UCHECK(near(ui::TickerPosition(1000, 100, 640), 580, 1e-4f));
-    UCHECK(near(ui::TickerPosition(16, 100, 640) - ui::TickerPosition(17, 100, 640), .06f, 1e-3f));
-    UCHECK(near(ui::TickerPosition(12000, 100, 640), -80, 1e-3f));
-    UCHECK(near(ui::TickerPosition(12500, 100, 640), 630, 1e-3f));  // wrapped: in from the right again
-    UCHECK(near(ui::TickerPosition(5000, 0, 0), 0, 1e-4f));
+    UCHECK(near(fsw::ticker::Position(0, 100, 640), 640, 1e-4f));
+    UCHECK(near(fsw::ticker::Position(1000, 100, 640), 580, 1e-4f));
+    UCHECK(near(fsw::ticker::Position(16, 100, 640) - fsw::ticker::Position(17, 100, 640), .06f, 1e-3f));
+    UCHECK(near(fsw::ticker::Position(12000, 100, 640), -80, 1e-3f));
+    UCHECK(near(fsw::ticker::Position(12500, 100, 640), 630, 1e-3f));  // wrapped: in from the right again
+    UCHECK(near(fsw::ticker::Position(5000, 0, 0), 0, 1e-4f));
     // The red restart line: minutes rounded up, "1 minute" in the last minute, "now" when due.
     const auto line = [](int s) { return std::string(ui::RestartText(s).key) + ":" + std::to_string(ui::RestartText(s).minutes); };
     UCHECK(line(900) == "menu.port.online.Restart:15");

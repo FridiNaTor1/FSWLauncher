@@ -134,6 +134,16 @@ ui.port.net.denied.noanswer	L'hôte ne répond pas.
 ui.port.net.new	NOUVELLE PARTIE
 ui.port.net.saved	PARTIE SAUVEGARDÉE
 ui.port.net.wants	%1 veut vous rejoindre : terminer la partie ramène au salon avec la dernière sauvegarde
+ui.port.news.newer	La version %1 est sortie. Mettez le jeu à jour d'ici %2 minutes pour continuer à jouer en ligne.
+ui.port.news.newerone	La version %1 est sortie. Mettez le jeu à jour d'ici 1 minute pour continuer à jouer en ligne.
+ui.port.news.newernow	La version %1 est sortie. Mettez le jeu à jour pour jouer en ligne.
+ui.port.news.own	Ceci est la version %1 du jeu.
+ui.port.news.needed	WarriorSpy demande la version %1.
+ui.port.news.launcher	Mettez le jeu à jour dans le lanceur.
+ui.port.news.github	Téléchargez la nouvelle version sur GitHub.
+ui.port.news.restart	Le serveur redémarre dans %1 minutes
+ui.port.news.restartone	Le serveur redémarre dans 1 minute
+ui.port.news.restartnow	Le serveur redémarre maintenant
 ui.port.leaderboards.noserver	Les tableaux d'honneur sont inaccessibles. Vérifiez la connexion et réessayez.
 ui.port.leaderboards.none	WarriorSpy n'a pas de tableaux d'honneur pour le moment.
 ui.port.save.older	Cette sauvegarde vient d'une version plus ancienne du jeu et ne peut pas être chargée.

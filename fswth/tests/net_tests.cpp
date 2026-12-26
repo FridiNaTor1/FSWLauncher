@@ -35,6 +35,7 @@
 #include "fswth/hud/cursors/MovementCursor.h"
 #include "fswth/hud/hud_indicators/CHUDObjectiveBox.h"
 #include "fswth/import/ps2sound.h"
+#include "fswth/libraries/menu/menu/CUIMenu.h"
 #include "fswth/libraries/zero/ZeroTime.h"
 #include "fswth/loadsave/CCampaign.h"
 #include "fswth/loadsave/CCampaignManager.h"
@@ -75,8 +76,12 @@
 #include "fswth/tests/pilot.h"
 #include "fswth/ui/manager/CPlayerManager.h"
 #include "fswth/ui/manager/CUILeaderBoardManager.h"
+#include "fswth/ui/menusystem/NewsTicker.h"
+#include "fswth/ui/menusystem/PortMenus.h"
 #include "fswth/ui/menusystem/UIGlobals.h"
 #include "fswth/utility/CBitStream.h"
+#include "network/account.h"
+#include "network/news.h"
 #include "network/warriorspy.h"
 #include "fswth/utility/LocationStrings.h"
 
@@ -1713,6 +1718,140 @@ void PlayMeetAgain(CRC level) {
         Give("the partner is not there");
 }
 
+// What thtest.py's server is to do from here on
+void TellServer(const std::string &what) {
+    const char *const file = std::getenv("FSW_TEST_SERVER");
+    if (!file)
+        Give("only with thtest.py");
+    std::ofstream(file) << what;
+}
+
+// The page that says why, and that it says so because of the version
+void Outdated(const char *picture) {
+    WaitFor(NETSTATE_JOINDENIED, 40);
+    if (CNetManager::Get()._denied != CNetHandshakeDenyJoin::OUTDATED)
+        Give("refused for another reason");
+    for (int i = 0; i < 40; i++)
+        Paced();
+    if (FindMenu(CRC("MPJoinDeniedUI"))->GetChild(0)->GetChild(0)->Visible(0, false))
+        Give("the page also says that the game can't be joined");
+    Tell("%s: %s", picture, Narrow(news_ticker::UpdateRequired().c_str()).c_str());
+    Picture(picture);
+}
+
+// A release comes out while two play the one before it, with 150 seconds of the hour left: the menus say so, the mission goes
+// on over the end of that time, and afterwards nothing can be hosted or joined. The third machine has the new version.
+void PlayNewest(CRC level) {
+    const std::string hashes = g_Options["hashes"], game = g_Options["game"];
+    const std::filesystem::path late = std::filesystem::path(hashes).parent_path() / (game + ".late"),
+                                done = std::filesystem::path(hashes).parent_path() / (game + ".done");
+    const auto left = [] { return fsw::warriorspy::AnnouncedRelease().value_or(fsw::warriorspy::NewerRelease{}).seconds.value_or(-1); };
+    if (!news_ticker::IsShown())
+        Give("no ticker");
+    if (Is("version")) {
+        WaitFor("the end of the hour", 600, [&] { return std::filesystem::exists(late); });
+        if (left() >= 0)
+            Give("the newest version is told to update");
+        g_Options["game"] = game + "new";
+        Host(level);
+        WaitFor(NETSTATE_FACTIONSELECTION, 40);
+        WaitFor("the old one", 200, [&] { return std::filesystem::exists(done); });
+        return;
+    }
+    if (left() >= 0)
+        Give("a newer release before there is one");
+    if (Is("host"))
+        TellServer("newest 9.0.1 150");
+    WaitFor("the warning", 90, [&] { return left() > 0; });
+    for (int i = 0; i < 300; i++)  // the line comes in from the right
+        Paced();
+    const std::string warned = Narrow(news_ticker::UpdateLine().c_str());
+    Tell("%s", warned.c_str());
+    Picture("warning");
+    if (Is("host")) {
+        Host(level);
+    } else {
+        SearchOnline();
+        Join();
+    }
+    Lobby(2);
+    if (left() <= 0)
+        Give("too late");
+    Play(hashes, 75);
+    WaitFor("the end of the hour", 90, [&] { return left() == 0; });
+    for (int i = 0; i < 60; i++)
+        Paced();
+    if (State() != NETSTATE_MULTIPLAYERLOOP || news_ticker::IsShown())
+        Give("the mission went on over the end of the hour, without a word");
+    BackToLobby(false, level, CProfileManager::Get().HasSave());
+    for (int i = 0; i < 300; i++)
+        Paced();
+    const std::string over = Narrow(news_ticker::UpdateLine().c_str());
+    Tell("%s", over.c_str());
+    if (!news_ticker::IsShown() || over.empty() || over == warned)
+        Give("the lobby says nothing");
+    Picture("over");
+    g_Whole = 0;
+    LeaveLobby();
+    if (!Is("host"))
+        return;
+    std::ofstream(late) << "late";
+    Host(level);
+    Outdated("hosting");
+    WaitFor(SessionPage(), 20, gamepad::A);
+    for (int i = 0; i < 10; i++)
+        Paced();
+    SearchOnline();
+    g_Options["game"] = game + "new";
+    Join();
+    Outdated("joining");
+    std::ofstream(done) << "done";
+}
+
+// After it: the old version doesn't sign in any more, neither by itself nor with a new account. Then the release is taken back.
+void SignInOutdated() {
+    const auto wait = [](int frames) {
+        for (int i = 0; i < frames; i++)
+            Paced();
+    };
+    if (!Reach(NETSTATE_MAINMENU, gamepad::A))
+        Give("no main menu");
+    WaitFor("the refusal", 30, [] { return live_service::GetSignIn().state == live_service::SignIn::UpdateRequired; });
+    if (State() != NETSTATE_MAINMENU)
+        Give("a box that nobody asked for");
+    const auto enter = [&] {
+        Event(NETSTATEEVENT_OK, 3);
+        WaitFor(NETSTATE_MULTIPLAYERUI, 10);
+        wait(20);
+        Press(gamepad::A);
+        WaitFor(NETSTATE_CHOOSEACCOUNT, 10);
+        wait(20);
+    };
+    enter();
+    Press(gamepad::A);  // another account
+    WaitFor(NETSTATE_GAMESPY_LOGIN, 10);
+    wait(20);
+    Picture("why");
+    Press(gamepad::B);
+    WaitFor(NETSTATE_CHOOSEACCOUNT, 10);
+    wait(20);
+    Press(DOWN);
+    Press(gamepad::A);
+    WaitFor(NETSTATE_NETWORKERROR, 30);
+    wait(40);
+    Tell("%s", Narrow(news_ticker::UpdateRequired().c_str()).c_str());
+    Picture("signin");
+    TellServer("newest 0.0.1 0");
+    wait(60);
+    if (!Reach(NETSTATE_MAINMENU, gamepad::A))
+        Give("no way back");
+    enter();
+    Press(DOWN);
+    Press(gamepad::A);
+    WaitFor(NETSTATE_MPMAINMENU, 30);
+    WaitFor("the end of the announcement", 90, [] { return news_ticker::UpdateLine().empty(); });
+}
+
 // draws=5: every fifth step has a picture; draws=5+2: two steps later each time; draws=0: none; draws=-7: uneven, by that seed
 bool Draws(int step) {
     static const int s_nEvery = Number("draws"), s_nFrom = std::atoi(g_Options["draws"].substr(g_Options["draws"].find('+') + 1).c_str());
@@ -1769,6 +1908,11 @@ int Machine() {
     if (Is("online")) {
         if (!live_service::UseDevelopmentServer(user))
             Give("the tests know no server: tools/warriorspy/thtest.py starts one");
+        if (Is("version"))
+            fsw::warriorspy::clientVersionOverride = g_Options["version"];
+        live_service::Begin(user / "warriorspy-accounts.txt");
+    } else if (Is("reachable")) {
+        live_service::UseDevelopmentServer(user);
         live_service::Begin(user / "warriorspy-accounts.txt");
     }
     if (Is("language"))
@@ -1807,6 +1951,10 @@ int Machine() {
     }
     if (Is("split")) {
         PlaySplit(CCampaignManager::Get().GetCampaign(CCampaignManager::Get().GetDefaultCampaign())._DisplayName);
+        End(0, {});
+    }
+    if (Is("newest") && g_Options["newest"] == "refused") {
+        SignInOutdated();
         End(0, {});
     }
     if (Is("online"))
@@ -1863,6 +2011,10 @@ int Machine() {
     }
     if (Is("tryall"))
         TryAll(done);
+    if (Is("newest")) {
+        PlayNewest(level);
+        End(0, {});
+    }
     if (Is("host") && Is("saved"))
         HostByButtons(true);
     else if (Is("host"))
@@ -1893,6 +2045,13 @@ int Machine() {
         PlayResult(level);
     else
         Play(g_Options["hashes"], Number("seconds", 40));
+    if (Is("reachable")) {  // a game over the local network has nothing to ask the server
+        BackToLobby(false, level, CProfileManager::Get().HasSave());
+        g_Whole = 0;
+        LeaveLobby();
+        if (const auto *news = live_service::GetNews(); news->answers() || !news->error().empty())
+            Give("the server was asked for the news");
+    }
     End(0, {});
 }
 
@@ -2056,6 +2215,10 @@ const std::vector<Scenario> &Scenarios() {
             {"online", {"host|name=Host", "name=Guest"}, "online|players=2|seconds=40"},
             // After "online" on the same server: the accounts are there and sign in by themselves
             {"onlineagain", {"host|name=Host", "name=Guest"}, "online|again|players=2|seconds=20"},
+            // Only the newest release plays online (PlayNewest)
+            {"onlinenewest", {"host|name=Old", "name=Older", "name=New|version=9.0.1"}, "online|newest|players=2|level=2", 2},
+            {"onlinenewestagain", {"host|name=Old"}, "online|newest=refused|players=1", 0},
+            {"onlinelan", {"host", ""}, "reachable|players=2|seconds=5"},
             // The pages, on boards that thtest.py fills; before others put their results there
             {"onlineboards", {"host|name=Reader"}, "online|boards|players=1", 0},
             {"onlinecampaign", {"host|name=Leader", "name=Partner"}, "online|players=2|campaign|save=12"},

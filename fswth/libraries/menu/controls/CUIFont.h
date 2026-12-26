@@ -58,6 +58,7 @@ public:
     int GetWidth(const char *str, bool scale, int len);
     int GetWidth(const wchar *str, bool scale, int len);
     int GetWidth(wchar code, bool scale);
+    bool HasChar(wchar code);
     int GetGlyphWidth(wchar code, bool scale);  // of a button in a text, "{A}"
     void Draw(const char *str, int x, int y, const ZeroColor &color, int flags, const ZeroColor &color2, int len);
     void Draw(const wchar *str, float x, float y, const ZeroColor &color, int flags, const ZeroColor &color2,

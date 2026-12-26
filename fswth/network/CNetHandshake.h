@@ -164,7 +164,7 @@ struct CNetHandshakeNewClient {
 };
 
 struct CNetHandshakeDenyJoin {
-    enum REASON : uint8_t { FULL, LOCKED, OTHER_VERSION, BANNED, OTHER_CONTENT, NO_ANSWER, RUNNING };
+    enum REASON : uint8_t { FULL, LOCKED, OTHER_VERSION, BANNED, OTHER_CONTENT, NO_ANSWER, RUNNING, OUTDATED };  // OUTDATED: the server's, never sent
     REASON _reason;  // not in the original
 };
 

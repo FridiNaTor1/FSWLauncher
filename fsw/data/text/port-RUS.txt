@@ -131,8 +131,13 @@ menu.port.lan.Version	У ведущего другая версия игры.
 menu.port.lan.NoResponse	Другой игрок не ответил.
 menu.port.online.Version	У другого игрока другая версия игры. Для совместной игры нужна одна и та же версия.
 menu.port.online.Content	Данные миссии или игровые настройки другого игрока отличаются от ваших. Нужны одинаковое издание и версия игры.
-menu.port.online.UpdateRequired	Эта версия игры слишком старая для WarriorSpy. Обновите игру до последней версии, чтобы играть по сети.
+menu.port.online.UpdateRequired	Это версия игры %1. Для WarriorSpy нужна версия %2.
 menu.port.online.NewerVersion	Доступна новая версия игры (%1). Можно продолжать играть по сети; обновитесь, когда будет удобно.
+menu.port.online.Newer	Вышла версия %1. Обновите игру в течение %2 мин., чтобы и дальше играть по сети.
+menu.port.online.NewerOne	Вышла версия %1. Обновите игру в течение 1 мин., чтобы и дальше играть по сети.
+menu.port.online.NewerNow	Вышла версия %1. Обновите игру, чтобы играть по сети.
+menu.port.online.UpdateLauncher	Обновите игру в лаунчере.
+menu.port.online.UpdateGitHub	Скачайте новую версию с GitHub.
 menu.port.online.Restart	Сервер перезапустится через %1 мин.
 menu.port.online.RestartOne	Сервер перезапустится через 1 мин.
 menu.port.online.RestartNow	Сервер перезапускается

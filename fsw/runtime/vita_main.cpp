@@ -1149,7 +1149,8 @@ static int run(int argc, char** argv) {
     MMI::SetBOLTPath(argv[1]);
     const std::filesystem::path root(argv[2]);
 #endif
-    if (!std::freopen((root / "boot.log").c_str(), "w", stderr)) return 1;
+    for (const char* mode : {"w", "a"})  // emptied, and then only added to: so it goes on after a return (platform/vita_open_files.h)
+        if (!std::freopen((root / "boot.log").c_str(), mode, stderr)) return 1;
 #ifdef __vita__
     // Buffered: an unbuffered stderr wrote each boot.log line in several memory card writes. Flushed at each tick's
     // end (logFlush), on exit and in the terminate handler. [vita] log_sync = 1 waits for the card at every line (a

@@ -1,6 +1,7 @@
 #include "network/news.h"
 #include "network/account.h"
 #include "network/socket.h"
+#include "render/stereo.h"
 
 #include <algorithm>
 #include <condition_variable>
@@ -13,7 +14,7 @@ using SteadyClock = std::chrono::steady_clock;
 struct NewsFeed::State {
     std::mutex mutex;
     std::condition_variable wake;
-    std::string address, text;
+    std::string address, game, text;
     std::chrono::milliseconds refresh;
     SteadyClock::time_point lastShown{}, nextFetch{};
     uint32_t answers = 0;
@@ -30,6 +31,9 @@ constexpr auto kRetry = std::chrono::seconds(15);
 
 std::mutex announcedMutex;
 std::optional<SteadyClock::time_point> announced;
+std::string newest;  // empty: no newer release
+std::optional<SteadyClock::time_point> refused;  // from when on this build is
+unsigned refusals = 0;
 
 std::optional<int> SecondsUntil(const std::optional<SteadyClock::time_point>& at) {
     if (!at) return std::nullopt;
@@ -50,20 +54,21 @@ void run(std::shared_ptr<NewsFeed::State> s) {
             s->wake.wait_until(lock, s->nextFetch);
             continue;
         }
-        const std::string address = s->address;
+        const std::string address = s->address, game = s->game;
         lock.unlock();
         std::optional<News> reply;
-        bool failed = false;
+        std::string error;
         try {
             const std::string server = addressText(resolveAddress(address, 0));
-            reply = newsRequest(server, address, title);
+            reply = newsRequest(server, address, game);
         } catch (const std::exception& e) {
-            failed = true;  // keep the last message
-            s->error = e.what();
+            error = e.what();  // the last message stays
+            if (error.empty()) error = "failed";
         }
         lock.lock();
+        const bool failed = !error.empty();
+        s->error = std::move(error);
         if (!failed) {
-            s->error.clear();
             s->text = reply ? std::move(reply->text) : std::string();
             s->restart.reset();
             if (reply && reply->restartSeconds >= 0)
@@ -71,6 +76,10 @@ void run(std::shared_ptr<NewsFeed::State> s) {
             {
                 std::lock_guard announce(announcedMutex);
                 announced = s->restart;
+                newest = reply ? reply->newest : std::string();
+                refused.reset();
+                if (reply && reply->updateSeconds >= 0)
+                    refused = SteadyClock::now() + std::chrono::seconds(reply->updateSeconds);
             }
             ++s->answers;
         }
@@ -79,8 +88,10 @@ void run(std::shared_ptr<NewsFeed::State> s) {
 }
 }
 
-NewsFeed::NewsFeed(std::string address, std::chrono::milliseconds refresh) : state(std::make_shared<State>()) {
+NewsFeed::NewsFeed(std::string address, std::chrono::milliseconds refresh, std::string_view game)
+    : state(std::make_shared<State>()) {
     state->address = std::move(address);
+    state->game = game;
     state->refresh = refresh;
     // Detached: a request in flight (up to its 10 s limit) must not hold up the menu that closes the feed.
     std::thread(run, state).detach();
@@ -117,6 +128,34 @@ std::optional<int> AnnouncedRestart() {
     return SecondsUntil(announced);
 }
 
+std::optional<NewerRelease> AnnouncedRelease() {
+    std::lock_guard lock(announcedMutex);
+    if (newest.empty()) return std::nullopt;
+    return NewerRelease{newest, SecondsUntil(refused)};
+}
+
+void NoteRefused(const std::string& latest, const std::string& oldest) {
+    std::lock_guard lock(announcedMutex);
+    newest = latest.empty() ? oldest : latest;
+    refused = SteadyClock::now();
+    ++refusals;
+}
+
+unsigned Refusals() {
+    std::lock_guard lock(announcedMutex);
+    return refusals;
+}
+
+UpdateFrom WhereToUpdate() {
+#if defined(__vita__)
+    return UpdateFrom::GitHub;
+#elif defined(__ANDROID__)
+    return stereo::enabled ? UpdateFrom::GitHub : UpdateFrom::Launcher;  // (the headset has a package of its own)
+#else
+    return UpdateFrom::Launcher;
+#endif
+}
+
 std::string NewsFeed::error() const {
     std::lock_guard lock(state->mutex);
     return state->error;
@@ -127,12 +166,12 @@ uint32_t NewsFeed::answers() const {
     return state->answers;
 }
 
-std::shared_ptr<NewsFeed> SharedNewsFeed() {
+std::shared_ptr<NewsFeed> SharedNewsFeed(std::string_view game) {
     static std::mutex mutex;
     static std::weak_ptr<NewsFeed> shared;
     std::lock_guard lock(mutex);
     auto feed = shared.lock();
-    if (!feed) shared = feed = std::make_shared<NewsFeed>();
+    if (!feed) shared = feed = std::make_shared<NewsFeed>(host, std::chrono::seconds(60), game);
     return feed;
 }
 }

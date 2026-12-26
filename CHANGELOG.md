@@ -4,7 +4,7 @@ One section per release, newest first. The release workflow publishes the sectio
 version (`## 0.1.0`, the CMake project version; text after the version on that line is ignored) as the GitHub
 release text and as the launcher's "what's new". Write it for players: what is new, what was fixed.
 
-## Unreleased
+## 0.5.0
 
 ### New
 
@@ -17,6 +17,8 @@ release text and as the launcher's "what's new". Write it for players: what is n
   Italian.
 - Ten Hammers online, over LAN, and on one screen for up to four players (not on the Vita). Linux, Windows, Android and
   the Vita play with each other, whichever release each of them has installed.
+- Online play over WarriorSpy wants the newest version. When one comes out, a red line in both games' online menus tells how
+  long yours may still play (an hour); a running mission is never interrupted. LAN, Ad Hoc and split screen don't ask.
 - Ten Hammers has cloud saves: on the PROFILES page L sends the selected profile to your WarriorSpy account and R brings it
   back, with its missions, scores and replays, on every platform. A profile that is replaced is kept as a backup.
 - **Full Spectrum Warrior in VR** on the Meta Quest 3 and 3S, as an app of its own (`FSWLauncher-Quest.apk`). You stand in the
@@ -113,6 +115,8 @@ release text and as the launcher's "what's new". Write it for players: what is n
 - At some checkpoints (Chapters 1, 2, 4 and 8) the enemies you had shot were thrown through the air once more, across
   half the level. They stay where they fell.
 - Android: the picture stayed black after another app or the lock screen had been in front; only a new start helped.
+- PlayStation Vita: after the PS button had been pressed there was no speech and no music until the game was started again.
+  They go on now.
 - PlayStation Vita: a missed signal between the two audio threads could silence the game and freeze it on closing or
   resuming (seen in the emulator).
 - Linux: loading a level needs 20 to 40 MB less memory with Xbox levels, and more memory is given back afterwards.

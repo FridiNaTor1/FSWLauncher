@@ -13,7 +13,7 @@
 
 namespace fswth::page_drawing {
 
-static float GetWide() {
+float GetWide() {
     return static_cast<XBVideo *>(ZeroVideo::GetVideo())->GetWide();
 }
 
@@ -77,7 +77,7 @@ void Picture(ZeroTexGroup *pTexture, float x, float y, float width, float height
     Quad({{left, top}, {left + width, top}, {left + width, top + height}, {left, top + height}}, color, pTexture);
 }
 
-static CUIFont *GetFont() {
+CUIFont *GetFont() {
     return CUIFont::GetFont(CRC("MyriadWebBold12"));
 }
 

@@ -12,6 +12,10 @@
 #include "fsw/network/friends.h"  // found without the network library's folder, too
 #include "fsw/network/way.h"
 
+namespace fsw::warriorspy {
+class NewsFeed;
+}
+
 namespace fswth::live_service {
 
 // A section [title:fswth] of the server's configuration: this key, accounts=fswps2pal, players=8
@@ -26,6 +30,7 @@ void Begin(const std::filesystem::path &accounts);
 void Update();
 void End();
 bool IsRunning();
+fsw::warriorspy::NewsFeed *GetNews();  // the ticker's; null: not running
 
 struct Account {
     int id = 0;
@@ -82,6 +87,7 @@ void CloseGame();  // also the one that was joined
 void Join(uint32_t machine);
 void JoinFriend(int account, const std::string &name, bool bInvited);
 Result GetJoinResult();
+bool WasOutdated();  // the last game could not be hosted or joined because the server wants a newer version
 uint32_t GetJoinedMachine();
 
 // Friends (fsw/network/friends.h)

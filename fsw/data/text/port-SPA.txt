@@ -135,8 +135,13 @@ menu.port.lan.Version	El anfitrión usa otra versión del juego.
 menu.port.lan.NoResponse	El otro jugador no ha respondido.
 menu.port.online.Version	El otro jugador usa otra versión del juego. Ambos jugadores necesitan la misma versión para jugar juntos.
 menu.port.online.Content	Los datos de la misión o las opciones de juego del otro jugador son distintos de los tuyos. Ambos jugadores necesitan la misma edición y versión del juego.
-menu.port.online.UpdateRequired	Esta versión del juego es demasiado antigua para WarriorSpy. Actualiza el juego a la versión más reciente para jugar en línea.
+menu.port.online.UpdateRequired	Esta es la versión %1 del juego. WarriorSpy necesita la versión %2.
 menu.port.online.NewerVersion	Hay una versión más reciente del juego (%1). Puedes seguir jugando en línea; actualiza cuando puedas.
+menu.port.online.Newer	Ya está disponible la versión %1. Actualiza el juego en %2 minutos para seguir jugando en línea.
+menu.port.online.NewerOne	Ya está disponible la versión %1. Actualiza el juego en 1 minuto para seguir jugando en línea.
+menu.port.online.NewerNow	Ya está disponible la versión %1. Actualiza el juego para jugar en línea.
+menu.port.online.UpdateLauncher	Actualiza el juego en el lanzador.
+menu.port.online.UpdateGitHub	Descarga la nueva versión de GitHub.
 menu.port.online.Restart	El servidor se reiniciará en %1 minutos
 menu.port.online.RestartOne	El servidor se reiniciará en 1 minuto
 menu.port.online.RestartNow	El servidor se está reiniciando

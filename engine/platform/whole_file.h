@@ -52,10 +52,7 @@ inline FileRead readWholeFile(const std::filesystem::path& file, std::string& ou
     return read;
 }
 
-// Writes the file whole or not at all: into a new one next to it, down to the disk, then renamed over the old one.
-// A crash, a full disk or an empty battery at any moment leaves the old file or the new one.
-// `durable`: false for a file that nobody needs after the program's end
-inline bool writeWholeFile(const std::filesystem::path& file, const void* data, size_t size, [[maybe_unused]] bool durable = true) {
+inline bool writeWholeFileOnce(const std::filesystem::path& file, const void* data, size_t size, [[maybe_unused]] bool durable) {
     std::filesystem::path temporary = file;
     temporary += ".tmp";
 #ifdef _WIN32
@@ -72,7 +69,8 @@ inline bool writeWholeFile(const std::filesystem::path& file, const void* data, 
 #endif
     good = std::fclose(out) == 0 && good;
 #ifdef __vita__
-    good = good && vita::replace(temporary, file);
+    std::error_code sizeError;
+    good = good && std::filesystem::file_size(temporary, sizeError) == size && vita::replace(temporary, file);
 #else
     good = good && atomicReplace(temporary, file);
 #endif
@@ -81,6 +79,21 @@ inline bool writeWholeFile(const std::filesystem::path& file, const void* data, 
         std::filesystem::remove(temporary, ec);
     }
     return good;
+}
+
+// Writes the file whole or not at all: into a new one next to it, down to the disk, then renamed over the old one.
+// A crash, a full disk or an empty battery at any moment leaves the old file or the new one.
+// `durable`: false for a file that nobody needs after the program's end
+inline bool writeWholeFile(const std::filesystem::path& file, const void* data, size_t size, bool durable = true) {
+#ifdef __vita__
+    // The program was in the background in the middle of it, and the new file is lost (vita_open_files.h): again from the beginning
+    for (int i = 0; i < 3; ++i) {
+        const unsigned lost = vita::filesLost;
+        if (writeWholeFileOnce(file, data, size, durable)) return true;
+        if (vita::filesLost == lost) return false;
+    }
+#endif
+    return writeWholeFileOnce(file, data, size, durable);
 }
 
 }  // namespace fsw

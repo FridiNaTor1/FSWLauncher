@@ -4,6 +4,7 @@
 #include "platform/vita_controls.h"
 #include "platform/vita_video.h"
 #include "platform/vita_perfstats.h"
+#include "platform/vita_storage.h"
 #include <psp2/appmgr.h>
 #include <psp2/audioout.h>
 #include <psp2/ctrl.h>
@@ -166,6 +167,13 @@ void start(MixAudio mix) {
     rate = MMI::VBlankRate();
 }
 
+// Each file is opened again by the first access to it after the return (vita_open_files.h). Without a return: none
+static unsigned tellFiles() {
+    const unsigned again = filesOpenedAgain;
+    std::fprintf(stderr, "Vita files: %u opened again in %u returns, the card was ready after %u ms\n", again, returns, unsigned(cardWaitMs));
+    return again;
+}
+
 // AppMgr queues ON_RESUME when the application regains the foreground.
 // Poll at the common PAL boundary used by menus, loading and movies.
 // The system freezes both threads during suspension. Drain the old port and
@@ -179,11 +187,14 @@ void resumeIfNeeded() {
                          event.systemEvent == SCE_APPMGR_SYSTEMEVENT_ON_RESUME;
     const bool transition = resumed && !foreground;
     foreground = resumed;
-    if (!transition) return;
-    ++returns;
-    std::fprintf(stderr, "Vita foreground restored\n");
-    stop();
-    start(callback);
+    if (transition) {
+        ++returns;
+        std::fprintf(stderr, "Vita foreground restored\n");
+        stop();
+        start(callback);
+    }
+    static unsigned told = 0;
+    if (told != filesOpenedAgain) told = tellFiles();
 }
 
 input::InputFrame poll() {
@@ -250,6 +261,7 @@ void stop() {
         std::fprintf(stderr, "Vita audio: %u submissions, %u empty port readings, longest interval %u us\n",
                      submitted.load(), empty.load(), longestUs);
         std::fprintf(stderr, "Vita streams: %u source frames, %u starved samples\n", streamFrames, starvedSamples);
+        tellFiles();
     }
     for (int i = 0; i < SCE_TOUCH_PORT_MAX_NUM; ++i)
         sceTouchSetSamplingState(i, SCE_TOUCH_SAMPLING_STATE_STOP);

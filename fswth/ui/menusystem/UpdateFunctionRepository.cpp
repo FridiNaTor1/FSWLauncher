@@ -61,6 +61,7 @@
 #include "fswth/ui/menusystem/CStateUpdate.h"
 #include "fswth/ui/menusystem/CloudMenu.h"
 #include "fswth/ui/menusystem/HostGameMenu.h"
+#include "fswth/ui/menusystem/NewsTicker.h"
 #include "fswth/ui/menusystem/UIGlobals.h"
 #include "fswth/utility/LocationStrings.h"
 
@@ -1294,7 +1295,13 @@ void NetworkErrorUpdate(unsigned int dt, CUIControl *pControl, bool bSelected, u
             CStateUpdate::Get().SetLegendState(error.legend);
             break;
         }
-    CUIDataRegistry::Get().UIRegisterUnicodeString("NetworkError", LocationGetString(text));
+    const wchar *pText = LocationGetString(text);
+    if (static_cast<uint32_t>(CNetError::_sLastError) == XONLINE_E_LOGON_UPDATE_REQUIRED) {
+        static wchar versions[256];
+        str::Copy(versions, news_ticker::UpdateRequired().c_str(), 256);
+        pText = versions;
+    }
+    CUIDataRegistry::Get().UIRegisterUnicodeString("NetworkError", pText);
 }
 
 void MPGameEndUpdate(unsigned int dt, CUIControl *pControl, bool bSelected, unsigned int times) {

@@ -16,6 +16,7 @@
 #include <iterator>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <random>
 #include <string>
@@ -1503,7 +1504,11 @@ static int TestDiscord() {
     // The accounts' file is there, but it can't be read: said on the page and in the line below it
     const auto answers = [] {
         Frames(4);
-        return static_cast<int>(std::ranges::count(Drawn(), "The accounts cannot be opened now. None is lost.", &Text::text));
+        std::set<int> heights;  // the page's text wraps: the watcher gets it as a whole and by lines
+        for (const Text &text : Drawn())
+            if (text.text == "The accounts cannot be opened now. None is lost.")
+                heights.insert(static_cast<int>(text.y));
+        return static_cast<int>(heights.size());
     };
     expect("nothing to say about the accounts", answers(), 0);
     const std::filesystem::path folder = std::filesystem::temp_directory_path() / ("th-menu-accounts-" + std::to_string(std::random_device{}()));

@@ -10,11 +10,15 @@
 //   news                         the news ticker's text, once ("news <text>")
 //   watch SECONDS TEXT           a news feed refreshing every 500 ms while shown, until it reads TEXT
 //   restart SECONDS              a news feed until it shows an announced restart ("restart N", N seconds left)
+//   release SECONDS              a news feed until it names a newer release with the time until this version is refused
+//                                ("newest V update N", N seconds left)
+//   late NICK PASS HOSTNAME SECONDS   sign in and stay; after SECONDS host, and join HOSTNAME's game: what becomes of it
 #include "network/account.h"
 #include "network/news.h"
 #include "network/peer.h"
 #include "network/socket.h"
 #include "network/warriorspy.h"
+#include <algorithm>
 #include <chrono>
 #include <iostream>
 #include <string>
@@ -84,6 +88,7 @@ int main(int argc, char** argv) {
             const auto news = newsRequest(addressText(resolveAddress(server, 0)), server, title);
             std::cout << (news ? "news " + news->text : std::string("no news")) << std::endl;
             if (news && news->restartSeconds >= 0) std::cout << "restart " << news->restartSeconds << std::endl;
+            if (news && !news->newest.empty()) std::cout << "newest " << news->newest << " update " << news->updateSeconds << std::endl;
             return 0;
         } else if (command == "watch" && args.size() == 3) {
             NewsFeed feed(server, 500ms);
@@ -105,6 +110,39 @@ int main(int argc, char** argv) {
             }
             std::cout << "restart " << *feed.restartSeconds() << std::endl;
             return 0;
+        } else if (command == "release" && args.size() == 2) {
+            NewsFeed feed(server, 500ms);
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(std::stoi(args[1]));
+            for (;;) {
+                const auto release = AnnouncedRelease();
+                if (release && release->seconds) {
+                    std::cout << "newest " << release->version << " update " << *release->seconds << std::endl;
+                    return 0;
+                }
+                if (std::chrono::steady_clock::now() > deadline) throw std::runtime_error("no release announced");
+                feed.shown();
+                std::this_thread::sleep_for(50ms);
+            }
+        } else if (command == "late" && args.size() == 5) {
+            peer.login(args[1], args[2]);
+            const auto games = peer.list();
+            const auto found = std::find_if(games.begin(), games.end(), [&](const Game& game) { return game.name == args[3]; });
+            if (found == games.end()) throw std::runtime_error("game not listed");
+            const Game game = *found;
+            std::this_thread::sleep_for(std::chrono::seconds(std::stoi(args[4])));
+            const auto refused = [&](const char* what, auto&& ask) {
+                try {
+                    ask();
+                    std::cout << what << " accepted" << std::endl;
+                } catch (const fsw::coop::SignInRefused& why) {
+                    std::cout << what << ' ' << why.what() << std::endl;
+                }
+            };
+            refused("host", [&] { peer.hostGame("-123,0,1,0,example"); });
+            refused("join", [&] { peer.join(game); });
+            const auto release = AnnouncedRelease();
+            std::cout << "newest " << (release ? release->version : "") << " refusals " << Refusals() << " still " << peer.nickname()
+                      << std::endl;
         } else {
             return 1;
         }
