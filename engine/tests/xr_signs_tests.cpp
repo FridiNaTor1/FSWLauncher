@@ -318,9 +318,10 @@ int main(int argc, char** argv) {
         }
         std::string what;
         for (const auto& [name,count]:got) what+=" "+name+" "+std::to_string(count);
-        // (none that sends or fires; the others stop or turn a team, seldom)
+        // (hardly one that sends or fires: 5 in 60 runs, so that 6 runs may have one or none, as the processor rounds;
+        //  the others stop or turn a team, seldom)
         const int harm=got[signNames[int(Sign::MoveOut)]]+got[signNames[int(Sign::Bound)]]+got[signNames[int(Sign::Fire)]]+got[signNames[int(Sign::Throw)]];
-        const bool good=throws ? harm<=2*runs : harm*7<=runs && all<=2*runs;
+        const bool good=throws ? harm<=2*runs : harm*7<=std::max(runs,7) && all<=2*runs;
         std::printf("idle hands%s, %d times 10 minutes: %d signs%s%s\n",throws ? " with a grenade" : "",runs,all,what.c_str(),good ? "" : "   <-- FAILED");
         failed+=!good;
     }

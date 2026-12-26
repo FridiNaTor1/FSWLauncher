@@ -105,7 +105,13 @@ static int testWays() {
     pingRouters = false;
     CHECK(qualityOf(game) == (Quality{Quality::Kind::AtLeast, 1}));
     const auto echo = fsw::icmp::open();
-    const auto times = echo->round({ipv4Address("127.0.0.1", 0), ipv4Address("127.0.0.2", 0)}, std::chrono::seconds(1));
+#ifdef __APPLE__
+    const char* second = "127.0.0.1";  // a Mac answers at this one address of its loopback only
+#else
+    const char* second = "127.0.0.2";
+#endif
+    const auto times = echo->round({ipv4Address("127.0.0.1", 0), ipv4Address(second, 0)}, std::chrono::seconds(1));
+    for (int time : times) std::cout << "own ping " << time << " ms\n";
     CHECK(times.size() == 2 && times[0] >= 1 && times[0] < 100 && times[1] >= 1);
     CHECK(echo->round({}, std::chrono::seconds(1)).empty());
     return 0;

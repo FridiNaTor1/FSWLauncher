@@ -116,11 +116,16 @@ void testTyping() {
     key(SDL_SCANCODE_A, false);
     check(SDL_SetClipboardText("Pasted 1\nrest") == 0, "clipboard");
     {
-        key(SDL_SCANCODE_V, true, false, SDLK_v, KMOD_LCTRL | KMOD_LALT);  // AltGr+V
+#ifdef __APPLE__
+        constexpr int paste = KMOD_LGUI;  // Cmd+V
+#else
+        constexpr int paste = KMOD_LCTRL;
+#endif
+        key(SDL_SCANCODE_V, true, false, SDLK_v, paste | KMOD_LALT);  // AltGr+V
         check(typed().empty(), "AltGr is no paste");
-        key(SDL_SCANCODE_V, true, false, SDLK_v, KMOD_LCTRL);
+        key(SDL_SCANCODE_V, true, false, SDLK_v, paste);
         check(typed() == U"Pasted 1", "Ctrl+V pastes the first line");
-        key(SDL_SCANCODE_V, true, false, 0x43c, KMOD_LCTRL);  // a Cyrillic layout
+        key(SDL_SCANCODE_V, true, false, 0x43c, paste);  // a Cyrillic layout
         check(typed() == U"Pasted 1", "Ctrl+V by its place");
         key(SDL_SCANCODE_V, false);
     }
