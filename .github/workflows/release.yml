@@ -269,9 +269,9 @@ jobs:
           set -euo pipefail
           mkdir release
           cp work/linux/FSWLauncher-Linux-x86_64.AppImage work/windows/FSWLauncher-Windows-x64-Portable.zip \
-             work/macos/FSWLauncher-macOS-arm64.zip work/vita/FSWPORT01.vpk work/vita/FSWPORT02.vpk work/android/FSWLauncher-Android.apk work/quest/FSWLauncher-Quest.apk release/
+             work/macos/FSWLauncher-macOS-arm64.zip work/vita-*/*.vpk work/android/FSWLauncher-Android.apk work/quest/FSWLauncher-Quest.apk release/
           # (the Vita build's own .sha256 must agree with the files that are published)
-          (cd work/vita && sha256sum -c FSWPORT01.vpk.sha256 FSWPORT02.vpk.sha256)
+          (cd work/vita-FSWPORT01 && sha256sum -c FSWPORT01.vpk.sha256) && (cd work/vita-FSWPORT02 && sha256sum -c FSWPORT02.vpk.sha256)
           # (once more, as they are published; the Vita's and the Mac's come from their own workflows)
           published=()
           [ "$PUBLISH" = true ] && published=(--published)

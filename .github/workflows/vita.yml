@@ -1,12 +1,10 @@
 name: Vita package
 
-# Every push and pull request; the release workflow (release.yml) calls it too, with release: true, for the release's
-# FSWPORT01.vpk and FSWPORT02.vpk, Ten Hammers (version, commit and date compiled in, as the other packages).
+# The two applications for the PlayStation Vita, a machine for each: FSWPORT01.vpk and FSWPORT02.vpk, Ten Hammers. The release
+# workflow (release.yml), which also checks every push and pull request, calls it with release: true (version, commit and date
+# compiled in, as in the other packages).
 "on":
   workflow_dispatch:
-  pull_request:
-  push:
-    branches: [main]
   workflow_call:
     inputs:
       release:
@@ -19,7 +17,13 @@ permissions:
 jobs:
   vita:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {package: FSWPORT01, game: fsw}
+          - {package: FSWPORT02, game: fswth}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -44,21 +48,19 @@ jobs:
             release=(-DFSW_RELEASE_BUILD=ON "-DFSW_BUILD_COMMIT=${GITHUB_SHA::8}" "-DFSW_BUILD_DATE=$(date -u +%Y-%m-%d)")
           fi
           cmake --preset vita -DFSW_BUILD_TH_GAME=ON -DCMAKE_COMPILE_WARNING_AS_ERROR=ON "${release[@]}"
-          cmake --build --preset vita
+          cmake --build --preset vita --target ${{ matrix.package }}.vpk-vpk
           mkdir -p dist
-          cp build/vita/fsw/FSWPORT01.vpk build/vita/fswth/FSWPORT02.vpk dist/
+          cp build/vita/${{ matrix.game }}/${{ matrix.package }}.vpk dist/
           cd dist
-          for vpk in FSWPORT01.vpk FSWPORT02.vpk; do
-            unzip -t "$vpk"
-            sha256sum "$vpk" > "$vpk.sha256"
-          done
+          unzip -t ${{ matrix.package }}.vpk
+          sha256sum ${{ matrix.package }}.vpk > ${{ matrix.package }}.vpk.sha256
       - name: Everything in the packages belongs there
         run: |
-          python3 tools/release/check_contents.py dist/FSWPORT01.vpk dist/FSWPORT02.vpk
-          # (the programs before they were packed)
-          python3 tools/release/check_contents.py --program build/vita/fsw/fsw build/vita/fswth/fswth
+          python3 tools/release/check_contents.py dist/${{ matrix.package }}.vpk
+          # (the program before it was packed)
+          python3 tools/release/check_contents.py --program build/vita/${{ matrix.game }}/${{ matrix.game }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: vita
+          name: vita-${{ matrix.package }}
           path: dist/
           if-no-files-found: error

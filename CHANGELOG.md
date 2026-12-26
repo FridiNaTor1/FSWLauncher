@@ -26,6 +26,8 @@ release text and as the launcher's "what's new". Write it for players: what is n
   works, and they see your head and arms move.
 - The PC version's OpenXR switch (Settings, Display) starts the same VR mode on a computer. It is experimental: it hasn't been
   tried with a real headset on a computer yet.
+- A new start-up film in both games, drawn by the game itself for every screen shape, with the original's sound. The original
+  films can be chosen in the options and in the launcher; any key, button or tap skips it.
 - Vitas near each other can play without an access point (Multiplayer, Ad Hoc), in both games. This was tried in an emulator
   only, not between two consoles.
 - Every console release of the game can be installed: the Japanese and Korean PlayStation 2 discs and the Xbox release
