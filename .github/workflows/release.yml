@@ -4,7 +4,7 @@ name: Release
 # publishes them as that tag's GitHub release, with CHANGELOG.md's section for the version as the text:
 #   FSWLauncher-Linux-x86_64.AppImage      Ubuntu 22.04 (glibc baseline), tools/release/build_linux.sh
 #   FSWLauncher-Windows-x64-Portable.zip   cross-built with LLVM/MinGW, tools/windows/package.py --release
-#   FSWLauncher-macOS-arm64.zip           Apple Silicon, macos.yml
+#   FSWLauncher-macOS-arm64.zip           Apple Silicon, macos.yml; added to the release when it is built
 #   FSWPORT01.vpk, FSWPORT02.vpk           the Vita packages, Full Spectrum Warrior and Ten Hammers (vita.yml)
 #   FSWLauncher-Android.apk                android/build.py, signed with the release key (repository secrets)
 #   FSWLauncher-Quest.apk                  the VR version, android/build.py --quest, same key
@@ -247,7 +247,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [version, linux, windows, macos, vita, android]
+    needs: [version, linux, windows, vita, android]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -259,49 +259,46 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: work
-      - name: Assets, manifest and checksums
+      - name: Check, manifest, checksums, publish
         env:
+          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
           COMMIT: ${{ needs.version.outputs.commit }}
           DATE: ${{ needs.version.outputs.date }}
+          TAG: ${{ needs.version.outputs.tag }}
           PUBLISH: ${{ needs.version.outputs.publish }}
-        run: |
-          set -euo pipefail
-          mkdir release
-          cp work/linux/FSWLauncher-Linux-x86_64.AppImage work/windows/FSWLauncher-Windows-x64-Portable.zip \
-             work/macos/FSWLauncher-macOS-arm64.zip work/vita-*/*.vpk work/android/FSWLauncher-Android.apk work/quest/FSWLauncher-Quest.apk release/
-          # (the Vita build's own .sha256 must agree with the files that are published)
-          (cd work/vita-FSWPORT01 && sha256sum -c FSWPORT01.vpk.sha256) && (cd work/vita-FSWPORT02 && sha256sum -c FSWPORT02.vpk.sha256)
-          # (once more, as they are published; the Vita's and the Mac's come from their own workflows)
-          published=()
-          [ "$PUBLISH" = true ] && published=(--published)
-          python3 tools/release/check_contents.py "${published[@]}" release/FSWLauncher-* release/*.vpk
-          python3 tools/release/release_info.py notes --changes-only --version "$VERSION" > CHANGES.md
-          python3 tools/release/release_info.py notes --version "$VERSION" --commit "$COMMIT" --date "$DATE" > NOTES.md
-          python3 tools/release/release_manifest.py release --version "$VERSION" --commit "$COMMIT" --notes-file CHANGES.md \
-            --require linux-appimage --require windows-portable --require macos-arm64 --require vita-vpk --require vita-th-vpk --require android-apk --require quest-apk
-          ls -l release
-          cat release/SHA256SUMS
+        run: tools/release/publish_release.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release
           path: release/
           if-no-files-found: error
-      - name: Publish the GitHub release
-        if: needs.version.outputs.publish == 'true'
+
+  # GitHub's Mac machines can take hours to come: the release doesn't wait for them. If none came, run the failed jobs again.
+  release-macos:
+    needs: [version, release, macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: work
+      - name: Check, manifest, checksums, publish
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.version.outputs.tag }}
           VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          set -euo pipefail
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release upload "$TAG" release/* --clobber --repo "$GITHUB_REPOSITORY"
-            gh release edit "$TAG" --notes-file NOTES.md --title "FSW Launcher $VERSION" --draft=false --latest --repo "$GITHUB_REPOSITORY"
-          else
-            if [ "$GITHUB_REF_TYPE" = tag ]; then where=--verify-tag; else where="--target=$GITHUB_SHA"; fi
-            gh release create "$TAG" release/* "$where" --title "FSW Launcher $VERSION" --notes-file NOTES.md --latest \
-              --repo "$GITHUB_REPOSITORY"
-          fi
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,assets \
-            --jq '"\(.tagName): draft \(.isDraft), assets: \([.assets[].name] | join(", "))"'
+          COMMIT: ${{ needs.version.outputs.commit }}
+          DATE: ${{ needs.version.outputs.date }}
+          TAG: ${{ needs.version.outputs.tag }}
+          PUBLISH: ${{ needs.version.outputs.publish }}
+        run: tools/release/publish_release.sh --with-macos
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-with-macos
+          path: release/
+          if-no-files-found: error

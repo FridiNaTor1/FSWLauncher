@@ -83,7 +83,8 @@ static int testWays() {
     stop = true;
     thread.join();
     std::cout << "own way " << ownWay() << " ms, " << asked << " questions\n";
-    CHECK(before && measured && ownWay() >= 30 && ownWay() < 60 && asked == 5);
+    // (30 ms and what a busy machine adds: GitHub's Macs took 94)
+    CHECK(before && measured && ownWay() >= 30 && ownWay() < 140 && asked == 5);
     CHECK(qualityOf(game) == (Quality{Quality::Kind::AtLeast, 1}));
     game.hostPing = 0;
     CHECK(qualityOf(game) == Quality{});
