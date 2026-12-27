@@ -9,6 +9,7 @@ macos=; [ "${1:-}" = --with-macos ] && macos=1
 mkdir release
 cp work/linux/FSWLauncher-Linux-x86_64.AppImage work/windows/FSWLauncher-Windows-x64-Portable.zip \
    work/vita-*/*.vpk work/android/FSWLauncher-Android.apk work/quest/FSWLauncher-Quest.apk release/
+chmod +x release/*.AppImage  # (an artifact keeps no permissions; check_contents.py unpacks it with itself)
 # (the Vita build's own .sha256 must agree with the files that are published)
 (cd work/vita-FSWPORT01 && sha256sum -c FSWPORT01.vpk.sha256) && (cd work/vita-FSWPORT02 && sha256sum -c FSWPORT02.vpk.sha256)
 require=(--require linux-appimage --require windows-portable --require vita-vpk --require vita-th-vpk --require android-apk --require quest-apk)
