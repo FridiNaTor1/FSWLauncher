@@ -4,6 +4,23 @@ One section per release, newest first. The release workflow publishes the sectio
 version (`## 0.1.0`, the CMake project version; text after the version on that line is ignored) as the GitHub
 release text and as the launcher's "what's new". Write it for players: what is new, what was fixed.
 
+## 0.5.1
+
+### Added
+
+- Ten Hammers: Aspect ratio on the display page: the screen's, 4:3, 16:9, 16:10, 21:9 or 32:9.
+
+### Improved
+
+- Ten Hammers: on displays far above 60 Hz a picture costs the processor about half as much, so the rate stays even in busy scenes.
+
+### Fixed
+
+- Ten Hammers with a mouse: the movement cursor and the aim keep up with the hand at the display's own rate, the view no longer
+  swings on beside walls after the hand has stopped, a soldier at a window turns with the mouse while a fire sector is chosen,
+  the view behind a vehicle is not pulled to its cursor, and a throw keeps its arc while its distance is set.
+- The arc of a grenade disappeared when it was aimed far and something stood behind the soldier, and weak throws always went high.
+
 ## 0.5.0
 
 ### New

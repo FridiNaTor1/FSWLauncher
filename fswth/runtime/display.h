@@ -42,6 +42,7 @@ struct Options {
     int width = 0, height = 0;  // 0: the display's, hidden 640 x 480
     fsw::window::Mode mode = fsw::window::Mode::Borderless;
     int monitor = 0;
+    double shape = 0;           // SetShape
     bool vsync = true;
     int fps = 0;                // pictures a second at most; 0: the display's rate with vsync, else as many as can be
     bool smooth = true;         // pictures between the steps
@@ -84,6 +85,11 @@ extern bool g_bAtOnce;
 // Can be changed while the game runs
 void SetRate(int fps, bool vsync, bool smooth);
 void SetWindow(fsw::window::Mode mode, int width, int height);  // 0 0: the desktop's, a window 1280 x 720
+// Width / height of the picture, 0: the window's. One of another shape stands in the middle, black beside it. TargetSize is
+// the picture's size, and ToPicture tells where a place of the window (0..1) lies in it, below 0 or above 1 beside it
+void SetShape(double shape);
+void ToPicture(float &x, float &y);
+void ToWindow(float &x, float &y);
 void SetHiddenSize(int width, int height);  // for tests: of the pictures without a window
 // How the world is drawn; from the next frame on
 struct Picture {
@@ -99,8 +105,8 @@ int GetMaxSamples();
 bool HasSamples();  // several of a pixel
 int SceneScale();
 bool SceneIsSharp();
-// The sizes to choose from: 0 0, then the display's own and those of its shape
-std::vector<std::pair<int, int>> GetSizes();
+// The sizes to choose from: 0 0, then those of a shape (engine/platform/display_modes.h aspects; 0: the display's own)
+std::vector<std::pair<int, int>> GetSizes(int aspect = 0);
 
 struct Count {
     std::uint64_t steps, pictures, empty;  // `empty`: steps that got no picture

@@ -19,6 +19,7 @@
 #include "fswth/objects/vehicles/CVehicle.h"
 #include "fswth/managers/CScoreManager.h"
 #include "fswth/input/InputSysMouse.h"
+#include "fswth/input/InputSysTouch.h"
 #include "fswth/physics/CHavokManager.h"
 #include "fswth/physics/CHavokUtils.h"
 #include "fswth/runtime/late_camera.h"
@@ -216,7 +217,9 @@ void CameraMain::UpdateMotion(float dt) {
     UpdateAngularMotion(dt);
     CCamInfo info = _StartFrameCamInfo;
     _Inclination = info._Inclination;
-    _Physics._PanOffset += (info._PanOffset - _Physics._PanOffset) * std::min(g_CameraTune._ALLimit * dt, 1.0f);
+    // Beside a wall the picture turns by itself; in the PC version, where the mouse has to feel firm, three times as fast
+    const float autoLook = !_bInertia && !mission_touch::IsActive() ? g_CameraTune._ALLimit * 3.030303f : g_CameraTune._ALLimit;
+    _Physics._PanOffset += (info._PanOffset - _Physics._PanOffset) * std::min(autoLook * dt, 1.0f);
     _Physics._TiltOffset = g_CameraTune._TiltOffset;
     // towards a wall at once, away from it slowly
     if (_Radius <= info._Radius)

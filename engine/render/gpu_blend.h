@@ -24,6 +24,9 @@ public:
     size_t Count() const { return jobs_.size() + growths_.size(); }
     // After that: the main view turned by a later camera, `moved` as in Device::SetLate, and what marks places with it
     static void Late(const Frame& frame, const float* moved, uint8_t* uniforms, uint8_t* vertices);
+    // After both: what the player holds goes to where the mouse has it, in the view the picture has by now.
+    // True: `cursor` is the place of a cursor
+    static bool Hold(const Frame& frame, const Hand& hand, uint8_t* uniforms, float (&cursor)[3]);
 
     // The parts, for tests. A matrix is three rows of four: the columns are the axes and the place.
     static void Rigid(const float* a, const float* b, float t, float* out);

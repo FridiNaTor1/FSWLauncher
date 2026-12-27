@@ -347,6 +347,42 @@ static void LateCameras() {
     CHECK(Near(written[3], nx, 0.01f) && Near(written[7], ny, 0.01f) && written[0] == 1);
 }
 
+// What the mouse holds: a cursor under a point of the picture on sloping ground, and an aim before the eye
+static void Holding() {
+    const std::array<float, 20> view = {0, 0, 2, -6, 0, 1.5f, 0, -3, 1, 0, 0, -1, 1, 0, 0, -1, 1, 2, 3, 0};
+    Frame f;
+    Add(f, 1, Moving::View, view);
+    f.moving.back().main = true;
+    const std::array<float, 12> thing = {1, 0, 0, 5, 0, 1, 0, 0, 0, 0, 1, 3};
+    for (const Held::Kind kind : {Held::Cursor, Held::Aim}) {
+        f.held.push_back({kind, uint32_t(f.uniforms.size())});
+        Add(f, 2, Moving::Rigid, thing);
+    }
+    Hand hand;
+    hand.cursor = hand.follows = hand.aim = true;
+    hand.pointer[0] = 0.25f, hand.pointer[1] = -0.5f;
+    const float normal[3] = {-0.28f, 0.96f, 0}, place[3] = {5, 0, 3};
+    std::copy_n(normal, 3, hand.normal), std::copy_n(place, 3, hand.place);
+    hand.beside[0] = -0.5f, hand.reach = 100;
+    for (int i = 0; i < 12; ++i) hand.rows[i] = float(i);
+    Bytes uniforms = f.uniforms;
+    float at[3], cursor[12], aim[12];
+    CHECK(Blend::Hold(f, hand, uniforms.data(), at));
+    std::memcpy(cursor, uniforms.data() + f.held[0].at, sizeof cursor), std::memcpy(aim, uniforms.data() + f.held[1].at, sizeof aim);
+    const float p[3] = {cursor[3] + 0.5f, cursor[7], cursor[11]};
+    const auto row = [&](int r) { const float* v = view.data() + r * 4; return v[0] * p[0] + v[1] * p[1] + v[2] * p[2] + v[3]; };
+    CHECK(Near(row(0) / row(3), 0.25f, 1e-4f) && Near(row(1) / row(3), -0.5f, 1e-4f) && row(3) > 0);
+    CHECK(Near((p[0] - 5) * normal[0] + p[1] * normal[1], 0, 1e-4f) && cursor[0] == 1 && Near(at[0], cursor[3], 1e-6f));
+    CHECK(aim[2] == 2 && aim[3] == 3 + view[16] && aim[7] == 7 + view[17] && aim[11] == 11 + view[18]);
+    // No farther than its reach, and where it does not follow just there
+    hand.reach = 0.25f;
+    CHECK(Blend::Hold(f, hand, uniforms.data(), at) && Near(std::hypot(at[0] - 5, at[1], at[2] - 3), 0.25f, 1e-4f));
+    hand.follows = false;
+    CHECK(Blend::Hold(f, hand, uniforms.data(), at) && at[0] == 5 && at[2] == 3);
+    f.held.clear();
+    CHECK(!Blend::Hold(f, hand, uniforms.data(), at));
+}
+
 // Draws that lie next to each other and are set up alike become one
 static void Joined() {
     Device device;
@@ -672,6 +708,7 @@ static void Two() {
 
 int main() {
     LateCameras();
+    Holding();
     Matrices();
     Views();
     Partners();

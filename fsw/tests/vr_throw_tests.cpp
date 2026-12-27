@@ -448,9 +448,28 @@ int padAtAWall() {
     }
     return 0;
 }
+// The step to the hand reaches a metre and more behind the man. Neither the ground there nor a wall behind him stops a throw.
+int padAndWhatIsBehind() {
+    where="the pad's arc and what is behind him";
+    game::ZeroWorld world;
+    Moves moves;
+    Man man(world,moves.tables,0);
+    man.to({});
+    for (float rise:{0.f,.3f,.6f,.9f,4.f}) {
+        Level l; l.box({-5,-1,.35f},{5,rise,30}); l.stand();
+        for (int item:{1,2}) for (float power=0;power<=1;power+=.05f) {
+            game::CGrenadeCursor c;
+            c.Open(*man.ai,item);
+            c.power=power, c.yaw=-1.5707963f;
+            c.Update(*man.ai,.02f);
+            CHECK(c.count>4 && c.points[c.count-1].z<-2);
+        }
+    }
+    return 0;
+}
 }  // namespace
 
 int main(int argc, char** argv) {
     const bool print=argc>1 && !std::strcmp(argv[1],"numbers");
-    return throws(print) || launches(print) || pad() || padAtAWall();
+    return throws(print) || launches(print) || pad() || padAtAWall() || padAndWhatIsBehind();
 }

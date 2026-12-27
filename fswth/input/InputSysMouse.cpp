@@ -30,6 +30,7 @@
 #include "fswth/runtime/player_devices.h"
 #include "fswth/runtime/split_screen.h"
 #include "platform/input_frame.h"
+#include "platform/pad.h"
 #include "platform/window.h"
 
 namespace fswth::mission_mouse {
@@ -275,6 +276,7 @@ static bool g_bHasPlace;
 static bool g_bInMission, g_bPointer;
 static float g_PointerX = 0.5f, g_PointerY = 0.5f;
 static bool g_bPick;
+static bool g_bOwnPointer;  // as SetState was told
 static int g_FlickX, g_FlickY;
 
 static bool HasMouseLines(const InputCapture *pCapture) {
@@ -364,6 +366,7 @@ static void SetTouchState(bool bBack) {
 
 void SetState(const fsw::input::KbmState &keys, bool bPadUsed, bool bOwnPointer) {
     const Turn turn;
+    g_bOwnPointer = bOwnPointer;
     const bool bPlace = keys.hasMousePosition;
     g_WayX = bPlace && g_bHasPlace ? keys.mouseX - g_LastX : 0;
     g_WayY = bPlace && g_bHasPlace ? keys.mouseY - g_LastY : 0;
@@ -397,7 +400,12 @@ void SetState(const fsw::input::KbmState &keys, bool bPadUsed, bool bOwnPointer)
     int width, height;
     GetPictureSize(width, height);
     const Part part = GetPart();
-    const float across = static_cast<float>(width) * part.width, down = static_cast<float>(height) * part.height;
+    float left = 0.0f, top = 0.0f, right = 1.0f, bottom = 1.0f;  // of the picture, in the window
+    display::ToWindow(left, top);
+    display::ToWindow(right, bottom);
+    const float across = static_cast<float>(width) * (right - left) * part.width, down = static_cast<float>(height) * (bottom - top) * part.height;
+    float atX = static_cast<float>(keys.mouseX) / static_cast<float>(width), atY = static_cast<float>(keys.mouseY) / static_cast<float>(height);
+    display::ToPicture(atX, atY);
     if (!bWasPointer) {
         // the original opens a cursor in the middle of the picture
         g_PointerX = g_PointerY = 0.5f;
@@ -405,9 +413,9 @@ void SetState(const fsw::input::KbmState &keys, bool bPadUsed, bool bOwnPointer)
     }
     if (g_HUDRadialMenu->_bEnabled || width <= 0 || height <= 0)
         return;
-    const float x = bOwnPointer && bWasPointer ? (static_cast<float>(keys.mouseX) / static_cast<float>(width) - part.x) / part.width
+    const float x = bOwnPointer && bWasPointer ? (atX - part.x) / part.width
                                                : g_PointerX + static_cast<float>(g_WayX) / across;
-    const float y = bOwnPointer && bWasPointer ? (static_cast<float>(keys.mouseY) / static_cast<float>(height) - part.y) / part.height
+    const float y = bOwnPointer && bWasPointer ? (atY - part.y) / part.height
                                                : g_PointerY + static_cast<float>(g_WayY) / down;
     if (g_WayX || g_WayY) {
         g_PointerX = std::clamp(x, 0.0f, 1.0f);
@@ -430,6 +438,22 @@ Use GetUse() {
 void GetPointer(float &x, float &y) {
     x = g_PointerX;
     y = g_PointerY;
+}
+
+void GetFreshPointer(float &x, float &y) {
+    const Turn turn;
+    GetPointer(x, y);
+    int inWindowX, inWindowY, width, height;
+    if (!g_bOwnPointer || !fsw::pad::freshPointer(inWindowX, inWindowY))
+        return;
+    GetPictureSize(width, height);
+    if (width <= 0 || height <= 0)
+        return;
+    const Part part = GetPart();
+    float atX = static_cast<float>(inWindowX) / static_cast<float>(width), atY = static_cast<float>(inWindowY) / static_cast<float>(height);
+    display::ToPicture(atX, atY);
+    x = std::clamp((atX - part.x) / part.width, 0.0f, 1.0f);
+    y = std::clamp((atY - part.y) / part.height, 0.0f, 1.0f);
 }
 
 void GetPlace(float &x, float &y) {

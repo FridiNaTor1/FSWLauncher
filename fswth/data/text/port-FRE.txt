@@ -45,6 +45,7 @@ ui.port.display.window	MODE D'AFFICHAGE
 ui.port.display.windowed	FENÊTRÉ
 ui.port.display.borderless	ÉCRAN SANS BORDURE
 ui.port.display.fullscreen	PLEIN ÉCRAN EXCLUSIF
+ui.port.display.aspect	FORMAT D'IMAGE
 ui.port.display.resolution	RÉSOLUTION
 ui.port.display.standard	1280 x 720
 ui.port.display.desktop	BUREAU

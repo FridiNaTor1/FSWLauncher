@@ -45,6 +45,7 @@ ui.port.display.window	MODALITÀ FINESTRA
 ui.port.display.windowed	IN FINESTRA
 ui.port.display.borderless	INTERO SENZA BORDI
 ui.port.display.fullscreen	INTERO ESCLUSIVO
+ui.port.display.aspect	FORMATO IMMAGINE
 ui.port.display.resolution	RISOLUZIONE
 ui.port.display.standard	1280 x 720
 ui.port.display.desktop	DESKTOP

@@ -62,6 +62,9 @@ struct Hooks {
 };
 enum class Pass { Upload, Scene, Effect, Remap, Output };
 void endPass(VkCommandBuffer cmd, Pass pass);
+// For `draw`: a finished command buffer of the caller's own is submitted here, between what `draw` was given and what the
+// frame goes on with, which is returned.
+VkCommandBuffer insert(VkCommandBuffer made);
 void setHooks(const Hooks& hooks);
 const Hooks& hooks();
 

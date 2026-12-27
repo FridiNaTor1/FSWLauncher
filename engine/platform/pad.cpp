@@ -510,12 +510,21 @@ const char* controllerName(int port) {
     const char* name = c ? SDL_GameControllerName(c) : nullptr;
     return name ? name : "";
 }
-std::array<int, 2> freshMotion() {
-    if (!sCaptured) return {};
+static void takeMotion() {
     SDL_PumpEvents();
     SDL_Event e[64];
     for (int n; (n = SDL_PeepEvents(e, 64, SDL_GETEVENT, SDL_MOUSEMOTION, SDL_MOUSEMOTION)) > 0;)
         for (int i = 0; i < n; ++i) handleEvent(e[i]);
+}
+bool freshPointer(int& x, int& y) {
+    if (sCaptured) return false;
+    takeMotion();
+    x = sKbm.mouseX, y = sKbm.mouseY;
+    return sKbm.hasMousePosition;
+}
+std::array<int, 2> freshMotion() {
+    if (!sCaptured) return {};
+    takeMotion();
     return {sKbm.mouseX - sPolled[0], sKbm.mouseY - sPolled[1]};
 }
 void setCapturedMouse(SDL_Window* window, bool captured, int x, int y) {

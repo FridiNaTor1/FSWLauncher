@@ -133,6 +133,8 @@ public:
         _nPlaces = nPlaces;
         _nPlaceVertices = nVertices;
     }
+    // The next objects are what the player holds with the mouse: a picture puts them where it is by then
+    void SetHeld(fsw::gpu::Held::Kind kind) { _Held = kind; }
     // Something beside the constants is another one for the next draws
     void SetTouched() { _bTouched = true; }
     // A frame is over: the places of the constants in it are gone
@@ -186,6 +188,7 @@ private:
     bool _bStepped;
     const ZeroVector3 *_pPlaces;
     int _nPlaces, _nPlaceVertices;
+    fsw::gpu::Held::Kind _Held = fsw::gpu::Held::None;
 };
 
 }  // namespace fswth

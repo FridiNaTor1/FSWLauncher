@@ -1,6 +1,8 @@
 #include "fswth/hud/hud_util/HUDPanelManager.h"
 
 #include "fswth/hud/hud_util/HUDCircularListNode.h"
+#include "fswth/libraries/graphic/graphicxb/XBDrawState.h"
+#include "fswth/libraries/graphic/graphicxb/XBVideo.h"
 #include "fswth/libraries/graphic/graphicxb/XBMaterials.h"
 #include "fswth/libraries/graphic/graphicxb/XBShaderFactory.h"
 #include "fswth/libraries/zero/ZeroGeoTypes.h"
@@ -119,7 +121,11 @@ void HUDPanelManager::SubmitPanel(HUDPanel *pPanel, ZeroColor Color) {
     rec.AddVertexUVPreCompressed(0x7ff, 0);
     rec.AddVertexUVPreCompressed(0x7ff, 0x7ff);
     s_lpStaticDesc->Unlock();
+    XBDrawState &state = XBVideo::GetVideo()->GetDrawState();
+    if (pPanel->_bAim)
+        state.SetHeld(fsw::gpu::Held::Aim);
     pVideo->Render(*s_lpStaticDesc, _pMaterial);
+    state.SetHeld(fsw::gpu::Held::None);
 }
 
 void HUDPanelManager::Clear() {

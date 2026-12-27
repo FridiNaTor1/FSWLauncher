@@ -168,6 +168,9 @@ bool Present() {
 void SetRate(int, bool, bool) {}
 
 void SetWindow(fsw::window::Mode, int, int) {}
+void SetShape(double) {}
+void ToPicture(float &, float &) {}
+void ToWindow(float &, float &) {}
 
 // One picture size, without the desktop's choices
 void SetPicture(const Picture &) {}
@@ -188,7 +191,7 @@ bool SceneIsSharp() {
     return false;
 }
 
-std::vector<std::pair<int, int>> GetSizes() {
+std::vector<std::pair<int, int>> GetSizes(int) {
     return {};
 }
 

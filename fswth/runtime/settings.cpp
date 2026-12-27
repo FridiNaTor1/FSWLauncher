@@ -49,6 +49,7 @@ constexpr char HEADER[] = "Full Spectrum Warrior: Ten Hammers settings, read by 
                           "player2_controls to player4_controls: camera up/down and left/right the other way round, vibration, A or B\n"
                           "for the teams (0 or 1 each), speed of the camera, dead zone.\n"
                           "voice: talking to the other players, 0 off, 1 open microphone, 2 while voice_key is held.\n"
+                          "aspect_ratio: the picture's shape, 0: the display's, 1: 4:3, 2: 16:9, 3: 16:10, 4: 21:9, 5: 32:9.\n"
                           "hud_aspect: 4:3, 16:9, 16:10 or screen: how far apart the HUD's parts are; field_of_view: 80..105 degrees, the original's is 80.\n"
                           "anti_aliasing: 0, 2, 4 or 8 samples; anisotropy: 1 (the original's) to 16; render_scale: 25..100 per cent of the resolution;\n"
                           "fsr: 1 draws 67 per cent and makes it larger with FSR 1; dynamic_resolution: 1 keeps target_fps, not below minimum_scale.\n"
@@ -155,6 +156,7 @@ static Display Read(const fsw::ini::Document &doc) {
     if (const std::string *mode = doc.find("display", "window_mode"))
         display.mode = fsw::window::modeFromString(*mode, display.mode);
     display.monitor = Number(doc, "monitor", 0, 0, 64);
+    display.aspect = Number(doc, "aspect_ratio", 0, 0, static_cast<int>(std::size(fsw::display::ratios)) - 1);
     display.vsync = Number(doc, "vsync", 1, 0, 1) == 1;
     display.fps = Number(doc, "fps_limit", display.fps, 0, 1000);
     display.smooth = Number(doc, "smooth_motion", 1, 0, 1) == 1;
@@ -231,6 +233,7 @@ static void Fill(fsw::ini::Document &doc) {
     doc.set("display", "width", std::to_string(g_Display.width));
     doc.set("display", "height", std::to_string(g_Display.height));
     doc.set("display", "window_mode", fsw::window::modeName(g_Display.mode));
+    doc.set("display", "aspect_ratio", std::to_string(g_Display.aspect));
     doc.set("display", "vsync", g_Display.vsync ? "1" : "0");
     doc.set("display", "fps_limit", std::to_string(g_Display.fps));
     doc.set("display", "smooth_motion", g_Display.smooth ? "1" : "0");

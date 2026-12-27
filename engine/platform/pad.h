@@ -53,6 +53,8 @@ void setCapturedMouse(SDL_Window* window, bool captured, int x, int y);
 // The captured mouse's motion since the last poll(), up to now: takes the motion events waiting in SDL's queue (the
 // next poll() reports them too). Main thread.
 std::array<int, 2> freshMotion();
+// The same for the free pointer: its newest place in the window. False: it is captured, or nobody has seen it yet
+bool freshPointer(int& x, int& y);
 // Call it once before each step's reads: from then on a controller's button that went down and up again between two steps
 // (the game stood still for a moment) is down for one of the next steps, in the order they were pressed (press_queue.h).
 void nextPresses();

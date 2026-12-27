@@ -17,6 +17,7 @@ struct Display {
     int width = 0, height = 0;  // 0: the monitor's
     fsw::window::Mode mode = fsw::window::Mode::Borderless;
     int monitor = 0;
+    int aspect = 0;  // [display] aspect_ratio: which of engine/platform/display_modes.h `aspects`, the first game's key
     bool vsync = true;
     int fps = 0;         // [display] fps_limit: pictures a second, 0: the display's (vsync) or as many as can be
     bool smooth = true;  // [display] smooth_motion: pictures between the 30 steps a second

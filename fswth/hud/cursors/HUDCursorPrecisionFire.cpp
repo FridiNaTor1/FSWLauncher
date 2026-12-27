@@ -151,6 +151,7 @@ void HUDCursorPrecisionFire::Submit(ZeroCamera *pCam) {
     _Panel._Mat.posit___ = ZeroVector4(
             ZeroVector3(_Mat.posit___) + ZeroVector3(_Mat.front___) * _RenderDistance, _Mat.posit___.w);
     ScaleAxes(_Panel._Mat, _RenderDistance * coneTan);
+    _Panel._bAim = g_CameraManager->IsMouseInput();
 
     if (_State != HUD_PRECISION_STATE_LOCKED || _Dot._Color.a == 0)
         return;
@@ -238,10 +239,13 @@ void HUDCursorPrecisionFire::HandleStickAxes(float x, float y, float dt) {
     UpdateMat();
 }
 
+static ZeroVector3 AimDirection(float azimuth, float inclination) {
+    const float cosInclination = Zero_cos(inclination);
+    return ZeroVector3(Zero_cos(azimuth) * cosInclination, Zero_sin(inclination), Zero_sin(azimuth) * cosInclination);
+}
+
 ZeroVector3 HUDCursorPrecisionFire::CalcDirection() const {
-    const float cosInclination = Zero_cos(_Inclination);
-    return ZeroVector3(Zero_cos(_Azimuth) * cosInclination, Zero_sin(_Inclination),
-            Zero_sin(_Azimuth) * cosInclination);
+    return AimDirection(_Azimuth, _Inclination);
 }
 
 float HUDCursorPrecisionFire::GetTargetConeTan() const {
@@ -318,6 +322,19 @@ void HUDCursorPrecisionFire::HandleMouseAxes(float x, float y, float dt) {
         }
     }
     UpdateMat();
+}
+
+bool HUDCursorPrecisionFire::GetLateAim(float x, float y, ZeroMatrix &Matrix) const {
+    if (!_bVisible || _State == HUD_PRECISION_STATE_SHOOTING || _State == HUD_PRECISION_STATE_INACTIVE)
+        return false;
+    const float speed = MOUSE_SPEED / g_CameraManager->GetViewedCamera()->_Zoom;
+    const float inclination = y == 0.0f ? _Inclination : std::clamp(_Inclination - speed * y,
+            HUDConfig.Float(HUD_CFG_FLT_TARGET_INCLIN_MIN), HUDConfig.Float(HUD_CFG_FLT_TARGET_INCLIN_MAX));
+    Matrix = DirectionMatrix(ZeroVector4(AimDirection(_Azimuth + speed * x, inclination), 1.0f),
+            ZeroVector4(0.0f, 1.0f, 0.0f, 1.0f), ZeroVector4(0.0f, 0.0f, 0.0f, 1.0f));
+    Matrix.posit___ = ZeroVector4(ZeroVector3(Matrix.front___) * _RenderDistance, 1.0f);
+    ScaleAxes(Matrix, _RenderDistance * GetTargetConeTan());
+    return true;
 }
 
 bool HUDCursorPrecisionFire::IsLockedOn() const {

@@ -119,6 +119,7 @@ static void HoldMouse() {
     float x = 0.5f, y = 0.5f;
     if (use == mission_mouse::POINTER)
         mission_mouse::GetPlace(x, y);
+    display::ToWindow(x, y);
     fsw::pad::setCapturedMouse(fsw::window::handle(), use == mission_mouse::CAPTURED,
             static_cast<int>(x * static_cast<float>(width)), static_cast<int>(y * static_cast<float>(height)));
     SDL_SetWindowGrab(fsw::window::handle(), use == mission_mouse::NONE ? SDL_FALSE : SDL_TRUE);

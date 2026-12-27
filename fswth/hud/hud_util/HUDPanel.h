@@ -32,6 +32,7 @@ public:
     float _SortOrder;
     HUDPanelType _Type;
     ZeroTexGroup *_pTexGroup;
+    bool _bAim;  // ours: the mouse moves it between two steps
 };
 
 }  // namespace fswth

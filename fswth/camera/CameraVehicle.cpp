@@ -7,10 +7,12 @@
 #include "fswth/camera/CameraTune.h"
 #include "fswth/hud/cursors/HUDCursorVehicleMove.h"
 #include "fswth/hud/cursors/TargetCursor.h"
+#include "fswth/input/InputSysTouch.h"
 #include "fswth/libraries/zero/ZeroObject.h"
 #include "fswth/libraries/zero/ZeroTypes.h"
 #include "fswth/libraries/zero/ZeroVector3.h"
 #include "fswth/managers/CScoreManager.h"
+#include "fswth/runtime/late_camera.h"
 #include "fswth/runtime/local_players.h"
 #include "fswth/ui/UIConfig.h"
 #include "fswth/ui/UIMisc.h"
@@ -25,7 +27,8 @@ void CameraVehicle::Update(float dt) {
     GetReferencePos(true);
     const float zoomStep = s_CameraZoom * dt * 4.0f;
     _Zoom += std::min(std::max((_bZoom ? s_CameraZoom : 1.0f) - _Zoom, 0.0f - zoomStep), zoomStep);
-    if (g_CameraManager->IsTargetPointValid()) {
+    // the mouse turns the view alone, as in the PC version
+    if (g_CameraManager->IsTargetPointValid() && (!g_CameraManager->IsMouseInput() || mission_touch::IsActive())) {
         const ZeroVector3 way = g_CameraManager->GetTargetPoint() - GetReferencePos(false);
         if (way.GetLengthXZ() > g_CameraTune._VehicleTargetDeadRadius) {
             float limit = g_CameraTune._VehiclePanSpeed * dt;
@@ -102,11 +105,13 @@ void CameraVehicle::HandleAxes(float x, float y, float dt) {
         } else if (move._State != HUDCursorVehicleMove::INACTIVE_ACTST) {
             move.SetActiveState(HUDCursorVehicleMove::LOCKED_ACTST, ZeroVector3());
         }
-        _Pan += panSign * (_bZoom ? s_ZoomRotSpeed * x : x) * 0.4f;
+        const float turn = panSign * (_bZoom ? s_ZoomRotSpeed * x : x) * 0.4f, before = _Tilt;
+        _Pan += turn;
         CameraMisc::RenormAng(_Pan);
         _Tilt = std::clamp(_Tilt - tiltSign * y * 0.4f, g_CameraTune._MinInclination, g_CameraTune._MaxInclination);
         _PanTarget = _Pan;
         _TiltTarget = _Tilt;
+        late_camera::Turned(turn, _Tilt - before);
         return;
     }
     SquareUpInput(x, y, x, y);
@@ -193,8 +198,14 @@ bool CameraVehicle::IsPauseRestoreComplete() const {
 }
 
 void CameraVehicle::UpdateWorldMat() {
-    CameraMisc::CalcOrient(_Pan, _Tilt, _WorldMat);
-    _WorldMat.posit___ = ZeroVector4(GetReferencePos(false) - ZeroVector3(_WorldMat.front___) * _Radius, 1.0f);
+    _WorldMat = Place(_Pan, _Tilt);
+}
+
+ZeroMatrix CameraVehicle::Place(float Pan, float Tilt) {
+    ZeroMatrix world = _WorldMat;
+    CameraMisc::CalcOrient(Pan, Tilt, world);
+    world.posit___ = ZeroVector4(GetReferencePos(false) - ZeroVector3(world.front___) * _Radius, 1.0f);
+    return world;
 }
 
 void CameraVehicle::Clear() {

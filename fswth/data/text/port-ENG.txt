@@ -45,6 +45,7 @@ ui.port.display.window	WINDOW MODE
 ui.port.display.windowed	WINDOWED
 ui.port.display.borderless	BORDERLESS FULLSCREEN
 ui.port.display.fullscreen	EXCLUSIVE FULLSCREEN
+ui.port.display.aspect	ASPECT RATIO
 ui.port.display.resolution	RESOLUTION
 ui.port.display.standard	1280 x 720
 ui.port.display.desktop	DESKTOP

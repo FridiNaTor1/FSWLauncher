@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <iterator>
 #include <string>
 #include <tuple>
@@ -41,6 +42,7 @@ bool g_SizeChosen;  // but not used yet: a full screen changes its mode only whe
 void Use(const settings::Display &display, bool bWindow) {
     settings::Change(display);
     display::SetRate(display.fps, display.vsync, display.smooth);
+    display::SetShape(fsw::display::ratios[display.aspect]);
     if (bWindow)
         display::SetWindow(display.mode, display.width, display.height);
 }
@@ -80,6 +82,25 @@ const wchar *ModeText(CRC) {
                                                     : "ui.port.display.fullscreen");
 }
 
+// The picture's shape; a size that was chosen for the window goes with it
+void ChangeAspect(int step) {
+    settings::Display display = settings::Current();
+    constexpr int COUNT = static_cast<int>(std::size(fsw::display::ratios));
+    display.aspect = (display.aspect + step + COUNT) % COUNT;
+    const bool bSize = display.height && display.mode != Mode::Borderless;
+    if (const auto sizes = display::GetSizes(display.aspect); bSize && sizes.size() > 1)
+        std::tie(display.width, display.height) = *std::min_element(sizes.begin() + 1, sizes.end(), [&](const auto &a, const auto &b) {
+            return std::abs(a.second - display.height) < std::abs(b.second - display.height);
+        });
+    Use(display, bSize);
+    g_SizeChosen = false;
+}
+
+const wchar *AspectText(CRC) {
+    const int aspect = settings::Current().aspect;
+    return aspect ? Text(fsw::display::aspects[static_cast<size_t>(aspect)]) : LocationGetString("ui.port.display.wholescreen");
+}
+
 // Resolution; a window without a border always has the desktop's
 bool HasSize() {
     return settings::Current().mode != Mode::Borderless;
@@ -89,7 +110,7 @@ void ChangeSize(int step) {
     if (!HasSize())
         return;
     settings::Display display = settings::Current();
-    const std::vector<std::pair<int, int>> sizes = display::GetSizes();  // the first is 0 0
+    const std::vector<std::pair<int, int>> sizes = display::GetSizes(display.aspect);  // the first is 0 0
     const auto at = std::find(sizes.begin(), sizes.end(), std::pair(display.width, display.height));
     const int count = static_cast<int>(sizes.size()), index = at == sizes.end() ? 0 : static_cast<int>(at - sizes.begin());
     std::tie(display.width, display.height) = sizes[static_cast<size_t>((index + step + count) % count)];
@@ -300,6 +321,7 @@ struct Item {
 
 constexpr Item s_Items[] = {
     {"WindowMode", "ui.port.display.window", ChangeMode, ModeText, nullptr},
+    {"AspectRatio", "ui.port.display.aspect", ChangeAspect, AspectText, nullptr},
     {"Resolution", "ui.port.display.resolution", ChangeSize, SizeText, nullptr},
     {"FrameRate", "ui.port.display.framerate", ChangeRate, RateText, nullptr},
     {"SmoothMotion", "ui.port.display.smooth", ChangeSmooth, nullptr, SmoothVisible},
@@ -329,11 +351,11 @@ constexpr Item s_Items[] = {
 };
 // Where the pages begin; an item without a value opens another one
 #ifdef __ANDROID__
-constexpr size_t s_First = 2;  // no window there
+constexpr size_t s_First = 3;  // no window there
 #else
 constexpr size_t s_First = 0;
 #endif
-constexpr size_t s_Pages[] = {s_First, 6, 12, 18, std::size(s_Items)};
+constexpr size_t s_Pages[] = {s_First, 7, 13, 19, std::size(s_Items)};
 
 template <size_t I>
 void ItemUpdate(unsigned int, CUIControl *, bool bSelected, unsigned int) {
@@ -386,6 +408,8 @@ static CUIMenu *MakePage(CRC name, CRC heading, DisplayPage page) {
                         : item.text  ? port_menus::MakeSelector(itemName, label, item.text, s_ItemUpdates[i])
                                      : port_menus::MakeCheckBox(itemName, label, item.checked, s_ItemUpdates[i]));
     }
+    if (s_Pages[static_cast<size_t>(page) + 1] - s_Pages[static_cast<size_t>(page)] > 6)
+        pList->SetChildOffset(26.0f);  // seven in the room of six
     pList->SetSelectedItem(0);
     CUIMenuManager::Get().AddMenu(pMenu);
     return pMenu;
@@ -456,6 +480,7 @@ void RestoreDisplayDefaults() {
     display.width = standard.width;
     display.height = standard.height;
     display.mode = standard.mode;
+    display.aspect = standard.aspect;
     display.vsync = standard.vsync;
     display.fps = standard.fps;
     display.smooth = standard.smooth;

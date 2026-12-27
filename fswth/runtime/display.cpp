@@ -68,15 +68,16 @@ bool Init(const Options &options) {
     vk.width = g_Width;
     vk.height = g_Height;
     vk.vsync = options.vsync;
+    vk.shape = options.shape;
     g_Device = fsw::vk::init(vk) && !fsw::vk::isNull() && fsw::vkgpu::init();
     if (!g_Device && !options.hidden)
         fsw::fatal::quit("No graphics driver with Vulkan was found. Install the newest driver of the graphics card.");
     if (!g_Device)
         std::fprintf(stderr, "no Vulkan device: nothing is drawn\n");
-    else
-        fsw::vk::targetSize(&g_Width, &g_Height);
     g_WindowWidth = g_Width;
     g_WindowHeight = g_Height;
+    if (g_Device)
+        fsw::vk::targetSize(&g_Width, &g_Height);
     SetRate(options.fps, options.vsync, options.smooth);
     return true;
 }
@@ -126,6 +127,8 @@ static void Draw(float fraction, std::chrono::steady_clock::time_point at = {}) 
     float moved[12];
     device.SetFraction(g_pFilm ? 1.0f : fraction);
     device.SetLate(!g_pFilm && late_camera::GetMotion(fraction, moved) ? moved : nullptr);
+    fsw::gpu::Hand hand;
+    device.SetHand(!g_pFilm && late_camera::GetHand(fraction, hand) ? &hand : nullptr);
     if (g_pFilm)
         device.Between([&] { g_pFilm(fraction, width, height); });
     fsw::vk::frame(debug_menu::Build(width, height), 0, at);
@@ -190,12 +193,29 @@ void SetWindow(fsw::window::Mode mode, int width, int height) {
         fsw::window::configure(mode, width, height);  // the new size comes with the window's events
 }
 
+void SetShape(double shape) {
+    if (g_Device)
+        fsw::vk::setShape(shape);
+}
+
+void ToPicture(float &x, float &y) {
+    const fsw::vk::Part part = fsw::vk::picturePart();
+    x = (x - part.x) / part.width;
+    y = (y - part.y) / part.height;
+}
+
+void ToWindow(float &x, float &y) {
+    const fsw::vk::Part part = fsw::vk::picturePart();
+    x = part.x + x * part.width;
+    y = part.y + y * part.height;
+}
+
 void SetHiddenSize(int width, int height) {
     if (g_Options.hidden && g_Device)
         fsw::vk::resize(width, height);
 }
 
-std::vector<std::pair<int, int>> GetSizes() {
+std::vector<std::pair<int, int>> GetSizes(int aspect) {
     fsw::display::Screen screen;
     SDL_Window *window = g_Options.hidden ? nullptr : fsw::window::handle();
     const int index = window ? std::max(0, SDL_GetWindowDisplayIndex(window)) : 0;
@@ -205,7 +225,7 @@ std::vector<std::pair<int, int>> GetSizes() {
     for (int i = 0; window && i < SDL_GetNumDisplayModes(index); i++)
         if (SDL_GetDisplayMode(index, i, &mode) == 0)
             screen.modes.emplace_back(mode.w, mode.h);
-    std::vector<std::pair<int, int>> sizes = screen.choices(0, true);
+    std::vector<std::pair<int, int>> sizes = screen.choices(aspect, true);
     std::erase_if(sizes, [&](const auto &size) { return size.first > screen.native.first || size.second > screen.native.second; });
     return sizes;
 }
@@ -249,9 +269,9 @@ bool SceneIsSharp() {
 void BeginStep() {
     const int rate = fsw::PresentRate(g_Options.fps, g_Options.vsync, Refresh());
     const bool between = frame::FixedStep() ? g_Options.subframes > 1 : (g_Options.smooth || g_pFilm) && (!rate || rate > STEPS);
-    if (const bool follow = g_Device && between; follow != fsw::gpu::Get().Following()) {
+    if (between != fsw::gpu::Get().Following()) {
         drawn_beside::Settle();
-        fsw::gpu::Get().SetFollowing(follow);
+        fsw::gpu::Get().SetFollowing(between);
     }
     g_bInStep = true;
     g_bFresh = false;

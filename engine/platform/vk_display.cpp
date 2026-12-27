@@ -14,6 +14,7 @@
 #include "platform/vk_gs.h"
 #include "render/display_list.h"
 #include <chrono>
+#include <cmath>
 
 #include <SDL_vulkan.h>
 #include <vulkan/vulkan.h>
@@ -81,6 +82,8 @@ constexpr uint32_t maxQueries = 128;
 // One frame in flight's own objects (internal::kMaxFramesInFlight): what the CPU writes while recording it
 struct Slot {
     VkCommandBuffer cmd = VK_NULL_HANDLE;
+    VkCommandBuffer rest = VK_NULL_HANDLE;  // what follows an inserted one
+    std::vector<VkCommandBuffer> parts;     // in the order of the submission
     VkFence fence = VK_NULL_HANDLE;
     VkSemaphore acquired = VK_NULL_HANDLE;
     VkQueryPool timestamps = VK_NULL_HANDLE;
@@ -165,6 +168,8 @@ struct State {
     int eyes = 100;     // at which part of its size (internal::shrink)
     EyeScale eyeScale;
     int targetW = 1280, targetH = 720;
+    int windowW = 0, windowH = 0;  // what it is shown in (setShape)
+    double shape = 0;
     VkRenderPass overlayPass = VK_NULL_HANDLE;
     VkFramebuffer overlayFramebuffer = VK_NULL_HANDLE;
     // the display picture
@@ -654,6 +659,17 @@ void drawOverlay(VkCommandBuffer cmd, ImDrawData* d, Slot& slot) {
 }
 }  // namespace
 
+// The largest picture of the wanted shape in a window
+static void fitTarget(int& width, int& height) {
+    if (s.shape > 0) {
+        const int w = width, h = height;
+        width = std::min(w, int(std::lround(h * s.shape)));
+        height = std::min(h, int(std::lround(w / s.shape)));
+    }
+    width = std::max(width, 16);
+    height = std::max(height, 16);
+}
+
 bool init(const Options& o) {
     s = State{};
     s.window = o.window;
@@ -852,6 +868,7 @@ bool init(const Options& o) {
     for (uint32_t i = 0; i < s.inFlight; ++i) {
         Slot& slot = s.slots[i];
         vkAllocateCommandBuffers(s.device, &ca, &slot.cmd);
+        vkAllocateCommandBuffers(s.device, &ca, &slot.rest);
         vkCreateFence(s.device, &fi, nullptr, &slot.fence);
         vkCreateSemaphore(s.device, &si, nullptr, &slot.acquired);
     }
@@ -860,9 +877,13 @@ bool init(const Options& o) {
     if (s.window) {
         int w, h;
         SDL_Vulkan_GetDrawableSize(s.window, &w, &h);
-        s.targetW = std::max(w, 16);
-        s.targetH = std::max(h, 16);
+        s.targetW = w;
+        s.targetH = h;
     }
+    s.shape = o.shape;
+    s.windowW = s.targetW;
+    s.windowH = s.targetH;
+    fitTarget(s.targetW, s.targetH);
     if (stereo::enabled) xr::targetSize(s.targetW,s.targetH);
     if (!createOverlayPipeline() || !createTarget() || !createSwapchain()) {
         log::print("vulkan: setup failed");
@@ -970,6 +991,17 @@ void inBackground() {
     SDL_SetThreadPriority(SDL_THREAD_PRIORITY_LOW);
 #endif
 }
+VkCommandBuffer insert(VkCommandBuffer made) {
+    Slot& slot = s.slots[s.slot];
+    if (slot.parts.size() != 1) return VK_NULL_HANDLE;  // (once in a frame)
+    vkEndCommandBuffer(slot.cmd);
+    vkResetCommandBuffer(slot.rest, 0);
+    VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    vkBeginCommandBuffer(slot.rest, &bi);
+    slot.parts = {slot.cmd, made, slot.rest};
+    return slot.rest;
+}
 void setHooks(const Hooks& hooks) { gHooks = hooks; }
 const Hooks& hooks() { return gHooks; }
 }  // namespace internal
@@ -985,9 +1017,24 @@ void setVsync(bool enabled) {
     s.vsync = enabled;
 }
 
+void setShape(double shape) {
+    if (s.shape == shape) return;
+    s.shape = shape;
+    resize(s.windowW, s.windowH);
+}
+
+Part picturePart() {
+    if (s.null || stereo::enabled || s.windowW <= 0 || s.windowH <= 0) return {};
+    const float w = std::min(float(s.targetW) / float(s.windowW), 1.0f), h = std::min(float(s.targetH) / float(s.windowH), 1.0f);
+    return {(1 - w) / 2, (1 - h) / 2, w, h};
+}
+
 void resize(int width, int height) {
     if (s.null || width <= 0 || height <= 0) return;
     vkDeviceWaitIdle(s.device);
+    s.windowW = width;
+    s.windowH = height;
+    fitTarget(width, height);
     if (stereo::enabled) xr::targetSize(width,height);
     if (width != s.targetW || height != s.targetH) {
         destroyTarget();
@@ -1141,7 +1188,7 @@ static bool submit(ImDrawData* overlay, double workMs, Clock::time_point present
     if (s.surfaceLost) renewSurface();
     if (s.swapDirty && !s.surfaceLost) {
         s.swapDirty = false;
-        resize(s.targetW, s.targetH);
+        resize(s.windowW, s.windowH);
     }
     uint32_t imageIndex = UINT32_MAX;
     // The compositor sets the pace in XR. An occluded, slower or suspended
@@ -1167,6 +1214,7 @@ static bool submit(ImDrawData* overlay, double workMs, Clock::time_point present
     vkResetFences(s.device, 1, &slot.fence);
     slot.begin = begin;
     VkCommandBuffer cmd = slot.cmd;
+    slot.parts = {cmd};
     vkResetCommandBuffer(cmd, 0);
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -1218,6 +1266,7 @@ static bool submit(ImDrawData* overlay, double workMs, Clock::time_point present
         if (!direct) transition(cmd, canvas, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         internal::endPass(cmd, internal::Pass::Upload);
         gHooks.draw(cmd);
+        cmd = slot.parts.back();
     }
     if (overlay && overlay->TotalVtxCount > 0 && !s.both.image) {
         transition(cmd, s.target, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
@@ -1243,7 +1292,19 @@ static bool submit(ImDrawData* overlay, double workMs, Clock::time_point present
         b.srcSubresource = b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         b.srcSubresource.baseArrayLayer = canvas.layers - 1;  // (of both eyes the right one, as with a pass for each)
         b.srcOffsets[1] = {s.both.image ? eyePart(canvas.width) : canvas.width, s.both.image ? eyePart(canvas.height) : canvas.height, 1};
-        b.dstOffsets[1] = {int32_t(s.swapExtent.width), int32_t(s.swapExtent.height), 1};
+        const Part part = picturePart();
+        const auto place = [&](float x, float y) {
+            return VkOffset3D{int32_t(std::lround(x * float(s.swapExtent.width))), int32_t(std::lround(y * float(s.swapExtent.height))), 0};
+        };
+        b.dstOffsets[0] = place(part.x, part.y);
+        b.dstOffsets[1] = place(part.x + part.width, part.y + part.height);
+        b.dstOffsets[1].z = 1;
+        if (part.width < 1 || part.height < 1) {
+            const VkClearColorValue black{{0, 0, 0, 1}};
+            const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            vkCmdClearColorImage(cmd, swap, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
+            barrier(cmd, swap, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        }
         vkCmdBlitImage(cmd, canvas.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, swap, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                        1, &b, VK_FILTER_NEAREST);
         barrier(cmd, swap, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
@@ -1255,8 +1316,8 @@ static bool submit(ImDrawData* overlay, double workMs, Clock::time_point present
     vkEndCommandBuffer(cmd);
     VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
-    si.commandBufferCount = 1;
-    si.pCommandBuffers = &cmd;
+    si.commandBufferCount = uint32_t(slot.parts.size());
+    si.pCommandBuffers = slot.parts.data();
     if (imageIndex != UINT32_MAX) {
         si.waitSemaphoreCount = 1;
         si.pWaitSemaphores = &slot.acquired;

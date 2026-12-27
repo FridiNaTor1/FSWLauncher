@@ -248,6 +248,21 @@ struct Anchor {
     float place[3]{}, half[2]{};  // half: of the screen, in the vertices' pixels
 };
 
+// A thing the player holds with the mouse: three rows of a matrix in the frame's uniforms
+struct Held {
+    enum Kind : uint8_t { None, Cursor, Aim } kind = None;
+    uint32_t at = 0;
+};
+// Where such things are when a picture is drawn, later than the frame was made (Device::SetHand)
+struct Hand {
+    bool cursor = false, aim = false;
+    bool follows = false;  // the cursor lies on the ground under `pointer`, a point of the picture: -1..1, to the right and
+    float pointer[2]{};    // up. Else at `place`
+    float place[3]{}, normal[3]{0, 1, 0}, reach = 0;  // the ground at the cursor's place in the frame, and how far it goes on
+    float beside[3]{};   // and so far from that point
+    float rows[12]{};    // the aim: its axes, and its place as seen from the camera
+};
+
 // Bytes that are not set to 0 when there come more of them: all are written right after
 template <class T> struct Unset : std::allocator<T> {
     template <class U> struct rebind { using other = Unset<U>; };
@@ -264,6 +279,7 @@ struct Frame {
     std::vector<Moving> moving;
     std::vector<uint64_t> ids;
     std::vector<Anchor> anchors;
+    std::vector<Held> held;
     bool cut = false;    // another scene or another place of the camera: nothing leads here from the frame before
     Handle present = 0;  // the texture that goes to the display
     uint64_t number = 0;
@@ -406,6 +422,7 @@ public:
     void Follow(const Moving& moving) { if (following_) recording_->moving.push_back(moving); }
     uint32_t FollowIds(const uint64_t* ids, size_t count);
     void Follow(const Anchor& anchor) { if (following_) recording_->anchors.push_back(anchor); }
+    void Follow(const Held& held) { if (following_) recording_->held.push_back(held); }
     void Cut() { recording_->cut = true; }
     uint64_t FrameNumber() const { return frame_; }  // of the frame being recorded
     Stats LastStats() const;  // of the shown frame
@@ -438,6 +455,10 @@ public:
     // The player turned the camera since the shown frame was made: for the next pictures the world moves by this under
     // its camera instead (three rows of four: a turn and a way). Null: it did not.
     void SetLate(const float* moved);
+    // What the player holds is there by now, for the next pictures. Null: where the frames have it.
+    void SetHand(const Hand* hand) { hand_ = hand ? *hand : Hand(); }
+    // Where the last picture had the cursor; false: it had none
+    bool ShownCursor(float (&place)[3]) const;
     // Over copies of the shown frame's streams
     void BlendInto(uint8_t* uniforms, uint8_t* vertices);
     size_t BlendCount() const;
@@ -490,6 +511,9 @@ private:
     bool following_ = false, prepared_ = false, late_ = false, readsPicture_ = false, joinsLater_ = false;
     float fraction_ = 1;
     float moved_[12]{};
+    Hand hand_;
+    float cursor_[3]{};
+    bool showsCursor_ = false;
     std::vector<uint64_t> queries_;
     uint32_t uniformAlignment_ = 256;
     uint64_t frame_ = 0;

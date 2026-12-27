@@ -46,6 +46,7 @@ ui.port.display.window	FENSTERMODUS
 ui.port.display.windowed	FENSTER
 ui.port.display.borderless	RANDLOSES VOLLBILD
 ui.port.display.fullscreen	EXKLUSIVES VOLLBILD
+ui.port.display.aspect	BILDFORMAT
 ui.port.display.resolution	AUFLÖSUNG
 ui.port.display.standard	1280 x 720
 ui.port.display.desktop	DESKTOP

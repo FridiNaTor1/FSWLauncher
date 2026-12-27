@@ -19,6 +19,7 @@
 #include "fswth/main/LoadPAK.h"
 #include "fswth/physics/CHavokManager.h"
 #include "fswth/physics/CHavokUtils.h"
+#include "fswth/runtime/late_camera.h"
 #include "fswth/runtime/local_players.h"
 #include "fswth/spawning/cores/CCore.h"
 #include "fswth/ui/UIConfig.h"
@@ -143,11 +144,18 @@ void HUDCursorVehicleMove::LeaveMark() {
     _Mesh.SetPos(_PresentLocationData._WorldPos);
 }
 
+static void SubmitHeld(CUIAnimMesh &mesh, ZeroCamera *pCam) {
+    const late_camera::HeldCursor held;
+    mesh.Submit(pCam);
+}
+
 void HUDCursorVehicleMove::Submit(ZeroCamera *pCam) {
     if (!pCam)
         return;
     UpdateCameraInfo();
     const ZeroVector3 pos = _PresentLocationData._WorldPos;
+    if (_State == MOVEMENT_ACTST)
+        late_camera::HoldCursor(pos, ZeroVector3(0.0f, 1.0f, 0.0f));
     CCore *pViewed = CHUDCmd::Get()._pViewedCore;
     if (CAIVehicle *pVehicle = pViewed ? pViewed->GetAIVehicle() : nullptr) {
         CMovementCursor &cursor = MovementCursor();
@@ -171,16 +179,17 @@ void HUDCursorVehicleMove::Submit(ZeroCamera *pCam) {
             }
             _Procedural._Mat = _Mesh._Mat;
             _Procedural.SetAlpha(_Mesh._Alpha);
+            const late_camera::HeldCursor held;
             _Procedural.Submit(pCam);
         }
     }
     ZeroVideo *pVideo = ZeroVideo::GetVideo();
-    _Mesh.Submit(pCam);
+    SubmitHeld(_Mesh, pCam);
     _Trails.Submit(pCam, _Mesh);
     // Again where something hides it
     pVideo->OverrideState(ZERO_RENDERSTATE_ZFUNC, 0x204);
     _Mesh.SetColor(ZeroColorValue(s_CursorMeshBgColor));
-    _Mesh.Submit(pCam);
+    SubmitHeld(_Mesh, pCam);
     pVideo->ClearOverride(ZERO_RENDERSTATE_ZFUNC);
     LeaveMark();
 }

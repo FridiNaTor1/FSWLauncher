@@ -27,6 +27,7 @@ void HUDPanel::Clear() {
     _OccludedColor = ZeroColor(0, 0, 0, 0x60);
     _Type = HUD_PANEL_TYPE_NONE;
     _pTexGroup = nullptr;
+    _bAim = false;
 }
 
 HUDPanel::HUDPanel() {

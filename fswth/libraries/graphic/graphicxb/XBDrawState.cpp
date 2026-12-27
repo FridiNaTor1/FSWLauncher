@@ -140,6 +140,7 @@ void XBDrawState::Reset() {
     _Owner = _Name = 0;
     _bMainView = false;
     SetPlaces(nullptr);
+    SetHeld(gpu::Held::None);
     _bStepped = false;
     _pCovered = nullptr;
     _nCovered = 0;
@@ -469,6 +470,8 @@ void XBDrawState::Follow(uint32_t Blocks, const XBRenderCookie &Cookie, const XB
                 .bytes = static_cast<uint32_t>(sizeof(ZeroVector4)) * static_cast<uint32_t>(_nObjects),
                 .limit = !_bMainView ? FAR_ON_SCREEN : _nObjects == 3 ? FAR : FAR_PERSON,
                 .leap = !_bMainView ? LEAP_ON_SCREEN : _nObjects == 3 ? LEAP : LEAP_PERSON});
+    if (_Held != gpu::Held::None && Blocks & 1u << OBJECTS && _nObjects == 3)
+        device.Follow(gpu::Held{_Held, _Draw.uniform[OBJECTS]});
     const bool screen = (Cookie._ZeroFmt[0] & ZERO_FORMAT_POSITION4) != 0;
     if (_pPlaces) {
         gpu::Anchor a;

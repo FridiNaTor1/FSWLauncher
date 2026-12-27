@@ -25,6 +25,7 @@ struct Options {
     int width = 1280, height = 720;  // the target size when headless
     bool vsync = true;
     bool vr = false;
+    double shape = 0;  // width / height of the picture, 0: the window's
 };
 
 bool init(const Options& options);
@@ -34,6 +35,12 @@ const std::string& deviceName();
 void setVsync(bool enabled);
 void resize(int width, int height);  // the window's drawable size changed
 void targetSize(int* width, int* height);
+// A picture of another shape than the window stands in its middle with black beside it; targetSize is the picture's.
+void setShape(double shape);
+struct Part {
+    float x = 0, y = 0, width = 1, height = 1;  // of the window, 0 to 1
+};
+Part picturePart();
 
 // The picture the PS2 display shows (RGBA8, row after row). Null pixels: none (black).
 void setDisplayPicture(const uint32_t* rgba, int width, int height);

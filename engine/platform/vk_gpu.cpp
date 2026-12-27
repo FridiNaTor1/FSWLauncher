@@ -104,8 +104,27 @@ struct Hash {
     }
 };
 
+// What the drawing of a frame depends on and changes, besides the frame
+struct ImageState {
+    VkImageLayout layout, twin;
+    bool live, newer;
+    bool operator==(const ImageState&) const = default;
+};
+// A frame's commands, recorded once for all its pictures: only the constants and corners differ between two of them, and those
+// lie in the slot's buffers.
+struct Recorded {
+    VkCommandBuffer cmd = VK_NULL_HANDLE;
+    uint64_t number = 0, epoch = 0;  // 0: none
+    VkBuffer uniforms = VK_NULL_HANDLE, vertices = VK_NULL_HANDLE;
+    size_t constants = 0;
+    std::vector<ImageState> before, after;
+    std::vector<uint32_t> queried;
+    Stats stats;
+};
+
 struct Slot {
     HostBuffer uniforms, vertices;
+    Recorded recorded;
     VkDescriptorSet uniformSet = VK_NULL_HANDLE;
     VkQueryPool queries = VK_NULL_HANDLE;
     std::vector<uint32_t> queried;
@@ -165,6 +184,10 @@ struct State_ {
     Image white, black;  // 2D, cube: what an empty stage shows
     Slot slots[kFrames];
     Stats stats;
+    VkCommandPool commands = VK_NULL_HANDLE;  // Recorded::cmd
+    uint64_t epoch = 1;                       // another one when something that recorded commands may use goes away
+    uint64_t number = 0;                      // the shown frame
+    int pictures = 0, picturesBefore = 0;     // of it, and of the one before
 };
 State_ g;
 Options wanted;
@@ -338,6 +361,7 @@ VkImageLayout ReadLayout(const Image& img) {
 
 // Frees the image once the slot's frame is done
 void Retire(Slot& slot, Image& img) {
+    ++g.epoch;
     for (auto it = g.framebuffers.begin(); it != g.framebuffers.end();) {
         const bool uses = img.attachment && (it->first.first == img.attachment || it->first.second == img.attachment);
         if (!uses) { ++it; continue; }
@@ -374,6 +398,7 @@ void Upload(VkCommandBuffer cmd, Slot& slot) {
     for (Handle h : d.TakeDeadBuffers()) {
         if (h >= g.buffers.size() || g.buffers[h].arena < 0) continue;
         g.stats.bufferBytes -= g.buffers[h].size;
+        ++g.epoch;
         slot.buffers.push_back(g.buffers[h]);
         g.buffers[h] = {};
     }
@@ -1281,6 +1306,7 @@ void UseOptions(Slot& slot) {
         for (auto& [k, set] : g.sets) slot.sets.push_back(set);
         for (auto& [k, sampler] : g.samplers) slot.samplers.push_back(sampler);
         g.sets.clear(), g.samplers.clear();
+        ++g.epoch;
     }
     if (now.samples != g.options.samples) {
         if (g.noSamples.image) Retire(slot, g.noSamples);
@@ -1296,6 +1322,56 @@ void UseOptions(Slot& slot) {
         else FreeImage(g.noSamples);
     }
     g.options = now;
+}
+
+std::vector<ImageState> States() {
+    std::vector<ImageState> states;
+    states.reserve(g.images.size() + 1);
+    for (size_t i = 0; i < g.images.size(); ++i) states.push_back({g.images[i].layout, g.twins[i].image.layout, g.twins[i].live, g.twins[i].newer});
+    states.push_back({g.noSamples.layout, VK_IMAGE_LAYOUT_UNDEFINED, false, false});
+    return states;
+}
+
+void SetStates(const std::vector<ImageState>& states) {
+    for (size_t i = 0; i < g.images.size(); ++i)
+        g.images[i].layout = states[i].layout, g.twins[i].image.layout = states[i].twin, g.twins[i].live = states[i].live, g.twins[i].newer = states[i].newer;
+    g.noSamples.layout = states.back().layout;
+}
+
+// A display far above the steps' rate shows many pictures of one frame: from four on its commands are kept. Null: they weren't
+VkCommandBuffer Keep(Slot& slot, const Frame& frame, uint32_t constants) {
+    static const bool wished = [] { const char* value = std::getenv("FSW_VK_KEEP"); return !value || *value != '0'; }();
+    constexpr int kMany = 4;
+    if (!wished || g.picturesBefore < kMany || vi::context()->views > 1) return VK_NULL_HANDLE;
+    Recorded& r = slot.recorded;
+    if (!r.cmd) {
+        VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+        pool.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, pool.queueFamilyIndex = vi::context()->queueFamily;
+        if (!g.commands && !Check(vkCreateCommandPool(g.device, &pool, nullptr, &g.commands), "command pool")) return VK_NULL_HANDLE;
+        VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        ai.commandPool = g.commands, ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, ai.commandBufferCount = 1;
+        if (!Check(vkAllocateCommandBuffers(g.device, &ai, &r.cmd), "command buffer")) return r.cmd = VK_NULL_HANDLE;
+    }
+    std::vector<ImageState> now = States();
+    if (r.number == frame.number && r.epoch == g.epoch && r.uniforms == slot.uniforms.buffer && r.vertices == slot.vertices.buffer &&
+        r.constants == constants && r.before == now) {
+        SetStates(r.after);
+        slot.queried = r.queried;
+        const Stats stats = g.stats;
+        g.stats = r.stats;
+        g.stats.textureBytes = stats.textureBytes, g.stats.bufferBytes = stats.bufferBytes, g.stats.pipelinesMade = 0;
+        return r.cmd;
+    }
+    vkResetCommandBuffer(r.cmd, 0);
+    VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    vkBeginCommandBuffer(r.cmd, &bi);
+    Replay(r.cmd, slot, frame, constants).Run();
+    vkEndCommandBuffer(r.cmd);
+    r.number = frame.number, r.epoch = g.epoch;
+    r.uniforms = slot.uniforms.buffer, r.vertices = slot.vertices.buffer, r.constants = constants;
+    r.before = std::move(now), r.after = States();
+    r.queried = slot.queried, r.stats = g.stats;
+    return r.cmd;
 }
 
 void DrawFrame(VkCommandBuffer cmd) {
@@ -1320,7 +1396,10 @@ void DrawFrame(VkCommandBuffer cmd) {
     }
     UseOptions(slot);
     if (slot.uniforms.data && slot.vertices.data) Get().BlendInto(slot.uniforms.data, slot.vertices.data);
-    Replay(cmd, slot, frame, uint32_t(at)).Run();
+    if (g.number != frame.number) g.picturesBefore = std::exchange(g.pictures, 0), g.number = frame.number;
+    ++g.pictures;
+    if (const VkCommandBuffer kept = Keep(slot, frame, uint32_t(at))) cmd = vi::insert(kept);
+    else Replay(cmd, slot, frame, uint32_t(at)).Run();
     vi::endPass(cmd, vi::Pass::Scene);
     if (Image* picture = ImageOf(frame.present)) {
         Transition(cmd, *picture, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
@@ -1367,6 +1446,7 @@ void Release(bool deviceGoing) {
     FreeImage(g.white), FreeImage(g.black), FreeImage(g.noSamples);
     if (g.samplesLayout) vkDestroyPipelineLayout(g.device, g.samplesLayout, nullptr);
     FreeHost(g.missing);
+    if (g.commands) vkDestroyCommandPool(g.device, g.commands, nullptr);
     for (auto& [k, f] : g.filterTargets) vkDestroyFramebuffer(g.device, f, nullptr);
     for (WholePass& f : g.filters) {
         if (f.pipeline) vkDestroyPipeline(g.device, f.pipeline, nullptr);

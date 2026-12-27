@@ -13,6 +13,7 @@
 #include "fswth/objects/soldiers/CSoldier.h"
 #include "fswth/physics/CHavokManager.h"
 #include "fswth/physics/CHavokUtils.h"
+#include "fswth/runtime/late_camera.h"
 #include "fswth/spawning/cores/CCore.h"
 #include "fswth/ui/UIConfig.h"
 #include "fswth/ui/UIMisc.h"
@@ -70,14 +71,17 @@ void CameraWindow::HandleAxes(float x, float y, float dt) {
         return;
     const float panSign = GetCamFlags() & 8 ? -1.0f : 1.0f, tiltSign = GetCamFlags() & 2 ? -1.0f : 1.0f;
     if (g_CameraManager->IsMouseInput()) {
-        if (g_CameraManager->IsTargetPointValid())
+        // a sector is chosen by turning, as in the PC version; any other cursor holds the view
+        if (g_CameraManager->IsTargetPointValid() && !CTargetCursor::Get()._bActive)
             return;
         // while zoomed only the pan is slower, as in the original
-        _Pan += panSign * (_bZoom ? s_ZoomRotSpeed * x : x) * 0.4f;
+        const float turn = panSign * (_bZoom ? s_ZoomRotSpeed * x : x) * 0.4f, before = _Tilt;
+        _Pan += turn;
         CameraMisc::RenormAng(_Pan);
         _Tilt = std::clamp(_Tilt - tiltSign * y * 0.4f, g_CameraTune._MinInclination, g_CameraTune._MaxInclination);
         _PanTarget = _Pan;
         _TiltTarget = _Tilt;
+        late_camera::Turned(turn, _Tilt - before);
         return;
     }
     SquareUpInput(x, y, x, y);
@@ -115,7 +119,12 @@ bool CameraWindow::AttachToSoldier() {
 }
 
 void CameraWindow::UpdatePos() {
-    CameraMisc::CalcOrient(_Pan, _Tilt, _WorldMat);
+    _WorldMat = Place(_Pan, _Tilt);
+}
+
+ZeroMatrix CameraWindow::Place(float Pan, float Tilt) const {
+    ZeroMatrix world = _WorldMat;
+    CameraMisc::CalcOrient(Pan, Tilt, world);
     ZeroVector3 posit = _pAttachmentNode->_WorldMtx.posit___;
     // a crouching soldier's camera looks over the sill
     CHavokUtils::CCastResult result(3);
@@ -123,13 +132,14 @@ void CameraWindow::UpdatePos() {
                 HK_LAYER_RAYCAST_CAMERA, 0))
         posit.y = g_CameraTune._WindowMinHeight + result._kPoint.y;
     const ZeroVector3 &offset = g_CameraTune._WindowOffset;
-    const ZeroVector3 beside = posit + _WorldMat.RotateVector(0.0f, offset.y, offset.z);
-    const ZeroVector3 behind = beside + (posit + _WorldMat.RotateVector(offset) - beside) * 1.1f;
+    const ZeroVector3 beside = posit + world.RotateVector(0.0f, offset.y, offset.z);
+    const ZeroVector3 behind = beside + (posit + world.RotateVector(offset) - beside) * 1.1f;
     if (CHavokUtils::CastRay(beside, behind, result, HK_LAYER_RAYCAST_CAMERA, 0))
         posit = beside + (result._kPoint - beside) * 0.9090909f;
     else
         posit = behind;
-    _WorldMat.posit___ = ZeroVector4(posit, 1.0f);
+    world.posit___ = ZeroVector4(posit, 1.0f);
+    return world;
 }
 
 void CameraWindow::Clear() {

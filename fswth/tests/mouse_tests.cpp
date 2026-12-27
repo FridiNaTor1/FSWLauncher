@@ -164,6 +164,132 @@ void LateCamera() {
     Frames(20);
 }
 
+// Beside a wall the picture turns by itself, and is soon done with it
+void AutoLook() {
+    CameraMain &camera = g_CameraManager->_CameraMain;
+    const float rest = camera._Physics._PanOffset;
+    camera._Physics._PanOffset = rest + 0.3f;
+    Frames(6);
+    std::printf("turned aside by 0.3: %.3f left after 0.2 s\n", camera._Physics._PanOffset - rest);
+    CHECK(std::fabs(camera._Physics._PanOffset - rest) < 0.06f);
+    camera._Physics._PanOffset = rest;
+    Frames(2);
+}
+
+// The last step's picture, `fraction` of the way to it: the first matrix of what the mouse holds and the view it is seen in
+bool InPicture(float fraction, fsw::gpu::Held::Kind kind, bool bHand, float (&view)[20], float (&held)[12]) {
+    fsw::gpu::Device &device = fsw::gpu::Get();
+    const fsw::gpu::Frame &frame = device.Shown();
+    fsw::gpu::Bytes uniforms = frame.uniforms, vertices = frame.vertices;
+    fsw::gpu::Hand hand;
+    float moved[12];
+    device.SetFraction(fraction);
+    device.SetLate(late_camera::GetMotion(fraction, moved) ? moved : nullptr);
+    device.SetHand(late_camera::GetHand(fraction, hand) && bHand ? &hand : nullptr);
+    device.BlendInto(uniforms.data(), vertices.data());
+    device.SetLate(nullptr);
+    device.SetHand(nullptr);
+    device.SetFraction(1.0f);
+    const auto thing = std::ranges::find(frame.held, kind, &fsw::gpu::Held::kind);
+    if (thing == frame.held.end())
+        return false;
+    std::memcpy(held, uniforms.data() + thing->at, sizeof held);
+    for (const fsw::gpu::Moving &m : frame.moving)
+        if (m.kind == fsw::gpu::Moving::View && m.main) {
+            std::memcpy(view, uniforms.data() + m.at, sizeof view);
+            if (view[12] != 0.0f || view[13] != 0.0f || view[14] != 0.0f)
+                return true;
+        }
+    return false;
+}
+
+// The cursor's mesh is in every picture where the next step will put it
+bool LateCursor() {
+    fsw::gpu::Hand hand;
+    if (!late_camera::GetHand(1.0f, hand) || !hand.follows) {
+        std::printf("the pointer has no free ground: the cursor stays\n");
+        return false;
+    }
+    bool bHeld = false;
+    for (const auto &[x, y] : {std::pair{0, 0}, {5, 0}, {-4, 2}}) {
+        float places[2][2][3], view[20], held[12];
+        late_camera::SetFresh(x, y);
+        for (int i = 0; i < 2; i++)
+            for (const bool bHand : {false, true}) {
+                CHECK(InPicture(i ? 1.0f : 0.3f, fsw::gpu::Held::Cursor, bHand, view, held));
+                for (int r = 0; r < 3; r++)
+                    places[bHand][i][r] = held[r * 4 + 3];
+            }
+        late_camera::SetFresh(0, 0);
+        g_Input.kbm.mouseX += x;
+        g_Input.kbm.mouseY += y;
+        Frame();
+        const ZeroVector3 at = MovementCursor()._PresentLocationData._WorldPos;
+        const auto beside = [&](const float *place) { return (ZeroVector3(place[0], place[1], place[2]) - at).GetLength(); };
+        const bool bFree = late_camera::GetHand(1.0f, hand) && hand.follows;
+        std::printf("pointer %d %d on: cursor %.3f and %.3f m beside the next step's place, %.3f as the steps have it%s\n", x, y,
+                beside(places[true][0]), beside(places[true][1]), beside(places[false][1]), bFree ? "" : ", which is no free ground");
+        CHECK(!bFree || (beside(places[true][0]) < 0.1f && beside(places[true][1]) < 0.1f));
+        bHeld |= bFree && x && beside(places[false][1]) > 0.1f;
+        if (!bFree)
+            break;
+    }
+    return bHeld;
+}
+
+// The aim is where the next step will have it
+void LateAim() {
+    float view[20], before[12], late[12], after[12];
+    late_camera::SetFresh(12, -5);
+    CHECK(InPicture(1.0f, fsw::gpu::Held::Aim, false, view, before) && InPicture(1.0f, fsw::gpu::Held::Aim, true, view, late));
+    late_camera::SetFresh(0, 0);
+    g_Input.kbm.mouseX += 12;
+    g_Input.kbm.mouseY -= 5;
+    Frame();
+    CHECK(InPicture(1.0f, fsw::gpu::Held::Aim, false, view, after));
+    float way = 0.0f, left = 0.0f;
+    for (int i = 0; i < 12; i++)
+        if (i % 4 != 3) {
+            way = std::max(way, std::fabs(after[i] - before[i]));
+            left = std::max(left, std::fabs(after[i] - late[i]));
+        }
+    std::printf("the aim's axes: %.5f from step to step, %.5f beside it in the picture before\n", way, left);
+    CHECK(way > 1e-4f && left < way * 0.05f);
+}
+
+// At a window: the mouse turns the view while a sector is chosen, and in the pictures between the steps too
+void Window() {
+    CameraWindow &camera = g_CameraManager->_CameraWindow;
+    camera.Activate(g_CameraManager->_CameraMain._WorldMat);
+    if (!camera._bProcessUpdates)
+        return;
+    g_CameraManager->SetCamera(CAMERA_STACK_INDEX_GAMEPLAY, CAMERA_ID_WINDOW);
+    Frames(3);
+    CHECK(g_CameraManager->GetViewedCameraID() == CAMERA_ID_WINDOW);
+    const float pan = camera._Pan;
+    Move(10, 0, 5);
+    std::printf("at a window: turned by %.3f\n", Turned(pan, camera._Pan));
+    CHECK(std::fabs(Turned(pan, camera._Pan)) > 0.1f);
+    Frames(3);
+    const ZeroMatrix start = camera._WorldMat;
+    float moved[12];
+    CHECK(!late_camera::GetMotion(1.0f, moved));
+    late_camera::SetFresh(20, 6);
+    CHECK(late_camera::GetMotion(1.0f, moved));
+    late_camera::SetFresh(0, 0);
+    const Shown first = See(start, moved);
+    g_Input.kbm.mouseX += 20;
+    g_Input.kbm.mouseY += 6;
+    Frame();
+    const Shown second{camera._WorldMat.posit___, camera._WorldMat.front___, camera._WorldMat.up___};
+    CHECK(!late_camera::GetMotion(1.0f, moved) && late_camera::GetMotion(0.5f, moved));
+    std::printf("at a window: %.4f beside where the next step comes to\n", Apart(first, second));
+    CHECK(Apart(first, second) < 0.02f);
+    camera.Deactivate();
+    g_CameraManager->SetCamera(CAMERA_STACK_INDEX_GAMEPLAY, CAMERA_ID_MAIN);
+    Frames(3);
+}
+
 }  // namespace
 
 // To the place on the picture, 0..1
@@ -284,6 +410,7 @@ int main(int argc, char **argv) {
         else if (!std::strcmp(argv[i], "--vehicle"))
             kept = argv[i + 1];
     }
+    SDL_setenv("SUBFRAMES", "2:0-0", 0);  // pictures between the steps
     Install();
     const std::filesystem::path user = NewUserFolder();
     if (!kept.empty())
@@ -335,6 +462,7 @@ int main(int argc, char **argv) {
     Show("turned");
 
     LateCamera();
+    AutoLook();
 
     // The cursor lies where the pointer is
     Button(SDL_BUTTON_RIGHT, 12);
@@ -342,7 +470,7 @@ int main(int argc, char **argv) {
     CHECK(Is("HUDStateTeamMovementCursor") && MovementCursor()._State != CMovementCursor::INACTIVE_ACTST);
     CHECK(mission_mouse::GetUse() == mission_mouse::POINTER);
     azimuth = camera._Azimuth;
-    int close = 0;
+    int close = 0, held = 0;
     for (const auto &[x, y] : {std::pair{12, 3}, {-24, 2}, {-6, 2}, {12, 4}}) {
         Move(x, y, 10);
         Frames(15);
@@ -350,8 +478,10 @@ int main(int argc, char **argv) {
         const ZeroVector3 at = MovementCursor()._PresentLocationData._WorldPos;
         std::printf("cursor at %.2f %.2f %.2f, %.3f of the height beside the pointer\n", at.x, at.y, at.z, beside);
         close += beside < 0.12f;
+        held += LateCursor();
         Show("cursor-at");
     }
+    CHECK(held > 0);
     CHECK(close >= 2);  // the others lie behind something that stands in the pointer's way
     CHECK(std::fabs(Turned(azimuth, camera._Azimuth)) < 0.02f);
     Show("cursor-moved");
@@ -394,6 +524,7 @@ int main(int argc, char **argv) {
     Move(10, 0, 10);
     CHECK(std::fabs(Turned(azimuth, camera._Azimuth)) > 0.2f);
     Show("sector-turned");
+    Window();
     Tap(SDL_SCANCODE_SPACE);
     CHECK(Is("HUDStateTeamInactive"));
 
@@ -408,6 +539,7 @@ int main(int argc, char **argv) {
     const ZeroVector3 aimed = ZeroVideo::GetVideo()->_pCamera->_WorldMtx.front___;
     std::printf("aim turned by %.3f\n", std::acos(std::min(1.0f, aim.Dot(aimed))));
     CHECK(aim.Dot(aimed) < 0.9999f);
+    LateAim();
     Show("precision-moved");
     g_Input.kbm.setKey(SDL_SCANCODE_E, false);
     Frames(30);

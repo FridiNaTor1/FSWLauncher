@@ -112,7 +112,7 @@ Sampler Sampler::FromKey(uint32_t key) {
 }
 
 void Frame::Reset() {
-    commands.clear(), draws.clear(), kept.clear(), uniforms.clear(), vertices.clear(), moving.clear(), ids.clear(), anchors.clear();
+    commands.clear(), draws.clear(), kept.clear(), uniforms.clear(), vertices.clear(), moving.clear(), ids.clear(), anchors.clear(), held.clear();
     present = 0, cut = apart = false;
 }
 
@@ -568,11 +568,17 @@ void Device::BlendInto(uint8_t* uniforms, uint8_t* vertices) {
         blend_->Apply(fraction_, uniforms, vertices);
     }
     if (late_) Blend::Late(*shown_, moved_, uniforms, vertices);
+    showsCursor_ = (hand_.cursor || hand_.aim) && Blend::Hold(*shown_, hand_, uniforms, cursor_);
 }
 
 void Device::SetLate(const float* moved) {
     late_ = moved != nullptr;
     if (moved) std::copy_n(moved, 12, moved_);
+}
+
+bool Device::ShownCursor(float (&place)[3]) const {
+    std::copy_n(cursor_, 3, place);
+    return showsCursor_;
 }
 
 size_t Device::BlendCount() const { return blend_ ? blend_->Count() : 0; }

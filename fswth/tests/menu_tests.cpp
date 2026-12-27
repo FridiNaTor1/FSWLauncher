@@ -53,6 +53,7 @@
 #include "fswth/ui/menusystem/PortMenus.h"
 #include "fswth/ui/menusystem/UIGlobals.h"
 #include "fswth/utility/LocationStrings.h"
+#include "platform/display_modes.h"
 #include "platform/discord_link.h"
 #include "platform/settings_ini.h"
 
@@ -121,8 +122,8 @@ static constexpr struct {
     {NETSTATE_AUDIOOPTIONS, BACK, BACK, NETSTATE_OPTIONS},
     {NETSTATE_VIDEOOPTIONS, 0, 2, NETSTATE_VIDEOOPTIONS},
     {NETSTATE_VIDEOOPTIONS, BACK, BACK, NETSTATE_OPTIONS},
-    {NETSTATE_VIDEOOPTIONSRESOLUTION, 0, 4, NETSTATE_VIDEOOPTIONSRESOLUTION},
-    {NETSTATE_VIDEOOPTIONSRESOLUTION, 5, 5, NETSTATE_VIDEOOPTIONSADVANCED},
+    {NETSTATE_VIDEOOPTIONSRESOLUTION, 0, 5, NETSTATE_VIDEOOPTIONSRESOLUTION},
+    {NETSTATE_VIDEOOPTIONSRESOLUTION, 6, 6, NETSTATE_VIDEOOPTIONSADVANCED},
     {NETSTATE_VIDEOOPTIONSRESOLUTION, BACK, BACK, NETSTATE_OPTIONS},
     {NETSTATE_VIDEOOPTIONSADVANCED, 0, 3, NETSTATE_VIDEOOPTIONSADVANCED},
     {NETSTATE_VIDEOOPTIONSADVANCED, 4, 4, NETSTATE_RENDERINGOPTIONS},
@@ -651,23 +652,45 @@ static int TestDisplay(const std::filesystem::path &file) {
     expect("Display", State(), NETSTATE_VIDEOOPTIONSRESOLUTION);
     Key(SDL_SCANCODE_LEFT);
     expect("window", static_cast<int>(now.mode), static_cast<int>(fsw::window::Mode::Windowed));
+    // The picture's shape: as large as fits
+    int width, height, wide, tall;
+    display::TargetSize(width, height);
     Select(1);
+    for (const double shape : {4.0 / 3, 16.0 / 9, 16.0 / 10, 21.0 / 9, 32.0 / 9, static_cast<double>(width) / height}) {
+        Key(SDL_SCANCODE_RIGHT);
+        Frame();
+        display::TargetSize(wide, tall);
+        const int most = static_cast<int>(std::lround(height * shape));
+        if (g_Pictures) {  // else there is no device and no picture
+            expect("wide", wide, std::min(width, most));
+            expect("tall", tall, std::min(height, static_cast<int>(std::lround(width / shape))));
+        }
+        expect("shape", fsw::display::ratios[now.aspect], now.aspect ? shape : 0.0);
+        if (g_Pictures && now.aspect) {
+            for (int k = 0; k < 40; k++)
+                Frame();
+            display::TakePicture(std::filesystem::path(g_Pictures) / ("display-shape-" + std::to_string(now.aspect) + ".png"));
+            Frame();
+        }
+    }
+    expect("the display's own shape", now.aspect, 0);
+    Select(2);
     Key(SDL_SCANCODE_RIGHT);
     Key(SDL_SCANCODE_RIGHT);
     const auto sizes = display::GetSizes();
     expect("width", now.width, sizes[2 % sizes.size()].first);
     expect("height", now.height, sizes[2 % sizes.size()].second);
-    Select(2);
+    Select(3);
     Key(SDL_SCANCODE_LEFT);
     expect("unlocked", now.fps + (now.vsync ? 1000 : 0), 0);
     Key(SDL_SCANCODE_LEFT);
     expect("240 a second", now.fps + (now.vsync ? 1000 : 0), 1240);
     Key(SDL_SCANCODE_LEFT);
     expect("165 a second", now.fps + (now.vsync ? 1000 : 0), 1165);
-    Select(3);
+    Select(4);
     Key(SDL_SCANCODE_RETURN);
     expect("smooth motion", now.smooth, 0);
-    Select(4);
+    Select(5);
     Key(SDL_SCANCODE_RIGHT);
     expect("language", LocationCurrLanguage(), LANGUAGE_GERMAN);
     expect("the sign-in line too", Narrow(CUIDataRegistry::Get().GetUnicodeString("NotLoggedIn")), Narrow(LocationGetString("UI.BKGD.NotSignedIn")));
@@ -679,14 +702,14 @@ static int TestDisplay(const std::filesystem::path &file) {
         Key(SDL_SCANCODE_RIGHT);
     }
     // The page behind the last entry
-    Select(5);
+    Select(6);
     Key(SDL_SCANCODE_RETURN);
     expect("Picture", State(), NETSTATE_VIDEOOPTIONSADVANCED);
-    const int width = CUIFont::GetFont(CRC("MyriadWebBold12"))->GetWidth("SINGLE PLAYER", false, -1);
+    const int letters = CUIFont::GetFont(CRC("MyriadWebBold12"))->GetWidth("SINGLE PLAYER", false, -1);
     Key(SDL_SCANCODE_RETURN);
     expect("sharp fonts", now.sharpFonts || CUIFont::IsSharp(), 0);
     // Ours are as wide as the Xbox's, which the PC has too; the PS2's own are wider
-    expect("our letters", width, 103);
+    expect("our letters", letters, 103);
     const bool bPs2 = std::filesystem::exists(g_Install / "BOLT");
     expect("the copy's letters", CUIFont::GetFont(CRC("MyriadWebBold12"))->GetWidth("SINGLE PLAYER", false, -1), bPs2 ? 117 : 103);
     Select(1);
@@ -767,7 +790,7 @@ static int TestDisplay(const std::filesystem::path &file) {
     expect("back", State(), NETSTATE_OPTIONS);
     const settings::Display chosen = now;
     settings::Load(file);
-    expect("read again", now.width == chosen.width && now.height == chosen.height && now.mode == chosen.mode && now.fps == chosen.fps &&
+    expect("read again", now.width == chosen.width && now.height == chosen.height && now.mode == chosen.mode && now.aspect == chosen.aspect && now.fps == chosen.fps &&
             now.vsync == chosen.vsync && now.smooth == chosen.smooth && !now.sharpFonts &&
             now.hudShape == chosen.hudShape && now.fieldOfView == chosen.fieldOfView && now.language == LANGUAGE_GERMAN, 1);
     expect("the rendering too", now.picture == chosen.picture && now.details == chosen.details && now.dynamic && now.targetFps == 60 &&
@@ -777,7 +800,7 @@ static int TestDisplay(const std::filesystem::path &file) {
     Key(SDL_SCANCODE_DELETE);
     expect("restored", now.mode == fsw::window::Mode::Borderless && !now.width && !now.fps && now.vsync && now.smooth, 1);
     expect("the picture is not of this page", now.sharpFonts, 0);
-    Select(5);
+    Select(6);
     Key(SDL_SCANCODE_RETURN);
     Key(SDL_SCANCODE_DELETE);
     expect("the picture restored", now.sharpFonts && now.hudShape == settings::HUDShape::Ratio4x3 && now.fieldOfView == 80 &&
@@ -794,7 +817,7 @@ static int TestDisplay(const std::filesystem::path &file) {
     expect("the details restored", now.details == CSceneManager::Details() && now.startFilm == fsw::StartFilm::New, 1);
     Key(SDL_SCANCODE_ESCAPE);
     Key(SDL_SCANCODE_ESCAPE);
-    Select(4);
+    Select(5);
     Key(SDL_SCANCODE_LEFT);
     expect("English", LocationCurrLanguage(), LANGUAGE_ENGLISH);
     expect("the sign-in line again", Narrow(CUIDataRegistry::Get().GetUnicodeString("NotLoggedIn")), Narrow(LocationGetString("UI.BKGD.NotSignedIn")));
@@ -1701,7 +1724,7 @@ static int TestUnreadOptions([[maybe_unused]] const std::filesystem::path &file)
         auto unread = std::make_optional<UnreadFile>(file, how);
         settings::Load(file);
         expect("the standard rate", now.vsync && !now.fps, true);
-        change(3);
+        change(4);
         expect("smooth motion", now.smooth, false);
         expect("it says so", State(), NETSTATE_OPTIONSUNSAVED);
         for (const TLanguage language : s_Languages) {
@@ -1711,8 +1734,8 @@ static int TestUnreadOptions([[maybe_unused]] const std::filesystem::path &file)
         LocationSetLanguage(LANGUAGE_ENGLISH);
         Key(SDL_SCANCODE_RETURN);
         expect("on", State(), NETSTATE_OPTIONS);
-        change(3);
-        change(3);
+        change(4);
+        change(4);
         expect("only once", State(), NETSTATE_OPTIONS);
         expect("nobody has written it", unread->IsUntouched(), true);
         unread.reset();
@@ -1722,7 +1745,7 @@ static int TestUnreadOptions([[maybe_unused]] const std::filesystem::path &file)
         const size_t at = is.find("[display]"), changed = own.find("smooth_motion = 1");
         expect("only the player's change", at != std::string::npos && is.substr(at) == std::string(own).replace(changed, 17, "smooth_motion = 0"), true);
         unread.emplace(file, how);
-        change(3);
+        change(4);
         expect("it says so again", State(), NETSTATE_OPTIONSUNSAVED);
         Key(SDL_SCANCODE_RETURN);
         expect("on again", State(), NETSTATE_OPTIONS);
@@ -1733,7 +1756,7 @@ static int TestUnreadOptions([[maybe_unused]] const std::filesystem::path &file)
     std::ofstream(file, std::ios::binary) << "[own]\nkept = a b\n\n[controls]\ncamera_sensitivity = 77\n\n[display]\nvsync = 0\nfps_li";
     settings::Load(file);
     expect("what a damaged one says", !now.vsync && !now.fps, true);
-    change(3);
+    change(4);
     expect("no word about it", State(), NETSTATE_OPTIONS);
     const fsw::ini::Document whole = fsw::ini::parse(read());
     for (const auto &[section, key, value] : {std::array{"own", "kept", "a b"}, {"controls", "camera_sensitivity", "77"}, {"display", "vsync", "0"},

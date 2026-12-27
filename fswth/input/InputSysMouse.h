@@ -33,6 +33,8 @@ bool TurnsCamera();  // now the mouse's way turns the camera, and nothing else
 // The pointer's place, 0..1 from the left and from the top: in the player's window, and on the whole display
 void GetPointer(float &x, float &y);
 void GetPlace(float &x, float &y);
+// Its place in the player's window by now, not that of the last step: for pictures
+void GetFreshPointer(float &x, float &y);
 void ForgetPlace();  // the window's pointer was put somewhere else: that was no motion
 
 // What the axis callbacks multiply a device's value with

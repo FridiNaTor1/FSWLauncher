@@ -22,6 +22,7 @@ public:
     ZeroVector3 GetReferencePos(bool bUpdateCache);
     void UpdateRadius(float dt);
     void UpdateWorldMat();
+    ZeroMatrix Place(float Pan, float Tilt);
     virtual void Clear() override;
     CameraVehicle &operator=(const CameraVehicle &) = default;
 

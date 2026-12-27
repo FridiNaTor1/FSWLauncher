@@ -29,6 +29,8 @@ public:
     void SetDirection(const ZeroVector3 &Dir);
     void HandleAxes(float x, float y);
     void HandleMouseAxes(float x, float y, float dt);
+    // Where the mouse has the aim after so much more way: as in _Panel, but seen from the camera's place
+    bool GetLateAim(float x, float y, ZeroMatrix &Matrix) const;
     void HandleStickAxes(float x, float y, float dt);
     ZeroVector3 CalcDirection() const;
     float GetTargetConeTan() const;

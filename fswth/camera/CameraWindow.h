@@ -17,6 +17,7 @@ public:
     CSoldier *GetSoldier() const;
     bool AttachToSoldier();
     void UpdatePos();
+    ZeroMatrix Place(float Pan, float Tilt) const;
     virtual void Clear() override;
     CameraWindow &operator=(const CameraWindow &) = default;
 

@@ -31,9 +31,10 @@ static const float PAN_FOLLOW_FACTOR = 2.5f;
 static const float ZOOM_MULTIPLIER = 0.25f;
 static const float COS_THRESHOLD = 0.8f;
 static const float AZIMUTH_SPEED = 1.5f;
-static const float MOUSE_Y_SPEED = 0.07f;
+// The PC version's
+static const float MOUSE_THROW_SPEED = 0.65f;
 static const float MOUSE_AZIMUTH_SPEED = 2.0f;
-static const float MOUSE_ANGLE_SPEED = 6.0f;  // the PC version's
+static const float MOUSE_ANGLE_SPEED = 6.0f;
 
 static ZeroMaterial *g_pCursorMaterial;
 
@@ -181,9 +182,9 @@ void CGrenadeCursor::HandleMouseAxes(CRC Axis, float x, float y, float dt) {
     const float zoom = g_CameraManager->_CameraMain._bZoom ? ZOOM_MULTIPLIER : 1.0f;
     if (x != 0.0f)
         SetAzimuth(MOUSE_AZIMUTH_SPEED * zoom * x * 0.033f + _Azimuth);
-    // Away from the player: farther, or a higher arc; the wheel is for the arc alone
+    // Away from the player: farther with the same arc, or a higher one; the wheel is for the arc alone
     if (y != 0.0f && Axis == CRC("YMOUSE") && !_bToggleAxis)
-        SetPower(MOUSE_Y_SPEED * zoom * -y + _fPower);
+        SetSpeed(MOUSE_THROW_SPEED * zoom * -y + _fSpeed);
     else if (y != 0.0f)
         SetAngle((_bLineDrive ? 1.0f : 0.5f) * -y * MOUSE_ANGLE_SPEED + _fAngle);
     if (_State == HUD_GRENADE_CURSOR_STATE_FREE) {

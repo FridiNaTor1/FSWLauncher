@@ -58,6 +58,7 @@
 #include "fswth/utility/OS.h"
 #include "network/account_store.h"
 #include "network/lan.h"
+#include "platform/display_modes.h"
 #ifdef __vita__
 #include "fswth/runtime/vita_main.h"
 #else
@@ -282,6 +283,7 @@ int ENTRY(int argc, char **argv) {
             display.height = wanted.height;
         }
         display.monitor = wanted.monitor;
+        display.shape = fsw::display::ratios[wanted.aspect];
         display.vsync = wanted.vsync;
         display.fps = wanted.fps;
         display.smooth = wanted.smooth;

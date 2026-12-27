@@ -186,15 +186,16 @@ static ZeroPoint<int> ToMenu(float x, float y) {
     return ToMenu(x, y, width, height);
 }
 
-// 0 to 1 on the display
+// 0 to 1 in the picture
 static ZeroVector2 GetPlace(int x, int y) {
     int windowWidth = 0, windowHeight = 0;
     if (SDL_Window *pWindow = fsw::window::handle())
         SDL_GetWindowSize(pWindow, &windowWidth, &windowHeight);
     if (windowWidth <= 0 || windowHeight <= 0)
         display::TargetSize(windowWidth, windowHeight);
-    return ZeroVector2(static_cast<float>(x) / static_cast<float>(windowWidth),
-            static_cast<float>(y) / static_cast<float>(windowHeight));
+    float across = static_cast<float>(x) / static_cast<float>(windowWidth), down = static_cast<float>(y) / static_cast<float>(windowHeight);
+    display::ToPicture(across, down);
+    return ZeroVector2(across, down);
 }
 
 // In the menu that has the input: over the whole display or in a player's window

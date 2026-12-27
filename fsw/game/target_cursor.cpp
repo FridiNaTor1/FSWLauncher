@@ -480,8 +480,13 @@ void CGrenadeCursor::Update(const CAISoldier& soldier, float dt) {
         count = 2;
         Vec3 hit, normal;
         // CalcPath traces the step to the hand as well: a wall before it ends the path there. (In a headset the hand is the
-        // player's own, and `stops` below looks after it.)
-        if (!meant && CPhysicsManager::TraceLine(points[0], pos, &hit, &normal, false, false)) {
+        // player's own, and `stops` below looks after it.) A surface met from below stops nothing (CProjectile::Update 0x193420,
+        // normal.y < -.6). The port's: it begins at the man, for a strong throw's step reaches 1.4 m back, and a wall or a car
+        // behind him took the whole arc away.
+        const float back = step * scene::det::Hypot(velocity.x, velocity.z);
+        const Vec3 man = back > offset.z ? pos - velocity * (step * std::max(offset.z, 0.0f) / back) : points[0];
+        const bool wall = !meant && CPhysicsManager::TraceLine(man, pos, &hit, &normal, false, false) && normal.y >= -0.6f;
+        if (wall) {
             points[1] = hit;
             return;
         }

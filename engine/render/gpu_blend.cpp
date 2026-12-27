@@ -390,4 +390,50 @@ void Blend::Late(const Frame& frame, const float* moved, uint8_t* uniforms, uint
     }
 }
 
+bool Blend::Hold(const Frame& frame, const Hand& hand, uint8_t* uniforms, float (&cursor)[3]) {
+    float view[20];
+    const auto isView = [&](const Moving& v) {
+        if (v.kind != Moving::View || !v.main || v.bytes < sizeof view) return false;
+        std::memcpy(view, uniforms + v.at, sizeof view);
+        return view[12] != 0 || view[13] != 0 || view[14] != 0;  // (not the screen's own)
+    };
+    if (frame.held.empty() || std::none_of(frame.moving.begin(), frame.moving.end(), isView)) return false;
+    // The point of the ground that the view has under the pointer: on three planes
+    V3 to{hand.place[0], hand.place[1], hand.place[2]};
+    if (hand.cursor && hand.follows) {
+        const V3 ahead{view[12], view[13], view[14]}, normal{hand.normal[0], hand.normal[1], hand.normal[2]};
+        const V3 across = V3{view[0], view[1], view[2]} - ahead * hand.pointer[0], down = V3{view[4], view[5], view[6]} - ahead * hand.pointer[1];
+        const float a = view[15] * hand.pointer[0] - view[3], b = view[15] * hand.pointer[1] - view[7], c = Dot(normal, to);
+        const V3 beside = Cross(down, normal);
+        const float all = Dot(across, beside);
+        if (std::fabs(all) > 1e-6f) {
+            V3 at = (beside * a + Cross(normal, across) * b + Cross(across, down) * c) * (1 / all);
+            if (Dot(ahead, at) + view[15] > 1e-3f) {
+                at = at + V3{hand.beside[0], hand.beside[1], hand.beside[2]};
+                const float far = Length(at - to);
+                to = far > hand.reach ? to + (at - to) * (hand.reach / far) : at;
+            }
+        }
+    }
+    V3 way{0, 0, 0};
+    bool first = true;
+    for (const Held& h : frame.held) {
+        float m[12];
+        std::memcpy(m, uniforms + h.at, sizeof m);
+        if (h.kind == Held::Cursor && hand.cursor) {
+            if (first) way = to - V3{m[3], m[7], m[11]};
+            first = false;
+            m[3] += way.x, m[7] += way.y, m[11] += way.z;
+        } else if (h.kind == Held::Aim && hand.aim) {
+            std::copy_n(hand.rows, 12, m);
+            for (int r = 0; r < 3; ++r) m[r * 4 + 3] += view[16 + r];
+        } else {
+            continue;
+        }
+        std::memcpy(uniforms + h.at, m, sizeof m);
+    }
+    cursor[0] = to.x, cursor[1] = to.y, cursor[2] = to.z;
+    return !first;
+}
+
 }  // namespace fsw::gpu

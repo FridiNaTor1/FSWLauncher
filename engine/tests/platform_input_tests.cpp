@@ -281,7 +281,13 @@ int main(int argc, char** argv) {
         const auto after = poll(false).kbm;
         check(after.mouseX - before.mouseX == 12 && after.mouseY - before.mouseY == -2, "the poll reports it all once");
         check(freshMotion() == std::array<int, 2>{}, "nothing new right after the poll");
+        int x = 0, y = 0;
+        check(!freshPointer(x, y), "a captured mouse has no place");
         setCapturedMouse(nullptr, false, 0, 0);
+        SDL_Event motion{};
+        motion.type = SDL_MOUSEMOTION;
+        motion.motion.x = 31, motion.motion.y = 42;
+        check(SDL_PushEvent(&motion) == 1 && freshPointer(x, y) && x == 31 && y == 42, "the free pointer's place before the next poll");
     }
     check(SDL_JoystickSetVirtualButton(ps, SDL_CONTROLLER_BUTTON_B, SDL_PRESSED) == 0, "press east on DualSense");
     drainEvents();

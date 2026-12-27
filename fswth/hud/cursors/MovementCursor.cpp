@@ -53,6 +53,7 @@
 #include "fswth/objects/soldiers/CHuman.h"
 #include "fswth/physics/CHavokManager.h"
 #include "fswth/physics/CHavokUtils.h"
+#include "fswth/runtime/late_camera.h"
 #include "fswth/runtime/local_players.h"
 #include "fswth/script/CEntityScript.h"
 #include "fswth/script/CHumanScript.h"
@@ -683,6 +684,11 @@ void CMovementCursor::LeaveMark() {
     _Mesh._ScaleTarget = 1.0f;
 }
 
+static void SubmitHeld(CUIAnimMesh &mesh, ZeroCamera *pCam) {
+    const late_camera::HeldCursor held;
+    mesh.Submit(pCam);
+}
+
 void CMovementCursor::Submit(ZeroCamera *pCam) {
     if (!pCam)
         return;
@@ -697,6 +703,8 @@ void CMovementCursor::Submit(ZeroCamera *pCam) {
             SubmitLiveMarker(pCam, _CurrentLiveMarker, false);
     }
     const ZeroVector3 pos = _State == MOVEMENT_ACTST ? _PresentLocationData._WorldPos : _Mesh._Pos;
+    if (_State == MOVEMENT_ACTST)
+        late_camera::HoldCursor(pos, _PresentLocationData._Normal);
     CCore *pViewed = CHUDCmd::Get()._pViewedCore;
     if (CAIActor *pActor = _Mode == MODE_MOVEMENT && pViewed ? pViewed->_pActor : nullptr) {
         if (IsLevelExit(pos)) {
@@ -715,15 +723,16 @@ void CMovementCursor::Submit(ZeroCamera *pCam) {
                                     : ZeroColorValue(s_CursorMeshFgColor));
             _Procedural._Mat = _Mesh._Mat;
             _Procedural.SetAlpha(_Mesh._Alpha);
+            const late_camera::HeldCursor held;
             _Procedural.Submit(pCam);
         }
     }
     ZeroVideo *pVideo = ZeroVideo::GetVideo();
-    _Mesh.Submit(pCam);
+    SubmitHeld(_Mesh, pCam);
     _Trails.Submit(pCam, _Mesh);
     BeginHidden(pVideo);
     _Mesh.SetColor(ZeroColorValue(s_CursorMeshBgColor));
-    _Mesh.Submit(pCam);
+    SubmitHeld(_Mesh, pCam);
     EndHidden(pVideo);
     LeaveMark();
 

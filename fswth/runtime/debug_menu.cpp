@@ -319,10 +319,16 @@ bool HandleEvent(const SDL_Event &event) {
                     Post(std::string("menu key ") + k.name);
         return event.type != SDL_KEYUP && event.type != SDL_MOUSEBUTTONUP && event.type != SDL_WINDOWEVENT;
     }
-    int window = 0, picture = 0, height = 0;
-    SDL_GetWindowSize(fsw::window::handle(), &window, &height);
+    int window = 0, windowHeight = 0, picture = 0, height = 0;
+    SDL_GetWindowSize(fsw::window::handle(), &window, &windowHeight);
     fsw::vk::targetSize(&picture, &height);
-    fsw::overlay::handleEvent(event, window > 0 ? static_cast<float>(picture) / static_cast<float>(window) : 1.0f);
+    const fsw::vk::Part part = fsw::vk::picturePart();
+    SDL_Event inPicture = event;
+    if (event.type == SDL_MOUSEMOTION) {
+        inPicture.motion.x -= static_cast<int>(part.x * static_cast<float>(window));
+        inPicture.motion.y -= static_cast<int>(part.y * static_cast<float>(windowHeight));
+    }
+    fsw::overlay::handleEvent(inPicture, window > 0 ? static_cast<float>(picture) / (static_cast<float>(window) * part.width) : 1.0f);
     if (g_bOverlay && (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP)) {
         const SDL_Keycode key = event.key.keysym.sym;
         const ImGuiKey mapped = key == SDLK_SPACE ? ImGuiKey_Space : key == SDLK_DELETE ? ImGuiKey_Delete : ImGuiKey_None;

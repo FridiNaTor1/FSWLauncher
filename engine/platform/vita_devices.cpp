@@ -63,6 +63,7 @@ bool touchActive() { return false; }
 const char* controllerName(int) { return "PS Vita"; }
 void setCapturedMouse(SDL_Window*, bool, int, int) {}
 std::array<int, 2> freshMotion() { return {}; }
+bool freshPointer(int&, int&) { return false; }
 void setButtonMap(const input::ButtonMap& map, int port) {
     if (!port) buttonMap = map;
 }
